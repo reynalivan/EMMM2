@@ -136,8 +136,8 @@ function GameIdentitySuggestions({ gameId, onOpenSettings }: GameProps) {
       onClose={() => setIsHowToOpen(false)}
       open
     >
-      <div className="modal-box max-h-[calc(100dvh-2rem)] w-11/12 max-w-lg overflow-hidden p-5">
-        <h2 id="identity-suggestions-how-to-title" className="text-lg font-semibold">
+      <div className="modal-box max-h-[calc(100dvh-2rem)] w-11/12 max-w-lg overflow-hidden border border-base-content/10 bg-base-100 p-5 shadow-none">
+        <h2 id="identity-suggestions-how-to-title" className="text-base font-medium">
           {t('identity_suggestions.how_to_title')}
         </h2>
         <p

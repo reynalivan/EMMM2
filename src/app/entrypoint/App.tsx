@@ -36,6 +36,7 @@ const Dashboard = lazy(() => import('@/pages/dashboard/Dashboard'));
 const CollectionsPage = lazy(() => import('@/pages/collections/CollectionsPage'));
 const SettingsPage = lazy(() => import('@/pages/settings/SettingsPage'));
 const ModInboxPage = lazy(() => import('@/pages/mod-inbox/ModInboxPage'));
+const ConflictReportPage = lazy(() => import('@/pages/conflicts/ConflictReportPage'));
 const StorageOptimizerPage = lazy(() => import('@/features/scanner/StorageOptimizerPage'));
 const BrowserPage = lazy(() =>
   import('@/pages/browser/components/BrowserPage').then(({ BrowserPage: Component }) => ({
@@ -278,6 +279,8 @@ export function DashboardWorkspace() {
         downloads={deferWorkspaceContent(<DownloadsPage />)}
         storageOptimizer={deferWorkspaceContent(<StorageOptimizerPage />)}
         modInbox={deferWorkspaceContent(<ModInboxPage />)}
+        modConflicts={deferWorkspaceContent(<ConflictReportPage />)}
+        folderConflicts={deferWorkspaceContent(<ConflictReportPage />)}
         objectList={deferWorkspaceContent(<ObjectList />)}
         folderGrid={deferWorkspaceContent(<FolderGrid />)}
         previewPanel={deferWorkspaceContent(<PreviewPanel />)}

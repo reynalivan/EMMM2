@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { commands } from '@/shared/api/tauri/bindings';
 import type {
   GameExecutableCandidate,
   GameExecutableDiscoveryIssue,
 } from '@/shared/api/tauri/bindings.gen';
 import { formatAppError } from '@/shared/lib/appError';
+import { discoverExecutables } from './executableGateway';
 
 export interface ExecutableDiscoveryController {
   candidates: GameExecutableCandidate[];
@@ -59,7 +59,7 @@ export function useGameExecutableDiscovery(
       setIssues([]);
       setError(null);
       try {
-        const result = await commands.discoverGameExecutables({
+        const result = await discoverExecutables({
           game_types: types,
           xxmi_roots: JSON.parse(rootsKey) as string[],
         });

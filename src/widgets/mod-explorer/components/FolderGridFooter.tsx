@@ -9,7 +9,10 @@ export default function FolderGridFooter({ visibleCount }: FolderGridFooterProps
   const { t } = useTranslation(['grid']);
 
   return (
-    <footer className="pointer-events-none flex justify-end" data-testid="folder-grid-footer">
+    <footer
+      className="pointer-events-none flex shrink-0 justify-end"
+      data-testid="folder-grid-footer"
+    >
       <LiquidSurface
         liquidRole="overlay"
         className="rounded-lg px-2.5 py-1 text-[10px] font-medium tabular-nums text-base-content/55 shadow-sm"

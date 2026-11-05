@@ -62,7 +62,7 @@ export function TrustInformationDialog({ document, onClose }: TrustInformationDi
   return (
     <dialog
       ref={dialogRef}
-      className="modal bg-overlay-mask backdrop-blur-sm"
+      className="modal bg-overlay-mask"
       aria-modal="true"
       aria-labelledby="trust-information-title"
       onCancel={(event) => {
@@ -70,9 +70,9 @@ export function TrustInformationDialog({ document, onClose }: TrustInformationDi
         closeDialog();
       }}
     >
-      <section className="modal-box flex max-h-[80vh] max-w-xl flex-col overflow-hidden p-0">
+      <section className="modal-box flex max-h-[80vh] max-w-xl flex-col overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-none">
         <header className="flex shrink-0 items-center justify-between border-b border-base-300 px-5 py-4">
-          <h3 id="trust-information-title" className="text-base font-semibold">
+          <h3 id="trust-information-title" className="text-base font-medium">
             {content.title}
           </h3>
           <button

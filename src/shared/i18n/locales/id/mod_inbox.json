@@ -25,6 +25,7 @@
     "select_all": "Pilih semua entri siap",
     "select_entry": "Pilih {{name}}",
     "review_selected": "Tinjau pilihan ({{count}})",
+    "preparing_review": "Menyiapkan tinjauan…",
     "resume_review": "Lanjutkan Tinjauan",
     "size_unknown": "Ukuran tidak tersedia",
     "empty_title": "Kotak masuk kosong",

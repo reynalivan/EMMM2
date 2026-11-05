@@ -42,6 +42,10 @@ vi.mock('./hooks/useActiveKeybindings', () => ({
   useActiveKeybindings: vi.fn(),
 }));
 
+vi.mock('@/features/mod-runtime', () => ({
+  useActiveConflicts: () => ({ data: [], isLoading: false }),
+}));
+
 vi.mock('@/entities/game', async () => ({
   requiresGameExecutable: (await import('@/entities/game/api/launchConfiguredGame'))
     .requiresGameExecutable,
@@ -233,8 +237,8 @@ describe('Dashboard - TC-33', () => {
     });
   });
 
-  describe('TC-33-005: Duplicate Waste Banner', () => {
-    it('shows waste banner when duplicate_waste_bytes > 0', () => {
+  describe('TC-33-005: Storage Optimizer Summary', () => {
+    it('shows duplicate data in the Storage Optimizer tile', () => {
       vi.mocked(useDashboardStats).mockReturnValue({
         data: { ...mockFullStats, duplicate_waste_bytes: 524288000 }, // 500 MB
         isLoading: false,
@@ -245,11 +249,11 @@ describe('Dashboard - TC-33', () => {
 
       render(<Dashboard />);
 
-      expect(screen.getByText(/duplicate waste detected/i)).toBeInTheDocument();
-      expect(screen.getByText(/500 MB wasted/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Storage Optimizer/i })).toBeInTheDocument();
+      expect(screen.getByText(/500 MB/i)).toBeInTheDocument();
     });
 
-    it('does not show waste alert when no duplicates', () => {
+    it('keeps the optimizer available when no duplicate data is reported', () => {
       vi.mocked(useDashboardStats).mockReturnValue({
         data: mockFullStats, // duplicate_waste_bytes: 0
         isLoading: false,
@@ -260,7 +264,8 @@ describe('Dashboard - TC-33', () => {
 
       render(<Dashboard />);
 
-      expect(screen.queryByText(/duplicate waste detected/i)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Storage Optimizer/i })).toBeInTheDocument();
+      expect(screen.getByText(/Checking…/i)).toBeInTheDocument();
     });
   });
 

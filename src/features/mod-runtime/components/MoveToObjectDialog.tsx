@@ -182,11 +182,11 @@ export default function MoveToObjectDialog({
       aria-describedby={`${dialogId}-description`}
       onClose={onClose}
     >
-      <div className="modal-box w-[min(94vw,72rem)] max-w-6xl overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-2xl">
+      <div className="modal-box w-[min(94vw,72rem)] max-w-6xl overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-none">
         <div className="border-b border-base-content/10 px-6 py-5">
           <div className="flex items-start gap-3">
-            <div className="mt-0.5 rounded-lg bg-primary/10 p-2 text-primary">
-              <MoveRight size={20} aria-hidden="true" />
+            <div className="mt-0.5 rounded-md bg-base-200 p-1.5 text-base-content/70">
+              <MoveRight size={18} aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <h2 id={`${dialogId}-title`} className="text-xl font-bold tracking-tight">

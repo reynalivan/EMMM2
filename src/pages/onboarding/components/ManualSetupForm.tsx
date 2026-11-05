@@ -1,4 +1,5 @@
 import { formatAppError } from '../../../shared/lib/appError';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useForm, useWatch } from 'react-hook-form';
@@ -119,31 +120,31 @@ export function ManualSetupForm({ onBack, onSuccess }: ManualSetupFormProps) {
   };
 
   return (
-    <div className="min-h-screen bg-base-100 flex items-center justify-center p-6">
-      <div className="w-full max-w-lg space-y-7">
+    <div className="flex min-h-screen items-center justify-center bg-base-100 px-6 py-8">
+      <div className="w-full max-w-xl space-y-6">
         {/* Header */}
-        <div className="flex items-center gap-4">
+        <div className="flex items-start gap-3">
           <button
             onClick={() => {
               revisionRef.current += 1;
               discovery.cancel();
               onBack();
             }}
-            className="btn btn-ghost min-h-11 gap-2 px-3 whitespace-nowrap"
+            className="btn btn-ghost btn-sm min-h-10 gap-2 px-3 whitespace-nowrap"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="size-[18px]" />
             {t('common:actions.back')}
           </button>
           <div className="flex-1">
-            <h2 className="text-2xl font-bold">{t('manual_setup.title')}</h2>
-            <p className="text-base-content/60 text-sm">{t('manual_setup.subtitle')}</p>
+            <h2 className="text-xl font-medium text-base-content">{t('manual_setup.title')}</h2>
+            <p className="mt-1 text-sm text-base-content/70">{t('manual_setup.subtitle')}</p>
           </div>
         </div>
 
         {/* Server Error */}
         {serverError && (
-          <div role="alert" className="alert alert-error alert-soft">
-            <AlertCircle className="w-5 h-5" />
+          <div role="alert" className="alert alert-error alert-soft text-sm">
+            <AlertCircle className="size-[18px]" />
             <span>{serverError}</span>
           </div>
         )}
@@ -153,16 +154,16 @@ export function ManualSetupForm({ onBack, onSuccess }: ManualSetupFormProps) {
           onSubmit={(event) => {
             void handleSubmit(onSubmit)(event);
           }}
-          className="space-y-6"
+          className="space-y-4"
         >
           {/* Game Type */}
           <div className="form-control w-full">
             <label className="label">
-              <span className="label-text font-semibold">{t('manual_setup.game_type')}</span>
+              <span className="label-text font-medium">{t('manual_setup.game_type')}</span>
             </label>
             <select
               disabled={isSubmitting}
-              className={`select h-11 w-full ${errors.gameType ? 'select-error' : ''}`}
+              className={`select h-11 w-full rounded-lg ${errors.gameType ? 'select-error' : ''}`}
               aria-invalid={errors.gameType ? 'true' : 'false'}
               aria-describedby="game-type-feedback"
               {...register('gameType')}
@@ -184,25 +185,26 @@ export function ManualSetupForm({ onBack, onSuccess }: ManualSetupFormProps) {
           {/* Path */}
           <div className="form-control w-full">
             <label className="label">
-              <span className="label-text font-semibold">{t('manual_setup.game_folder')}</span>
+              <span className="label-text font-medium">{t('manual_setup.game_folder')}</span>
             </label>
             <div className="flex flex-col gap-2 sm:flex-row">
               <input
                 type="text"
-                className={`input h-11 min-w-0 flex-1 truncate ${errors.path ? 'input-error' : ''}`}
+                className={`input h-11 min-w-0 flex-1 truncate rounded-lg ${errors.path ? 'input-error' : ''}`}
                 placeholder={t('manual_setup.game_folder_placeholder')}
                 readOnly
                 aria-invalid={errors.path ? 'true' : 'false'}
                 aria-describedby="game-folder-feedback"
                 {...register('path')}
+                value={formatWindowsPath(importerPath ?? '')}
               />
               <button
                 type="button"
                 disabled={isSubmitting}
-                className="btn btn-primary min-h-11 shrink-0 whitespace-nowrap"
+                className="btn btn-primary min-h-11 shrink-0 gap-2 whitespace-nowrap shadow-none"
                 onClick={handleBrowse}
               >
-                <FolderOpen className="w-4 h-4" />
+                <FolderOpen className="size-4" />
                 {t('manual_setup.browse')}
               </button>
             </div>
@@ -210,7 +212,7 @@ export function ManualSetupForm({ onBack, onSuccess }: ManualSetupFormProps) {
               {errors.path ? (
                 <span className="label-text-alt text-error">{errors.path.message}</span>
               ) : (
-                <span className="label-text-alt text-muted block w-full whitespace-normal break-words">
+                <span className="label-text-alt block w-full whitespace-normal break-words text-base-content/70">
                   {t('manual_setup.hint')}
                 </span>
               )}
@@ -232,17 +234,19 @@ export function ManualSetupForm({ onBack, onSuccess }: ManualSetupFormProps) {
               }}
             />
           )}
-          <p className="text-sm text-base-content/60">
+          <p className="text-sm text-base-content/70">
             {t('settings:games.executable_detection.setup_later')}
           </p>
 
           {/* Actions */}
           <button
             type="submit"
-            className="btn btn-primary btn-block min-h-11 gap-2 whitespace-nowrap"
+            className="btn btn-primary btn-block min-h-11 gap-2 whitespace-nowrap shadow-none"
             disabled={isSubmitting}
           >
-            {isSubmitting && <Loader2 className="w-5 h-5 animate-spin" />}
+            {isSubmitting && (
+              <Loader2 className="size-[18px] animate-spin motion-reduce:animate-none" />
+            )}
             {t('manual_setup.submit_button')}
           </button>
         </form>

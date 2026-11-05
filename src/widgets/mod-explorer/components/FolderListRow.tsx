@@ -261,7 +261,7 @@ function FolderListRowInner({
               className={`flex items-center gap-0.5 rounded-md px-1.5 py-0.5 shrink-0 ${typeChip.className}`}
             >
               <typeChip.icon size={10} />
-              <span className="text-[9px] font-bold">{typeChip.label}</span>
+              <span className="text-[11px] font-medium">{typeChip.label}</span>
             </div>
           )}
 
@@ -300,7 +300,7 @@ function FolderListRowInner({
               title={primaryWarningText || item.warnings.join('\n') || t('card.corrupt_ini_title')}
             >
               <AlertTriangle size={10} />
-              <span className="text-[9px] font-bold">{t('badges.corrupt')}</span>
+              <span className="text-[11px] font-medium">{t('badges.corrupt')}</span>
             </div>
           )}
 
@@ -353,10 +353,10 @@ function FolderListRowInner({
                 <WorkspaceSwitchLabel
                   node={actionItem}
                   policy={displayedSwitchPolicy}
-                  className="text-[10px] font-semibold text-base-content/40 hidden sm:inline"
+                  className="hidden text-xs text-base-content/60 sm:inline"
                 />
                 {inactiveReasonText && !displayedSwitchPolicy.checked && (
-                  <span className="hidden text-[10px] text-warning/70 sm:inline">
+                  <span className="hidden text-xs text-warning sm:inline">
                     {inactiveReasonText}
                   </span>
                 )}

@@ -159,7 +159,7 @@ export default function GlobalActions({
           </button>
           <LiquidSurface
             liquidRole="overlay"
-            className="dropdown-content z-[var(--workspace-layer-popover)] mt-2 w-64 rounded-xl shadow-lg"
+            className="dropdown-content z-[var(--workspace-layer-popover)] mt-2 w-64 rounded-xl shadow-sm"
           >
             <ul
               tabIndex={0}
@@ -168,7 +168,7 @@ export default function GlobalActions({
               {workspaceView === 'mods' && safetyFilter && onSafetyFilterChange && (
                 <li className="block w-full min-w-0 max-w-full">
                   <div className="!block w-full min-w-0 max-w-full px-2 pb-2">
-                    <span className="mb-1.5 block px-0 py-0 text-[10px] font-medium uppercase tracking-widest text-base-content/45">
+                    <span className="mb-1.5 block px-0 py-0 text-xs font-medium text-base-content/55">
                       {t('common:safety_filter.label', 'Mod safety filter')}
                     </span>
                     <div

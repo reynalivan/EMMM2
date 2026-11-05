@@ -43,24 +43,17 @@ describe('useToastStore', () => {
     expect(useToastStore.getState().toasts.length).toBe(0);
   });
 
-  it('should cap the visible toasts at 5 (TC-36-004)', () => {
-    const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-
-    // Try adding 15 toasts rapidly
+  it('keeps only the three most recent toasts', () => {
     for (let i = 0; i < 15; i++) {
       toast.error(`Error ${i}`);
     }
 
     const state = useToastStore.getState();
-    // Only 5 should be accepted
-    expect(state.toasts.length).toBe(5);
-
-    // Check that warning was called 10 times
-    expect(consoleSpy).toHaveBeenCalledTimes(10);
-    expect(consoleSpy).toHaveBeenCalledWith(
-      'Toast cap reached. Dropped toast:',
-      'error',
-      expect.any(String),
-    );
+    expect(state.toasts).toHaveLength(3);
+    expect(state.toasts.map(({ message }) => message)).toEqual([
+      'Error 12',
+      'Error 13',
+      'Error 14',
+    ]);
   });
 });

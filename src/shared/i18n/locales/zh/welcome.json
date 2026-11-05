@@ -1,35 +1,40 @@
 {
-  "title": "欢迎来到 EMMM",
-  "subtitle": "3DMigoto 的终极模组管理器",
+  "title": "设置模组库",
+  "subtitle": "管理 3DMigoto 游戏模组",
   "get_started": "立即开始",
-  "features": {
-    "auto_organize": "拖入即整理",
-    "auto_organize_desc": "拖入一批模组，自动匹配到对应对象，确认后即完成移动。",
-    "toggle_presets": "一键预设",
-    "toggle_presets_desc": "一次点击切换整组模组，或在游戏中用快捷键循环预设。",
-    "keybind_spotlight": "游戏内快捷键",
-    "keybind_spotlight_desc": "无需离开游戏即可切换预设、变体和悬浮层。",
-    "auto_organized": "已自动整理"
-  },
   "demo": {
-    "mod_character_dress": "角色模组 - 连衣裙",
-    "mod_weapon_glowing": "武器模组 - 发光",
-    "mod_ui_transparent": "UI 模组 - 透明",
-    "mod_character_snow": "角色模组 - 雪景",
-    "mod_weapon_dark": "武器模组 - 黑暗",
-    "tag_character": "角色",
-    "tag_weapon": "武器",
-    "tag_ui": "UI",
-    "aria_label": "智能功能演示",
-    "aria_go_to_scene": "前往第 {{count}} 个场景",
-    "one_click_presets": "一键预设",
-    "applied_instantly": "一次点击，整组切换",
-    "preset_on": "预设 开启",
-    "preset_off": "预设 关闭",
-    "keybinds_instantly": "游戏中随手切换",
-    "press_help": "游戏窗口聚焦时可用。无需切出",
-    "action_next_preset": "下一个预设",
-    "action_toggle_overlay": "切换悬浮层",
-    "action_next_variant": "下一个变体"
+    "aria_label": "模组工作区示例",
+    "pause": "暂停演示",
+    "resume": "继续演示",
+    "classify": {
+      "title": "找到模组的目标文件夹",
+      "description": "导入新模组前，查看建议的目标位置。"
+    },
+    "organize": {
+      "title": "将模组移到对应文件夹",
+      "description": "将已有模组移到你选择的文件夹。"
+    },
+    "toggle": {
+      "title": "启用或禁用模组",
+      "description": "禁用模组会在文件夹名称前加上 DISABLED。重新启用时会移除这个前缀。"
+    },
+    "preset": {
+      "title": "切换已保存的预设",
+      "description": "应用已保存的预设前，先查看哪些模组会发生变化。"
+    },
+    "keyviewer": {
+      "title": "在游戏中查看模组按键",
+      "description": "按 F6 切换示例模组的服装。在受支持的配置中，默认按 F7 打开 KeyViewer 并查看模组按键。"
+    },
+    "review_match": "查看匹配建议",
+    "import_confirmed": "已确认导入",
+    "enabled": "已启用",
+    "disabled": "已禁用",
+    "review_changes": "预览",
+    "preset_active": "已启用",
+    "will_disable": "将禁用",
+    "will_enable": "将启用",
+    "game_preview": "游戏预览",
+    "cycle_outfit": "切换服装"
   }
 }

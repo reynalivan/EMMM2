@@ -31,16 +31,16 @@ export function DeleteCollectionModal({
   return (
     <dialog
       ref={dialogRef}
-      className="modal modal-bottom sm:modal-middle bg-base-300/80 backdrop-blur-sm z-[100]"
+      className="modal modal-bottom sm:modal-middle bg-overlay-mask z-[100]"
       onCancel={(event) => {
         event.preventDefault();
         handleCancel();
       }}
       onClose={handleCancel}
     >
-      <div className="modal-box border border-error/20 bg-base-100 shadow-xl relative top-0 max-w-sm">
-        <h3 className="font-bold text-lg text-error flex items-center gap-2 mb-4">
-          <AlertTriangle size={20} />
+      <div className="modal-box relative top-0 max-w-sm border border-base-content/10 bg-base-100 shadow-none">
+        <h3 className="mb-3 flex items-center gap-2 text-base font-medium text-base-content">
+          <AlertTriangle size={18} className="text-error" />
           {t('list.modal.delete_title', 'Delete Collection')}
         </h3>
 

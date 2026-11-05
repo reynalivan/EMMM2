@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DownloadConfirmationRequest } from '../types';
 import { formatBytes } from '@/shared/lib/utils/formatters';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 
 interface DownloadConfirmationDialogProps {
   request: DownloadConfirmationRequest;
@@ -41,7 +42,7 @@ export function DownloadConfirmationDialog({
   return (
     <dialog
       open
-      className="modal modal-open bg-overlay-mask backdrop-blur-sm z-10000"
+      className="modal modal-open bg-overlay-mask z-10000"
       aria-modal="true"
       aria-labelledby="download-confirmation-title"
       aria-describedby="download-confirmation-description"
@@ -56,13 +57,13 @@ export function DownloadConfirmationDialog({
         if (!isSubmitting) onReject();
       }}
     >
-      <div className="modal-box max-w-lg border border-base-300 p-5 shadow-xl">
+      <div className="modal-box max-w-lg border border-base-content/10 bg-base-100 p-5 shadow-none">
         <div className="flex items-start gap-3">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-base-200 text-primary">
-            <Download size={19} aria-hidden />
+          <span className="grid size-8 shrink-0 place-items-center rounded-md bg-base-200 text-base-content/70">
+            <Download size={16} aria-hidden />
           </span>
           <div>
-            <h2 id="download-confirmation-title" className="text-lg font-bold">
+            <h2 id="download-confirmation-title" className="text-base font-medium">
               {t('downloads.confirmation.title')}
             </h2>
             <p id="download-confirmation-description" className="mt-1 text-sm text-base-content/70">
@@ -132,7 +133,9 @@ export function DownloadConfirmationDialog({
               <dt className="text-xs font-medium text-base-content/60">
                 {t('downloads.confirmation.destination')}
               </dt>
-              <dd className="mt-1 break-all text-base-content/80">{request.destination_path}</dd>
+              <dd className="mt-1 break-all text-base-content/80">
+                {formatWindowsPath(request.destination_path)}
+              </dd>
             </div>
           </div>
         </dl>

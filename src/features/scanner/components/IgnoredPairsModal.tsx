@@ -42,11 +42,11 @@ export const IgnoredPairsModal: React.FC<IgnoredPairsModalProps> = ({ gameId, on
       aria-labelledby="ignored-pairs-title"
       onClose={onClose}
     >
-      <div className="modal-box max-w-4xl bg-base-300 border border-base-content/10 shadow-2xl">
+      <div className="modal-box max-w-4xl border border-base-content/10 bg-base-100 shadow-none">
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h3 id="ignored-pairs-title" className="text-xl font-bold flex items-center gap-2">
-              <span className="text-primary">{t('scanner:ignored_pairs.title_primary')}</span>{' '}
+            <h3 id="ignored-pairs-title" className="flex items-center gap-2 text-base font-medium">
+              <span>{t('scanner:ignored_pairs.title_primary')}</span>{' '}
               {t('scanner:ignored_pairs.title', { primary: '' }).trim()}
             </h3>
             <p className="text-sm text-base-content/60 mt-1">
@@ -69,7 +69,7 @@ export const IgnoredPairsModal: React.FC<IgnoredPairsModalProps> = ({ gameId, on
               <p className="text-lg font-medium text-muted">
                 {t('scanner:ignored_pairs.no_results')}
               </p>
-              <p className="text-sm opacity-30 mt-1">
+              <p className="mt-1 text-sm text-base-content/65">
                 {t('scanner:ignored_pairs.no_results_desc')}
               </p>
             </div>
@@ -99,7 +99,7 @@ export const IgnoredPairsModal: React.FC<IgnoredPairsModalProps> = ({ gameId, on
                     <td className="text-xs opacity-60">{formatDate(pair.ignoredAt)}</td>
                     <td className="text-right">
                       <button
-                        className="btn btn-xs btn-outline btn-primary opacity-0 group-hover:opacity-100 transition-opacity"
+                        className="btn btn-xs btn-outline btn-primary opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100"
                         onClick={() => recoverPair(pair.id)}
                         disabled={isRecovering}
                       >
@@ -126,7 +126,7 @@ export const IgnoredPairsModal: React.FC<IgnoredPairsModalProps> = ({ gameId, on
           </button>
         </div>
       </div>
-      <form method="dialog" className="modal-backdrop bg-overlay-mask backdrop-blur-sm">
+      <form method="dialog" className="modal-backdrop bg-overlay-mask">
         <button onClick={onClose}>{t('scanner:ignored_pairs.action_close')}</button>
       </form>
     </dialog>

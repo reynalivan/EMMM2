@@ -40,11 +40,11 @@ export function DiagnosticsErrorDialog() {
       aria-labelledby="diagnostic-report-title"
       onCancel={close}
     >
-      <section className="modal-box max-w-lg">
+      <section className="modal-box max-w-lg border border-base-content/10 bg-base-100 shadow-none">
         <div className="flex items-start gap-3">
           <AlertTriangle className="mt-0.5 shrink-0 text-warning" size={20} />
           <div>
-            <h2 id="diagnostic-report-title" className="text-base font-semibold">
+            <h2 id="diagnostic-report-title" className="text-base font-medium">
               {t('diagnostics.report.title')}
             </h2>
             <p className="mt-2 text-sm leading-6 text-base-content/75">

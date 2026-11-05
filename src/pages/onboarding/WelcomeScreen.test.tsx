@@ -35,9 +35,6 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn().mockResolvedValue(() => undefined) }));
 
 // Mock heavily styled/animated child components to simplify the test tree
-vi.mock('./components/welcome/AuroraBackground', () => ({
-  default: () => <div data-testid="aurora-bg">Aurora</div>,
-}));
 vi.mock('./components/welcome/SmartDemoStrip', () => ({
   default: () => <div data-testid="demo-strip">Strip</div>,
 }));
@@ -125,17 +122,17 @@ describe('WelcomeScreen (TC-03)', () => {
 
   it('renders initial welcome state properly', () => {
     render(<WelcomeScreen onComplete={mockOnComplete} />);
-    expect(screen.getByText('Welcome to EMMM')).toBeInTheDocument();
-    expect(screen.getByText('XXMI Auto-Detect')).toBeInTheDocument();
-    expect(screen.getByText('Add Game Manually')).toBeInTheDocument();
+    expect(screen.getByText('Set up your mod library')).toBeInTheDocument();
+    expect(screen.getByText('Detect games with XXMI')).toBeInTheDocument();
+    expect(screen.getByText('Add a game manually')).toBeInTheDocument();
   });
 
   it('switches to manual mode', () => {
     render(<WelcomeScreen onComplete={mockOnComplete} />);
-    fireEvent.click(screen.getByText('Add Game Manually'));
+    fireEvent.click(screen.getByText('Add a game manually'));
 
     // Confirm the WelcomeScreen elements are gone
-    expect(screen.queryByText('Welcome to EMMM')).not.toBeInTheDocument();
+    expect(screen.queryByText('Set up your mod library')).not.toBeInTheDocument();
     // Confirm the Manual form is present
     expect(screen.getByTestId('manual-form')).toBeInTheDocument();
   });
@@ -146,7 +143,7 @@ describe('WelcomeScreen (TC-03)', () => {
 
     render(<WelcomeScreen onComplete={mockOnComplete} />);
 
-    fireEvent.click(screen.getByText('XXMI Auto-Detect'));
+    fireEvent.click(screen.getByText('Detect games with XXMI'));
 
     // Wait for async resolution to reach the Results component
     await waitFor(() => {
@@ -165,11 +162,10 @@ describe('WelcomeScreen (TC-03)', () => {
     (invoke as ReturnType<typeof vi.fn>).mockReturnValue(block);
 
     render(<WelcomeScreen onComplete={mockOnComplete} />);
-    fireEvent.click(screen.getByText('XXMI Auto-Detect'));
+    fireEvent.click(screen.getByText('Detect games with XXMI'));
 
     await waitFor(() => {
-      // It should display 'Scanning for games...'
-      expect(screen.getByText(/Scanning for games/i)).toBeInTheDocument();
+      expect(screen.getByText(/Finding installed games/i)).toBeInTheDocument();
     });
 
     unblock([{ id: '1', name: 'AutoGame' } as unknown as GameConfig]);
@@ -184,12 +180,12 @@ describe('WelcomeScreen (TC-03)', () => {
     (invoke as ReturnType<typeof vi.fn>).mockRejectedValue('Fake error from backend');
 
     render(<WelcomeScreen onComplete={mockOnComplete} />);
-    fireEvent.click(screen.getByText('XXMI Auto-Detect'));
+    fireEvent.click(screen.getByText('Detect games with XXMI'));
 
     await waitFor(() => {
       expect(screen.getByText('Fake error from backend')).toBeInTheDocument();
       // It bounces back to welcome screen automatically
-      expect(screen.getByText('Welcome to EMMM')).toBeInTheDocument();
+      expect(screen.getByText('Set up your mod library')).toBeInTheDocument();
     });
   });
 
@@ -197,7 +193,7 @@ describe('WelcomeScreen (TC-03)', () => {
     render(<WelcomeScreen onComplete={mockOnComplete} />);
 
     // Manually navigate to manual and simulate adding a game
-    fireEvent.click(screen.getByText('Add Game Manually'));
+    fireEvent.click(screen.getByText('Add a game manually'));
     fireEvent.click(screen.getByText('Finish')); // Trigger `onComplete` in our mock
 
     // Should bump to result screen
@@ -221,7 +217,7 @@ describe('WelcomeScreen (TC-03)', () => {
     fireEvent.click(screen.getByText('Remove'));
 
     await waitFor(() => {
-      expect(screen.getByText('Welcome to EMMM')).toBeInTheDocument();
+      expect(screen.getByText('Set up your mod library')).toBeInTheDocument();
     });
   });
 
@@ -234,7 +230,7 @@ describe('WelcomeScreen (TC-03)', () => {
       return Promise.resolve(undefined);
     });
     render(<WelcomeScreen onComplete={mockOnComplete} />);
-    fireEvent.click(screen.getByText('Add Game Manually'));
+    fireEvent.click(screen.getByText('Add a game manually'));
     fireEvent.click(screen.getByText('Finish'));
     await screen.findByTestId('result-screen');
     fireEvent.click(screen.getByText('Configure executable'));
@@ -278,7 +274,7 @@ describe('WelcomeScreen (TC-03)', () => {
     });
 
     render(<WelcomeScreen onComplete={mockOnComplete} />);
-    fireEvent.click(screen.getByText('XXMI Auto-Detect'));
+    fireEvent.click(screen.getByText('Detect games with XXMI'));
     await screen.findByText('Result Screen: 2 games');
 
     fireEvent.click(screen.getByText('Result Continue'));
@@ -333,7 +329,7 @@ describe('WelcomeScreen (TC-03)', () => {
     });
 
     render(<WelcomeScreen onComplete={mockOnComplete} />);
-    fireEvent.click(screen.getByText('XXMI Auto-Detect'));
+    fireEvent.click(screen.getByText('Detect games with XXMI'));
     await screen.findByText('Result Screen: 2 games');
     fireEvent.click(screen.getByText('Result Continue'));
     await waitFor(() => expect(snapshotHandler).toBeDefined());
@@ -378,7 +374,7 @@ describe('WelcomeScreen (TC-03)', () => {
     });
 
     render(<WelcomeScreen onComplete={mockOnComplete} />);
-    fireEvent.click(screen.getByText('XXMI Auto-Detect'));
+    fireEvent.click(screen.getByText('Detect games with XXMI'));
     await screen.findByText('Result Screen: 1 games');
 
     fireEvent.click(screen.getByText('Result Continue'));
@@ -409,7 +405,7 @@ describe('WelcomeScreen (TC-03)', () => {
       return Promise.resolve(undefined);
     });
     render(<WelcomeScreen onComplete={mockOnComplete} />);
-    fireEvent.click(screen.getByText('Add Game Manually'));
+    fireEvent.click(screen.getByText('Add a game manually'));
     fireEvent.click(screen.getByText('Finish'));
     await screen.findByTestId('result-screen');
     await act(async () => {
@@ -449,7 +445,7 @@ describe('WelcomeScreen (TC-03)', () => {
       .mockReturnValueOnce(reconcile);
 
     render(<WelcomeScreen onComplete={mockOnComplete} />);
-    fireEvent.click(screen.getByText('Add Game Manually'));
+    fireEvent.click(screen.getByText('Add a game manually'));
     fireEvent.click(screen.getByText('Finish'));
     await screen.findByTestId('result-screen');
     fireEvent.click(screen.getByText('Result Continue'));
@@ -646,7 +642,7 @@ describe('WelcomeScreen (TC-03)', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       render(<WelcomeScreen onComplete={mockOnComplete} />);
-      fireEvent.click(screen.getByText('Add Game Manually'));
+      fireEvent.click(screen.getByText('Add a game manually'));
       fireEvent.click(screen.getByText('Finish'));
       await screen.findByTestId('result-screen');
       fireEvent.click(screen.getByText('Result Continue'));

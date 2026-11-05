@@ -199,7 +199,6 @@ export function useMetadataDraft({
         }
         return { ...previous, draft: merged, synced: saved };
       });
-      toast.success(t('preview:metadata.auto_saved'));
     } catch (error) {
       if (
         selectionRef.current !== selection ||

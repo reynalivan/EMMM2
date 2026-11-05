@@ -5,9 +5,9 @@ import { useTranslation } from 'react-i18next';
 import { ModThumbnail } from '@/entities/mod';
 import { buildCollectionPreviewNodeSemantics } from '../collectionPreviewSemantics';
 const TYPE_CHIP_CLASS_NAME =
-  'badge badge-xs h-4 border border-base-content/10 bg-base-200/70 text-[9px] uppercase tracking-wide text-base-content/55';
+  'badge badge-xs h-4 border border-base-content/10 bg-base-200/70 text-[10px] font-medium text-base-content/65';
 const STATUS_CHIP_CLASS_NAME =
-  'badge badge-xs h-4 border border-warning/20 bg-warning/10 text-[9px] uppercase tracking-wide text-warning/80';
+  'badge badge-xs h-4 border border-warning/20 bg-warning/10 text-[10px] font-medium text-warning/85';
 export function NodeTypeChip({ nodeType }: { nodeType: string | null }) {
   const { t } = useTranslation('collections');
   const semantics = buildCollectionPreviewNodeSemantics(t, {
@@ -67,9 +67,7 @@ export function ChangeChip({ change }: { change: CollectionTreeNodeChange | unde
   }[change];
 
   return (
-    <span
-      className={`badge badge-xs h-4 border text-[9px] uppercase tracking-wide ${presentation.className}`}
-    >
+    <span className={`badge badge-xs h-4 border text-[10px] font-medium ${presentation.className}`}>
       {presentation.label}
     </span>
   );

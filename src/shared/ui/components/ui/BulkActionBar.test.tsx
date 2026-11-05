@@ -59,6 +59,8 @@ describe('BulkActionBar', () => {
     const actionBar = screen.getByRole('button', { name: 'Clear selection' }).closest('.absolute');
     expect(actionBar).toHaveClass('z-[var(--workspace-layer-overlay)]');
     expect(actionBar).toHaveClass('max-w-[calc(100cqw-2rem)]');
+    expect(screen.getByText('1').parentElement).toHaveClass('items-baseline', 'whitespace-nowrap');
+    expect(screen.getByText('1').parentElement).toHaveTextContent('1Selected');
 
     const moreMenu = screen.getByRole('button', { name: 'More actions' }).parentElement;
     expect(moreMenu).toHaveClass('z-[calc(var(--workspace-layer-overlay)+1)]');

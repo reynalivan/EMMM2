@@ -11,7 +11,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 
 // Grid layout constants
 const CARD_MIN_W = 180;
-const CARD_INFO_H = 70;
+const CARD_INFO_H = 92;
 const LIST_ROW_HEIGHT = 52;
 const GAP = 12;
 

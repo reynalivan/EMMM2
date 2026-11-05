@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { FolderInput, FolderOpen, Inbox, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import type { ModInboxSnapshot } from './types';
 import { LiquidSurface } from '@/shared/ui/liquid';
 
@@ -48,9 +49,9 @@ export function ModInboxHeader({
       {snapshot?.rootPath && (
         <span
           className="text-[10px] text-base-content/40 font-mono max-w-[150px] 2xl:max-w-[300px] truncate mr-2 hidden xl:block"
-          title={snapshot.rootPath}
+          title={formatWindowsPath(snapshot.rootPath)}
         >
-          {snapshot.rootPath}
+          {formatWindowsPath(snapshot.rootPath)}
         </span>
       )}
       <button
@@ -195,7 +196,7 @@ export function MissingInboxState({
         <h2 className="mt-5 text-xl font-bold">{t('missing.title')}</h2>
         <p className="mt-2 text-sm text-base-content/60">{t('missing.description')}</p>
         <code className="mt-4 block break-all rounded-xl bg-base-300/60 p-3 text-xs">
-          {rootPath}
+          {formatWindowsPath(rootPath)}
         </code>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
@@ -231,8 +232,8 @@ export function DeleteProcessedDialog({
 
   return (
     <dialog open className="modal modal-open" aria-labelledby="mod-inbox-delete-title">
-      <div className="modal-box">
-        <h2 id="mod-inbox-delete-title" className="text-lg font-bold">
+      <div className="modal-box max-w-md border border-base-content/10 bg-base-100 shadow-none">
+        <h2 id="mod-inbox-delete-title" className="text-base font-medium">
           {t('delete.title', { count })}
         </h2>
         <p className="mt-3 text-sm text-base-content/70">{t('delete.description')}</p>

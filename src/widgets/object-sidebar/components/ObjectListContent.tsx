@@ -167,11 +167,9 @@ export default function ObjectListContent({
                     transform: `translateY(${virtualItem.start}px)`,
                   }}
                 >
-                  <div className="flex items-center gap-2 px-2 py-1 text-base-content/40">
-                    <span className="text-[10px] font-medium uppercase tracking-wider">
-                      {item.label}
-                    </span>
-                    <span className="badge badge-xs badge-ghost">{item.count}</span>
+                  <div className="flex items-center gap-2 px-2 py-1 text-base-content/60">
+                    <span className="text-xs font-medium">{item.label}</span>
+                    <span className="text-xs tabular-nums text-base-content/45">{item.count}</span>
                   </div>
                 </div>
               );

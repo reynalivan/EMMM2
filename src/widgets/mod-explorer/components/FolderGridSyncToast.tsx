@@ -59,7 +59,7 @@ export default function FolderGridSyncToast({ recoveryStatus }: FolderGridSyncTo
     >
       <LiquidSurface
         liquidRole="control"
-        className="max-w-full rounded-xl shadow-lg"
+        className="max-w-full rounded-lg border border-base-content/10"
         contentClassName="h-auto"
       >
         <div
@@ -75,7 +75,7 @@ export default function FolderGridSyncToast({ recoveryStatus }: FolderGridSyncTo
             <p className="text-xs font-medium text-base-content">
               {t(isBlockingRecovery ? 'banners.disk_syncing' : 'banners.disk_refreshing')}
             </p>
-            {activity && <p className="mt-0.5 text-[10px] text-base-content/65">{activity}</p>}
+            {activity && <p className="mt-0.5 text-xs text-base-content/70">{activity}</p>}
             {measured && (
               <div className="mt-1 flex items-center gap-2">
                 <progress
@@ -84,7 +84,7 @@ export default function FolderGridSyncToast({ recoveryStatus }: FolderGridSyncTo
                   max={totalUnits}
                   aria-label={activity ?? undefined}
                 />
-                <span className="shrink-0 text-[10px] tabular-nums text-base-content/65">
+                <span className="shrink-0 text-xs tabular-nums text-base-content/70">
                   {t(
                     projecting
                       ? 'game_selector.indexing.activation.mods_complete'
@@ -96,7 +96,7 @@ export default function FolderGridSyncToast({ recoveryStatus }: FolderGridSyncTo
             )}
             {visibleProgress?.current_root && (
               <p
-                className="mt-0.5 truncate text-[10px] text-base-content/60"
+                className="mt-0.5 truncate text-xs text-base-content/65"
                 title={visibleProgress.current_root}
               >
                 {visibleProgress.current_root}

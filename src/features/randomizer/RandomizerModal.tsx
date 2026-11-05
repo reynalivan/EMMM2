@@ -10,7 +10,7 @@ import {
   type RandomizedLoadoutPreview,
   type StableCategory,
 } from '../../shared/api/tauri/bindings';
-import { RefreshCw, Check, CheckSquare, Square } from 'lucide-react';
+import { RefreshCw, Check, CheckSquare, Square, X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { publishRuntimeDescriptor } from '@/shared/lib/queryRefresh';
 import { applyRuntimeEffects } from '@/features/workspace-runtime/@x/randomizer';
@@ -373,18 +373,18 @@ export default function RandomizerModal({ open, onClose, gameId }: RandomizerMod
     !!preview && (preview.unsafe_mod_names.length > 0 || preview.runtime_conflicts.length > 0);
 
   return (
-    <dialog ref={dialogRef} className="modal bg-overlay-mask backdrop-blur-sm" onClose={onClose}>
-      <div className="modal-box w-11/12 max-w-2xl relative border border-base-300 overflow-y-auto flex flex-col max-h-[90vh]">
+    <dialog ref={dialogRef} className="modal bg-overlay-mask" onClose={onClose}>
+      <div className="modal-box relative flex max-h-[90vh] w-11/12 max-w-2xl flex-col overflow-y-auto border border-base-content/10 bg-base-100 shadow-none">
         <button
           className="btn btn-sm btn-circle absolute right-2 top-2 z-10"
           onClick={onClose}
           disabled={applying}
         >
-          ✕
+          <X size={16} aria-hidden="true" />
         </button>
 
         <div className="flex justify-between items-center mb-4 pr-8">
-          <h3 className="font-bold text-xl">{t('randomizer.title')}</h3>
+          <h3 className="text-base font-medium">{t('randomizer.title')}</h3>
         </div>
 
         <p className="text-sm opacity-70 mb-4">{t('randomizer.desc')}</p>
@@ -480,7 +480,7 @@ export default function RandomizerModal({ open, onClose, gameId }: RandomizerMod
 
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1 min-w-0">
-                        <p className="text-xs uppercase font-bold text-primary tracking-wider truncate">
+                        <p className="truncate text-sm font-medium text-base-content">
                           {proposal.object_name}
                         </p>
                         <span className="badge badge-outline badge-xs shrink-0">

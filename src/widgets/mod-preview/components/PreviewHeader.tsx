@@ -1,5 +1,5 @@
 import { useMemo, useRef } from 'react';
-import { Box, ChevronRight, Pencil, X } from 'lucide-react';
+import { ChevronRight, Pencil, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { WorkspaceExplorerNode, WorkspaceNode } from '@/entities/workspace';
 import { isWorkspaceExplorerNode } from '@/entities/workspace';
@@ -8,8 +8,6 @@ import { buildWorkspaceSwitchPolicy } from '@/features/workspace-runtime';
 import { maskWorkspaceNodeCapabilities } from '@/features/workspace-runtime';
 import { WorkspaceSwitchControl } from '@/features/workspace-runtime';
 import { WorkspaceSwitchLabel } from '@/features/workspace-runtime';
-import { useModViewerLaunch } from '@/features/mod-runtime';
-import { LiquidSurface } from '@/shared/ui/liquid';
 import PreviewPanelContextMenu from './PreviewPanelContextMenu';
 
 type PreviewActions = ReturnType<typeof useSharedModActions>;
@@ -22,7 +20,6 @@ interface PreviewHeaderProps {
   warningText: string | null;
   warningTooltip: string | null;
   sourceUnavailableMessage: string | null;
-  isScrolled: boolean;
   canEdit: boolean;
   actions: PreviewActions;
   onTitleChange: (value: string) => void;
@@ -38,7 +35,6 @@ export default function PreviewHeader({
   warningText,
   warningTooltip,
   sourceUnavailableMessage,
-  isScrolled,
   canEdit,
   actions,
   onTitleChange,
@@ -63,34 +59,24 @@ export default function PreviewHeader({
             ? switchPolicy.label
             : t(pendingDesiredEnabled ? 'common:status.enabled' : 'common:status.disabled'),
         };
-  const modViewer = useModViewerLaunch(actionFolder);
-
   return (
-    <LiquidSurface
-      liquidRole="nav"
-      className={`sticky top-[var(--workspace-topbar-height)] z-20 -mx-6 mb-5 block transition-[padding,border-color] duration-200 ${
-        isScrolled ? 'py-3' : 'pb-2 pt-5'
-      }`}
-      contentClassName="h-auto px-6"
-    >
-      <div className="flex items-center justify-between">
+    <div className="sticky top-[var(--workspace-topbar-height)] z-20 -mx-6 mb-5 block border-b border-base-content/8 bg-base-100/95 py-3">
+      <div className="flex items-center justify-between px-6">
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <button
               onClick={onBackToGrid}
               aria-label={t('preview:actions.back_to_grid')}
-              className={`btn btn-circle btn-ghost text-base-content/50 hover:text-base-content md:hidden ${isScrolled ? 'btn-xs' : 'btn-sm'}`}
+              className="btn btn-circle btn-ghost btn-sm text-base-content/50 hover:text-base-content md:hidden"
             >
-              <ChevronRight className="rotate-180" size={isScrolled ? 14 : 16} />
+              <ChevronRight className="rotate-180" size={16} />
             </button>
             <input
               ref={titleInputRef}
               type="text"
               aria-label={t('preview:actions.rename_mod')}
               title={canEdit ? t('preview:actions.rename_mod') : undefined}
-              className={`min-w-0 flex-1 rounded bg-transparent p-0 px-1 -ml-1 tracking-tight text-base-content outline-none transition-[background-color,font-size] duration-150 hover:bg-base-content/5 focus:bg-base-200/50 focus:ring-1 focus:ring-primary ${
-                isScrolled ? 'text-sm font-semibold' : 'text-lg font-semibold'
-              }`}
+              className="-ml-1 min-w-0 flex-1 rounded bg-transparent p-0 px-1 text-base font-semibold text-base-content outline-none transition-colors duration-150 hover:bg-base-content/5 focus:bg-base-200/50 focus:ring-1 focus:ring-primary"
               value={titleDraft || ''}
               placeholder={resolvedTitle || t('preview:empty.no_mod_selected')}
               onChange={(event) => onTitleChange(event.target.value)}
@@ -111,19 +97,6 @@ export default function PreviewHeader({
         </div>
 
         <div className="ml-2 flex items-center gap-1">
-          {modViewer.visible && (
-            <button
-              type="button"
-              className={`btn btn-circle btn-ghost text-base-content/70 hover:text-base-content ${
-                isScrolled ? 'btn-xs' : 'btn-sm'
-              }`}
-              aria-label={modViewer.actionLabel}
-              title={modViewer.tooltip}
-              onClick={() => void modViewer.launch()}
-            >
-              <Box size={isScrolled ? 14 : 16} />
-            </button>
-          )}
           {actionFolder && (
             <PreviewPanelContextMenu
               folder={actionFolder}
@@ -139,23 +112,21 @@ export default function PreviewHeader({
           <button
             onClick={onClearSelection}
             aria-label={t('preview:actions.unselect_mod')}
-            className={`btn btn-circle btn-ghost hidden text-base-content/30 hover:bg-base-content/5 hover:text-base-content md:inline-flex ${isScrolled ? 'btn-xs' : 'btn-sm'}`}
+            className="btn btn-circle btn-ghost btn-sm hidden text-base-content/30 hover:bg-base-content/5 hover:text-base-content md:inline-flex"
             title={t('preview:actions.close')}
           >
-            <X size={isScrolled ? 16 : 18} />
+            <X size={18} />
           </button>
           <button
             onClick={onBackToGrid}
             aria-label={t('preview:actions.close')}
-            className={`btn btn-circle btn-ghost text-base-content/30 hover:text-base-content md:hidden ${isScrolled ? 'btn-xs' : 'btn-sm'}`}
+            className="btn btn-circle btn-ghost btn-sm text-base-content/30 hover:text-base-content md:hidden"
           >
-            <X size={isScrolled ? 16 : 18} />
+            <X size={18} />
           </button>
         </div>
       </div>
-      <div
-        className={`mt-1 flex min-w-0 items-center gap-2 ${isScrolled ? 'text-[10px]' : 'text-xs'}`}
-      >
+      <div className="mt-1 flex min-w-0 items-center gap-2 text-xs">
         <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-base-content/65 hover:text-base-content">
           <WorkspaceSwitchControl
             node={actionFolder}
@@ -192,6 +163,6 @@ export default function PreviewHeader({
           </span>
         )}
       </div>
-    </LiquidSurface>
+    </div>
   );
 }

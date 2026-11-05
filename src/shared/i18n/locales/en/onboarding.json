@@ -1,16 +1,16 @@
 {
   "welcome": {
-    "title": "Welcome to EMMM",
-    "subtitle": "Enhanced Mod Manager for 3DMigoto Games",
-    "auto_detect": "XXMI Auto-Detect",
-    "auto_detect_tip": "Select your root XXMI folder, e.g. D:/Games/XXMI Launcher/",
-    "manual_setup": "Add Game Manually",
-    "description": "Auto-detect scans your XXMI Launcher folder for installed games.",
+    "title": "Set up your mod library",
+    "subtitle": "Manage mods for 3DMigoto games",
+    "auto_detect": "Detect games with XXMI",
+    "auto_detect_tip": "Select your XXMI Launcher folder, for example D:/Games/XXMI Launcher/",
+    "manual_setup": "Add a game manually",
+    "description": "Scans your XXMI Launcher folder for installed games",
     "select_folder_title": "Select your XXMI Launcher folder",
     "duplicate_error": "This game folder is already added as \"{{name}}\".",
     "diagnostics": {
-      "title": "Help improve EMMM",
-      "description": "Share anonymous reliability totals and new error codes. No paths, names, URLs, messages, or identifiers."
+      "title": "Anonymous diagnostics",
+      "description": "Reliability stats and error codes only."
     },
     "language": {
       "change": "Change language",
@@ -22,15 +22,15 @@
     }
   },
   "manual_setup": {
-    "title": "Manual Setup",
-    "subtitle": "Add a 3DMigoto game instance manually",
-    "game_type": "Game Type",
-    "game_type_placeholder": "Select a game...",
-    "game_folder": "Game Folder",
-    "game_folder_placeholder": "Click Browse to select folder...",
+    "title": "Add a game",
+    "subtitle": "Choose its type and installation folder",
+    "game_type": "Game type",
+    "game_type_placeholder": "Select a game",
+    "game_folder": "Game folder",
+    "game_folder_placeholder": "Select a folder",
     "browse": "Browse",
-    "hint": "Select the root folder containing d3dx.ini, d3d11.dll, and /Mods",
-    "submit_button": "Add Game",
+    "hint": "Choose the game root containing d3dx.ini, d3d11.dll, and the Mods folder",
+    "submit_button": "Add game",
     "submitting": "Validating...",
     "game_types": {
       "gimi": "GIMI",
@@ -40,8 +40,8 @@
       "efmi": "EFMI"
     },
     "validation": {
-      "game_type_required": "Please select a game type",
-      "path_required": "Please select a game folder",
+      "game_type_required": "Select a game type",
+      "path_required": "Select a game folder",
       "select_folder_title": "Select 3DMigoto game folder"
     }
   },
@@ -49,22 +49,22 @@
     "managed_by_xxmi": "Managed by XXMI",
     "back_to_welcome": "Back to Welcome",
     "back": "Back",
-    "title_one": "Game Found!",
-    "title_other": "{{count}} Games Found!",
-    "subtitle": "The following games have been detected and are ready to manage.",
-    "remove_tip": "Remove from detection",
-    "warnings_header": "Setup warnings. You can still proceed",
-    "add_another": "Add Another",
-    "confirm": "Confirm"
+    "title_one": "Game found",
+    "title_other": "{{count}} games found",
+    "subtitle": "Review the games to add",
+    "remove_tip": "Remove game",
+    "warnings_header": "Setup warnings · you can continue",
+    "add_another": "Add another",
+    "confirm": "Continue"
   },
   "scanning": {
-    "title": "Scanning for games...",
-    "subtitle": "Looking for 3DMigoto instances in XXMI subfolders"
+    "title": "Finding installed games",
+    "subtitle": "Checking the selected XXMI Launcher folder"
   },
   "indexing": {
     "title": "Indexing your library",
     "activating_title": "Preparing your workspace",
-    "subtitle": "Please wait while EMMM scans the game folders.",
+    "subtitle": "EMMM is scanning the game folders",
     "overall_progress": "Overall progress",
     "phase_progress": "Current stage",
     "preparation_progress": "Preparation progress",
@@ -73,15 +73,15 @@
     "folders_classified": "{{count}} folders classified",
     "current_root": "Current folder: {{root}}",
     "elapsed": "Elapsed {{duration}}",
-    "waiting_for_stage": "Starting the next stage...",
+    "waiting_for_stage": "Starting the next stage",
     "preparation": {
       "metadata": "Checking folder structure",
       "classifying": "Classifying mod folders",
-      "rechecking": "Library changed. Checking it again..."
+      "rechecking": "Library changed · checking again"
     },
     "game_progress": "Game {{current}} of {{total}} · {{game}}",
     "activity": {
-      "activating_first_game": "Checking game readiness...",
+      "activating_first_game": "Checking game readiness",
       "discovering": "Preparing scan plan · Step {{step}} of {{total}}",
       "scanning": "Scanning mod folders [{{folder}}] · Step {{step}} of {{total}}",
       "scanning_without_folder": "Scanning mod folders · Step {{step}} of {{total}}",
@@ -101,11 +101,11 @@
       "finalizing": "4/4 Finalizing",
       "completed": "Completed",
       "failed": "Failed",
-      "starting": "Starting Engine..."
+      "starting": "Starting engine"
     },
-    "finishing_up": "Finishing up...",
+    "finishing_up": "Finishing up",
     "first_game_not_ready": "{{game}} could not be indexed. Fix the issue and try again before opening the dashboard.",
-    "initializing": "Initializing workspace...",
+    "initializing": "Initializing workspace",
     "processing": "Processing {{game}}"
   }
 }

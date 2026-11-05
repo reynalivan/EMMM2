@@ -142,8 +142,8 @@ describe('ApplyCollectionModal', () => {
       expect(screen.getByText('Missing Mods')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Mods/A')).toBeInTheDocument();
-    expect(screen.getByText('Mods/B')).toBeInTheDocument();
+    expect(screen.getByText('Mods\\A')).toBeInTheDocument();
+    expect(screen.getByText('Mods\\B')).toBeInTheDocument();
   });
 
   it('offers updating the original collection after partial apply', async () => {

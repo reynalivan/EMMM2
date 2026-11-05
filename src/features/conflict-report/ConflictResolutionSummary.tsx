@@ -1,6 +1,7 @@
 import { AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ConflictResolutionSummary as ResolutionSummary } from './conflictResolution';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 
 interface ConflictResolutionSummaryProps {
   summary: ResolutionSummary;
@@ -49,8 +50,11 @@ export default function ConflictResolutionSummary({
         {summary.disablePaths.map((path) => (
           <li key={path} className="px-3 py-2 min-w-0">
             <div className="text-sm font-medium">{pathName(path)}</div>
-            <code className="block text-xs text-base-content/60 truncate" title={path}>
-              {path}
+            <code
+              className="block text-xs text-base-content/60 truncate"
+              title={formatWindowsPath(path)}
+            >
+              {formatWindowsPath(path)}
             </code>
           </li>
         ))}

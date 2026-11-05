@@ -1,4 +1,5 @@
 import i18n from 'i18next';
+import { formatWindowsPath } from './windowsPath';
 
 type StructuredError = {
   type: string;
@@ -118,7 +119,7 @@ function formatStructuredPayload(error: StructuredError): string | null {
     }
     case 'PathBusy':
       return typeof error.payload === 'object' && error.payload
-        ? `Path is busy and cannot be renamed right now: ${String((error.payload as Record<string, unknown>).path ?? '')}`
+        ? `Path is busy and cannot be renamed right now: ${formatWindowsPath(String((error.payload as Record<string, unknown>).path ?? ''))}`
         : 'Path is busy and cannot be renamed right now';
     case 'RuntimePathNotFound':
       return typeof error.payload === 'object' && error.payload
@@ -142,7 +143,7 @@ function formatStructuredPayload(error: StructuredError): string | null {
         : 'Game not found';
     case 'RenameFailed':
       return typeof error.payload === 'object' && error.payload
-        ? `Rename failed for '${String((error.payload as Record<string, unknown>).path ?? '')}': ${String((error.payload as Record<string, unknown>).error ?? '')}`
+        ? `Rename failed for '${formatWindowsPath(String((error.payload as Record<string, unknown>).path ?? ''))}': ${String((error.payload as Record<string, unknown>).error ?? '')}`
         : 'Rename failed';
     case 'PartialRenameFailed':
       return typeof error.payload === 'object' && error.payload
@@ -151,7 +152,7 @@ function formatStructuredPayload(error: StructuredError): string | null {
     case 'FileLock':
     case 'FileInUse':
       return typeof error.payload === 'object' && error.payload
-        ? `File is in use: ${String((error.payload as Record<string, unknown>).path ?? '')}`
+        ? `File is in use: ${formatWindowsPath(String((error.payload as Record<string, unknown>).path ?? ''))}`
         : 'File is in use by another process';
     case 'ArchiveUnsupported': {
       const kind = extractArchiveErrorKind(error);

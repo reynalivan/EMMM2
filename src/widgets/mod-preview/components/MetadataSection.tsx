@@ -62,7 +62,7 @@ export default function MetadataSection({
           </h3>
           <div className="flex items-center gap-2">
             {showSavedStatus && (
-              <span className="text-[10px] font-normal text-success/70 bg-success/5 px-1.5 py-0.5 rounded border border-success/10 flex items-center gap-1">
+              <span className="flex items-center gap-1 rounded border border-success/10 bg-success/5 px-1.5 py-0.5 text-xs font-normal text-success">
                 <span className="w-1 h-1 rounded-full bg-success/50" />
                 {t('preview:metadata.done_label')}
               </span>
@@ -105,12 +105,12 @@ export default function MetadataSection({
         <h3 className="flex items-center gap-2 text-sm font-semibold text-base-content/80">
           {t('preview:metadata.title')}
           {metadataDirty && ( // Use metadataDirty for auto-saving status
-            <span className="rounded border border-primary/10 bg-primary/5 px-1.5 py-0.5 text-[10px] font-normal normal-case tracking-normal text-primary/70">
+            <span className="rounded border border-primary/10 bg-primary/5 px-1.5 py-0.5 text-xs font-normal normal-case tracking-normal text-primary">
               {t('preview:metadata.auto_saving_label')}
             </span>
           )}
           {showSavedStatus && (
-            <span className="flex items-center gap-1 rounded border border-success/10 bg-success/5 px-1.5 py-0.5 text-[10px] font-normal normal-case tracking-normal text-success/70">
+            <span className="flex items-center gap-1 rounded border border-success/10 bg-success/5 px-1.5 py-0.5 text-xs font-normal normal-case tracking-normal text-success">
               <span className="w-1 h-1 rounded-full bg-success/50" />
               {t('preview:metadata.done_label')}
             </span>

@@ -85,11 +85,11 @@ export function CollectionPreviewPanel({
             <div className="flex flex-col min-w-0">
               <h2 className="font-bold text-sm leading-tight flex items-center gap-2 truncate">
                 <span className="truncate">{displayName}</span>
-                <span className="badge badge-sm badge-success opacity-90 text-[10px] py-0 h-4 uppercase font-bold tracking-wider shrink-0">
+                <span className="badge badge-sm badge-success opacity-90 text-[10px] py-0 h-4 font-medium shrink-0">
                   {t('collections:list.item.active')}
                 </span>
               </h2>
-              <span className="text-[10px] text-base-content/50 truncate">
+              <span className="truncate text-xs text-base-content/55">
                 {t('collections:preview.stats.mods', {
                   count: runtimeSnapshot.projected_state.summary.active_root_count,
                 })}
@@ -154,12 +154,12 @@ export function CollectionPreviewPanel({
             <h2 className="font-bold text-sm leading-tight flex items-center gap-2 truncate">
               <span className="truncate">{preview.collection.name}</span>
               {isRunningCollection && (
-                <span className="badge badge-sm badge-success opacity-90 text-[10px] py-0 h-4 uppercase font-bold tracking-wider shrink-0">
+                <span className="badge badge-sm badge-success opacity-90 text-[10px] py-0 h-4 font-medium shrink-0">
                   {t('collections:list.item.active')}
                 </span>
               )}
             </h2>
-            <span className="text-[10px] text-base-content/50 truncate">
+            <span className="truncate text-xs text-base-content/55">
               {t('collections:preview.stats.mods', {
                 count: preview.projected_state.summary.active_root_count,
               })}

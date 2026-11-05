@@ -45,7 +45,10 @@ export function BookmarkEditorDialog({
       onCancel={onClose}
       onClose={onClose}
     >
-      <LiquidSurface liquidRole="overlay" className="modal-box max-w-md shadow-2xl">
+      <LiquidSurface
+        liquidRole="overlay"
+        className="modal-box max-w-md border border-base-content/10 shadow-none"
+      >
         <form className="space-y-4" onSubmit={handleSubmit}>
           <div>
             <h2 id="bookmark-editor-title" className="text-base font-semibold">

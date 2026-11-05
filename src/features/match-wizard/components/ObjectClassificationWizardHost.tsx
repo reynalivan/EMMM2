@@ -11,6 +11,7 @@ import type {
   StableCategory,
 } from '../../../shared/api/tauri/bindings.gen';
 import { formatAppError } from '../../../shared/lib/appError';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import { toast } from '@/shared/ui/toast';
 import VirtualList from '@/shared/ui/components/ui/VirtualList';
 import { publishQueryScopes } from '@/shared/lib/queryRefresh';
@@ -370,9 +371,9 @@ export function ObjectClassificationWizardHost() {
                     <div className="text-xs opacity-50">{categoryLabel(item.currentCategory)}</div>
                     <div
                       className="mt-1 max-w-64 truncate text-xs opacity-50"
-                      title={item.sourcePath}
+                      title={formatWindowsPath(item.sourcePath)}
                     >
-                      {item.sourcePath}
+                      {formatWindowsPath(item.sourcePath)}
                     </div>
                     {request.onIgnore && (
                       <button

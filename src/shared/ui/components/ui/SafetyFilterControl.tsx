@@ -52,7 +52,7 @@ export function SafetyFilterControl({
         className="dropdown-content z-[var(--workspace-layer-popover)] mt-2 w-48 rounded-box shadow-xl"
       >
         <ul tabIndex={0} className="menu w-full p-2">
-          <li className="menu-title px-2 pb-1 text-[10px] font-medium uppercase tracking-widest text-base-content/40">
+          <li className="menu-title px-2 pb-1 text-xs font-medium text-base-content/55">
             <span>{t('safety_filter.label', 'Mod safety filter')}</span>
           </li>
           {FILTERS.map((filter) => {

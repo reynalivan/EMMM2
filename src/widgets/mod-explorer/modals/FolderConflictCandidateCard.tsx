@@ -16,6 +16,7 @@ import type {
   FolderNameConflictCandidate,
 } from '../../../shared/api/tauri/bindings';
 import { formatBytes } from '../../../shared/lib/utils/formatters';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import type { FolderConflictCandidateAction } from './folderConflictDrafts';
 
 interface Props {
@@ -57,7 +58,7 @@ function FolderConflictDetailPanel({
       id={panelId}
       role="dialog"
       aria-label={t('conflict_manager.folder_info')}
-      className="fixed z-[1000] max-h-[calc(100vh-2rem)] w-[min(18rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-base-content/10 bg-base-100 p-0 text-xs shadow-2xl"
+      className="fixed z-[1000] max-h-[calc(100vh-2rem)] w-[min(18rem,calc(100vw-2rem))] overflow-y-auto rounded-lg border border-base-content/10 bg-base-100 p-0 text-sm shadow-none"
       style={{ top: position.top, left: position.left }}
       onClick={(event) => event.stopPropagation()}
     >
@@ -66,9 +67,9 @@ function FolderConflictDetailPanel({
           <FolderOpen size={14} className="text-base-content/70" />
           {t('conflict_manager.folder_info')}
         </h4>
-        <div className="grid grid-cols-2 gap-3 text-[11px]">
+        <div className="grid grid-cols-2 gap-3 text-xs">
           <div>
-            <span className="mb-0.5 block text-[9px] font-semibold uppercase tracking-wider text-base-content/40">
+            <span className="mb-1 block text-xs font-medium text-base-content/65">
               {t('conflict_manager.created')}
             </span>
             <span className="font-medium">
@@ -82,7 +83,7 @@ function FolderConflictDetailPanel({
             </span>
           </div>
           <div>
-            <span className="mb-0.5 block text-[9px] font-semibold uppercase tracking-wider text-base-content/40">
+            <span className="mb-1 block text-xs font-medium text-base-content/65">
               {t('conflict_manager.modified')}
             </span>
             <span className="font-medium">
@@ -99,12 +100,12 @@ function FolderConflictDetailPanel({
       </div>
 
       <div className="p-3">
-        <div className="mb-2.5 flex items-center justify-between text-[9px] font-bold uppercase tracking-wider text-base-content/40">
+        <div className="mb-2 flex items-center justify-between text-xs font-medium text-base-content/65">
           <span>{t('conflict_manager.contents', { count: detail.file_count })}</span>
         </div>
         <div className="max-h-40 space-y-2 overflow-y-auto pr-1">
           {detail.files.map((file, index) => (
-            <div key={index} className="flex items-start gap-2 text-[11px] text-base-content/80">
+            <div key={index} className="flex items-start gap-2 text-xs text-base-content/80">
               <File size={12} className="mt-0.5 shrink-0 opacity-40" />
               <span className="truncate leading-tight" title={file}>
                 {file}
@@ -112,7 +113,7 @@ function FolderConflictDetailPanel({
             </div>
           ))}
           {detail.file_count > detail.files.length && (
-            <div className="mt-1 pl-5 text-[10px] italic text-base-content/40">
+            <div className="mt-1 pl-5 text-xs text-base-content/60">
               {t('conflict_manager.more_files', {
                 count: detail.file_count - detail.files.length,
               })}
@@ -122,11 +123,11 @@ function FolderConflictDetailPanel({
       </div>
 
       <div className="border-t border-base-content/5 bg-base-200/30 p-3">
-        <div className="mb-1.5 text-[9px] font-bold uppercase tracking-wider text-base-content/40">
+        <div className="mb-1.5 text-xs font-medium text-base-content/65">
           {t('conflict_manager.full_path')}
         </div>
-        <div className="break-all font-mono text-[10px] leading-relaxed text-base-content/60">
-          {candidate.path}
+        <div className="break-all font-mono text-xs leading-relaxed text-base-content/70">
+          {formatWindowsPath(candidate.path)}
         </div>
       </div>
     </div>
@@ -286,16 +287,16 @@ export default function FolderConflictCandidateCard({
               </button>
             </div>
 
-            <p className="mb-1 break-all font-mono text-[10px] leading-relaxed text-base-content/50">
+            <p className="mb-1 break-all font-mono text-xs leading-relaxed text-base-content/65">
               <span className="sr-only">{t('conflict_manager.full_path')}: </span>
-              {candidate.path}
+              {formatWindowsPath(candidate.path)}
             </p>
 
             {detail ? (
               <button
                 ref={infoTriggerRef}
                 type="button"
-                className="inline-flex items-center gap-1.5 rounded-md bg-base-200/50 px-2 py-0.5 text-[11px] font-medium text-base-content/50 transition-colors hover:bg-base-200 hover:text-base-content"
+                className="inline-flex items-center gap-1.5 rounded-md bg-base-200/50 px-2 py-1 text-xs font-medium text-base-content/65 transition-colors hover:bg-base-200 hover:text-base-content"
                 aria-label={t('conflict_manager.folder_info')}
                 aria-controls={detailPanelId}
                 aria-expanded={isInfoOpen}
@@ -316,7 +317,7 @@ export default function FolderConflictCandidateCard({
                 )}
               </button>
             ) : (
-              <span className="text-[11px] font-medium text-base-content/50">
+              <span className="text-xs font-medium text-base-content/65">
                 {t('conflict_manager.details_unavailable')}
               </span>
             )}

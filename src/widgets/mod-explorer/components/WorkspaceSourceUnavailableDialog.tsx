@@ -8,6 +8,7 @@ import type { AppSettings, GameModsDirectoryInspection } from '../../../shared/a
 import { formatAppError } from '../../../shared/lib/appError';
 import { useActiveGame } from '@/entities/game';
 import { useSettings } from '@/entities/settings';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import { settingsKeys } from '@/entities/settings';
 import { useAppStore } from '@/app/store';
 import { toast } from '@/shared/ui/toast';
@@ -155,7 +156,7 @@ export default function WorkspaceSourceUnavailableDialog() {
 
   return (
     <dialog open className="modal modal-open" aria-labelledby="missing-mods-path-title">
-      <div className="modal-box max-w-lg border border-error/30">
+      <div className="modal-box max-w-lg border border-base-content/10 bg-base-100 shadow-none">
         <div className="flex items-start gap-3">
           <AlertTriangle className="mt-1 shrink-0 text-error" size={24} />
           <div className="min-w-0">
@@ -166,7 +167,7 @@ export default function WorkspaceSourceUnavailableDialog() {
               {unavailableMessage || t('grid:banners.source_dialog_message')}
             </p>
             <code className="mt-3 block break-all rounded bg-base-200 p-2 text-xs">
-              {activeGame.mod_path}
+              {formatWindowsPath(activeGame.mod_path)}
             </code>
             {inspection && (
               <div className="mt-4 rounded-lg border border-base-content/15 bg-base-200/60 p-3">
@@ -182,7 +183,7 @@ export default function WorkspaceSourceUnavailableDialog() {
                   </span>
                 </div>
                 <code className="mt-2 block break-all text-xs text-base-content/70">
-                  {inspection.candidate_path}
+                  {formatWindowsPath(inspection.candidate_path)}
                 </code>
                 {inspection.summary.classification === 'Empty' && (
                   <p className="mt-3 text-sm text-warning" role="alert">

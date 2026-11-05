@@ -61,7 +61,7 @@ export function BrowserDecodedTextDialog({
     >
       <LiquidSurface
         liquidRole="overlay"
-        className="modal-box max-w-2xl p-0 shadow-2xl"
+        className="modal-box max-w-2xl border border-base-content/10 bg-base-100 p-0 shadow-none"
         contentClassName="flex max-h-[min(70dvh,40rem)] min-h-0 flex-col"
       >
         <header className="flex shrink-0 items-center justify-between border-b border-base-200 px-4 py-3">

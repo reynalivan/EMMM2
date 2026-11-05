@@ -70,6 +70,7 @@ export type {
   ModInboxLayout,
   ModInboxRootState,
   ModInboxSnapshot,
+  ModViewerCompatibilityPlan,
   OnboardingIndexingBackgroundGameStatus,
   OnboardingIndexingBackgroundStatus,
   OnboardingIndexingSession,

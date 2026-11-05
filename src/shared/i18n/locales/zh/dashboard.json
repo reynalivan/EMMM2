@@ -14,13 +14,18 @@
   },
   "actions": {
     "quick_play": "快速开始",
+    "play_games": "开始游戏",
     "mods_manager": "模组管理器",
+    "mods_manager_desc": "浏览并切换模组库",
     "mod_inbox": "模组收件箱",
+    "mod_inbox_desc": "查看新收到的模组",
     "storage_optimizer": "存储优化器",
     "collections": "收藏集",
     "settings": "设置",
     "discover": "发现",
+    "discover_desc": "查找模组和工具",
     "downloads": "下载",
+    "downloads_desc": "查看已下载的文件",
     "setup_executable": "配置可执行文件"
   },
   "stats": {
@@ -30,7 +35,30 @@
     "games": "游戏",
     "configured": "已配置",
     "collections": "收藏集",
-    "presets_desc": "已保存预设"
+    "presets_desc": "已保存预设",
+    "open_collections": "查看已保存的收藏集",
+    "hash_conflicts": "模组哈希冲突",
+    "folder_conflicts": "文件夹冲突",
+    "storage_checking": "正在检查…",
+    "storage_check_failed": "需要重新检查",
+    "open_report": "查看报告"
+  },
+  "sections": {
+    "mod_library": "模组库",
+    "manage_mods": "管理模组",
+    "discover": "发现模组"
+  },
+  "conflict_pages": {
+    "hash_page_description": "{{game}} 有 {{count}} 个活动哈希冲突。",
+    "folder_page_description": "{{game}} 有 {{count}} 个文件夹命名冲突。",
+    "read_only_notice": "在此查看冲突详情。需要修改时请打开对话框。",
+    "open_dialog": "在对话框中处理",
+    "refresh": "刷新",
+    "loading": "正在加载冲突…",
+    "load_failed": "无法加载模组冲突。",
+    "retry": "重试",
+    "folder_candidate_count": "{{count}} 个文件夹",
+    "empty_folder": "没有文件夹冲突。"
   },
   "identity_suggestions": {
     "setup_title": "设置目录包",
@@ -87,7 +115,12 @@
     "loading": "正在加载活跃按键映射",
     "load_error": "按键映射不可用。请重试索引或返回主页后重试。",
     "title": "活跃按键映射",
-    "table_mod": "模组",
+    "keyviewer_hint": "KeyViewer 覆盖层",
+    "keyviewer_toggle": "启用或禁用 KeyViewer 覆盖层",
+    "keyviewer_enabled": "已启用",
+    "keyviewer_disabled": "已禁用",
+    "keyviewer_settings": "打开热键设置",
+    "table_mod": "信息",
     "table_section": "部分",
     "table_key": "按键",
     "table_back": "返回",
@@ -105,6 +138,18 @@
     "filter_unclassified": "未分类",
     "clear_filters": "清除筛选",
     "no_matches": "没有匹配当前筛选条件的按键映射",
-    "alias": "别名：{{alias}}"
+    "alias": "别名：{{alias}}",
+    "group_count_other": "{{count}} 个映射",
+    "expand_group": "展开 {{mod}} 的映射",
+    "collapse_group": "收起 {{mod}} 的映射",
+    "edit_title": "编辑按键映射",
+    "edit_help": "修改现有按键或返回绑定，也可以从键盘捕获组合键。",
+    "edit_field": "编辑 {{mod}} 的{{field}}",
+    "edit_loading": "正在加载 INI 映射…",
+    "edit_missing": "此映射已不在模组 INI 中。请刷新主页后重试。",
+    "edit_ambiguous": "多个 INI 条目与此映射匹配。请在预览面板中打开模组进行编辑。",
+    "edit_not_supported": "此 INI 无法以结构化模式读取，因此无法在此编辑。",
+    "edit_unavailable": "映射详情不完整。请刷新主页后重试。",
+    "edit_failed": "无法保存按键映射：{{error}}"
   }
 }

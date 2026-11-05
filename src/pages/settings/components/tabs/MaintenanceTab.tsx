@@ -123,8 +123,8 @@ export default function MaintenanceTab() {
 
       {/* Confirmation Modal */}
       <dialog ref={resetModalRef} className="modal modal-bottom sm:modal-middle">
-        <div className="modal-box">
-          <h3 className="text-lg font-bold">{t('settings:maintenance.modal_title')}</h3>
+        <div className="modal-box max-w-lg border border-base-content/10 bg-base-100 shadow-none">
+          <h3 className="text-base font-medium">{t('settings:maintenance.modal_title')}</h3>
           <p className="py-4">{t('settings:maintenance.modal_body')}</p>
           <p className="text-info text-sm">{t('settings:maintenance.danger_info')}</p>
           <p className="text-error text-sm font-semibold mt-2">
@@ -139,7 +139,7 @@ export default function MaintenanceTab() {
             </button>
           </div>
         </div>
-        <form method="dialog" className="modal-backdrop bg-overlay-mask backdrop-blur-sm">
+        <form method="dialog" className="modal-backdrop bg-overlay-mask">
           <button>{t('common:action.close')}</button>
         </form>
       </dialog>

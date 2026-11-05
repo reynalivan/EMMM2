@@ -6,7 +6,7 @@ import { CollectionTreeView } from './CollectionTreeView';
 export function SummaryStat({ label, value }: { label: string; value: number }) {
   return (
     <div className="rounded-xl border border-base-content/8 bg-base-300/20 px-3 py-2">
-      <div className="text-[10px] uppercase tracking-[0.18em] text-base-content/45">{label}</div>
+      <div className="text-xs font-medium text-base-content/65">{label}</div>
       <div className="mt-1 text-sm font-semibold text-base-content/85">{value}</div>
     </div>
   );
@@ -44,7 +44,7 @@ export function StatePanel({
   return (
     <div className={`flex-1 min-w-0 flex flex-col max-h-full overflow-hidden ${containerClass}`}>
       <div className="px-4 py-3 bg-base-300/30 border-b border-base-content/8 shrink-0">
-        <div className="text-[10px] uppercase tracking-[0.14em] text-base-content/45">
+        <div className="text-xs font-medium text-base-content/65">
           {heading}
         </div>
         <div className={`mt-0.5 text-sm font-semibold truncate ${titleClass}`}>{title}</div>

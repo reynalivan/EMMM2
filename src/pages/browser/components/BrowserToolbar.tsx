@@ -235,7 +235,7 @@ export function BrowserToolbarMenu({
 
   return (
     <div data-testid="browser-toolbar-menu" className="w-full max-w-sm">
-      <LiquidSurface liquidRole="overlay" className="w-full rounded-box shadow-lg">
+      <LiquidSurface liquidRole="overlay" className="w-full rounded-box shadow-sm">
         <ul
           id="browser-toolbar-menu"
           className="menu w-full p-2"

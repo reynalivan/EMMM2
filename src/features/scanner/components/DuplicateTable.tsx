@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 
 import type { DupScanGroup, DuplicateSelection } from '@/entities/workspace';
 import { formatBytes } from '../../../shared/lib/utils/formatters';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import { useTranslation } from 'react-i18next';
 import { ModThumbnail } from '@/entities/mod';
 
@@ -139,9 +140,9 @@ export default function DuplicateTable({
                               </span>
                               <span
                                 className="text-[10px] text-base-content/50 font-mono truncate max-w-50"
-                                title={member.folderPath}
+                                title={formatWindowsPath(member.folderPath)}
                               >
-                                {member.folderPath}
+                                {formatWindowsPath(member.folderPath)}
                               </span>
                             </div>
                           </div>
@@ -177,14 +178,16 @@ export default function DuplicateTable({
                         aria-valuemin={0}
                         aria-valuemax={100}
                       >
-                        <span className="text-[10px] font-bold">{group.confidenceScore}%</span>
+                        <span className="text-xs font-medium tabular-nums">
+                          {group.confidenceScore}%
+                        </span>
                       </div>
                       <div className="flex flex-col">
-                        <span className="text-xs font-bold uppercase tracking-wider opacity-60">
+                        <span className="text-xs font-medium text-base-content/60">
                           {t('scanner:table.confidence')}
                         </span>
                         <span
-                          className={`text-[10px] font-bold ${
+                          className={`text-xs font-medium ${
                             group.confidenceScore >= 90
                               ? 'text-success'
                               : group.confidenceScore >= 70
@@ -215,9 +218,7 @@ export default function DuplicateTable({
                     {group.isUnsafe && (
                       <div className="flex items-center gap-1 text-warning">
                         <AlertCircle size={12} />
-                        <span className="text-[10px] font-bold uppercase">
-                          {t('scanner:table.unsafe')}
-                        </span>
+                        <span className="text-xs font-medium">{t('scanner:table.unsafe')}</span>
                       </div>
                     )}
                   </div>

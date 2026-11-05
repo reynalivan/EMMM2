@@ -2,6 +2,7 @@ import { Archive, Boxes, ExternalLink, FolderOpen, PackageOpen } from 'lucide-re
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatBytes } from '../../shared/lib/utils/formatters';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import type { ModInboxEntry, ProcessedModInboxDestination, ProcessedModInboxSource } from './types';
 import { parseModInboxTimestamp } from './time';
 
@@ -40,8 +41,13 @@ export function ReadyEntryRow({
             <span className="badge badge-ghost badge-sm uppercase">{entry.archiveFormat}</span>
           )}
         </div>
-        <p className="mt-1 truncate text-xs text-base-content/45">{entry.path}</p>
-        <p className="mt-1 text-[11px] text-base-content/50">
+        <p
+          className="mt-1 truncate text-xs text-base-content/45"
+          title={formatWindowsPath(entry.path)}
+        >
+          {formatWindowsPath(entry.path)}
+        </p>
+        <p className="mt-1 text-xs text-base-content/60">
           {entry.sizeBytes != null ? formatBytes(entry.sizeBytes) : t('ready.size_unknown')}
           {' · '}
           {new Date(Number(entry.modifiedUnixMs)).toLocaleString()}
@@ -99,8 +105,13 @@ export function ProcessedSourceRow({
               {sourceStatus}
             </span>
           </div>
-          <p className="mt-1 truncate text-xs text-base-content/45">{source.originalPath}</p>
-          <p className="mt-1 text-[11px] text-base-content/50">
+          <p
+            className="mt-1 truncate text-xs text-base-content/45"
+            title={formatWindowsPath(source.originalPath)}
+          >
+            {formatWindowsPath(source.originalPath)}
+          </p>
+          <p className="mt-1 text-xs text-base-content/60">
             {parseModInboxTimestamp(source.processedAt).toLocaleString()}
           </p>
         </div>

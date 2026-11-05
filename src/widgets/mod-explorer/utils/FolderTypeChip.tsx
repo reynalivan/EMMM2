@@ -16,7 +16,10 @@ export function getFolderTypeChip(
   if (typeChip === 'mod_pack') {
     return {
       label: t('card.mod_pack'),
-      className: variant === 'card' ? 'bg-info/90 text-info-content' : 'bg-info/20 text-info',
+      className:
+        variant === 'card'
+          ? 'bg-base-100/95 text-base-content/75'
+          : 'bg-base-200 text-base-content/70',
       icon: Package,
     };
   }
@@ -26,8 +29,8 @@ export function getFolderTypeChip(
       label: t('card.variants'),
       className:
         variant === 'card'
-          ? 'bg-secondary/90 text-secondary-content'
-          : 'bg-secondary/20 text-secondary',
+          ? 'bg-base-100/95 text-base-content/75'
+          : 'bg-base-200 text-base-content/70',
       icon: Layers,
     };
   }
@@ -37,8 +40,8 @@ export function getFolderTypeChip(
       label: t('card.flat_mod'),
       className:
         variant === 'card'
-          ? 'bg-base-300/90 text-base-content/80'
-          : 'bg-base-300 text-base-content/70',
+          ? 'bg-base-100/95 text-base-content/75'
+          : 'bg-base-200 text-base-content/70',
       icon: Folder,
     };
   }

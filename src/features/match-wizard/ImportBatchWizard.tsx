@@ -480,7 +480,7 @@ export function ImportBatchWizard({
                     <col className="w-48" />
                   </colgroup>
                   <thead className="sticky top-0 z-20 bg-base-100 shadow-[0_1px_0_hsl(var(--bc)/0.1)]">
-                    <tr className="text-[10px] uppercase tracking-wider text-base-content/55">
+                    <tr className="text-xs font-medium text-base-content/65">
                       <th className="w-10 text-center">
                         <input
                           type="checkbox"

@@ -158,12 +158,12 @@ export default function IntegrationsTab() {
       {pendingExecutable && (
         <dialog
           open
-          className="modal modal-open bg-overlay-mask backdrop-blur-sm"
+          className="modal modal-open bg-overlay-mask"
           aria-modal="true"
           aria-labelledby="mod-viewer-disclosure-title"
           onCancel={() => setPendingExecutable(null)}
         >
-          <section className="modal-box max-w-xl">
+          <section className="modal-box max-w-xl border border-base-content/10 bg-base-100 shadow-none">
             <h3 id="mod-viewer-disclosure-title" className="text-base font-semibold">
               {t('integrations.mod_viewer.disclosure.title')}
             </h3>

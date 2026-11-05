@@ -23,7 +23,7 @@ export default function LaunchBar() {
   const [conflictOpen, setConflictOpen] = useState(false);
   const moreMenuTarget = useContext(LaunchMenuTargetContext);
 
-  const { data: conflicts } = useActiveConflicts();
+  const { data: conflicts, refetch: refetchConflicts } = useActiveConflicts();
   const ignoredConflictGroups = useIgnoredActiveModConflictGroupKeys();
   const ignoredGroupKeys = useMemo(
     () => new Set(ignoredConflictGroups.data ?? []),
@@ -107,7 +107,7 @@ export default function LaunchBar() {
       {moreMenuTarget &&
         createPortal(
           <div className="!block w-full min-w-0 max-w-full border-b border-base-content/10 px-2 pb-2">
-            <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-widest text-base-content/45">
+            <span className="mb-1.5 block text-xs font-medium text-base-content/55">
               {t('layout:launch_bar.play')}
             </span>
             <div className="grid gap-1">
@@ -173,6 +173,11 @@ export default function LaunchBar() {
         open={conflictOpen}
         onClose={() => setConflictOpen(false)}
         conflicts={conflicts || []}
+        refreshConflicts={async () => {
+          const result = await refetchConflicts({ throwOnError: true });
+          if (!result.data) throw new Error('Conflict refresh returned no data');
+          return result.data;
+        }}
         gameId={activeGame.id}
         ignoredGroupKeys={ignoredGroupKeys}
         isIgnoredGroupsLoading={ignoredConflictGroups.isLoading}

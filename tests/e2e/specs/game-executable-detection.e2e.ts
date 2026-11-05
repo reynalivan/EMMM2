@@ -251,7 +251,6 @@ describe('Native installed game executable discovery', function () {
       await $('form button[type="submit"]').click();
       await $('button=Confirm').waitForDisplayed({ timeout: TIMEOUT });
       await expect(await $('input[name="game_exe"]')).toHaveValue(paths.get(0)!);
-      await $('button=Detect executable locations').click();
       await selectFixtureCandidate(false);
       await $('button=Confirm').click();
       await $('[data-testid="dashboard-layout"]').waitForDisplayed({ timeout: 45_000 });

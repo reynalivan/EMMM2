@@ -17,7 +17,7 @@ function ExtractionProgressStatus({ progress }: { progress: ExtractionProgress }
 
   return (
     <div
-      className="fixed bottom-6 left-1/2 z-[120] w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 rounded-box border border-base-300 bg-base-100 p-4 shadow-2xl"
+      className="fixed bottom-6 left-1/2 z-[120] w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 rounded-box border border-base-content/10 bg-base-100 p-4 shadow-sm"
       role="status"
       aria-live="polite"
     >

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   bulkToggle: vi.fn(),
   setIgnoredGroups: vi.fn(),
   openInExplorer: vi.fn(),
+  getActiveModConflicts: vi.fn(),
   isPending: false,
   ignoredGroupsPending: false,
 }));
@@ -38,6 +39,7 @@ vi.mock('../mod-runtime/hooks/useFolderMutations', () => ({
 vi.mock('../../shared/api/tauri/bindings', () => ({
   commands: {
     openInExplorer: (...args: unknown[]) => mocks.openInExplorer(...args),
+    getActiveModConflicts: (...args: unknown[]) => mocks.getActiveModConflicts(...args),
   },
 }));
 
@@ -83,10 +85,13 @@ describe('ConflictModal', () => {
     mocks.isPending = false;
     mocks.ignoredGroupsPending = false;
     mocks.openInExplorer.mockResolvedValue(undefined);
+    mocks.getActiveModConflicts.mockReset().mockResolvedValue([]);
     mocks.setIgnoredGroups.mockResolvedValue(undefined);
     mocks.bulkToggle.mockResolvedValue({
       success: ['E:/Mods/DISABLED ModB'],
       failures: [],
+      cancelled: false,
+      unprocessed_count: 0,
       collection_impact: {
         affected_collection_count: 0,
         affected_collection_names: [],
@@ -141,10 +146,10 @@ describe('ConflictModal', () => {
     render(<ConflictModal open onClose={vi.fn()} conflicts={[conflict]} gameId="game-1" />);
 
     expect(screen.getByText('scanner:conflict_modal.kind.resource_hash')).toBeInTheDocument();
-    expect(screen.getByText('E:/Mods/ModA')).toBeInTheDocument();
-    expect(screen.getByText('E:/Mods/ModB')).toBeInTheDocument();
-    expect(screen.getByText('E:/Mods/ModA/config.ini')).toBeInTheDocument();
-    expect(screen.getByText('E:/Mods/ModB/config.ini')).toBeInTheDocument();
+    expect(screen.getByText('E:\\Mods\\ModA')).toBeInTheDocument();
+    expect(screen.getByText('E:\\Mods\\ModB')).toBeInTheDocument();
+    expect(screen.getByText('E:\\Mods\\ModA\\config.ini')).toBeInTheDocument();
+    expect(screen.getByText('E:\\Mods\\ModB\\config.ini')).toBeInTheDocument();
     expect(screen.getByText('scanner:conflict_modal.match_priority: 7')).toBeInTheDocument();
     expect(screen.getAllByText('scanner:conflict_modal.first_index: 0')).toHaveLength(2);
     expect(screen.getByText('$active')).toBeInTheDocument();
@@ -165,8 +170,7 @@ describe('ConflictModal', () => {
       <ConflictModal open onClose={vi.fn()} conflicts={[conflict, secondHash]} gameId="game-1" />,
     );
 
-    expect(screen.getByText('scanner:conflict_modal.runtime_keys:2')).toBeInTheDocument();
-    expect(screen.getByText('scanner:conflict_modal.mod_locations:2')).toBeInTheDocument();
+    expect(screen.getByText('scanner:conflict_modal.show_runtime_keys:2')).toBeInTheDocument();
     expect(
       screen.getAllByRole('button', {
         name: 'scanner:conflict_modal.keep_enabled:ModA',
@@ -180,7 +184,7 @@ describe('ConflictModal', () => {
 
     expect(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.review_changes',
+        name: 'scanner:conflict_modal.apply_next',
         hidden: true,
       }),
     ).toBeDisabled();
@@ -214,15 +218,15 @@ describe('ConflictModal', () => {
       }),
     );
 
-    expect(screen.getByText('E:/Mods/ModA')).toBeInTheDocument();
+    expect(screen.getByText('E:\\Mods\\ModA')).toBeInTheDocument();
   });
 
-  it('persists an ignore action from an individual mod row', async () => {
+  it('persists an ignore action for the active group', async () => {
     render(<ConflictModal open onClose={vi.fn()} conflicts={[conflict]} gameId="game-1" />);
 
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.ignore_mod:ModA',
+        name: 'scanner:conflict_modal.ignore_group',
         hidden: true,
       }),
     );
@@ -247,14 +251,14 @@ describe('ConflictModal', () => {
     );
     expect(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.review_changes',
+        name: 'scanner:conflict_modal.apply_next',
         hidden: true,
       }),
     ).toBeEnabled();
 
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.ignore_mod:ModA',
+        name: 'scanner:conflict_modal.ignore_group',
         hidden: true,
       }),
     );
@@ -262,7 +266,7 @@ describe('ConflictModal', () => {
 
     expect(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.review_changes',
+        name: 'scanner:conflict_modal.apply_next',
         hidden: true,
       }),
     ).toBeDisabled();
@@ -271,6 +275,11 @@ describe('ConflictModal', () => {
   it('ignores selected conflict groups through the bulk action', async () => {
     render(<ConflictModal open onClose={vi.fn()} conflicts={[conflict]} gameId="game-1" />);
 
+    fireEvent.click(screen.getByText('scanner:conflict_modal.bulk_actions'));
+    await screen.findByRole('checkbox', {
+      name: 'scanner:conflict_modal.select_group',
+      hidden: true,
+    });
     fireEvent.click(
       screen.getByRole('checkbox', {
         name: 'scanner:conflict_modal.select_group',
@@ -293,7 +302,7 @@ describe('ConflictModal', () => {
     });
   });
 
-  it('reviews the impact before disabling non-winning mods', async () => {
+  it('applies the selected conflict without a separate review', async () => {
     render(<ConflictModal open onClose={vi.fn()} conflicts={[conflict]} gameId="game-1" />);
 
     fireEvent.click(
@@ -309,20 +318,12 @@ describe('ConflictModal', () => {
       }),
     ).toHaveAttribute('aria-pressed', 'true');
 
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'scanner:conflict_modal.review_changes',
-        hidden: true,
-      }),
-    );
-    expect(screen.getByText('scanner:conflict_modal.review_title')).toBeInTheDocument();
-    expect(screen.getByText('ModB')).toBeInTheDocument();
-    expect(screen.getByText('E:/Mods/ModB')).toBeInTheDocument();
+    expect(screen.getByText('scanner:conflict_modal.unsaved_choices')).toBeInTheDocument();
     expect(mocks.bulkToggle).not.toHaveBeenCalled();
 
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.disable_confirm:1',
+        name: 'scanner:conflict_modal.apply_next',
         hidden: true,
       }),
     );
@@ -334,6 +335,236 @@ describe('ConflictModal', () => {
         enable: false,
       });
     });
+  });
+
+  it('keeps a cancelled, unprocessed conflict in the queue', async () => {
+    mocks.bulkToggle.mockResolvedValueOnce({
+      success: [],
+      failures: [],
+      path_rewrites: [],
+      cancelled: true,
+      unprocessed_count: 1,
+    });
+    render(<ConflictModal open onClose={vi.fn()} conflicts={[conflict]} gameId="game-1" />);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'scanner:conflict_modal.keep_enabled:ModA',
+        hidden: true,
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'scanner:conflict_modal.apply_next', hidden: true }),
+    );
+    expect(await screen.findByText('scanner:conflict_modal.apply_incomplete')).toBeInTheDocument();
+    expect(
+      screen.getByRole('tab', { name: 'scanner:conflict_modal.filter_resolved:0', hidden: true }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'scanner:conflict_modal.apply_next', hidden: true }),
+    ).toBeEnabled();
+    expect(mocks.getActiveModConflicts).not.toHaveBeenCalled();
+  });
+
+  it('keeps a partially processed group open when the refreshed scan still finds two members', async () => {
+    const group = { ...conflict, mod_paths: [...conflict.mod_paths, 'E:/Mods/ModC'] };
+    const remaining = { ...group, mod_paths: ['E:/Mods/ModA', 'E:/Mods/ModC'] };
+    mocks.bulkToggle.mockResolvedValueOnce({
+      success: ['E:/Mods/DISABLED ModB'],
+      failures: [],
+      cancelled: true,
+      unprocessed_count: 1,
+      path_rewrites: [{ old_path: 'E:/Mods/ModB', new_path: 'E:/Mods/DISABLED ModB' }],
+    });
+    mocks.getActiveModConflicts.mockResolvedValueOnce([remaining]);
+    const { rerender } = render(
+      <ConflictModal open onClose={vi.fn()} conflicts={[group]} gameId="game-1" />,
+    );
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'scanner:conflict_modal.keep_enabled:ModA',
+        hidden: true,
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'scanner:conflict_modal.apply_next', hidden: true }),
+    );
+    await screen.findByText('scanner:conflict_modal.apply_incomplete');
+    rerender(<ConflictModal open onClose={vi.fn()} conflicts={[remaining]} gameId="game-1" />);
+    expect(
+      screen.getByRole('tab', { name: 'scanner:conflict_modal.filter_resolved:0', hidden: true }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'scanner:conflict_modal.apply_next', hidden: true }),
+    ).toBeEnabled();
+  });
+
+  it('also completes other groups resolved by the same disabled mod', async () => {
+    const shared = { ...conflict, hash: 'shared', mod_paths: ['E:/Mods/ModB', 'E:/Mods/ModC'] };
+    mocks.getActiveModConflicts.mockResolvedValueOnce([]);
+    render(<ConflictModal open onClose={vi.fn()} conflicts={[conflict, shared]} gameId="game-1" />);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'scanner:conflict_modal.keep_enabled:ModA',
+        hidden: true,
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'scanner:conflict_modal.apply_next', hidden: true }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole('tab', { name: 'scanner:conflict_modal.filter_resolved:2', hidden: true }),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it('retries a failed conflict refresh without applying the mod twice', async () => {
+    mocks.getActiveModConflicts
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce([]);
+    render(<ConflictModal open onClose={vi.fn()} conflicts={[conflict]} gameId="game-1" />);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'scanner:conflict_modal.keep_enabled:ModA',
+        hidden: true,
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'scanner:conflict_modal.apply_next', hidden: true }),
+    );
+    expect(
+      await screen.findByText('scanner:conflict_modal.refresh_failed:Error: offline'),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'scanner:conflict_modal.retry_ignored', hidden: true }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole('tab', { name: 'scanner:conflict_modal.filter_resolved:1', hidden: true }),
+      ).toBeInTheDocument(),
+    );
+    expect(mocks.bulkToggle).toHaveBeenCalledOnce();
+  });
+
+  it('advances to the next group after applying the selected group', async () => {
+    const nextConflict = { ...conflict, hash: 'next', mod_paths: ['E:/Mods/ModC', 'E:/Mods/ModD'] };
+    mocks.getActiveModConflicts.mockResolvedValue([nextConflict]);
+    render(
+      <ConflictModal open onClose={vi.fn()} conflicts={[conflict, nextConflict]} gameId="game-1" />,
+    );
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'scanner:conflict_modal.keep_enabled:ModA',
+        hidden: true,
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'scanner:conflict_modal.apply_next', hidden: true }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', {
+          name: 'scanner:conflict_modal.keep_enabled:ModC',
+          hidden: true,
+        }),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByRole('button', {
+        name: 'scanner:conflict_modal.keep_enabled:ModA',
+        hidden: true,
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('moves successfully applied groups into the resolved tab', async () => {
+    render(<ConflictModal open onClose={vi.fn()} conflicts={[conflict]} gameId="game-1" />);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'scanner:conflict_modal.keep_enabled:ModA',
+        hidden: true,
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'scanner:conflict_modal.apply_next', hidden: true }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole('tab', { name: 'scanner:conflict_modal.filter_resolved:1', hidden: true }),
+      ).toBeInTheDocument(),
+    );
+    fireEvent.click(
+      screen.getByRole('tab', { name: 'scanner:conflict_modal.filter_resolved:1', hidden: true }),
+    );
+    expect(screen.getByText('scanner:conflict_modal.resolved')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'scanner:conflict_modal.apply_next', hidden: true }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', {
+        name: 'scanner:conflict_modal.keep_enabled:ModA',
+        hidden: true,
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps unapplied choices when the user cancels closing', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false);
+    const onClose = vi.fn();
+    render(<ConflictModal open onClose={onClose} conflicts={[conflict]} gameId="game-1" />);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'scanner:conflict_modal.keep_enabled:ModA',
+        hidden: true,
+      }),
+    );
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'common:actions.close', hidden: true })[0],
+    );
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText('scanner:conflict_modal.unsaved_choices')).toBeInTheDocument();
+    confirm.mockRestore();
+  });
+
+  it('retries only paths that failed in a partial application', async () => {
+    const group = { ...conflict, mod_paths: [...conflict.mod_paths, 'E:/Mods/ModC'] };
+    mocks.bulkToggle.mockResolvedValueOnce({
+      success: ['E:/Mods/DISABLED ModB'],
+      failures: [{ path: 'E:/Mods/ModC', error: 'File is locked' }],
+      path_rewrites: [{ old_path: 'E:/Mods/ModB', new_path: 'E:/Mods/DISABLED ModB' }],
+      cancelled: false,
+      unprocessed_count: 0,
+    });
+    mocks.bulkToggle.mockResolvedValueOnce({
+      success: ['E:/Mods/DISABLED ModC'],
+      failures: [],
+      path_rewrites: [{ old_path: 'E:/Mods/ModC', new_path: 'E:/Mods/DISABLED ModC' }],
+      cancelled: false,
+      unprocessed_count: 0,
+    });
+    mocks.getActiveModConflicts.mockResolvedValueOnce([group]).mockResolvedValueOnce([]);
+    render(<ConflictModal open onClose={vi.fn()} conflicts={[group]} gameId="game-1" />);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'scanner:conflict_modal.keep_enabled:ModA',
+        hidden: true,
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'scanner:conflict_modal.apply_next', hidden: true }),
+    );
+    await screen.findByText('File is locked');
+    fireEvent.click(
+      screen.getByRole('button', { name: 'scanner:conflict_modal.apply_next', hidden: true }),
+    );
+    await waitFor(() =>
+      expect(mocks.bulkToggle).toHaveBeenLastCalledWith({
+        gameId: 'game-1',
+        paths: ['E:/Mods/ModC'],
+        enable: false,
+      }),
+    );
   });
 
   it('keeps failed paths selected and visible for retry after partial failure', async () => {
@@ -358,13 +589,7 @@ describe('ConflictModal', () => {
     );
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.review_changes',
-        hidden: true,
-      }),
-    );
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'scanner:conflict_modal.disable_confirm:1',
+        name: 'scanner:conflict_modal.apply_next',
         hidden: true,
       }),
     );
@@ -411,7 +636,7 @@ describe('ConflictModal', () => {
     );
     expect(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.review_changes',
+        name: 'scanner:conflict_modal.apply_next',
         hidden: true,
       }),
     ).toBeEnabled();
@@ -423,13 +648,13 @@ describe('ConflictModal', () => {
 
     expect(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.review_changes',
+        name: 'scanner:conflict_modal.apply_next',
         hidden: true,
       }),
     ).toBeDisabled();
   });
 
-  it('keeps the review available and shows an actionable command error', async () => {
+  it('keeps the action available and shows an actionable command error', async () => {
     mocks.bulkToggle.mockRejectedValue(new Error('Command failed'));
     render(<ConflictModal open onClose={vi.fn()} conflicts={[conflict]} gameId="game-1" />);
     fireEvent.click(
@@ -440,13 +665,7 @@ describe('ConflictModal', () => {
     );
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.review_changes',
-        hidden: true,
-      }),
-    );
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'scanner:conflict_modal.disable_confirm:1',
+        name: 'scanner:conflict_modal.apply_next',
         hidden: true,
       }),
     );
@@ -456,7 +675,7 @@ describe('ConflictModal', () => {
     ).toBeInTheDocument();
     expect(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.disable_confirm:1',
+        name: 'scanner:conflict_modal.apply_next',
         hidden: true,
       }),
     ).toBeEnabled();

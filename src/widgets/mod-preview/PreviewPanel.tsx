@@ -1,5 +1,5 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { Info } from 'lucide-react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
+import { ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/app/store';
 import GallerySection from './components/GallerySection';
@@ -26,6 +26,8 @@ import { useModViewerExternalReview } from '@/features/mod-runtime';
 import { commands } from '@/shared/api/tauri/bindings';
 import { formatAppError } from '@/shared/lib/appError';
 import { toast } from '@/shared/ui/toast';
+import { maskWorkspaceNodeCapabilities } from '@/features/workspace-runtime';
+import { useModViewerLaunch } from '@/features/mod-runtime';
 
 export default function PreviewPanel() {
   const { t } = useTranslation(['preview', 'common']);
@@ -91,6 +93,11 @@ export default function PreviewPanel() {
     switchSurface: 'preview',
   });
   const canEdit = Boolean(activePath) && !sourceUnavailableMessage && !folderNameConflict;
+  const actionFolder = useMemo(
+    () => (selectedFolder ? maskWorkspaceNodeCapabilities(selectedFolder, !canEdit) : null),
+    [canEdit, selectedFolder],
+  );
+  const modViewer = useModViewerLaunch(actionFolder);
   const interactiveActivePath = folderNameConflict ? null : activePath;
   const modHealthPath =
     sourceUnavailableMessage || !selectedFolder?.is_effectively_active
@@ -114,10 +121,6 @@ export default function PreviewPanel() {
       .filter(Boolean)
       .join('\n') || null;
 
-  const [isScrolled, setIsScrolled] = useState(false);
-  const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    setIsScrolled(e.currentTarget.scrollTop > 10);
-  }, []);
   const {
     importInputRef,
     confirmRemoveOpen,
@@ -211,7 +214,6 @@ export default function PreviewPanel() {
       ref={panelRef}
       key={activePath}
       className="preview-panel workspace-context-enter workspace-scroll-owner flex h-full w-full max-w-none flex-col overflow-y-auto border-l border-base-content/5 bg-base-100/85 px-6 pb-6 pt-[var(--workspace-topbar-height)]"
-      onScroll={handleScroll}
     >
       <input
         ref={importInputRef}
@@ -267,7 +269,6 @@ export default function PreviewPanel() {
           warningText={primaryWarningText}
           warningTooltip={warningTooltip}
           sourceUnavailableMessage={sourceUnavailableMessage}
-          isScrolled={isScrolled}
           canEdit={canEdit}
           actions={actions}
           onTitleChange={setTitleDraft}
@@ -313,6 +314,7 @@ export default function PreviewPanel() {
         onRequestClearAll={() => {
           requestClearAllImages();
         }}
+        modViewer={modViewer}
       />
 
       <MetadataSection
@@ -351,15 +353,15 @@ export default function PreviewPanel() {
         onDiscard={discardEditor}
       />
 
-      <div className="mt-auto pt-6">
+      <div className="mt-auto flex justify-end pt-4">
         <button
-          className="btn btn-outline btn-sm w-full gap-2"
+          className="btn btn-ghost btn-sm gap-2 text-base-content/55 hover:text-base-content"
           onClick={() => {
             void openCurrentLocation();
           }}
           disabled={!canEdit}
         >
-          <Info size={16} />
+          <ExternalLink size={14} />
           {t('preview:actions.view_location')}
         </button>
       </div>

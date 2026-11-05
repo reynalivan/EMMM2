@@ -7,7 +7,6 @@ import { Search, RefreshCw, Plus, SlidersHorizontal, X, Sparkles } from 'lucide-
 import { useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { GameSchema, FilterDef, CategoryDef } from '@/entities/game-object';
-import { LiquidSurface } from '@/shared/ui/liquid';
 import FilterPanel from './FilterPanel';
 import ObjectBulkActionBar from './ObjectBulkActionBar';
 
@@ -94,23 +93,19 @@ export default function ObjectListToolbar({
   return (
     <>
       {/* Compact toolbar: Search + Filter + Sync + Create */}
-      <LiquidSurface
-        liquidRole="nav"
-        className="object-list-action-bar relative z-20 block w-full shrink-0"
-        contentClassName="h-auto"
-      >
+      <div className="object-list-action-bar relative z-20 block w-full shrink-0 border-b border-base-content/8 bg-base-100">
         <div className="object-list-toolbar relative flex min-h-14 items-center gap-2 px-2.5 py-2">
           {/* Auto Organize drop overlay — slides in from top, solid on hover */}
           {isDragging && (
             <div
               className={`workspace-transient-enter absolute inset-0 z-20 flex items-center justify-center rounded-lg border-2 transition-[background-color,border-color,color] duration-150 ${
                 isActiveZone
-                  ? 'bg-base-300 border-2 border-primary shadow-lg'
-                  : 'bg-base-200 border-2 border-dashed border-base-300/50'
+                  ? 'border border-primary/50 bg-base-300'
+                  : 'border border-dashed border-base-300/60 bg-base-200'
               }`}
             >
               <div
-                className={`flex items-center gap-2 ${isActiveZone ? 'text-primary font-bold' : 'text-base-content/50'}`}
+                className={`flex items-center gap-2 ${isActiveZone ? 'text-primary' : 'text-base-content/55'}`}
               >
                 <Sparkles size={20} />
                 <span className="text-sm font-semibold">{t('toolbar.auto_organize')}</span>
@@ -196,7 +191,7 @@ export default function ObjectListToolbar({
             </>
           )}
         </div>
-      </LiquidSurface>
+      </div>
 
       {/* Filter panel — collapsible, with category + sort + status + metadata */}
       {showFilterPanel && filterOpen && (
@@ -224,8 +219,8 @@ export default function ObjectListToolbar({
               onClick={() => onSelectObjectType(null)}
               title={`${t('toolbar.filter_category', { category: selectedObjectType })} — ${t('toolbar.click_to_clear')}`}
             >
-              <span className="text-[10px]">{selectedObjectType}</span>
-              <X size={10} />
+              <span className="text-xs">{selectedObjectType}</span>
+              <X size={12} />
             </span>
           )}
           {Object.entries(activeFilters)
@@ -245,8 +240,8 @@ export default function ObjectListToolbar({
                   }
                   title={`${t('toolbar.filter_meta', { label, value: val })} — ${t('toolbar.click_to_remove')}`}
                 >
-                  <span className="text-[10px] max-w-20 truncate">{val}</span>
-                  <X size={10} />
+                  <span className="max-w-20 truncate text-xs">{val}</span>
+                  <X size={12} />
                 </span>
               ));
             })}
@@ -258,16 +253,16 @@ export default function ObjectListToolbar({
               onClick={() => onStatusFilterChange('all')}
               title={`${t('toolbar.filter_status', { status: statusFilter })} — ${t('toolbar.click_to_clear')}`}
             >
-              <span className="text-[10px]">
+              <span className="text-xs">
                 {statusFilter === 'enabled'
                   ? t('filter.status_active')
                   : t('filter.status_disabled')}
               </span>
-              <X size={10} />
+              <X size={12} />
             </span>
           )}
           <button
-            className="text-[10px] text-error/60 hover:text-error ml-0.5 transition-colors"
+            className="ml-1 text-xs text-base-content/60 transition-colors hover:text-error"
             onClick={() => {
               onClearFilters();
               onSelectObjectType(null);

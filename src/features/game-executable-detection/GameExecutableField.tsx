@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { open } from '@tauri-apps/plugin-dialog';
-import { LoaderCircle, Search } from 'lucide-react';
-import { commands } from '@/shared/api/tauri/bindings';
+import { LoaderCircle, Search, X } from 'lucide-react';
 import { formatAppError } from '@/shared/lib/appError';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
+import { validateExecutable } from './executableGateway';
 import {
   useGameExecutableDiscovery,
   type ExecutableDiscoveryController,
@@ -18,6 +19,9 @@ interface GameExecutableFieldProps {
   placeholder?: string;
   inputId?: string;
   discovery?: ExecutableDiscoveryController;
+  showDetectButton?: boolean;
+  hideResultsWhenValueSet?: boolean;
+  compact?: boolean;
 }
 
 const CANDIDATE_PAGE_SIZE = 50;
@@ -31,6 +35,9 @@ export function GameExecutableField({
   placeholder,
   inputId,
   discovery,
+  showDetectButton = true,
+  hideResultsWhenValueSet = false,
+  compact = false,
 }: GameExecutableFieldProps) {
   const { t } = useTranslation('settings');
   const generatedId = useId();
@@ -90,7 +97,7 @@ export function GameExecutableField({
     setIsValidating(true);
     setSelectionError(null);
     try {
-      const candidate = await commands.validateGameExecutable({
+      const candidate = await validateExecutable({
         game_type: gameType,
         executable_path: path,
       });
@@ -119,7 +126,87 @@ export function GameExecutableField({
     page * CANDIDATE_PAGE_SIZE,
     (page + 1) * CANDIDATE_PAGE_SIZE,
   );
-  const showResults = !dismissed && !scanning;
+  const showResults = !dismissed && !scanning && !(hideResultsWhenValueSet && value.trim());
+  const executable = formatWindowsPath(value);
+
+  if (compact) {
+    return (
+      <div className="min-w-0 space-y-1.5" data-testid="game-executable-field">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {executable && (
+            <code
+              className="min-w-0 flex-1 basis-32 truncate text-xs text-base-content/70"
+              title={executable}
+            >
+              {executable}
+            </code>
+          )}
+          {!executable && scanning && (
+            <span role="status" className="flex items-center gap-1.5 text-xs text-base-content/65">
+              <LoaderCircle
+                className="size-3 animate-spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+              {t('games.executable_detection.checking')}
+            </span>
+          )}
+          {showResults && candidates.length > 0 && (
+            <select
+              className="select select-sm min-w-0 flex-1 basis-32"
+              value=""
+              aria-label={t('games.executable_detection.choose')}
+              disabled={disabled || isValidating}
+              onChange={(event) => {
+                if (event.target.value) void select(event.target.value);
+              }}
+            >
+              <option value="" disabled>
+                {t('games.executable_detection.choose')}
+              </option>
+              {candidates.map((candidate) => (
+                <option key={candidate.executable_path} value={candidate.executable_path}>
+                  {formatWindowsPath(candidate.executable_path)}
+                </option>
+              ))}
+            </select>
+          )}
+          {!scanning && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              disabled={disabled || isValidating}
+              onClick={() => void browse()}
+            >
+              {t(
+                executable ? 'games.executable_detection.change' : 'games.executable_detection.add',
+              )}
+            </button>
+          )}
+          {executable && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs btn-square"
+              aria-label={t('games.executable_detection.remove')}
+              disabled={disabled}
+              onClick={() => change('', false)}
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        {selectionError && (
+          <p role="alert" className="text-xs text-error">
+            {selectionError}
+          </p>
+        )}
+        {!executable && !dismissed && detector.error && (
+          <p role="status" className="text-xs text-base-content/65">
+            {t('games.executable_detection.unavailable')}
+          </p>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="form-control min-w-0" data-testid="game-executable-field">
@@ -132,7 +219,7 @@ export function GameExecutableField({
           name="game_exe"
           type="text"
           className="input input-bordered min-w-0 flex-1"
-          value={value}
+          value={executable}
           placeholder={placeholder ?? t('games.form.exe_placeholder')}
           disabled={disabled}
           aria-describedby={`${id}-help`}
@@ -146,22 +233,24 @@ export function GameExecutableField({
         >
           {t('games.form.browse')}
         </button>
-        <button
-          type="button"
-          className="btn btn-outline"
-          disabled={disabled || detector.pendingTypes.length > 0}
-          onClick={() => {
-            setDismissed(false);
-            void detector.scan([gameType]);
-          }}
-        >
-          {scanning ? (
-            <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-          ) : (
-            <Search className="size-4" aria-hidden="true" />
-          )}
-          {t('games.executable_detection.detect')}
-        </button>
+        {showDetectButton && (
+          <button
+            type="button"
+            className="btn btn-outline"
+            disabled={disabled || detector.pendingTypes.length > 0}
+            onClick={() => {
+              setDismissed(false);
+              void detector.scan([gameType]);
+            }}
+          >
+            {scanning ? (
+              <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Search className="size-4" aria-hidden="true" />
+            )}
+            {t('games.executable_detection.detect')}
+          </button>
+        )}
       </div>
       <p id={`${id}-help`} className="mt-1 text-xs text-base-content/70">
         {t('games.form.exe_help')}
@@ -197,7 +286,9 @@ export function GameExecutableField({
               <p className="text-sm font-medium">
                 {t(`games.executable_detection.games.${candidate.game_type}`)}
               </p>
-              <code className="block break-all text-xs">{candidate.executable_path}</code>
+              <code className="block break-all text-xs">
+                {formatWindowsPath(candidate.executable_path)}
+              </code>
               <p className="text-xs text-base-content/70">
                 {candidate.sources
                   .map((source) => t(`games.executable_detection.sources.${source}`))

@@ -1,62 +1,158 @@
-import { Box, Gamepad2, Layers } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Copy, FolderTree, Layers, Package } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DashboardStats as DashboardStatsPayload } from '../model/dashboard';
+import { formatBytes } from '@/shared/lib/utils/formatters';
 
 interface DashboardStatsProps {
   stats: DashboardStatsPayload;
+  hashConflicts: number | null;
+  folderConflicts: number;
+  duplicateWasteBytes: number;
+  storageEstimateStatus: 'checking' | 'ready' | 'failed';
+  onOpenCollections: () => void;
+  onOpenStorageOptimizer: () => void;
+  onOpenHashConflicts?: () => void;
+  onOpenFolderConflicts?: () => void;
 }
 
-export function DashboardStats({ stats }: DashboardStatsProps) {
-  const { t } = useTranslation(['dashboard']);
+export function DashboardStats({
+  stats,
+  hashConflicts,
+  folderConflicts,
+  duplicateWasteBytes,
+  storageEstimateStatus,
+  onOpenCollections,
+  onOpenStorageOptimizer,
+  onOpenHashConflicts,
+  onOpenFolderConflicts,
+}: DashboardStatsProps) {
+  const { t } = useTranslation('dashboard');
 
   return (
-    <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-      <StatTile
-        icon={<Box size={18} />}
-        title={t('stats.total_mods')}
-        value={stats.total_mods.toLocaleString()}
-        desc={`${stats.enabled_mods} ${t('stats.enabled')} · ${stats.disabled_mods} ${t('stats.disabled')}`}
-      />
-      <StatTile
-        icon={<Gamepad2 size={18} />}
-        title={t('stats.games')}
-        value={stats.total_games.toLocaleString()}
-        desc={t('stats.configured')}
-      />
-      <StatTile
-        icon={<Layers size={18} />}
-        title={t('stats.collections')}
-        value={stats.total_collections.toLocaleString()}
-        desc={t('stats.presets_desc')}
-      />
-    </div>
+    <section className="space-y-3" aria-labelledby="dashboard-library-heading">
+      <h2 id="dashboard-library-heading" className="text-base font-semibold">
+        {t('sections.mod_library')}
+      </h2>
+      <div className="rounded-2xl border border-primary/20 bg-primary/[0.07] p-3">
+        <div className="grid gap-3 xl:grid-cols-[minmax(11rem,0.8fr)_3fr] xl:items-stretch">
+          <div
+            className="flex min-w-0 items-center gap-3 rounded-lg bg-primary/10 px-3 py-2.5 xl:border-r xl:border-base-content/10 xl:pr-4"
+            aria-readonly="true"
+          >
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+              <Package size={23} strokeWidth={1.8} aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-base-content/60">
+                {t('stats.total_mods')}
+              </div>
+              <div className="mt-0.5 text-2xl font-semibold leading-none tabular-nums">
+                {stats.total_mods.toLocaleString()}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            <StatTile
+              title={t('stats.collections')}
+              value={stats.total_collections.toLocaleString()}
+              icon={<Layers size={16} aria-hidden="true" />}
+              onClick={onOpenCollections}
+            />
+            <StatTile
+              title={t('stats.hash_conflicts')}
+              value={hashConflicts === null ? '—' : hashConflicts.toLocaleString()}
+              icon={<AlertTriangle size={16} aria-hidden="true" />}
+              onClick={onOpenHashConflicts}
+              accent="warning"
+            />
+            <StatTile
+              title={t('stats.folder_conflicts')}
+              value={folderConflicts.toLocaleString()}
+              icon={<FolderTree size={16} aria-hidden="true" />}
+              onClick={onOpenFolderConflicts}
+              accent="warning"
+            />
+            <StatTile
+              title={t('actions.storage_optimizer')}
+              value={
+                storageEstimateStatus === 'ready' || duplicateWasteBytes > 0
+                  ? formatBytes(duplicateWasteBytes)
+                  : t(
+                      storageEstimateStatus === 'failed'
+                        ? 'stats.storage_check_failed'
+                        : 'stats.storage_checking',
+                    )
+              }
+              icon={<Copy size={16} aria-hidden="true" />}
+              onClick={onOpenStorageOptimizer}
+              accent="muted"
+            />
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }
 
-/* Read-only figures: no hover lift, no per-tile hue. The number is the loudest
-   thing on the tile, which is the whole point of the tile. */
 function StatTile({
-  icon,
   title,
   value,
-  desc,
+  icon,
+  onClick,
+  accent = 'primary',
 }: {
-  icon: ReactNode;
   title: string;
   value: string;
-  desc: string;
+  icon: ReactNode;
+  onClick?: () => void;
+  accent?: 'primary' | 'warning' | 'muted';
 }) {
+  const content = (
+    <>
+      <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-base-content/70">
+        <span
+          className={
+            accent === 'warning'
+              ? 'shrink-0 text-warning'
+              : accent === 'muted'
+                ? 'shrink-0 text-base-content/55'
+                : 'shrink-0 text-primary'
+          }
+        >
+          {icon}
+        </span>
+        <span className="truncate">{title}</span>
+        {onClick && (
+          <ArrowUpRight
+            size={13}
+            className="ml-auto shrink-0 text-base-content/40"
+            aria-hidden="true"
+          />
+        )}
+      </div>
+      <div className="mt-1 truncate text-lg font-semibold leading-tight" title={value}>
+        {value}
+      </div>
+    </>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        className="min-w-0 rounded-lg border border-base-content/10 bg-base-100/65 p-2.5 text-left transition-colors hover:border-base-content/20 hover:bg-base-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
+        onClick={onClick}
+      >
+        {content}
+      </button>
+    );
+  }
+
   return (
-    <div className="rounded-2xl border border-base-300 bg-base-200/50 p-4">
-      <div className="flex items-center gap-2 text-base-content/50">
-        {icon}
-        <span className="text-xs font-medium uppercase tracking-wide truncate">{title}</span>
-      </div>
-      <div className="mt-2 text-2xl font-semibold tabular-nums leading-tight">{value}</div>
-      <div className="mt-0.5 text-xs text-base-content/50 truncate" title={desc}>
-        {desc}
-      </div>
+    <div className="min-w-0 rounded-lg border border-base-content/10 bg-base-100/65 p-2.5">
+      {content}
     </div>
   );
 }

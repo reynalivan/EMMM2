@@ -16,6 +16,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import type { WorkspaceObjectNode } from '@/entities/workspace';
 import { cn, getFileUrl } from '../../../shared/lib/utils';
 import { useActiveGame } from '@/entities/game';
@@ -286,7 +287,7 @@ function ObjectRowItemInner({
         <div className="relative flex items-center min-h-4 w-full text-xs text-base-content/40">
           {isDisabled && (
             <div className="absolute inset-y-0 left-0 flex items-center opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-10 pointer-events-none">
-              <span className="font-bold text-[10px] text-error flex items-center gap-1 drop-shadow-sm uppercase tracking-wider">
+              <span className="flex items-center gap-1 text-xs font-medium text-error">
                 <PowerOff size={10} /> {t('item.disabled_overlay')}
               </span>
             </div>
@@ -303,27 +304,27 @@ function ObjectRowItemInner({
             {meta.weapon_type && (
               <>
                 <Sword size={10} className="shrink-0 text-base-content/30" />
-                <span className="truncate text-[11px]">{meta.weapon_type}</span>
+                <span className="truncate text-xs">{meta.weapon_type}</span>
               </>
             )}
             <WorkspaceSwitchLabel
               node={obj}
               policy={displayedSwitchPolicy}
-              className="truncate text-[11px]"
+              className="truncate text-xs"
             />
             {meta.path && !meta.weapon_type && !switchPolicy.label && (
-              <span className="truncate text-[11px]">{meta.path}</span>
+              <span className="truncate text-xs">{formatWindowsPath(meta.path)}</span>
             )}
             {meta.rarity ? (
               <span className="flex items-center gap-0.5 text-warning/70">
                 <Star size={10} className="fill-current" />
-                <span className="text-[10px] tabular-nums">{meta.rarity}</span>
+                <span className="text-xs tabular-nums">{meta.rarity}</span>
               </span>
             ) : null}
             {meta.gender && (
               <span className="flex items-center gap-0.5">
                 <Users size={10} className="text-base-content/30" />
-                <span className="text-[10px]">{meta.gender}</span>
+                <span className="text-xs">{meta.gender}</span>
               </span>
             )}
           </div>
@@ -332,7 +333,7 @@ function ObjectRowItemInner({
 
       {/* Selection indicator bar */}
       {isSelected && !isBulkSelected && (
-        <div className="absolute right-0 top-1/2 -translate-y-1/2 w-1 h-8 bg-primary rounded-l-full shadow-[0_0_10px_-2px_var(--color-primary)]" />
+        <div className="absolute right-0 top-1/2 h-8 w-1 -translate-y-1/2 rounded-l-full bg-primary" />
       )}
     </div>
   );

@@ -14,7 +14,7 @@ export interface BulkBarAction {
 
 interface BulkActionBarLabels {
   clear: string;
-  /** Floating: caption under the count. Inline: full "{count} selected" text. */
+  /** Floating: selected label next to the count. Inline: full "{count} selected" text. */
   count: string;
   safe: string;
   unsafe: string;
@@ -146,7 +146,7 @@ export default function BulkActionBar({
       >
         <ul tabIndex={0} className="menu w-full whitespace-nowrap p-2">
           {labels.menuTitle && (
-            <li className="menu-title px-4 py-1.5 text-[10px] uppercase font-bold text-muted">
+            <li className="menu-title px-4 py-1.5 text-xs font-medium text-base-content/55">
               {labels.menuTitle}
             </li>
           )}
@@ -211,11 +211,9 @@ export default function BulkActionBar({
             <X size={iconSize} />
           </button>
           {isFloating ? (
-            <div className="flex flex-col leading-none">
+            <div className="flex items-baseline gap-1.5 whitespace-nowrap leading-none">
               <span className="text-sm font-bold tabular-nums">{count}</span>
-              <span className="text-[10px] uppercase tracking-wider opacity-70 font-semibold">
-                {labels.count}
-              </span>
+              <span className="text-xs font-medium text-base-content/65">{labels.count}</span>
             </div>
           ) : (
             <span className="text-xs font-semibold tabular-nums">{labels.count}</span>

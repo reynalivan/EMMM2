@@ -50,7 +50,7 @@ export function BrowserLibraryPanel({
     <aside
       role="complementary"
       aria-label={t('library.title')}
-      className={`flex h-full min-h-0 flex-col border-l border-base-200 bg-base-100 shadow-2xl ${
+      className={`flex h-full min-h-0 flex-col border-l border-base-200 bg-base-100 ${
         layout === 'docked' ? 'w-[512px] shrink-0' : 'w-full'
       }`}
     >

@@ -6,6 +6,7 @@ use crate::modules::settings::application::config::{AppSettings, ConfigService};
 use crate::platform::fs::guard::{validate_path, ModFolderIdentityProof, ValidatedPath};
 use crate::shared::errors::AppError;
 use secrecy::ExposeSecret;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{Emitter, Manager, State};
@@ -21,6 +22,17 @@ fn emit_game_activation_status(
 
 const AI_CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_AI_BASE_URL: &str = "https://api.openai.com/v1";
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "status", content = "data", rename_all = "snake_case")]
+pub enum ModViewerLaunchOutcome {
+    Started {
+        receipt: crate::modules::library::api::mod_health::types::ModViewerLaunchReceipt,
+    },
+    CompatibilityRequired {
+        plan: crate::modules::library::api::mod_health::types::ModViewerCompatibilityPlan,
+    },
+}
 
 use crate::modules::settings::api::SaveSettingsResult;
 
@@ -535,14 +547,41 @@ pub fn set_mod_viewer_executable(
 pub async fn launch_mod_viewer(
     game_id: String,
     mod_folder: String,
+    compatibility_plan: Option<
+        crate::modules::library::api::mod_health::types::ModViewerCompatibilityPlan,
+    >,
     config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
-) -> Result<crate::modules::library::api::mod_health::types::ModViewerLaunchReceipt, AppError> {
+) -> Result<ModViewerLaunchOutcome, AppError> {
     let (executable, game_type) = mod_viewer_launch_inputs(&config, &game_id)?;
     ensure_mod_viewer_supports(game_type)?;
     ensure_configured_mod_viewer_executable(&executable)?;
 
-    let prepared = prepare_mod_viewer_launch(&config, &op_lock, &game_id, &mod_folder).await?;
+    let target_folder = validate_mod_viewer_folder(&config, &game_id, &mod_folder)?;
+    let detected_plan = crate::modules::library::api::mod_health::viewer_compatibility::
+        inspect_mod_viewer_compatibility(&target_folder)?;
+    match (&compatibility_plan, &detected_plan) {
+        (None, Some(plan)) => {
+            return Ok(ModViewerLaunchOutcome::CompatibilityRequired { plan: plan.clone() });
+        }
+        (Some(expected), Some(current)) if expected == current => {}
+        (Some(_), _) => {
+            return Err(AppError::Validation(
+                "The mod changed after the viewer compatibility prompt; try opening it again"
+                    .to_string(),
+            ));
+        }
+        (None, None) => {}
+    }
+
+    let prepared = prepare_mod_viewer_launch(
+        &config,
+        &op_lock,
+        &game_id,
+        &mod_folder,
+        compatibility_plan.as_ref(),
+    )
+    .await?;
     let disabled_ini = should_pass_disabled_ini(&prepared.folder)?;
     let mut command = build_mod_viewer_command(&executable, &prepared.folder, disabled_ini);
     command.spawn().map_err(|error| {
@@ -550,7 +589,9 @@ pub async fn launch_mod_viewer(
             "Failed to start 3DMigoto Mod Viewer: {error}. Check Settings > Integrations."
         ))
     })?;
-    Ok(prepared.receipt)
+    Ok(ModViewerLaunchOutcome::Started {
+        receipt: prepared.receipt,
+    })
 }
 
 struct PreparedModViewerLaunch {
@@ -564,6 +605,9 @@ async fn prepare_mod_viewer_launch(
     op_lock: &MutationCoordinator,
     game_id: &str,
     requested_mod_folder: &str,
+    compatibility_plan: Option<
+        &crate::modules::library::api::mod_health::types::ModViewerCompatibilityPlan,
+    >,
 ) -> Result<PreparedModViewerLaunch, AppError> {
     let mod_folder = validate_mod_viewer_folder(config, game_id, requested_mod_folder)?;
     let folder_proof = ModFolderIdentityProof::capture(config, &mod_folder)?;
@@ -571,6 +615,11 @@ async fn prepare_mod_viewer_launch(
         .acquire_exempt(MutationExemption::ExternalToolLaunch)
         .await?;
     folder_proof.validate(config)?;
+    if let Some(plan) = compatibility_plan {
+        crate::modules::library::api::mod_health::viewer_compatibility::
+            apply_mod_viewer_compatibility(&mod_folder, plan)?;
+        folder_proof.validate(config)?;
+    }
     let receipt_game_id = game_id.to_string();
     let receipt_folder = requested_mod_folder.to_string();
     let receipt_root = mod_folder.clone();
@@ -912,6 +961,7 @@ mod tests {
             &coordinator,
             "viewer-game",
             folder.to_str().unwrap(),
+            None,
         )
         .await
         .unwrap();
@@ -928,6 +978,64 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn confirmed_viewer_compatibility_is_backed_up_before_receipt_capture() {
+        use crate::modules::mutation::coordinator::MutationCoordinator;
+        let (_temp, config, folder) = viewer_fixture().await;
+        let original = "[TextureOverridefoo]\n\
+hash = 01234567\n\
+vb0 = Resourcefoo\n\
+\n\
+[TextureOverridefooA]\n\
+hash = 89abcdef\n\
+match_first_index = 0\n\
+ib = ResourcefooAIB\n\
+\n\
+[Resourcefoo]\n\
+type = Buffer\n\
+stride = 24\n\
+filename = foo.buf\n\
+\n\
+[ResourcefooAIB]\n\
+type = Buffer\n\
+format = DXGI_FORMAT_R32_UINT\n\
+filename = fooA.ib\n";
+        std::fs::write(folder.join("foo.ini"), original).unwrap();
+        std::fs::write(folder.join("foo.buf"), [0_u8; 24]).unwrap();
+        std::fs::write(folder.join("fooA.ib"), [0_u8; 4]).unwrap();
+        let plan = crate::modules::library::api::mod_health::viewer_compatibility::
+            inspect_mod_viewer_compatibility(&folder)
+            .unwrap()
+            .unwrap();
+
+        let prepared = prepare_mod_viewer_launch(
+            &config,
+            &MutationCoordinator::unconfigured(),
+            "viewer-game",
+            folder.to_str().unwrap(),
+            Some(&plan),
+        )
+        .await
+        .unwrap();
+
+        let updated = std::fs::read(folder.join("foo.ini")).unwrap();
+        assert!(String::from_utf8_lossy(&updated).contains("[TextureOverridefooPosition]"));
+        assert_eq!(
+            std::fs::read(folder.join("foo.ini.bak")).unwrap(),
+            original.as_bytes()
+        );
+        let receipt_entry = prepared
+            .receipt
+            .file_manifest
+            .iter()
+            .find(|entry| entry.relative_path == "foo.ini")
+            .expect("receipt includes prepared INI");
+        assert_eq!(
+            receipt_entry.blake3,
+            blake3::hash(&updated).to_hex().to_string()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn viewer_receipt_refuses_a_folder_renamed_while_waiting_for_the_lease() {
         use crate::modules::mutation::coordinator::{MutationCoordinator, MutationExemption};
         use std::future::Future;
@@ -938,7 +1046,8 @@ mod tests {
             .await
             .unwrap();
         let requested = folder.to_string_lossy().into_owned();
-        let preparing = prepare_mod_viewer_launch(&config, &coordinator, "viewer-game", &requested);
+        let preparing =
+            prepare_mod_viewer_launch(&config, &coordinator, "viewer-game", &requested, None);
         tokio::pin!(preparing);
         let blocked = std::future::poll_fn(|cx| {
             std::task::Poll::Ready(preparing.as_mut().poll(cx).is_pending())

@@ -15,6 +15,7 @@ import type {
 } from '../../../shared/api/tauri/bindings.gen';
 import type { ObjectSummary } from '@/entities/game-object';
 import { archiveErrorKindFromStoredMessage } from '../../../shared/lib/appError';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import { destinationDecision } from '../utils/importBatchDecision';
 import { ImportBatchWizardDestinationPanel } from './ImportBatchWizardDestinationPanel';
 import { ImportSourcePreviewCard } from './ImportSourcePreviewCard';
@@ -286,7 +287,7 @@ export function ImportBatchWizardItemRow({
                 <button
                   type="button"
                   className="truncate text-left hover:text-primary hover:underline"
-                  title={item.sourcePath}
+                  title={formatWindowsPath(item.sourcePath)}
                   onClick={() => void onRevealSource(item)}
                 >
                   {shortPath(item.sourcePath)}
@@ -477,9 +478,9 @@ export function ImportBatchWizardItemRow({
 }
 
 function shortPath(path: string): string {
-  const parts = path.split(/[\\/]+/).filter(Boolean);
-  if (parts.length <= 2) return parts.join('/');
-  return `…/${parts.slice(-2).join('/')}`;
+  const parts = formatWindowsPath(path).split('\\').filter(Boolean);
+  if (parts.length <= 2) return parts.join('\\');
+  return `…\\${parts.slice(-2).join('\\')}`;
 }
 
 function withoutDisabledPrefix(name: string): string {

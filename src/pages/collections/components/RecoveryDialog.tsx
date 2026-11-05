@@ -63,13 +63,13 @@ export function RecoveryDialog({ tasks, onResolved }: RecoveryDialogProps) {
       aria-labelledby="recovery-dialog-title"
       onCancel={(event) => event.preventDefault()}
     >
-      <div className="bg-base-100 rounded-xl shadow-2xl max-w-lg w-full overflow-hidden border border-error/20">
-        <div className="bg-error/10 p-6 flex items-start gap-4 border-b border-error/10">
-          <div className="bg-error/20 p-3 rounded-full text-error shrink-0">
-            <AlertTriangle size={32} />
+      <div className="modal-box w-full max-w-lg overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-none">
+        <div className="flex items-start gap-3 border-b border-base-content/10 p-5">
+          <div className="shrink-0 rounded-md bg-base-200 p-1.5 text-warning">
+            <AlertTriangle size={18} />
           </div>
           <div>
-            <h2 id="recovery-dialog-title" className="text-xl font-bold text-error mb-1">
+            <h2 id="recovery-dialog-title" className="mb-1 text-base font-medium text-base-content">
               {t('recovery.title')}
             </h2>
             <p className="text-base-content/70 text-sm">{t('recovery.desc')}</p>
@@ -102,8 +102,8 @@ export function RecoveryDialog({ tasks, onResolved }: RecoveryDialogProps) {
             ))}
           </div>
 
-          <p className="text-sm mb-6 p-3 bg-warning/10 text-warning-content rounded-lg border border-warning/20">
-            <span className="font-bold flex items-center gap-2 mb-1">
+          <p className="mb-5 rounded-md border border-warning/20 bg-warning/5 p-3 text-sm text-base-content/80">
+            <span className="mb-1 flex items-center gap-2 font-medium text-warning">
               <RotateCcw size={16} /> {t('recovery.important')}
             </span>
             {t('recovery.warning')}

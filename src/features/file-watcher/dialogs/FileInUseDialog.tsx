@@ -13,6 +13,7 @@ import {
   formatAppError,
 } from '@/shared/lib/appError';
 import { pathBasename } from '@/shared/lib/pathKey';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import { useDialogSync } from '@/shared/lib/hooks/useDialogSync';
 
 export function FileInUseDialog() {
@@ -184,10 +185,13 @@ export function FileInUseDialog() {
       }}
       onClose={closeDialog}
     >
-      <div className="modal-box max-w-xl border border-warning/20 bg-base-200" aria-busy={busy}>
+      <div
+        className="modal-box max-w-xl border border-base-content/10 bg-base-100 shadow-none"
+        aria-busy={busy}
+      >
         <div className="flex items-center gap-3 mb-4">
-          <AlertCircle className="w-5 h-5 text-warning shrink-0" />
-          <h3 id="file-in-use-title" className="text-xl font-bold">
+          <AlertCircle className="size-[18px] shrink-0 text-warning" />
+          <h3 id="file-in-use-title" className="text-base font-medium">
             {t('file_in_use.title')}
           </h3>
         </div>
@@ -195,7 +199,7 @@ export function FileInUseDialog() {
           <p className="text-sm text-base-content/70">
             {t('file_in_use.description', { folderName })}
           </p>
-          <p className="text-xs break-all text-base-content/70">{data.path}</p>
+          <p className="text-xs break-all text-base-content/70">{formatWindowsPath(data.path)}</p>
           {processes.length > 0 ? (
             <ul className="bg-base-300 rounded-lg p-3 max-h-56 overflow-y-auto space-y-3">
               {processes.map((process) => (

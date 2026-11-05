@@ -50,11 +50,11 @@ export default function DuplicateWarningModal({
 
   return (
     <dialog ref={dialogRef} className="modal modal-bottom sm:modal-middle" onClose={onCancel}>
-      <div className="modal-box bg-base-100 border border-base-content/10 shadow-2xl max-w-md">
+      <div className="modal-box max-w-md border border-base-content/10 bg-base-100 shadow-none">
         {/* Header */}
         <div className="flex items-start gap-3">
-          <div className="p-2 rounded-lg bg-warning/10 text-warning">
-            <AlertTriangle size={20} />
+          <div className="shrink-0 rounded-md bg-base-200 p-1.5 text-warning">
+            <AlertTriangle size={18} />
           </div>
           <div className="flex-1 min-w-0">
             <h3 className="font-semibold text-base text-base-content">
@@ -74,7 +74,7 @@ export default function DuplicateWarningModal({
         {/* Duplicate list */}
         {duplicates.length > 0 && (
           <div className="mt-3 bg-base-200/50 rounded-lg p-3 border border-base-content/5">
-            <p className="text-xs font-medium text-base-content/40 uppercase tracking-wider mb-2">
+            <p className="mb-2 text-xs font-medium text-base-content/65">
               {t('duplicate_warning.currently_enabled')}
             </p>
             <ul className="space-y-1">

@@ -7,6 +7,8 @@ const discovery = vi.hoisted(() => ({
   scan: vi.fn().mockResolvedValue(undefined),
   cancel: vi.fn(),
   validate: vi.fn().mockResolvedValue(undefined),
+  candidates: [] as Array<{ game_type: number; executable_path: string }>,
+  completedTypes: [] as number[],
 }));
 
 vi.mock('@/features/game-executable-detection', () => ({
@@ -46,6 +48,8 @@ describe('AutoDetectResult (TC-03)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     discovery.validate.mockResolvedValue(undefined);
+    discovery.candidates = [];
+    discovery.completedTypes = [];
   });
 
   it('renders games correctly', () => {
@@ -64,13 +68,12 @@ describe('AutoDetectResult (TC-03)', () => {
       />,
     );
 
-    const title = screen.getByText('2 Games Found!');
+    const title = screen.getByText('2 games found');
     expect(title).toHaveClass('text-base-content');
     expect(title).not.toHaveClass('text-transparent');
     expect(screen.getByText('Game 1')).toBeInTheDocument();
     expect(screen.getByText('Game 2')).toBeInTheDocument();
-    // Check for the new big checkmark icon (and the one in the button)
-    expect(screen.getAllByTestId('icon-check')).toHaveLength(2);
+    expect(discovery.scan).not.toHaveBeenCalled();
   });
 
   it('handles empty state properly', () => {
@@ -84,7 +87,7 @@ describe('AutoDetectResult (TC-03)', () => {
       />,
     );
 
-    expect(screen.getByText('0 Games Found!')).toBeInTheDocument();
+    expect(screen.getByText('0 games found')).toBeInTheDocument();
   });
 
   it('identifies XXMI-managed games without a standalone warning', () => {
@@ -114,7 +117,7 @@ describe('AutoDetectResult (TC-03)', () => {
     );
 
     expect(screen.getByText('Managed by XXMI')).toBeInTheDocument();
-    expect(screen.queryByText('Setup Warnings — you can still proceed')).not.toBeInTheDocument();
+    expect(screen.queryByText('Setup warnings · you can continue')).not.toBeInTheDocument();
   });
 
   it('triggers callbacks', async () => {
@@ -134,13 +137,13 @@ describe('AutoDetectResult (TC-03)', () => {
     fireEvent.click(screen.getByText('Back to Welcome'));
     expect(mockOnGoBack).toHaveBeenCalled();
 
-    fireEvent.click(screen.getByText('Add Another'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add another' }));
     expect(mockOnAddMore).toHaveBeenCalled();
 
-    fireEvent.click(screen.getByText('Confirm'));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() => expect(mockOnContinue).toHaveBeenCalled());
 
-    const removeBtn = screen.getByTitle('Remove from detection');
+    const removeBtn = screen.getByRole('button', { name: 'Remove game' });
     fireEvent.click(removeBtn);
     expect(mockOnRemoveGame).toHaveBeenCalledWith('g1');
   });
@@ -171,23 +174,44 @@ describe('AutoDetectResult (TC-03)', () => {
 
   it('scans duplicate game types once and applies a selection to only its importer draft', async () => {
     renderDraft([game('first'), game('second')]);
-    fireEvent.click(screen.getByText('Detect executable locations'));
     expect(discovery.scan).toHaveBeenCalledWith([0]);
     fireEvent.click(screen.getByText('Select onboarding-executable-second'));
-    fireEvent.click(screen.getByText('Confirm'));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() => expect(mockOnContinue).toHaveBeenCalled());
     expect(mockOnContinue.mock.calls[0][0]).toEqual([
       game('first'),
-      { ...game('second'), game_exe: 'C:/Detected/Game.exe' },
+      { ...game('second'), game_exe: 'C:\\Detected\\Game.exe' },
     ]);
     expect(discovery.validate.mock.calls[0][1]).toEqual(
-      new Map([['second', 'C:/Detected/Game.exe']]),
+      new Map([['second', 'C:\\Detected\\Game.exe']]),
     );
+  });
+
+  it('automatically fills one unambiguous executable with a Windows-formatted path', async () => {
+    discovery.candidates = [{ game_type: 0, executable_path: 'C:/Games/Game.exe' }];
+    discovery.completedTypes = [0];
+    const view = renderDraft([game('first')]);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('onboarding-executable-first')).toHaveValue(
+        'C:\\Games\\Game.exe',
+      ),
+    );
+    expect(discovery.scan).toHaveBeenCalledWith([0]);
+    expect(screen.queryByText('Detect executable locations')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Detect' })).not.toBeInTheDocument();
+    expect(view.container).toHaveTextContent('C:\\XXMI\\first');
+
+    fireEvent.change(screen.getByLabelText('onboarding-executable-first'), {
+      target: { value: '' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(mockOnContinue).toHaveBeenCalledWith([game('first')]));
   });
 
   it('keeps empty executable paths optional and cancels discovery before continuing', async () => {
     renderDraft([game('first')]);
-    fireEvent.click(screen.getByText('Confirm'));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() => expect(mockOnContinue).toHaveBeenCalledWith([game('first')]));
     expect(discovery.cancel).toHaveBeenCalled();
     expect(discovery.validate).toHaveBeenCalledWith([game('first')], new Map());
@@ -197,16 +221,16 @@ describe('AutoDetectResult (TC-03)', () => {
     discovery.validate.mockRejectedValueOnce(new Error('Executable was moved'));
     renderDraft([game('first')]);
     fireEvent.click(screen.getByText('Select onboarding-executable-first'));
-    fireEvent.click(screen.getByText('Confirm'));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Executable was moved');
     expect(mockOnContinue).not.toHaveBeenCalled();
     expect(screen.getByLabelText('onboarding-executable-first')).toHaveValue(
-      'C:/Detected/Game.exe',
+      'C:\\Detected\\Game.exe',
     );
     fireEvent.change(screen.getByLabelText('onboarding-executable-first'), {
       target: { value: 'C:/Custom.exe' },
     });
-    fireEvent.click(screen.getByText('Confirm'));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() => expect(mockOnContinue).toHaveBeenCalled());
     expect(discovery.validate.mock.calls[1][1]).toEqual(new Map());
   });
@@ -219,7 +243,7 @@ describe('AutoDetectResult (TC-03)', () => {
       }),
     );
     renderDraft([game('first')]);
-    fireEvent.click(screen.getByText('Confirm'));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     fireEvent.click(screen.getByText('Back to Welcome'));
     await act(async () => {
       resolve();

@@ -84,7 +84,7 @@ export default function CreateFolderDialog({
       onClose={handleClose}
       onClick={handleBackdropClick}
     >
-      <div className="modal-box w-11/12 max-w-sm border border-base-content/10 bg-base-100 shadow-2xl">
+      <div className="modal-box w-11/12 max-w-sm border border-base-content/10 bg-base-100 shadow-none">
         <button
           type="button"
           className="btn btn-ghost btn-sm btn-square absolute right-3 top-3"
@@ -96,7 +96,7 @@ export default function CreateFolderDialog({
         </button>
 
         <div className="flex items-center gap-3 pr-8">
-          <div className="rounded-lg bg-primary/10 p-2 text-primary">
+          <div className="rounded-md bg-base-200 p-2 text-base-content/70">
             <FolderPlus size={18} aria-hidden="true" />
           </div>
           <div>

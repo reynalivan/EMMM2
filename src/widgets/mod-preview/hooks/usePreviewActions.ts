@@ -130,7 +130,6 @@ export function usePreviewActions({
 
       const bytes = Array.from(new Uint8Array(await imageBlob.arrayBuffer()));
       await saveImageBytes(bytes);
-      toast.success(t('preview:gallery.thumbnail_pasted'));
     } catch (error) {
       toast.error(t('preview:gallery.paste_error', { error: formatAppError(error) }));
     }
@@ -164,7 +163,6 @@ export function usePreviewActions({
       try {
         const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
         await saveImageBytes(bytes, target);
-        toast.success(t('preview:gallery.menu.thumbnail_imported'));
       } catch (error) {
         toast.error(t('preview:gallery.import_error', { error: formatAppError(error) }));
       }

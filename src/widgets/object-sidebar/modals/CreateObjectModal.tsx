@@ -231,7 +231,7 @@ export default function CreateObjectModal({
       aria-labelledby="create-object-title"
       onClose={handleClose}
     >
-      <div className="modal-box relative w-11/12 max-w-md">
+      <div className="modal-box relative w-11/12 max-w-md border border-base-content/10 bg-base-100 shadow-none">
         <button
           className="btn btn-sm btn-circle absolute right-2 top-2"
           onClick={handleClose}
@@ -240,7 +240,7 @@ export default function CreateObjectModal({
           <X size={16} />
         </button>
 
-        <h3 id="create-object-title" className="font-bold text-lg mb-4">
+        <h3 id="create-object-title" className="mb-4 text-base font-medium">
           {t('create_modal.title')}
         </h3>
 

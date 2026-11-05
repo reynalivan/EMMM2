@@ -59,7 +59,7 @@ export default function IniEditorSection({
       <div
         className={`${
           shouldStickToolbar
-            ? 'glass-surface sticky top-[calc(var(--workspace-topbar-height)+var(--preview-header-height))] z-10 -mx-6 px-6'
+            ? 'sticky top-[calc(var(--workspace-topbar-height)+var(--preview-header-height))] z-10 -mx-6 bg-base-100 px-6'
             : 'bg-transparent'
         } mb-2 flex items-center justify-between border-b border-base-content/10 py-2`}
       >
@@ -148,7 +148,7 @@ export default function IniEditorSection({
                       {fileGroup.fileName}
                     </span>
                   </div>
-                  <div className="ml-2 flex shrink-0 items-center gap-1.5 pr-2 text-[10px] text-base-content/50">
+                  <div className="ml-2 flex shrink-0 items-center gap-1.5 pr-2 text-xs text-base-content/65">
                     <span className="hidden sm:inline">{fileGroup.rangeLabel}</span>
                     <span>{t('preview:ini_editor.binding_count', { count: bindingCount })}</span>
                     {changedCount > 0 && (
@@ -310,7 +310,7 @@ export default function IniEditorSection({
                               .map((field) => (
                                 <div
                                   key={field.id}
-                                  className="flex items-center px-1.5 py-1 rounded-sm text-[10px] font-mono bg-base-300/30 border border-base-content/5 text-base-content/60 leading-tight"
+                                  className="flex items-center rounded-sm border border-base-content/5 bg-base-300/30 px-1.5 py-1 font-mono text-xs leading-tight text-base-content/70"
                                 >
                                   <span className="text-muted mr-1">{field.label}:</span>
                                   <span className="break-all font-medium text-base-content/80">

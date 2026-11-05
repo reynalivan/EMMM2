@@ -14,23 +14,51 @@
   },
   "actions": {
     "quick_play": "Main Cepat",
+    "play_games": "Mainkan game",
     "mods_manager": "Manajer Mod",
+    "mods_manager_desc": "Jelajahi dan atur pustaka mod",
     "mod_inbox": "Kotak Masuk Mod",
+    "mod_inbox_desc": "Tinjau mod yang baru masuk",
     "storage_optimizer": "Pengoptimal Penyimpanan",
     "collections": "Koleksi",
     "settings": "Pengaturan",
     "discover": "Temukan",
+    "discover_desc": "Cari mod dan alat",
     "downloads": "Unduhan",
+    "downloads_desc": "Lihat file yang diunduh",
     "setup_executable": "Atur executable"
   },
   "stats": {
-    "total_mods": "Total Mod",
+    "total_mods": "Total mod",
     "enabled": "aktif",
     "disabled": "nonaktif",
     "games": "Game",
     "configured": "Terkonfigurasi",
     "collections": "Koleksi",
-    "presets_desc": "Preset tersimpan"
+    "presets_desc": "Preset tersimpan",
+    "open_collections": "Lihat koleksi tersimpan",
+    "hash_conflicts": "Konflik hash mod",
+    "folder_conflicts": "Konflik folder",
+    "storage_checking": "Memeriksa…",
+    "storage_check_failed": "Perlu cek ulang",
+    "open_report": "Buka laporan"
+  },
+  "sections": {
+    "mod_library": "Pustaka Mod",
+    "manage_mods": "Kelola mod",
+    "discover": "Temukan mod"
+  },
+  "conflict_pages": {
+    "hash_page_description": "{{count}} konflik hash aktif untuk {{game}}.",
+    "folder_page_description": "{{count}} konflik nama folder untuk {{game}}.",
+    "read_only_notice": "Tinjau detail konflik di sini. Gunakan dialog untuk mengubahnya.",
+    "open_dialog": "Selesaikan di dialog",
+    "refresh": "Muat ulang",
+    "loading": "Memuat konflik…",
+    "load_failed": "Konflik mod tidak dapat dimuat.",
+    "retry": "Coba lagi",
+    "folder_candidate_count": "{{count}} folder",
+    "empty_folder": "Tidak ada konflik folder."
   },
   "identity_suggestions": {
     "setup_title": "Siapkan katalog",
@@ -87,7 +115,12 @@
     "loading": "Memuat pemetaan tombol aktif",
     "load_error": "Pemetaan tombol tidak tersedia. Coba indexing ulang atau kembali ke Home untuk mencoba lagi.",
     "title": "Pemetaan Tombol Aktif",
-    "table_mod": "Mod",
+    "keyviewer_hint": "Overlay KeyViewer",
+    "keyviewer_toggle": "Aktifkan atau nonaktifkan overlay KeyViewer",
+    "keyviewer_enabled": "Aktif",
+    "keyviewer_disabled": "Nonaktif",
+    "keyviewer_settings": "Buka pengaturan hotkey",
+    "table_mod": "Info",
     "table_section": "Bagian",
     "table_key": "Tombol",
     "table_back": "Kembali",
@@ -105,6 +138,19 @@
     "filter_unclassified": "Tanpa klasifikasi",
     "clear_filters": "Hapus filter",
     "no_matches": "Tidak ada pemetaan tombol yang cocok dengan filter",
-    "alias": "Alias: {{alias}}"
+    "alias": "Alias: {{alias}}",
+    "group_count_one": "{{count}} pemetaan",
+    "group_count_other": "{{count}} pemetaan",
+    "expand_group": "Buka pemetaan {{mod}}",
+    "collapse_group": "Tutup pemetaan {{mod}}",
+    "edit_title": "Edit pemetaan tombol",
+    "edit_help": "Ubah binding tombol atau back yang sudah ada, atau rekam kombinasi dari keyboard.",
+    "edit_field": "Edit {{field}} untuk {{mod}}",
+    "edit_loading": "Memuat pemetaan INI…",
+    "edit_missing": "Pemetaan ini tidak ditemukan lagi di INI mod. Muat ulang dashboard lalu coba lagi.",
+    "edit_ambiguous": "Ada beberapa entri INI yang cocok. Buka mod di Preview untuk mengeditnya.",
+    "edit_not_supported": "INI ini tidak dapat dibaca dalam mode terstruktur, jadi belum bisa diedit di sini.",
+    "edit_unavailable": "Detail pemetaan belum lengkap. Muat ulang dashboard lalu coba lagi.",
+    "edit_failed": "Gagal menyimpan pemetaan tombol: {{error}}"
   }
 }

@@ -6,7 +6,7 @@ use crate::modules::ingestion::application::import_batch::types::{
     ReviewReasonCode, SourceFingerprint, StableCategory, TargetComparison, TargetComparisonOutcome,
     TargetMode,
 };
-use sqlx::{Row, SqliteConnection, SqlitePool};
+use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection, SqlitePool};
 use std::path::Path;
 use std::str::FromStr;
 
@@ -109,31 +109,46 @@ async fn insert_batch_records(
     .execute(&mut *conn)
     .await?;
 
-    for (source_order, item) in items.iter().enumerate() {
-        sqlx::query(
+    for (chunk_index, item_chunk) in items.chunks(IMPORT_JOB_INSERT_BATCH_SIZE).enumerate() {
+        let indexed_items = item_chunk
+            .iter()
+            .enumerate()
+            .map(|(chunk_offset, item)| {
+                let source_order = chunk_index * IMPORT_JOB_INSERT_BATCH_SIZE + chunk_offset;
+                i64::try_from(source_order)
+                    .map(|source_order| (source_order, item))
+                    .map_err(|_| {
+                        decode_error("source order exceeds supported integer range".to_string())
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut query = QueryBuilder::<Sqlite>::new(
             "INSERT INTO import_jobs
              (id, batch_id, game_id, archive_path, source_kind, source_path, source_group_id,
               staging_path, planned_name, source_order, root_order, status, match_confidence,
-              confidence_tier, decision)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'discovered', 0, 'no_match', 'pending')",
-        )
-        .bind(&item.id)
-        .bind(&batch.id)
-        .bind(&batch.game_id)
-        .bind(&item.source_path)
-        .bind(item.source_kind.as_str())
-        .bind(&item.source_path)
-        .bind(&item.id)
-        .bind(&item.staging_path)
-        .bind(&item.planned_name)
-        .bind(i64::try_from(source_order).map_err(|_| {
-            decode_error("source order exceeds supported integer range".to_string())
-        })?)
-        .execute(&mut *conn)
-        .await?;
+              confidence_tier, decision) ",
+        );
+        query.push_values(indexed_items, |mut row, (source_order, item)| {
+            row.push_bind(&item.id)
+                .push_bind(&batch.id)
+                .push_bind(&batch.game_id)
+                .push_bind(&item.source_path)
+                .push_bind(item.source_kind.as_str())
+                .push_bind(&item.source_path)
+                .push_bind(&item.id)
+                .push_bind(&item.staging_path)
+                .push_bind(&item.planned_name)
+                .push_bind(source_order)
+                .push("0, 'discovered', 0, 'no_match', 'pending'");
+        });
+        query.build().execute(&mut *conn).await?;
     }
     Ok(())
 }
+
+/// Ten bound values per item; 90 rows stay below SQLite's traditional 999
+/// parameter limit while reducing per-row SQL execution overhead.
+const IMPORT_JOB_INSERT_BATCH_SIZE: usize = 90;
 
 /// Creates a Mod Inbox batch while holding SQLite's write reservation.
 ///
@@ -147,21 +162,25 @@ pub async fn create_mod_inbox_batch_if_sources_available(
     let mut conn = db.acquire().await?;
     sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
     let operation = async {
-        for item in items {
-            let conflict = sqlx::query(
+        for item_chunk in items.chunks(ACTIVE_SOURCE_PATH_BATCH_SIZE) {
+            let placeholders = std::iter::repeat_n("?", item_chunk.len())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
                 "SELECT j.source_path, b.id AS batch_id
                  FROM import_jobs j
                  JOIN import_batches b ON b.id = j.batch_id
                  WHERE b.game_id = ? AND b.flow = 'ready_to_move'
                    AND b.status NOT IN ('done', 'failed', 'cancelled')
-                   AND j.source_path = ? COLLATE NOCASE
-                 LIMIT 1",
-            )
-            .bind(&batch.game_id)
-            .bind(&item.source_path)
-            .fetch_optional(&mut *conn)
-            .await?;
-            if let Some(row) = conflict {
+                   AND j.source_path COLLATE NOCASE IN ({placeholders})
+                 ORDER BY b.updated_at DESC
+                 LIMIT 1"
+            );
+            let mut query = sqlx::query(&sql).bind(&batch.game_id);
+            for item in item_chunk {
+                query = query.bind(&item.source_path);
+            }
+            if let Some(row) = query.fetch_optional(&mut *conn).await? {
                 return Ok(Some(ActiveModInboxSource {
                     source_path: row.try_get("source_path")?,
                     batch_id: row.try_get("batch_id")?,
@@ -436,6 +455,7 @@ pub async fn list_active_mod_inbox_sources_for_paths(
 #[cfg(test)]
 mod active_source_tests {
     use super::*;
+    use crate::test_utils::{insert_test_game, TestGameFixture};
 
     #[tokio::test]
     async fn selected_source_queries_are_chunked_below_the_sqlite_parameter_limit() {
@@ -453,6 +473,63 @@ mod active_source_tests {
         .unwrap();
 
         assert!(sources.is_empty());
+    }
+
+    #[tokio::test]
+    async fn mod_inbox_batch_inserts_and_checks_more_than_500_sources() {
+        let context = crate::test_utils::init_test_db().await;
+        insert_test_game(
+            &context.pool,
+            &TestGameFixture {
+                id: "gimi",
+                name: "Genshin",
+                game_type: crate::modules::games::domain::models::GameType::Gimi,
+                path: "C:/Games/Genshin",
+                mods_path: Some("C:/Games/Genshin/Mods"),
+            },
+        )
+        .await
+        .unwrap();
+        let batch = CreateImportBatchRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            game_id: "gimi".to_string(),
+            flow: ImportFlow::ReadyToMove,
+            target_mode: TargetMode::Auto,
+            target_object_id: None,
+            target_subpath: None,
+            source_archive_path: None,
+        };
+        let items = (0..1_001)
+            .map(|index| NewImportItemRecord {
+                id: uuid::Uuid::new_v4().to_string(),
+                source_kind: ImportSourceKind::ReadyToMove,
+                source_path: format!("C:/Inbox/Mod {index}"),
+                staging_path: None,
+                planned_name: format!("Mod {index}"),
+            })
+            .collect::<Vec<_>>();
+
+        assert!(
+            create_mod_inbox_batch_if_sources_available(&context.pool, &batch, &items)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let duplicate_batch = CreateImportBatchRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            ..batch
+        };
+        let conflict = create_mod_inbox_batch_if_sources_available(
+            &context.pool,
+            &duplicate_batch,
+            &items[900..901],
+        )
+        .await
+        .unwrap()
+        .expect("existing source should block another active batch");
+
+        assert_eq!(conflict.source_path, "C:/Inbox/Mod 900");
     }
 }
 

@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, CheckCircle2, Loader2, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Loader2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatAppError } from '../../../shared/lib/appError';
@@ -222,24 +222,6 @@ export default function FolderConflictManager() {
     ) ?? [];
   const actionCount = renameCandidates.length + trashCandidates.length;
   const hasValidationErrors = Object.keys(errors).length > 0;
-  const actionButtonLabel =
-    actionCount === 0
-      ? t('conflict_manager.apply_no_changes')
-      : renameCandidates.length > 0 && trashCandidates.length > 0
-        ? t('conflict_manager.apply_mixed', { count: actionCount })
-        : renameCandidates.length > 0
-          ? t(
-              renameCandidates.length === 1
-                ? 'conflict_manager.apply_rename_one'
-                : 'conflict_manager.apply_rename_other',
-              { count: renameCandidates.length },
-            )
-          : t(
-              trashCandidates.length === 1
-                ? 'conflict_manager.apply_trash_one'
-                : 'conflict_manager.apply_trash_other',
-              { count: trashCandidates.length },
-            );
   const hasNextGroup = groups.length > 1;
 
   const applySelectedActions = async () => {
@@ -323,10 +305,10 @@ export default function FolderConflictManager() {
       aria-labelledby="folder-conflict-manager-title"
       onClose={() => closeWorkspaceDialog('folderConflicts')}
     >
-      <div className="modal-box flex h-[min(88vh,760px)] max-w-6xl flex-col overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-2xl">
+      <div className="modal-box flex h-[min(88vh,760px)] max-w-6xl flex-col overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-none">
         <header className="flex items-start gap-3 border-b border-base-content/10 p-4">
-          <span className="rounded-lg bg-warning/10 p-2 text-warning">
-            <AlertTriangle size={20} />
+          <span className="rounded-md bg-base-200 p-1.5 text-warning">
+            <AlertTriangle size={18} />
           </span>
           <div className="min-w-0 flex-1">
             <h2 id="folder-conflict-manager-title" className="font-semibold text-base-content">
@@ -380,7 +362,7 @@ export default function FolderConflictManager() {
                   >
                     <span className="truncate text-sm flex-1">{group.display_name}</span>
                     <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded-full ${isActive ? 'bg-base-content/20' : 'bg-base-content/10'}`}
+                      className={`rounded px-1.5 py-0.5 text-xs tabular-nums ${isActive ? 'bg-base-content/15' : 'bg-base-content/8'}`}
                     >
                       {group.candidates.length}
                     </span>
@@ -497,12 +479,8 @@ export default function FolderConflictManager() {
                       {submitting && (
                         <Loader2 size={15} className="animate-spin motion-reduce:animate-none" />
                       )}
-                      {actionButtonLabel}
-                      {hasNextGroup && (
-                        <span className="inline-flex items-center gap-1">
-                          <ArrowRight size={14} aria-hidden="true" />
-                          {t('conflict_manager.next')}
-                        </span>
+                      {t(
+                        hasNextGroup ? 'conflict_manager.apply_and_next' : 'conflict_manager.apply',
                       )}
                     </button>
                   </div>

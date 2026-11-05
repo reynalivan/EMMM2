@@ -161,7 +161,7 @@ export function BrowserTabContextMenu({
 
   return (
     <div data-testid="browser-tab-context-menu" className="w-full max-w-sm">
-      <LiquidSurface liquidRole="overlay" className="rounded-box shadow-lg">
+      <LiquidSurface liquidRole="overlay" className="rounded-box shadow-sm">
         <ul className="menu p-2" role="menu" aria-label={t('tabs.tab_menu')}>
           <li>
             <button

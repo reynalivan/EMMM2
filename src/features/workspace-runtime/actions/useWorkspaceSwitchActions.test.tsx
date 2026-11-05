@@ -712,6 +712,7 @@ describe('useWorkspaceSwitchActions parent confirmation', () => {
       revision: 42,
     });
     expect(result.current.isNodePending(node)).toBe(false);
+    expect(successToast).not.toHaveBeenCalled();
 
     act(() => recordWorkspaceProjectedRevision('game-1', 42));
     await waitFor(() => expect(invalidate).toHaveBeenCalled());
@@ -769,7 +770,7 @@ describe('useWorkspaceSwitchActions parent confirmation', () => {
       });
 
       expect(warningToast).toHaveBeenCalledExactlyOnceWith(
-        'Changes were applied on disk, but workspace synchronization needs repair.',
+        'The mod change was saved, but the mod list could not be refreshed. Choose Sync mods from disk to try again.',
         7000,
       );
       expect(result.current.getNodeSyncError(node)).toBeInstanceOf(Error);

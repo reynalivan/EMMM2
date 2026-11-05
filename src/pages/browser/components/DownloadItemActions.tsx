@@ -233,7 +233,7 @@ export function DownloadItemActions({
           aria-labelledby={`${renameDialogId}-title`}
           onCancel={() => setRenameOpen(false)}
         >
-          <div className="modal-box max-w-md border border-base-content/10 bg-base-100 shadow-2xl">
+          <div className="modal-box max-w-md border border-base-content/10 bg-base-100 shadow-none">
             <form onSubmit={handleRename}>
               <h2 id={`${renameDialogId}-title`} className="text-base font-semibold">
                 {t('downloads.rename_title')}

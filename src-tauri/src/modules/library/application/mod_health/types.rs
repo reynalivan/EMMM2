@@ -100,3 +100,11 @@ pub struct ModViewerLaunchReceipt {
     pub mod_folder: String,
     pub file_manifest: Vec<ModFileManifestEntry>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct ModViewerCompatibilityPlan {
+    pub relative_ini_path: String,
+    pub source_hash: String,
+    pub section_name: String,
+    pub prepared_section_name: String,
+}

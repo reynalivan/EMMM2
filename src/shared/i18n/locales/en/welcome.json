@@ -1,35 +1,40 @@
 {
-  "title": "Welcome to EMMM",
-  "subtitle": "The ultimate mod manager for 3DMigoto",
+  "title": "Set up your mod library",
+  "subtitle": "Manage mods for 3DMigoto games",
   "get_started": "Get Started",
-  "features": {
-    "auto_organize": "Drop-to-Organize",
-    "auto_organize_desc": "Drop a pile of mods in; they are matched to your objects and moved once you confirm.",
-    "toggle_presets": "One-Click Presets",
-    "toggle_presets_desc": "Swap a whole set of mods in one click, or cycle presets with a hotkey while you play.",
-    "keybind_spotlight": "In-Game Hotkeys",
-    "keybind_spotlight_desc": "Cycle presets, variants and the overlay without leaving the game.",
-    "auto_organized": "Auto-organized"
-  },
   "demo": {
-    "mod_character_dress": "Character Mod - Dress",
-    "mod_weapon_glowing": "Weapon Mod - Glowing",
-    "mod_ui_transparent": "UI Mod - Transparent",
-    "mod_character_snow": "Character Mod - Snow",
-    "mod_weapon_dark": "Weapon Mod - Dark",
-    "tag_character": "Character",
-    "tag_weapon": "Weapon",
-    "tag_ui": "UI",
-    "aria_label": "Smart Features Demonstration",
-    "aria_go_to_scene": "Go to scene {{count}}",
-    "one_click_presets": "One-click Presets",
-    "applied_instantly": "One click, whole set",
-    "preset_on": "Preset ON",
-    "preset_off": "Preset OFF",
-    "keybinds_instantly": "Hotkeys, while you play",
-    "press_help": "Works while the game is focused. No alt-tab needed",
-    "action_next_preset": "Next preset",
-    "action_toggle_overlay": "Toggle overlay",
-    "action_next_variant": "Next variant"
+    "aria_label": "Example mod workspace",
+    "pause": "Pause demo",
+    "resume": "Resume demo",
+    "classify": {
+      "title": "Find where a mod belongs",
+      "description": "Review a suggested destination before importing a new mod."
+    },
+    "organize": {
+      "title": "Move a mod to its folder",
+      "description": "Move an existing mod into the folder you choose."
+    },
+    "toggle": {
+      "title": "Turn a mod on or off",
+      "description": "Turning a mod off adds the DISABLED prefix to its folder. Turning it back on removes the prefix."
+    },
+    "preset": {
+      "title": "Switch a saved setup",
+      "description": "Preview which mods will change before applying a saved setup."
+    },
+    "keyviewer": {
+      "title": "See mod keys in game",
+      "description": "F6 cycles the sample mod’s outfits. On supported setups, F7 opens KeyViewer by default and shows the mod’s keybinds."
+    },
+    "review_match": "Suggested match",
+    "import_confirmed": "Imported",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "review_changes": "Preview",
+    "preset_active": "Active",
+    "will_disable": "Will disable",
+    "will_enable": "Will enable",
+    "game_preview": "Game preview",
+    "cycle_outfit": "Cycle outfit"
   }
 }

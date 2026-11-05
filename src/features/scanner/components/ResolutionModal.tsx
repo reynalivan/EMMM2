@@ -51,11 +51,11 @@ export default function ResolutionModal({
       aria-labelledby="resolution-modal-title"
       aria-describedby="resolution-modal-description"
     >
-      <div className="modal-box max-w-2xl bg-base-100 border border-base-300 shadow-2xl p-0 overflow-hidden">
+      <div className="modal-box max-w-2xl overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-none">
         {/* Header */}
-        <div className="bg-base-200/50 px-6 py-4 flex items-center justify-between border-b border-base-300">
+        <div className="flex items-center justify-between border-b border-base-content/10 bg-base-200 px-5 py-4">
           <div className="flex items-center gap-2">
-            <AlertTriangle className="text-warning w-5 h-5" />
+            <AlertTriangle className="size-[18px] text-warning" />
             <h3 id="resolution-modal-title" className="text-lg font-bold">
               {t('scanner:resolution.title')}
             </h3>
@@ -88,7 +88,7 @@ export default function ResolutionModal({
                 className="p-4 rounded-xl border border-base-300 bg-base-200/30"
               >
                 <div className="flex justify-between items-start mb-2">
-                  <span className="text-xs font-mono text-muted uppercase tracking-tighter">
+                  <span className="font-mono text-xs text-base-content/60">
                     {t('scanner:table.header.group')}: {group?.groupId.slice(0, 8)}...
                   </span>
                   {action?.type === 'Keep' ? (
@@ -166,7 +166,7 @@ export default function ResolutionModal({
           </div>
         </div>
       </div>
-      <div className="modal-backdrop bg-overlay-mask backdrop-blur-sm" onClick={onCancel}></div>
+      <div className="modal-backdrop bg-overlay-mask" onClick={onCancel}></div>
     </div>
   );
 }

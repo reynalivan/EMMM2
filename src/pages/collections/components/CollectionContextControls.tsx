@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/app/store';
-import { Save, Loader2, Layers } from 'lucide-react';
+import { Save, Loader2, Layers, ChevronDown } from 'lucide-react';
 import { LiquidSurface } from '@/shared/ui/liquid';
 
 export default function ContextControls() {
@@ -60,21 +60,21 @@ export default function ContextControls() {
             title={`${t('context.active_collection', 'Active collection')}: ${triggerText}`}
             aria-label={`${t('context.active_collection', 'Active collection')}: ${triggerText}`}
           >
-            <span className="text-[9px] font-semibold uppercase tracking-[0.16em] text-base-content/45">
+            <span className="text-[11px] font-medium text-base-content/55">
               {t('nav.mods_manager')}
             </span>
             <span className="flex min-w-0 items-center justify-center gap-1.5 text-xs font-medium text-base-content/80">
               <Layers size={13} className="shrink-0 text-base-content/45" aria-hidden="true" />
               <span className="truncate">{triggerText}</span>
-              <span className="shrink-0 text-[9px] text-muted">▼</span>
+              <ChevronDown size={13} className="shrink-0 text-base-content/45" aria-hidden="true" />
             </span>
           </button>
           <LiquidSurface
             liquidRole="overlay"
-            className="dropdown-content z-[var(--workspace-layer-popover)] mt-2 w-56 rounded-box shadow-xl"
+            className="dropdown-content z-[var(--workspace-layer-popover)] mt-2 w-56 rounded-box shadow-sm"
           >
             <ul tabIndex={0} className="menu w-full p-2">
-              <li className="menu-title text-[10px] uppercase text-muted px-2 pb-1 tracking-widest flex justify-between items-center">
+              <li className="menu-title px-2 pb-1 text-xs font-medium text-base-content/55 flex justify-between items-center">
                 <span>{t('context.collections_title')}</span>
               </li>
 
@@ -154,7 +154,7 @@ export default function ContextControls() {
       {moreMenuTarget &&
         createPortal(
           <div className="!block w-full min-w-0 max-w-full border-b border-base-content/10 px-2 pb-2">
-            <span className="mb-1.5 block text-[10px] font-medium uppercase tracking-widest text-base-content/45">
+            <span className="mb-1.5 block text-xs font-medium text-base-content/55">
               {t('context.collections_title')}
             </span>
 

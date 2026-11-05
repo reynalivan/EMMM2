@@ -1,13 +1,8 @@
-import { FolderOpen, AlertTriangle, Lock } from 'lucide-react';
+import { FolderOpen, AlertTriangle, PowerOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import {
-  openFolderConflictManagerDialog,
-  openRenameConfirmationDialog,
-} from '@/features/workspace-runtime';
+import { openRenameConfirmationDialog } from '@/features/workspace-runtime';
 import WorkspaceSourceUnavailableBanner from './WorkspaceSourceUnavailableBanner';
 import { useAppStore } from '@/app/store';
-
-const EMPTY_DISK_CONFLICTS: never[] = [];
 
 export interface FolderGridBannersProps {
   isLoading: boolean;
@@ -48,14 +43,8 @@ export default function FolderGridBanners({
 }: FolderGridBannersProps) {
   const { t } = useTranslation(['grid', 'folder_grid']);
   const activeGameId = useAppStore((state) => state.activeGameId);
-  const conflictsByGame = useAppStore((state) => state.folderConflictsByGame);
   const renameConfirmationsByGame = useAppStore((state) => state.renameConfirmationsByGame);
-  const diskConflicts = activeGameId
-    ? (conflictsByGame[activeGameId] ?? EMPTY_DISK_CONFLICTS)
-    : EMPTY_DISK_CONFLICTS;
-  const renameConfirmations = activeGameId
-    ? (renameConfirmationsByGame[activeGameId] ?? EMPTY_DISK_CONFLICTS)
-    : EMPTY_DISK_CONFLICTS;
+  const renameConfirmations = activeGameId ? (renameConfirmationsByGame[activeGameId] ?? []) : [];
 
   if (isLoading || isError) {
     return null;
@@ -64,7 +53,6 @@ export default function FolderGridBanners({
   const isObjectLevel = currentPath.length === 1;
   const hasNotices = Boolean(
     diskSourceUnavailableMessage ||
-    diskConflicts.length > 0 ||
     renameConfirmations.length > 0 ||
     ancestorDisabledBy ||
     (isFlatModRoot && !selfIsEnabled),
@@ -81,25 +69,6 @@ export default function FolderGridBanners({
     >
       {diskSourceUnavailableMessage && (
         <WorkspaceSourceUnavailableBanner message={diskSourceUnavailableMessage} />
-      )}
-
-      {diskConflicts.length > 0 && (
-        <div
-          className="mb-3 flex items-center gap-2 rounded-lg border border-warning/25 bg-base-200 px-3 py-2"
-          role="status"
-          data-testid="folder-conflict-banner"
-        >
-          <AlertTriangle size={16} className="shrink-0 text-warning" />
-          <span className="flex-1 text-xs text-warning">
-            {t('folder_grid:conflict_manager.banner', { count: diskConflicts.length })}
-          </span>
-          <button
-            className="btn btn-xs btn-warning"
-            onClick={() => openFolderConflictManagerDialog()}
-          >
-            {t('folder_grid:conflict_manager.resolve')}
-          </button>
-        </div>
       )}
 
       {renameConfirmations.length > 0 && (
@@ -122,17 +91,17 @@ export default function FolderGridBanners({
 
       {/* This stays in document flow: sticky notices can sit below the global top bar. */}
       {ancestorDisabledBy && (
-        <div className="mb-3 flex items-center gap-2 rounded-lg border border-warning/25 bg-warning/10 px-3 py-2">
-          <Lock size={14} className="shrink-0 text-warning" />
+        <div className="mb-3 flex items-center gap-2 rounded-lg border border-base-content/10 bg-base-200/80 px-3 py-2">
+          <PowerOff size={14} className="shrink-0 text-base-content/60" />
           <div className="flex-1 min-w-0">
-            <p className="truncate text-xs font-semibold text-warning">
+            <p className="truncate text-xs font-medium text-base-content/75">
               {isObjectLevel
                 ? t('banners.parent_disabled_object_title')
                 : t('banners.parent_disabled_title', { name: ancestorDisabledBy })}
             </p>
           </div>
           <button
-            className="btn btn-xs shrink-0 btn-warning"
+            className="btn btn-xs shrink-0 btn-ghost"
             disabled={mutationsDisabled}
             onClick={onOpenEnableParentDialog}
           >

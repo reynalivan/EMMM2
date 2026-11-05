@@ -25,6 +25,7 @@
     "select_all": "选择所有待处理项目",
     "select_entry": "选择 {{name}}",
     "review_selected": "检查所选项目（{{count}}）",
+    "preparing_review": "正在准备检查…",
     "resume_review": "继续检查",
     "size_unknown": "大小不可用",
     "empty_title": "收件箱为空",

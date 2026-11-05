@@ -339,7 +339,7 @@ describe('useFolderGrid array bounds (TC-14)', () => {
       pendingTarget: {
         kind: 'selectMod',
         path: '/Mod B',
-        selectionEffect: { gridSelection: [] },
+        selectionEffect: { gridSelection: ['/Mod A'] },
       },
     });
     expect(useAppStore.getState().workspaceDialogState).toEqual({ kind: 'previewUnsavedChanges' });
@@ -388,7 +388,7 @@ describe('useFolderGrid array bounds (TC-14)', () => {
     expect(useAppStore.getState().selectedModPath).toBe('/Mod A');
   });
 
-  it('commits activated item preview and cleared grid selection together after confirmation', () => {
+  it('preserves grid selection when activating another item after confirmation', () => {
     useAppStore.setState({
       gridSelection: new Set(['/Mod A']),
       selectedModPath: '/Mod A',
@@ -406,7 +406,7 @@ describe('useFolderGrid array bounds (TC-14)', () => {
     );
 
     expect(useAppStore.getState().selectedModPath).toBe('/Mod B');
-    expect(useAppStore.getState().gridSelection).toEqual(new Set());
+    expect(useAppStore.getState().gridSelection).toEqual(new Set(['/Mod A']));
   });
 
   it('commits checkbox preview and selection together after confirmation', () => {
@@ -636,7 +636,7 @@ describe('useFolderGrid array bounds (TC-14)', () => {
     });
   });
 
-  it('clears local all-matching selection after a confirmed activation', async () => {
+  it('preserves local all-matching selection after a confirmed activation', async () => {
     const { result } = renderHook(() => useFolderGrid({ current: null }), {
       wrapper: createWrapper,
     });
@@ -657,7 +657,7 @@ describe('useFolderGrid array bounds (TC-14)', () => {
     );
 
     await waitFor(() => {
-      expect(result.current.explorerSelection).toEqual({ mode: 'explicit', paths: new Set() });
+      expect(result.current.explorerSelection.mode).toBe('all_matching');
       expect(useAppStore.getState().gridSelection).toEqual(new Set());
       expect(useAppStore.getState().selectedModPath).toBe('/Mod B');
     });

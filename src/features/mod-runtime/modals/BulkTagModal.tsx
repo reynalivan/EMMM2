@@ -54,11 +54,14 @@ export default function BulkTagModal({
   };
 
   return (
-    <dialog className="modal modal-open bg-overlay-mask backdrop-blur-sm" onClick={onClose}>
-      <div className="modal-box max-w-sm" onClick={(e) => e.stopPropagation()}>
+    <dialog className="modal modal-open bg-overlay-mask" onClick={onClose}>
+      <div
+        className="modal-box max-w-sm border border-base-content/10 bg-base-100 shadow-none"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between mb-4">
-          <h3 className="font-bold text-lg flex items-center gap-2">
-            <TagIcon size={18} />
+          <h3 className="flex items-center gap-2 text-base font-medium text-base-content">
+            <TagIcon size={16} className="text-base-content/60" />
             {mode === 'add' ? t('bulk_tags.add_title') : t('bulk_tags.remove_title')}
           </h3>
           <button className="btn btn-sm btn-ghost btn-circle" onClick={onClose}>
@@ -99,7 +102,7 @@ export default function BulkTagModal({
             {uniqueTags.length === 0 ? (
               <p className="text-sm text-base-content/40 italic">{t('bulk_tags.empty')}</p>
             ) : (
-              <div className="flex flex-wrap gap-2 max-h-48 overflow-y-auto">
+              <div className="flex max-h-48 flex-wrap gap-2 overflow-y-auto">
                 {uniqueTags.map((tag) => (
                   <label
                     key={tag}

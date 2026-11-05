@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { commands } from '../../shared/api/tauri/bindings';
 import { open } from '@tauri-apps/plugin-dialog';
 import { listen } from '@tauri-apps/api/event';
-import { Search, FolderOpen, ChevronRight, Loader2, AlertCircle, Globe } from 'lucide-react';
+import { Search, FolderOpen, Loader2, AlertCircle, Globe } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { GameConfig } from '@/entities/game';
 import { pathsEqual } from '../../shared/lib/pathKey';
@@ -12,7 +12,6 @@ import { setFrontendTelemetryEnabled } from '../../shared/lib/telemetry';
 import { usePrefersReducedMotion } from '../../shared/lib/hooks/usePrefersReducedMotion';
 import { ManualSetupForm } from './components/ManualSetupForm';
 import { AutoDetectResult } from './components/AutoDetectResult';
-import AuroraBackground from './components/welcome/AuroraBackground';
 import SmartDemoStrip from './components/welcome/SmartDemoStrip';
 import AnimatedLogo from './components/welcome/AnimatedLogo';
 import { useOnboardingDiskProgress } from './hooks/useOnboardingDiskProgress';
@@ -22,7 +21,6 @@ import type {
   DiskReconcilePhase,
   OnboardingIndexingSnapshotProgress,
 } from '../../shared/api/tauri/bindings';
-import { LiquidSurface } from '@/shared/ui/liquid';
 
 type Screen = 'welcome' | 'auto-detect' | 'manual' | 'result';
 
@@ -105,10 +103,10 @@ export default function WelcomeScreen({
   const lastSnapshotRef = useRef<OnboardingIndexingSnapshotProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [detectedGames, setDetectedGames] = useState<GameConfig[]>([]);
+  const [xxmiRoot, setXxmiRoot] = useState<string>();
   const [selectedExecutables, setSelectedExecutables] = useState<ReadonlyMap<string, string>>(
     new Map(),
   );
-  const [isDemoPaused, setIsDemoPaused] = useState(false);
   const [shareDiagnostics, setShareDiagnostics] = useState(true);
   const prefersReduced = usePrefersReducedMotion();
   const {
@@ -189,19 +187,9 @@ export default function WelcomeScreen({
     };
   }, []);
 
-  // One shared entrance rhythm for every block on the welcome view.
-  const fade = {
-    hidden: { opacity: 0 },
-    show: { opacity: 1, transition: { duration: prefersReduced ? 0.15 : 0.55, ease: EASE_OUT } },
-  };
-  // `rise` adds a transform, so it must never wrap a backdrop-filter element — a
-  // transformed ancestor becomes the backdrop root and the blur samples nothing.
-  const rise = prefersReduced
-    ? fade
-    : {
-        hidden: { opacity: 0, y: 16 },
-        show: { opacity: 1, y: 0, transition: { duration: 0.55, ease: EASE_OUT } },
-      };
+  const welcomeEntrance = prefersReduced
+    ? { opacity: 1 }
+    : { opacity: 1, y: 0, transition: { duration: 0.3, ease: EASE_OUT } };
 
   const handleAutoDetect = async () => {
     setError(null);
@@ -219,6 +207,7 @@ export default function WelcomeScreen({
 
       const games = await commands.autoDetectGames(selectedPath);
 
+      setXxmiRoot(selectedPath);
       setDetectedGames(games);
       setView('result');
     } catch (err) {
@@ -354,11 +343,7 @@ export default function WelcomeScreen({
   // == Welcome View ==
   if (view === 'welcome') {
     return (
-      <div className="h-screen w-full bg-transparent overflow-y-auto overflow-x-hidden relative flex flex-col items-center justify-center p-6 z-0">
-        <div className="fixed inset-0 z-[-1]">
-          <AuroraBackground />
-        </div>
-
+      <div className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-x-hidden bg-base-100 px-6 py-16">
         {/* Language Selector */}
         <div className="absolute top-6 right-6 z-50">
           <div className="dropdown dropdown-end">
@@ -370,10 +355,7 @@ export default function WelcomeScreen({
             >
               <Globe size={18} />
             </div>
-            <LiquidSurface
-              liquidRole="overlay"
-              className="dropdown-content z-[var(--workspace-layer-popover)] mt-2 w-32 rounded-box shadow-xl"
-            >
+            <div className="dropdown-content z-[var(--workspace-layer-popover)] mt-2 w-40 rounded-box border border-base-content/10 bg-base-100 shadow-none">
               <ul tabIndex={0} className="menu w-full p-2">
                 <li>
                   <button
@@ -400,141 +382,106 @@ export default function WelcomeScreen({
                   </button>
                 </li>
               </ul>
-            </LiquidSurface>
+            </div>
           </div>
         </div>
 
         <motion.div
-          initial="hidden"
-          animate="show"
-          variants={{
-            show: {
-              transition: { staggerChildren: prefersReduced ? 0 : 0.09, delayChildren: 0.1 },
-            },
-          }}
-          className="max-w-4xl w-full text-center space-y-7 z-10 py-6 my-auto origin-center [@media(max-height:800px)]:scale-95 [@media(max-height:750px)]:scale-90 [@media(max-height:700px)]:scale-[0.85] [@media(max-height:650px)]:scale-[0.8] transition-transform duration-500 ease-out"
+          initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+          animate={welcomeEntrance}
+          className="z-10 my-auto flex w-full max-w-4xl flex-col gap-6 py-6"
         >
           {/* Logo & Title */}
-          <motion.div
-            variants={rise}
-            className="flex flex-col [@media(max-height:750px)]:flex-row items-center justify-center gap-3 [@media(max-height:750px)]:gap-5"
-          >
-            <div className="mx-auto [@media(max-height:750px)]:mx-0 w-16 h-16 sm:w-20 sm:h-20 [@media(max-height:750px)]:w-14 [@media(max-height:750px)]:h-14 flex items-center justify-center shrink-0 text-base-content hover:text-primary transition-colors duration-300">
+          <div className="flex items-center justify-center gap-3 text-center">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center text-primary">
               <AnimatedLogo />
             </div>
-            <div className="[@media(max-height:750px)]:text-left flex flex-col justify-center">
-              <h1 className="pb-1 text-3xl font-extrabold text-base-content sm:text-4xl md:text-5xl [@media(max-height:750px)]:text-2xl">
+            <div className="flex flex-col justify-center">
+              <h1 className="text-2xl font-medium text-base-content sm:text-3xl">
                 {t('onboarding:welcome.title')}
               </h1>
-              <p className="text-base-content/60 text-base md:text-lg [@media(max-height:750px)]:text-xs font-medium tracking-wide mt-1">
+              <p className="mt-1 text-sm text-base-content/70 sm:text-base">
                 {t('onboarding:welcome.subtitle')}
               </p>
             </div>
-          </motion.div>
+          </div>
 
-          {/* fade, not rise — the strip is backdrop-blurred (see the `rise` note above) */}
-          <motion.div variants={fade}>
-            <SmartDemoStrip isPausedFromParent={isDemoPaused} />
-          </motion.div>
+          <div>
+            <SmartDemoStrip />
+          </div>
 
           {/* Error Alert */}
           {error && (
             <div
               role="alert"
-              className="alert alert-error alert-soft max-w-2xl mx-auto text-left text-sm"
+              className="alert alert-error alert-soft mx-auto w-full max-w-3xl text-left text-sm"
             >
-              <AlertCircle className="w-5 h-5 shrink-0" />
+              <AlertCircle className="size-[18px] shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
           {/* CTA Buttons */}
-          <motion.label
-            variants={fade}
-            className="mx-auto flex max-w-2xl cursor-pointer items-start gap-3 rounded-xl border border-base-content/10 bg-base-100/45 px-4 py-3 text-left backdrop-blur-sm"
+          <label
+            className="mx-auto flex w-full max-w-3xl cursor-pointer items-center gap-3 rounded-lg border border-base-content/10 bg-base-200/60 px-3 py-2 text-left"
             htmlFor="onboarding-anonymous-diagnostics"
           >
             <input
               id="onboarding-anonymous-diagnostics"
               type="checkbox"
-              className="toggle toggle-sm toggle-primary mt-0.5"
+              className="toggle toggle-sm toggle-primary shrink-0"
+              aria-labelledby="onboarding-diagnostics-title"
+              aria-describedby="onboarding-diagnostics-description"
               checked={shareDiagnostics}
               onChange={(event) => setShareDiagnostics(event.target.checked)}
             />
             <span>
-              <span className="block text-sm font-medium">
+              <span id="onboarding-diagnostics-title" className="block text-sm font-medium">
                 {t('onboarding:welcome.diagnostics.title')}
               </span>
-              <span className="mt-0.5 block text-xs leading-5 text-base-content/65">
+              <span
+                id="onboarding-diagnostics-description"
+                className="block text-xs leading-4 text-base-content/70"
+              >
                 {t('onboarding:welcome.diagnostics.description')}
               </span>
             </span>
-          </motion.label>
-          <motion.div variants={rise} className="max-w-2xl mx-auto space-y-3">
-            <div className="flex flex-col [@media(max-height:750px)]:flex-row max-sm:flex-col! [@media(max-height:750px)]:w-full gap-3">
+          </label>
+          <div className="mx-auto w-full max-w-3xl space-y-3">
+            <div className="flex flex-col gap-3 sm:flex-row">
               <div
-                className="w-full [@media(max-height:750px)]:flex-1 max-sm:flex-none tooltip tooltip-bottom flex min-w-0"
+                className="tooltip tooltip-bottom flex min-w-0 flex-1"
                 data-tip={t('onboarding:welcome.auto_detect_tip')}
               >
-                <motion.button
-                  whileHover="hover"
-                  whileTap="tap"
-                  variants={{ hover: { y: -2 }, tap: { scale: 0.985 } }}
-                  onHoverStart={() => setIsDemoPaused(true)}
-                  onHoverEnd={() => setIsDemoPaused(false)}
-                  onFocus={() => setIsDemoPaused(true)}
-                  onBlur={() => setIsDemoPaused(false)}
+                <button
                   id="btn-auto-detect"
-                  className="btn btn-primary btn-lg w-full gap-2 border-0 shadow-lg shadow-primary/20 transition-shadow duration-300 hover:shadow-xl hover:shadow-primary/30 sm:gap-3 [@media(max-height:750px)]:min-h-12 max-sm:min-h-14! [@media(max-height:750px)]:h-12 max-sm:h-14! [@media(max-height:750px)]:px-4"
+                  className="btn btn-primary h-12 w-full min-w-0 gap-2 border-0 px-4 shadow-none transition-colors duration-150"
                   onClick={handleAutoDetect}
                 >
-                  <Search className="w-5 h-5 shrink-0" />
-                  <span className="flex-1 text-left truncate [@media(max-height:750px)]:text-sm">
+                  <Search className="size-[18px] shrink-0" />
+                  <span className="min-w-0 flex-1 truncate text-left">
                     {t('onboarding:welcome.auto_detect')}
                   </span>
-                  <motion.div
-                    variants={{ hover: { x: 5 } }}
-                    transition={{ type: 'spring', stiffness: 400, damping: 28 }}
-                    className="flex items-center shrink-0 opacity-70"
-                  >
-                    <ChevronRight className="w-5 h-5" />
-                  </motion.div>
-                </motion.button>
+                </button>
               </div>
 
-              <motion.button
-                whileHover="hover"
-                whileTap="tap"
-                variants={{ hover: { y: -2 }, tap: { scale: 0.985 } }}
-                onHoverStart={() => setIsDemoPaused(true)}
-                onHoverEnd={() => setIsDemoPaused(false)}
-                onFocus={() => setIsDemoPaused(true)}
-                onBlur={() => setIsDemoPaused(false)}
+              <button
                 id="btn-manual-setup"
-                className="btn btn-ghost btn-lg w-full [@media(max-height:750px)]:flex-1 max-sm:flex-none! gap-2 sm:gap-3 border border-base-content/10 bg-base-100/50 hover:bg-base-content/8 hover:border-base-content/25 transition-colors duration-300 [@media(max-height:750px)]:min-h-12 max-sm:min-h-14! [@media(max-height:750px)]:h-12 max-sm:h-14! [@media(max-height:750px)]:px-4 min-w-0"
+                className="btn btn-ghost h-12 min-w-0 flex-1 gap-2 border border-base-content/10 bg-base-200/40 px-4 transition-colors duration-150 hover:bg-base-200"
                 onClick={() => {
                   setError(null);
                   setView('manual');
                 }}
               >
-                <FolderOpen className="w-5 h-5 shrink-0" />
-                <span className="flex-1 text-left truncate [@media(max-height:750px)]:text-sm">
+                <FolderOpen className="size-[18px] shrink-0" />
+                <span className="min-w-0 flex-1 truncate text-left">
                   {t('onboarding:welcome.manual_setup')}
                 </span>
-                <motion.div
-                  variants={{ hover: { x: 5 } }}
-                  transition={{ type: 'spring', stiffness: 400, damping: 28 }}
-                  className="flex items-center shrink-0 opacity-70"
-                >
-                  <ChevronRight className="w-5 h-5" />
-                </motion.div>
-              </motion.button>
+              </button>
             </div>
 
-            <p className="text-base-content/45 text-sm font-medium">
-              {t('onboarding:welcome.description')}
-            </p>
-          </motion.div>
+            <p className="text-sm text-base-content/65">{t('onboarding:welcome.description')}</p>
+          </div>
         </motion.div>
       </div>
     );
@@ -543,21 +490,12 @@ export default function WelcomeScreen({
   // == Scanning State ==
   if (view === 'auto-detect' && isScanning) {
     return (
-      <div className="min-h-screen bg-base-100 flex items-center justify-center">
-        <div className="text-center space-y-6">
-          <Loader2 className="w-16 h-16 text-primary animate-spin motion-reduce:animate-none mx-auto" />
+      <div className="flex min-h-screen items-center justify-center bg-base-100 px-6 py-12">
+        <div className="w-full max-w-md space-y-4 text-center">
+          <Loader2 className="mx-auto size-5 animate-spin text-base-content/60 motion-reduce:animate-none" />
           <div>
-            <h2 className="text-2xl font-semibold">{t('onboarding:scanning.title')}</h2>
-            <p className="text-base-content/60 mt-2">{t('onboarding:scanning.subtitle')}</p>
-          </div>
-          {/* Shimmer placeholder cards (EC-1.07) */}
-          <div className="w-80 mx-auto space-y-3">
-            {[1, 2, 3].map((i) => (
-              <div
-                key={i}
-                className="h-16 rounded-xl bg-base-200 animate-pulse motion-reduce:animate-none"
-              />
-            ))}
+            <h2 className="text-xl font-medium">{t('onboarding:scanning.title')}</h2>
+            <p className="mt-2 text-sm text-base-content/70">{t('onboarding:scanning.subtitle')}</p>
           </div>
         </div>
       </div>
@@ -615,16 +553,14 @@ export default function WelcomeScreen({
       : t('onboarding:indexing.phase_progress');
 
     return (
-      <div className="min-h-screen bg-base-100 flex items-center justify-center">
-        <div className="w-full max-w-md px-8 text-center">
+      <div className="flex min-h-screen items-center justify-center bg-base-100 px-6 py-12">
+        <div className="w-full max-w-lg">
           {/* Header */}
-          <div className="mb-8">
-            <div className="relative w-16 h-16 mx-auto mb-6">
-              <div className="relative bg-base-100 rounded-full w-full h-full flex items-center justify-center shadow-lg border border-base-content/10">
-                <Loader2 className="w-8 h-8 text-primary animate-spin motion-reduce:animate-none" />
-              </div>
-            </div>
-            <h2 className="text-2xl font-bold text-base-content">
+          <div className="mb-6 flex items-center gap-3">
+            {!isActivatingFirstGame && (
+              <Loader2 className="size-[18px] shrink-0 animate-spin text-base-content/60 motion-reduce:animate-none" />
+            )}
+            <h2 className="text-xl font-medium text-base-content">
               {t(
                 isActivatingFirstGame
                   ? 'onboarding:indexing.activating_title'
@@ -635,14 +571,14 @@ export default function WelcomeScreen({
 
           {/* Progress Section */}
           <div
-            className="bg-base-200/50 rounded-2xl p-6 shadow-sm border border-base-content/5 space-y-5"
+            className="space-y-4 rounded-xl border border-base-content/10 bg-base-200/50 p-5"
             aria-live="polite"
             aria-busy
           >
-            <div className="flex items-baseline justify-between">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
               <span className="text-sm font-medium text-base-content/70">{progressLabel}</span>
               {hasDeterminateProgress && (
-                <span className="text-sm font-semibold text-base-content">
+                <span className="text-sm font-medium tabular-nums text-base-content">
                   {t(
                     isProjecting
                       ? 'onboarding:indexing.mods_complete'
@@ -658,7 +594,7 @@ export default function WelcomeScreen({
 
             {hasDeterminateProgress && progressPercent !== null ? (
               <div
-                className="h-2 w-full bg-base-300/80 rounded-full overflow-hidden shadow-inner relative"
+                className="relative h-2 w-full overflow-hidden rounded-sm bg-base-300"
                 role="progressbar"
                 aria-label={progressLabel}
                 aria-valuemin={0}
@@ -670,16 +606,17 @@ export default function WelcomeScreen({
                   style={{ width: `${progressPercent}%` }}
                 />
               </div>
-            ) : (
-              <div className="h-2 w-full bg-base-300/80 rounded-full overflow-hidden shadow-inner">
-                <div className="h-full w-1/3 rounded-full bg-primary animate-pulse motion-reduce:animate-none" />
-              </div>
-            )}
+            ) : null}
 
-            <p className="text-left text-sm text-base-content/70">{activityText}</p>
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm text-base-content/70">{activityText}</p>
+              {!hasDeterminateProgress && (
+                <Loader2 className="size-4 shrink-0 animate-spin text-base-content/50 motion-reduce:animate-none" />
+              )}
+            </div>
 
-            <div className="border-t border-base-content/10 pt-5 text-left space-y-1.5">
-              <p className="text-sm font-semibold text-base-content">
+            <div className="space-y-2 border-t border-base-content/10 pt-4 text-left">
+              <p className="text-sm font-medium text-base-content">
                 {t('onboarding:indexing.game_progress', {
                   current: 1,
                   total: snapshotProgress?.total_games || detectedGames.length,
@@ -687,7 +624,7 @@ export default function WelcomeScreen({
                 })}
               </p>
               {isPreparing && snapshotProgress && (
-                <div className="space-y-1 text-xs text-base-content/65">
+                <div className="space-y-1 text-sm text-base-content/70">
                   {snapshotProgress.phase === 'Classifying' && (
                     <p>
                       {t('onboarding:indexing.folders_classified', {
@@ -706,7 +643,7 @@ export default function WelcomeScreen({
                 </div>
               )}
               {!hasDeterminateProgress && !isActivatingFirstGame && (
-                <p className="text-xs text-base-content/65">
+                <p className="text-sm text-base-content/70">
                   {t('onboarding:indexing.waiting_for_stage')}
                 </p>
               )}
@@ -743,6 +680,7 @@ export default function WelcomeScreen({
         )}
         <AutoDetectResult
           games={detectedGames}
+          xxmiRoot={xxmiRoot}
           selectedExecutables={selectedExecutables}
           onDraftChange={(games, selected) => {
             setDetectedGames(games);

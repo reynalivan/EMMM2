@@ -115,7 +115,7 @@ export function useFolderGridSelection({
         openFolderConflictManagerDialog(conflictGroupId);
         return;
       }
-      const selectionEffect = createSelectionEffect({ mode: 'explicit', paths: new Set() });
+      const selectionEffect = createSelectionEffect(selection);
       if (!selectMod(path, isMobile ? 'details' : undefined, selectionEffect)) {
         return;
       }
@@ -133,6 +133,7 @@ export function useFolderGridSelection({
       createSelectionEffect,
       isMobile,
       queryClient,
+      selection,
       selectMod,
       selectedModPath,
       setAnchorId,

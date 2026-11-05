@@ -12,14 +12,16 @@
     "discover": "Discover",
     "downloads": "Downloads",
     "storage_optimizer": "Storage Optimizer",
+    "mod_conflicts": "Mod Conflicts",
+    "folder_conflicts": "Folder Conflicts",
     "app_menu_tip": "App Menu",
     "quick_play": "Quick Play",
     "no_game_selected": "No game selected",
     "back_to_dashboard": "Back to Dashboard"
   },
   "empty": {
-    "no_selection": "No Object Selected",
-    "select_category": "Select a category from the sidebar (like <0>Characters</0> or <1>Weapons</1>) to view and manage your mods."
+    "no_selection": "Choose an object",
+    "select_category": "Select an object to view its mods."
   },
   "maintenance": {
     "clear_success": "Successfully cleared {{count}} old thumbnails.",
@@ -42,6 +44,7 @@
   },
   "game_selector": {
     "select_game": "Select Game",
+    "configured_count": "{{count}} games",
     "loading": "Loading...",
     "add_game": "Add Game",
     "retry": "Retry",

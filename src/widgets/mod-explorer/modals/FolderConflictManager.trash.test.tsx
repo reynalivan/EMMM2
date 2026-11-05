@@ -110,10 +110,10 @@ describe('FolderConflictManager pending Trash actions', () => {
     fireEvent.click(trashActions[1]);
 
     expect(trashFolderConflictCandidate).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Mark 2 folders for Trash' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Mark 2 folders for Trash' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 
     await waitFor(() => expect(trashFolderConflictCandidate).toHaveBeenCalledTimes(2));
     expect(trashFolderConflictCandidate).toHaveBeenNthCalledWith(
@@ -160,7 +160,7 @@ describe('FolderConflictManager pending Trash actions', () => {
     renderManager(true);
     fireEvent.click((await screen.findAllByRole('button', { name: 'Mark as Trash' }))[0]);
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Blue Other' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply 2 changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     await screen.findByTestId('file-lock-dialog');
     for (let attempt = 1; attempt <= 2; attempt++) {
       await waitFor(() => expect(screen.getByTestId('file-lock-retry')).toBeEnabled());

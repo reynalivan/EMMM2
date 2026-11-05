@@ -235,7 +235,7 @@ export default function FolderGrid() {
         onSelectAll={selectAllMatching}
       />
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-2">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between gap-2 px-4 pb-2">
         <FolderGridFooter visibleCount={displayedMatching ?? totalMatching} />
       </div>
 

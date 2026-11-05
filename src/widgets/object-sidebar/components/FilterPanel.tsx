@@ -89,9 +89,7 @@ export default function FilterPanel({
     <div ref={panelRef} className="px-3 py-2 border-b border-base-300/20 space-y-3">
       {/* Section 1: Sort */}
       <div className="flex items-center gap-2">
-        <span className="text-[10px] uppercase font-bold text-base-content/30 tracking-wider">
-          {t('filter.sort_label')}
-        </span>
+        <span className="text-xs font-medium text-base-content/55">{t('filter.sort_label')}</span>
         <div className="flex items-center gap-1">
           {SORT_OPTIONS.map((opt) => (
             <button
@@ -110,7 +108,7 @@ export default function FilterPanel({
       {/* Section 2: Filter */}
       <div className="space-y-2">
         <div className="flex items-center gap-2">
-          <span className="text-[10px] uppercase font-bold text-base-content/30 tracking-wider">
+          <span className="text-xs font-medium text-base-content/55">
             {t('filter.filter_label')}
           </span>
 
@@ -192,12 +190,12 @@ export default function FilterPanel({
                   {isExpanded && (
                     <LiquidSurface
                       liquidRole="overlay"
-                      className="absolute left-0 top-full z-[var(--workspace-layer-popover)] mt-1 w-56 max-w-[calc(100vw-2rem)] max-h-52 rounded-lg shadow-xl"
+                      className="absolute left-0 top-full z-[var(--workspace-layer-popover)] mt-1 w-56 max-w-[calc(100vw-2rem)] max-h-52 rounded-lg shadow-sm"
                     >
                       <div className="max-h-52 overflow-y-auto p-1.5">
                         {selected.length > 0 && (
                           <button
-                            className="w-full text-left text-[10px] text-error/70 hover:text-error px-2 py-1 mb-0.5 transition-colors flex items-center gap-1"
+                            className="mb-1 flex w-full items-center gap-1 px-2 py-1 text-left text-xs text-base-content/60 transition-colors hover:text-error"
                             onClick={() => onFilterChange(filter.key, [])}
                           >
                             <X size={10} />

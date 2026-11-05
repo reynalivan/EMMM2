@@ -89,6 +89,7 @@ export function useStartDedupScan() {
     mutationFn: async (params: {
       gameId: string;
       modsRoot: string;
+      silent?: boolean;
       onEvent?: (event: DupScanEvent) => void;
     }) => {
       const store = useDedupScanStore.getState();
@@ -99,13 +100,15 @@ export function useStartDedupScan() {
         if (!store.applyEvent(session, message)) return;
         params.onEvent?.(message);
         if (message.event === 'finished') {
-          void publishQueryScopes(queryClient, ['dedupReport']);
+          void publishQueryScopes(queryClient, ['dedupReport', 'dashboard']);
         } else if (message.event === 'cancelled') {
-          toast.info(i18next.t('scanner:dedup.toast.scan_cancelled'));
+          if (!params.silent) toast.info(i18next.t('scanner:dedup.toast.scan_cancelled'));
         } else if (message.event === 'failed') {
-          toast.error(
-            i18next.t('scanner:dedup.toast.scan_failed', { error: message.data.message }),
-          );
+          if (!params.silent) {
+            toast.error(
+              i18next.t('scanner:dedup.toast.scan_failed', { error: message.data.message }),
+            );
+          }
         }
       };
 
@@ -117,8 +120,10 @@ export function useStartDedupScan() {
       }
     },
 
-    onError: (error) => {
-      toast.error(i18next.t('scanner:dedup.toast.scan_failed', { error: formatAppError(error) }));
+    onError: (error, params) => {
+      if (!params.silent) {
+        toast.error(i18next.t('scanner:dedup.toast.scan_failed', { error: formatAppError(error) }));
+      }
     },
   });
 }

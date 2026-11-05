@@ -1,4 +1,4 @@
-import { Gamepad2, Plus } from 'lucide-react';
+import { ChevronDown, Gamepad2, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { GAME_OPTIONS, useActiveGame, type GameConfig } from '@/entities/game';
 import { useGameSwitch } from '@/features/workspace-runtime';
@@ -54,7 +54,7 @@ export default function GameSelector({ compact = false }: GameSelectorProps) {
     return (
       <div className="flex min-w-36 items-center px-2 py-1">
         <div className="flex min-w-0 flex-col">
-          <span className="text-sm font-bold leading-none tracking-tight text-base-content">
+          <span className="text-sm font-semibold leading-none text-base-content">
             {t('app.name')}
           </span>
           <span className="mt-0.5 flex items-center gap-1 text-[10px] text-base-content/55">
@@ -82,7 +82,7 @@ export default function GameSelector({ compact = false }: GameSelectorProps) {
     return (
       <div className="flex min-w-36 items-center px-2 py-1">
         <div className="flex min-w-0 flex-col">
-          <span className="text-sm font-bold leading-none tracking-tight text-base-content">
+          <span className="text-sm font-semibold leading-none text-base-content">
             {t('app.name')}
           </span>
           <span className="mt-0.5 flex items-center gap-1 text-[10px] text-warning/80">
@@ -111,24 +111,29 @@ export default function GameSelector({ compact = false }: GameSelectorProps) {
         />
         {!compact && (
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="text-sm font-bold leading-none tracking-tight text-base-content">
+            <span className="text-sm font-semibold leading-none text-base-content">
               {t('app.name')}
             </span>
-            <span className="mt-0.5 truncate text-[10px] font-medium text-base-content/55 group-hover:text-base-content/75">
-              <span className="hidden sm:inline">{activeLabel}</span>
+            <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] font-medium text-base-content/55 group-hover:text-base-content/75">
+              <span className="hidden truncate sm:inline">{activeLabel}</span>
               <span className="sm:hidden">{activeShort}</span>
+              <span className="hidden shrink-0 text-base-content/40 lg:inline">
+                {t('game_selector.configured_count', { count: games.length })}
+              </span>
             </span>
           </span>
         )}
         {!compact && (
-          <span className="text-[10px] opacity-50 transition-opacity group-hover:opacity-100">
-            ▼
-          </span>
+          <ChevronDown
+            size={13}
+            className="text-base-content/45 transition-colors group-hover:text-base-content/70"
+            aria-hidden="true"
+          />
         )}
       </button>
       <LiquidSurface
         liquidRole="overlay"
-        className="dropdown-content z-[var(--workspace-layer-popover)] mt-2 w-56 rounded-box shadow-lg"
+        className="dropdown-content z-[var(--workspace-layer-popover)] mt-2 w-56 rounded-box shadow-sm"
       >
         <ul tabIndex={0} className="menu w-full p-2">
           {games.map((game) => {

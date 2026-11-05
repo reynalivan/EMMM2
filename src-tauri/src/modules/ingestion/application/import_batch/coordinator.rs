@@ -31,7 +31,7 @@ pub async fn create_import_batch(
     db: &SqlitePool,
     input: CreateImportBatchInput,
 ) -> Result<ImportBatch, AppError> {
-    let (batch, items) = prepare_import_batch(db, input).await?;
+    let (batch, items) = prepare_import_batch(db, input, false).await?;
     let batch_id = batch.id.clone();
     import_batch::create_batch(db, &batch, &items).await?;
     reload_created_batch(db, &batch_id).await
@@ -41,7 +41,7 @@ pub async fn create_mod_inbox_import_batch(
     db: &SqlitePool,
     input: CreateImportBatchInput,
 ) -> Result<ImportBatch, AppError> {
-    let (batch, items) = prepare_import_batch(db, input).await?;
+    let (batch, items) = prepare_import_batch(db, input, true).await?;
     let batch_id = batch.id.clone();
     if let Some(conflict) =
         import_batch::create_mod_inbox_batch_if_sources_available(db, &batch, &items).await?
@@ -57,8 +57,9 @@ pub async fn create_mod_inbox_import_batch(
 async fn prepare_import_batch(
     db: &SqlitePool,
     input: CreateImportBatchInput,
+    allow_more_than_500_sources: bool,
 ) -> Result<(CreateImportBatchRecord, Vec<NewImportItemRecord>), AppError> {
-    validate_create_input(db, &input).await?;
+    validate_create_input(db, &input, allow_more_than_500_sources).await?;
     let workspace_roots = configured_workspace_roots(db).await?;
     let batch_id = uuid::Uuid::new_v4().to_string();
     let mut items = Vec::with_capacity(input.sources.len());
@@ -1124,13 +1125,14 @@ fn rerank_with_metadata(
 async fn validate_create_input(
     db: &SqlitePool,
     input: &CreateImportBatchInput,
+    allow_more_than_500_sources: bool,
 ) -> Result<(), AppError> {
     if input.sources.is_empty() {
         return Err(AppError::Validation(
             "At least one import source is required".to_string(),
         ));
     }
-    if input.sources.len() > 500 {
+    if !allow_more_than_500_sources && input.sources.len() > 500 {
         return Err(AppError::Validation(
             "One import batch can contain at most 500 sources".to_string(),
         ));

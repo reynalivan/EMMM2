@@ -132,7 +132,9 @@ export function EditObjectTabAuto({
                       </div>
                     )}
                   </div>
-                  <p className="mt-2 h-4 text-[10px] opacity-60">{t('edit_modal.db_hint')}</p>
+                  <p className="mt-2 min-h-4 text-xs text-base-content/65">
+                    {t('edit_modal.db_hint')}
+                  </p>
                 </div>
               </LiquidSurface>
             )}
@@ -173,7 +175,7 @@ export function EditObjectTabAuto({
                     )}
                     <div className="flex flex-col overflow-hidden">
                       <span className="text-xs font-bold truncate">{sugg.name}</span>
-                      <span className="text-[10px] text-muted truncate">
+                      <span className="truncate text-xs text-base-content/65">
                         {t('edit_modal.match_percent', { percent: (sugg.score * 100).toFixed(0) })}
                       </span>
                     </div>
@@ -295,7 +297,7 @@ export function EditObjectTabAuto({
                     <div className="flex flex-col">
                       <span className="font-semibold">{watch('custom_skin.name')}</span>
                       {watch('custom_skin.aliases') && watch('custom_skin.aliases')!.length > 0 && (
-                        <span className="text-[10px] opacity-70">
+                        <span className="text-xs text-base-content/65">
                           {t('edit_modal.aliases')}: {watch('custom_skin.aliases')!.join(', ')}
                         </span>
                       )}

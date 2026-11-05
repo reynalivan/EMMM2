@@ -1,7 +1,7 @@
 import { useDialogSync } from '../../../shared/lib/hooks/useDialogSync';
 import React, { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Keyboard, Check, X, Lightbulb } from 'lucide-react';
+import { Keyboard, Check, RotateCcw, X } from 'lucide-react';
 import { mapBrowserKeyTo3DMigoto } from './keyMapper';
 import { formatKeybindValue, parseKeybindValue } from '../utils/keybindValue';
 
@@ -101,174 +101,199 @@ export const AdvancedKeybindModal: React.FC<AdvancedKeybindModalProps> = ({
   return (
     <dialog
       ref={dialogRef}
-      className="modal bg-overlay-mask backdrop-blur-sm"
+      className="modal bg-overlay-mask"
       onClick={handleDialogClick}
       onClose={onClose}
     >
-      <div className="modal-box p-0 max-w-lg overflow-hidden border border-base-content/10 shadow-2xl bg-base-200">
-        <div className="bg-base-300 px-6 py-4 flex flex-col gap-3 border-b border-base-content/10">
+      <div className="modal-box max-w-md overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-none">
+        <div className="flex flex-col gap-2 border-b border-base-content/10 px-4 pb-3 pt-5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Keyboard className="text-primary" size={20} />
-              <h3 className="font-bold text-lg">{t('preview:ini_editor.advanced_capture')}</h3>
+              <Keyboard className="text-base-content/65" size={18} />
+              <h3 className="text-base font-medium">{t('preview:ini_editor.advanced_capture')}</h3>
             </div>
             <button className="btn btn-sm btn-circle btn-ghost" onClick={handleCancel}>
               <X size={16} />
             </button>
           </div>
-          <div className="flex flex-col gap-1 mt-1">
-            {(objectName || folderName) && (
-              <div className="flex items-center gap-2 text-sm">
-                {objectName && <span className="font-bold text-primary">{objectName}</span>}
-                {objectName && folderName && (
-                  <span className="text-base-content/20 font-light">/</span>
-                )}
-                {folderName && (
-                  <span className="text-xs font-mono bg-base-100 px-2 py-0.5 rounded border border-base-content/10 text-base-content/70">
-                    {folderName}
-                  </span>
-                )}
-              </div>
-            )}
-
-            <div className="flex items-center gap-2 text-xs">
-              <span className="text-base-content/50">{t('preview:ini_editor.original_key')}:</span>
-              {initialValue ? (
-                <kbd className="font-mono bg-base-200/50 px-1.5 py-0.5 rounded text-base-content/80 font-medium tracking-wide">
-                  {initialValue}
-                </kbd>
-              ) : (
-                <span className="text-base-content/30 italic">{t('common:status.not_set')}</span>
+          {(objectName || folderName) && (
+            <div className="flex min-w-0 flex-col items-start gap-1 text-sm">
+              {objectName && (
+                <span className="truncate font-medium text-base-content/75" title={objectName}>
+                  {objectName}
+                </span>
+              )}
+              {folderName && (
+                <span className="max-w-full truncate rounded border border-base-content/10 bg-base-100 px-2 py-0.5 font-mono text-xs text-base-content/70">
+                  {folderName}
+                </span>
               )}
             </div>
-          </div>
+          )}
         </div>
 
-        <div className="p-6 flex flex-col gap-6">
+        <div className="flex flex-col gap-3 p-4">
+          <div className="flex min-w-0 items-center gap-2 text-xs">
+            <span className="shrink-0 text-base-content/55">
+              {t('preview:ini_editor.original_key')}
+            </span>
+            {initialValue ? (
+              <kbd className="kbd kbd-xs max-w-full truncate font-mono text-base-content/80">
+                {initialValue}
+              </kbd>
+            ) : (
+              <span className="text-base-content/45">{t('common:status.not_set')}</span>
+            )}
+          </div>
+
           {/* Capture Area */}
           <div
             ref={overlayRef}
             tabIndex={0}
             onKeyDown={handleKeyDown}
-            onClick={() => setIsListening(true)}
+            onClick={() => {
+              if (isListening) overlayRef.current?.focus();
+            }}
             className={`
-              relative w-full h-32 rounded-xl flex items-center justify-center outline-none cursor-pointer
-              border-2 transition-[background-color,border-color,box-shadow] duration-150 motion-reduce:transition-none
+              relative flex h-28 w-full items-center justify-center rounded-md outline-none
+              border transition-colors duration-200 motion-reduce:transition-none
               ${
                 isListening
-                  ? 'border-primary bg-base-100 ring-2 ring-primary/20'
-                  : 'bg-base-100/50 border-base-content/20 hover:border-primary/50'
+                  ? 'cursor-pointer border-primary/70 bg-base-200/50'
+                  : mainKey
+                    ? 'border-success/50 bg-success/10'
+                    : 'border-base-content/20 bg-base-100/50'
               }
             `}
           >
             {isListening ? (
-              <div className="flex flex-col items-center gap-2 text-primary">
-                <Keyboard size={32} />
-                <span className="font-bold tracking-wide">
+              <div className="flex flex-col items-center gap-2 text-base-content/75">
+                <Keyboard size={22} />
+                <span className="text-sm font-medium">
                   {t('preview:ini_editor.press_key_combo')}
                 </span>
               </div>
+            ) : mainKey ? (
+              <div className="flex w-full items-center justify-between gap-3 px-4">
+                <div className="flex min-w-0 flex-wrap items-center justify-center gap-2 font-mono text-base font-medium">
+                  {ctrlKey && (
+                    <kbd className="kbd border-base-content/15 text-base-content/75">
+                      {t('preview:ini_editor.modifier_ctrl')}
+                    </kbd>
+                  )}
+                  {altKey && (
+                    <kbd className="kbd border-base-content/15 text-base-content/75">
+                      {t('preview:ini_editor.modifier_alt')}
+                    </kbd>
+                  )}
+                  {shiftKey && (
+                    <kbd className="kbd border-base-content/15 text-base-content/75">
+                      {t('preview:ini_editor.modifier_shift')}
+                    </kbd>
+                  )}
+                  <kbd className="kbd kbd-lg border-base-content/20 bg-base-200 text-base-content shadow-none">
+                    {mainKey}
+                  </kbd>
+                </div>
+                <span className="sr-only" role="status">
+                  {t('preview:ini_editor.key_captured')}
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Check
+                    size={22}
+                    aria-hidden="true"
+                    className="animate-in zoom-in-95 fade-in duration-200 text-success motion-reduce:animate-none"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm btn-square text-base-content/65 hover:text-base-content"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setIsListening(true);
+                    }}
+                    aria-label={t('preview:ini_editor.recapture_key')}
+                    title={t('preview:ini_editor.recapture_key')}
+                  >
+                    <RotateCcw size={16} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
             ) : (
-              <div className="flex flex-col items-center gap-2 text-base-content/70">
+              <div className="flex items-center gap-2 text-base-content/70">
+                <Keyboard size={18} />
                 <span className="text-sm font-medium">
-                  {t('preview:ini_editor.captured_click_to_recapture')}
+                  {t('preview:ini_editor.press_key_combo')}
                 </span>
               </div>
-            )}
-          </div>
-
-          {/* Result Preview */}
-          <div className="flex flex-wrap items-center justify-center gap-2 min-h-12 bg-base-300/40 p-4 rounded-lg font-mono text-lg font-bold">
-            {ctrlKey && (
-              <kbd className="kbd text-primary border-primary/30">
-                {t('preview:ini_editor.modifier_ctrl')}
-              </kbd>
-            )}
-            {altKey && (
-              <kbd className="kbd text-accent border-accent/30">
-                {t('preview:ini_editor.modifier_alt')}
-              </kbd>
-            )}
-            {shiftKey && (
-              <kbd className="kbd text-secondary border-secondary/30">
-                {t('preview:ini_editor.modifier_shift')}
-              </kbd>
-            )}
-
-            {mainKey ? (
-              <kbd className="kbd bg-base-100 text-base-content shadow-sm border-base-content/30 px-4">
-                {mainKey}
-              </kbd>
-            ) : (
-              <span className="text-base-content/30 font-medium">
-                {t('preview:ini_editor.no_key')}
-              </span>
             )}
           </div>
 
           {/* Modifier Toggles */}
-          <div className="bg-base-100 rounded-lg p-4 border border-base-content/10">
-            <div className="flex items-center gap-2 text-sm font-medium mb-3 text-base-content/80">
-              <Lightbulb size={16} className="text-warning" />
-              <span>{t('preview:ini_editor.strict_modifiers')}</span>
+          <div className="border-t border-base-content/10 pt-3">
+            <div className="mb-1 text-sm font-medium text-base-content/80">
+              {t('preview:ini_editor.strict_modifiers')}
             </div>
 
-            <p className="text-xs text-base-content/60 mb-4 leading-relaxed">
+            <p className="mb-2 text-xs leading-relaxed text-base-content/55">
               {t('preview:ini_editor.strict_modifiers_hint')}
             </p>
 
-            <div className="flex items-center gap-6">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <label
-                className={`flex gap-3 items-center cursor-pointer transition-opacity ${shiftKey ? 'opacity-40 grayscale pointer-events-none' : 'hover:opacity-80'}`}
+                className={`flex items-center gap-2 cursor-pointer transition-opacity ${shiftKey ? 'pointer-events-none opacity-40 grayscale' : 'hover:opacity-80'}`}
                 title={shiftKey ? t('preview:ini_editor.shift_restriction_disabled') : ''}
               >
                 <input
                   type="checkbox"
-                  className="checkbox checkbox-sm checkbox-primary"
+                  className="checkbox checkbox-xs checkbox-primary"
                   checked={noShift && !shiftKey}
                   onChange={(e) => setNoShift(e.target.checked)}
                   disabled={shiftKey}
                 />
-                <span className="text-sm font-medium">{t('preview:ini_editor.no_shift')}</span>
+                <span className="text-xs font-medium">{t('preview:ini_editor.no_shift')}</span>
               </label>
 
               <label
-                className={`flex gap-3 items-center cursor-pointer transition-opacity ${ctrlKey ? 'opacity-40 grayscale pointer-events-none' : 'hover:opacity-80'}`}
+                className={`flex items-center gap-2 cursor-pointer transition-opacity ${ctrlKey ? 'pointer-events-none opacity-40 grayscale' : 'hover:opacity-80'}`}
                 title={ctrlKey ? t('preview:ini_editor.ctrl_restriction_disabled') : ''}
               >
                 <input
                   type="checkbox"
-                  className="checkbox checkbox-sm checkbox-primary"
+                  className="checkbox checkbox-xs checkbox-primary"
                   checked={noCtrl && !ctrlKey}
                   onChange={(e) => setNoCtrl(e.target.checked)}
                   disabled={ctrlKey}
                 />
-                <span className="text-sm font-medium">{t('preview:ini_editor.no_ctrl')}</span>
+                <span className="text-xs font-medium">{t('preview:ini_editor.no_ctrl')}</span>
               </label>
 
               <label
-                className={`flex gap-3 items-center cursor-pointer transition-opacity ${altKey ? 'opacity-40 grayscale pointer-events-none' : 'hover:opacity-80'}`}
+                className={`flex items-center gap-2 cursor-pointer transition-opacity ${altKey ? 'pointer-events-none opacity-40 grayscale' : 'hover:opacity-80'}`}
                 title={altKey ? t('preview:ini_editor.alt_restriction_disabled') : ''}
               >
                 <input
                   type="checkbox"
-                  className="checkbox checkbox-sm checkbox-primary"
+                  className="checkbox checkbox-xs checkbox-primary"
                   checked={noAlt && !altKey}
                   onChange={(e) => setNoAlt(e.target.checked)}
                   disabled={altKey}
                 />
-                <span className="text-sm font-medium">{t('preview:ini_editor.no_alt')}</span>
+                <span className="text-xs font-medium">{t('preview:ini_editor.no_alt')}</span>
               </label>
             </div>
           </div>
         </div>
 
-        <div className="bg-base-300 px-6 py-4 flex items-center justify-end gap-3 border-t border-base-content/10">
-          <button className="btn btn-ghost" onClick={handleCancel}>
+        <div className="flex items-center justify-end gap-2 border-t border-base-content/10 px-4 py-3">
+          <button className="btn btn-ghost btn-sm" onClick={handleCancel}>
             {t('common:actions.cancel')}
           </button>
-          <button className="btn btn-primary min-w-25" onClick={handleApply} disabled={!mainKey}>
-            <Check size={18} />
+          <button
+            className="btn btn-primary btn-sm min-w-25"
+            onClick={handleApply}
+            disabled={!mainKey}
+          >
+            <Check size={16} />
             {t('common:actions.apply')}
           </button>
         </div>

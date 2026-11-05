@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'motion/react';
 import { ArrowLeft, Trash2, AlertTriangle, Plus, Check } from 'lucide-react';
@@ -9,9 +9,11 @@ import {
   validateSelectedGameExecutables,
 } from '@/features/game-executable-detection';
 import { formatAppError } from '@/shared/lib/appError';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 
 interface AutoDetectResultProps {
   games: GameConfig[];
+  xxmiRoot?: string;
   onBack: () => void;
   onAddMore: () => void;
   onConfirm: (games: GameConfig[]) => void | Promise<void>;
@@ -22,6 +24,7 @@ interface AutoDetectResultProps {
 
 export function AutoDetectResult({
   games,
+  xxmiRoot,
   onBack,
   onAddMore,
   onConfirm,
@@ -36,20 +39,65 @@ export function AutoDetectResult({
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const confirmationRef = useRef(0);
   const confirmingRef = useRef(false);
-  const roots = useMemo(
-    () => [
+  const autoAppliedGameIds = useRef(new Set<string>());
+  const [lookup] = useState(() => ({
+    roots: [
       ...new Set(
-        games
-          .flatMap((game) => [
-            game.instance_path,
-            game.xxmi_launcher_exe?.replace(/[\\/][^\\/]+$/, ''),
-          ])
-          .filter((root): root is string => Boolean(root)),
+        [xxmiRoot, ...games.flatMap((game) => [game.instance_path, game.xxmi_launcher_exe])]
+          .filter((root): root is string => Boolean(root))
+          .map(formatWindowsPath),
       ),
     ],
-    [games],
+    types: [
+      ...new Set(games.filter((game) => !game.game_exe?.trim()).map((game) => game.game_type)),
+    ],
+  }));
+  const discovery = useGameExecutableDiscovery(lookup.roots);
+  const { candidates, completedTypes, scan } = discovery;
+
+  const updateDraft = useCallback(
+    (next: GameConfig[], selected: Map<string, string>) => {
+      setConfirmedGames(next);
+      setSelectedPaths(selected);
+      setConfirmError(null);
+      onDraftChange?.(next, selected);
+    },
+    [onDraftChange],
   );
-  const discovery = useGameExecutableDiscovery(roots);
+
+  useEffect(() => {
+    if (lookup.types.length > 0) void scan(lookup.types);
+  }, [scan, lookup.types]);
+
+  useEffect(() => {
+    const completedGameTypes = new Set(completedTypes);
+    const candidatesByType = new Map<number, typeof candidates>();
+    for (const candidate of candidates) {
+      if (!completedGameTypes.has(candidate.game_type)) continue;
+      candidatesByType.set(candidate.game_type, [
+        ...(candidatesByType.get(candidate.game_type) ?? []),
+        candidate,
+      ]);
+    }
+
+    const selected = new Map(selectedPaths);
+    let changed = false;
+    const nextGames = confirmedGames.map((game) => {
+      const candidates = candidatesByType.get(game.game_type) ?? [];
+      if (game.game_exe?.trim()) {
+        autoAppliedGameIds.current.add(game.id);
+        return game;
+      }
+      if (autoAppliedGameIds.current.has(game.id) || candidates.length !== 1) return game;
+      const executable = formatWindowsPath(candidates[0].executable_path);
+      autoAppliedGameIds.current.add(game.id);
+      selected.set(game.id, executable);
+      changed = true;
+      return { ...game, game_exe: executable };
+    });
+
+    if (changed) updateDraft(nextGames, selected);
+  }, [candidates, completedTypes, confirmedGames, selectedPaths, updateDraft]);
 
   useEffect(
     () => () => {
@@ -57,13 +105,6 @@ export function AutoDetectResult({
     },
     [],
   );
-
-  const updateDraft = (next: GameConfig[], selected: Map<string, string>) => {
-    setConfirmedGames(next);
-    setSelectedPaths(selected);
-    setConfirmError(null);
-    onDraftChange?.(next, selected);
-  };
 
   const leave = (callback: () => void) => {
     confirmationRef.current += 1;
@@ -109,8 +150,8 @@ export function AutoDetectResult({
   };
 
   return (
-    <div className="min-h-screen bg-base-100 flex flex-col p-6 items-center justify-center relative">
-      <div className="flex items-center gap-4 mb-4 w-full max-w-2xl">
+    <div className="relative flex min-h-screen flex-col items-center bg-base-100 px-6 py-8">
+      <div className="mb-6 flex w-full max-w-3xl items-center">
         <button
           onClick={() => leave(onBack)}
           className="btn btn-ghost btn-sm gap-2"
@@ -122,88 +163,62 @@ export function AutoDetectResult({
       </div>
 
       <motion.div
-        initial={{ scale: 0, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        transition={{ type: 'spring', damping: 12, stiffness: 200, delay: 0.1 }}
-        className="mb-6 relative"
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.2 }}
+        className="mb-6 flex w-full max-w-3xl items-start gap-3"
       >
-        {/* Static halo: the spring entrance already says "done". A pulse that never
-            stops reads as "still working". */}
-        <div className="absolute inset-0 bg-success/20 blur-2xl rounded-full scale-150" />
-        <div className="w-20 h-20 rounded-full bg-linear-to-br from-success/20 to-success/40 border-2 border-success/30 flex items-center justify-center relative z-10 shadow-lg shadow-success/10">
-          <Check size={40} className="text-success drop-shadow-[0_0_8px_var(--color-success)]" />
+        <Check size={18} className="mt-1 shrink-0 text-success" aria-hidden="true" />
+        <div>
+          <h2 className="text-2xl font-medium text-base-content">
+            {t('result.title', { count: confirmedGames.length })}
+          </h2>
+          <p className="mt-1 text-sm text-base-content/70">{t('result.subtitle')}</p>
         </div>
       </motion.div>
 
-      <div className="text-center mb-10">
-        <h2 className="text-3xl font-bold text-base-content mb-2">
-          {t('result.title', { count: confirmedGames.length })}
-        </h2>
-        <p className="text-base-content/60">{t('result.subtitle')}</p>
-      </div>
-
-      <div className="mb-4 flex w-full max-w-2xl items-center justify-between gap-3">
-        <p className="text-sm text-base-content/60">
-          {t('settings:games.executable_detection.setup_later')}
-        </p>
-        <button
-          type="button"
-          className="btn btn-outline btn-sm"
-          disabled={
-            isConfirming || discovery.pendingTypes.length > 0 || confirmedGames.length === 0
-          }
-          onClick={() => {
-            void discovery.scan([...new Set(confirmedGames.map((game) => game.game_type))]);
-          }}
-        >
-          {t('settings:games.executable_detection.detect_all')}
-        </button>
-      </div>
       {confirmError && (
-        <div role="alert" className="alert alert-error mb-4 max-w-2xl">
+        <div role="alert" className="alert alert-error mb-4 w-full max-w-3xl">
           {confirmError}
         </div>
       )}
 
-      <div className="w-full max-w-2xl bg-base-200/50 rounded-2xl border border-base-content/5 p-6 backdrop-blur-sm overflow-y-auto max-h-[50vh]">
-        <div className="space-y-4">
+      <div className="max-h-[55vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-base-content/10 bg-base-200/50 p-4 sm:p-5">
+        <div className="space-y-3">
           {confirmedGames.map((game) => (
             <motion.div
               layout
               key={game.id}
-              initial={{ opacity: 0, x: -10 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 10 }}
-              className="bg-base-100 rounded-xl p-4 border border-base-content/10 flex flex-col gap-3 group"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="flex flex-col gap-2 rounded-lg border border-base-content/10 bg-base-100 p-3"
             >
               <div className="flex items-center justify-between gap-4">
                 <div className="flex-1 min-w-0">
-                  <h3 className="font-bold text-lg truncate group-hover:text-primary transition-colors">
-                    {game.name}
-                  </h3>
-                  <code className="text-[10px] text-base-content/40 truncate block">
-                    {game.instance_path || game.mod_path}
+                  <h3 className="truncate text-base font-medium text-base-content">{game.name}</h3>
+                  <code className="mt-1 block truncate font-mono text-xs text-base-content/65">
+                    {formatWindowsPath(game.instance_path || game.mod_path)}
                   </code>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="badge badge-outline badge-sm px-3 py-2 font-semibold">
+                  <span className="badge badge-outline badge-sm px-2 font-medium">
                     {getGameTypeKey(getGameKey(game.game_type))}
                   </span>
                   <button
-                    className="btn btn-ghost btn-xs text-error hover:bg-error/10"
+                    className="btn btn-ghost btn-sm btn-square text-error hover:bg-error/10"
                     onClick={() => handleRemove(game.id)}
                     title={t('result.remove_tip')}
+                    aria-label={t('result.remove_tip')}
                     disabled={isConfirming}
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 className="size-4" />
                   </button>
                 </div>
               </div>
 
               {game.launch_mode === 'xxmi_managed' && (
-                <div className="badge badge-success badge-sm font-semibold">
-                  {t('result.managed_by_xxmi')}
-                </div>
+                <div className="text-xs text-success">{t('result.managed_by_xxmi')}</div>
               )}
 
               <GameExecutableField
@@ -211,15 +226,19 @@ export function AutoDetectResult({
                 value={game.game_exe ?? ''}
                 inputId={`onboarding-executable-${game.id}`}
                 discovery={discovery}
-                xxmiRoots={roots}
+                xxmiRoots={lookup.roots}
                 disabled={isConfirming}
+                compact
+                hideResultsWhenValueSet
                 onChange={(value, detected) => {
+                  autoAppliedGameIds.current.add(game.id);
+                  const path = formatWindowsPath(value);
                   const selected = new Map(selectedPaths);
-                  if (detected) selected.set(game.id, value);
+                  if (detected) selected.set(game.id, path);
                   else selected.delete(game.id);
                   updateDraft(
                     confirmedGames.map((entry) =>
-                      entry.id === game.id ? { ...entry, game_exe: value.trim() || null } : entry,
+                      entry.id === game.id ? { ...entry, game_exe: path.trim() || null } : entry,
                     ),
                     selected,
                   );
@@ -227,18 +246,15 @@ export function AutoDetectResult({
               />
 
               {game.warnings && game.warnings.length > 0 && (
-                <div className="mt-2 pt-2 border-t border-base-content/5">
-                  <h3 className="text-xs font-semibold text-warning flex items-center gap-2 mb-2">
-                    <AlertTriangle className="w-3 h-3" />
+                <div className="mt-1 border-t border-base-content/10 pt-3">
+                  <h3 className="mb-2 flex items-center gap-2 text-sm font-medium text-warning">
+                    <AlertTriangle className="size-4" />
                     {t('result.warnings_header')}
                   </h3>
-                  <ul className="space-y-1">
+                  <ul className="space-y-1 text-sm text-base-content/70">
                     {game.warnings.map((w: string, i: number) => (
-                      <li
-                        key={i}
-                        className="text-[10px] text-base-content/60 flex items-start gap-2"
-                      >
-                        <span className="mt-1 w-1 h-1 rounded-full bg-base-content/30 shrink-0" />
+                      <li key={i} className="flex items-start gap-2">
+                        <span className="mt-2 size-1 shrink-0 rounded-full bg-base-content/40" />
                         {w}
                       </li>
                     ))}
@@ -250,20 +266,20 @@ export function AutoDetectResult({
         </div>
       </div>
 
-      <div className="flex justify-center gap-4 mt-10 w-full max-w-2xl">
-        <button className="btn btn-outline gap-2 flex-1" onClick={() => leave(onAddMore)}>
-          <Plus className="w-4 h-4" />
+      <div className="mt-6 flex w-full max-w-3xl flex-col-reverse gap-3 sm:flex-row">
+        <button className="btn btn-outline min-h-11 flex-1 gap-2" onClick={() => leave(onAddMore)}>
+          <Plus className="size-4" />
           {t('result.add_another')}
         </button>
         <button
-          className="btn btn-primary flex-1 gap-2 px-8 shadow-lg shadow-primary/20 transition-[background-color,border-color,color,opacity,transform] duration-150 hover:brightness-110"
+          className="btn btn-primary min-h-11 flex-1 gap-2 px-6 shadow-none transition-colors duration-150"
           disabled={isConfirming || confirmedGames.length === 0}
           onClick={() => {
             void handleConfirm();
           }}
         >
           {t('result.confirm')}
-          <Check className="w-4 h-4 text-primary-content" />
+          <Check className="size-4" />
         </button>
       </div>
     </div>

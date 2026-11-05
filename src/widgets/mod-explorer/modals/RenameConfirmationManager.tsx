@@ -13,6 +13,7 @@ import { useAppStore } from '@/app/store';
 import { toast } from '@/shared/ui/toast';
 import { applyDiskReconcileResult } from '@/features/file-watcher';
 import { closeWorkspaceDialog } from '@/features/workspace-runtime';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import { useWorkspaceRuntimeSelector } from '@/features/workspace-runtime';
 
 const EMPTY_GROUPS: never[] = [];
@@ -142,10 +143,10 @@ export default function RenameConfirmationManager() {
       className="modal modal-bottom lg:modal-middle"
       onClose={() => closeWorkspaceDialog('renameConfirmations')}
     >
-      <div className="modal-box flex h-[min(86vh,700px)] max-w-4xl flex-col overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-2xl">
+      <div className="modal-box flex h-[min(86vh,700px)] max-w-4xl flex-col overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-none">
         <header className="flex items-start gap-3 border-b border-base-content/10 p-4">
-          <span className="rounded-lg bg-info/10 p-2 text-info">
-            <AlertTriangle size={20} />
+          <span className="rounded-md bg-base-200 p-1.5 text-base-content/70">
+            <AlertTriangle size={18} />
           </span>
           <div className="min-w-0 flex-1">
             <h2 className="font-semibold text-base-content">{t('rename_confirmation.title')}</h2>
@@ -165,7 +166,7 @@ export default function RenameConfirmationManager() {
             className="max-h-48 overflow-y-auto border-b border-base-content/10 bg-base-200/40 p-3 lg:max-h-none lg:border-b-0 lg:border-r"
             aria-label={t('rename_confirmation.groups')}
           >
-            <p className="mb-2 px-2 text-xs font-semibold uppercase tracking-wide text-base-content/50">
+            <p className="mb-2 px-2 text-xs font-medium text-base-content/65">
               {t('rename_confirmation.progress', {
                 completed: completedCount,
                 total: groups.length,
@@ -235,7 +236,7 @@ export default function RenameConfirmationManager() {
                       >
                         {selected.previous_paths.map((path) => (
                           <option key={path} value={path}>
-                            {path}
+                            {formatWindowsPath(path)}
                           </option>
                         ))}
                       </select>
@@ -255,7 +256,7 @@ export default function RenameConfirmationManager() {
                         >
                           {selected.current_paths.map((path) => (
                             <option key={path} value={path}>
-                              {path}
+                              {formatWindowsPath(path)}
                             </option>
                           ))}
                         </select>

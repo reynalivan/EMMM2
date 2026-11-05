@@ -176,23 +176,23 @@ export function CollectionList({
                     <div className="font-medium text-[15px] flex items-center gap-2">
                       <span className="truncate max-w-30 2xl:max-w-50">{label}</span>
                       {isRunningState && (
-                        <span className="badge badge-sm badge-success opacity-90 text-[10px] py-0 h-4 uppercase font-bold tracking-wider shrink-0">
+                        <span className="badge badge-sm badge-success opacity-90 text-[10px] py-0 h-4 font-medium shrink-0">
                           {t('list.item.active')}
                         </span>
                       )}
                       {isCurrentRuntime && (
-                        <span className="badge badge-sm badge-ghost opacity-80 text-[10px] py-0 h-4 uppercase font-bold tracking-wider shrink-0">
+                        <span className="badge badge-sm badge-ghost opacity-80 text-[10px] py-0 h-4 font-medium shrink-0">
                           {t('list.item.unsaved')}
                         </span>
                       )}
                       {isActiveBaseline && runtimeStatus === 'modified' && (
-                        <span className="badge badge-sm badge-ghost opacity-80 text-[10px] py-0 h-4 uppercase font-bold tracking-wider shrink-0">
+                        <span className="badge badge-sm badge-ghost opacity-80 text-[10px] py-0 h-4 font-medium shrink-0">
                           {t('list.item.modified')}
                         </span>
                       )}
                       {collection && (
                         <span
-                          className={`badge badge-sm opacity-85 text-[10px] py-0 h-4 uppercase font-bold tracking-wider shrink-0 ${
+                          className={`badge badge-sm opacity-85 text-[10px] py-0 h-4 font-medium shrink-0 ${
                             collection.is_safe
                               ? 'badge-success badge-outline'
                               : 'badge-error badge-outline'

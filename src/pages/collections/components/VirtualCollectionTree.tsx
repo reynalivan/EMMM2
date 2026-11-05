@@ -12,6 +12,7 @@ import {
   NodeVisual,
 } from './CollectionTreeNodeVisuals';
 import { TreeLeaf } from './RecursiveCollectionTree';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import {
   shouldStartCollapsed,
   flattenTree,
@@ -66,10 +67,10 @@ function VirtualTreeRow({
           </span>
           <AlertTriangle size={13} className="text-warning/75" />
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-warning/80">
+            <p className="text-xs font-medium text-warning/85">
               {t('collections:tree.inactive_section')}
             </p>
-            <p className="text-[10px] text-base-content/50">
+            <p className="text-xs text-base-content/55">
               {t('collections:tree.inactive_section_desc')}
             </p>
           </div>
@@ -91,19 +92,21 @@ function VirtualTreeRow({
           {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </span>
         <span
-          className={`min-w-0 flex-1 truncate text-xs font-bold uppercase tracking-wider ${
+          className={`min-w-0 flex-1 truncate text-sm font-medium ${
             node.is_enabled ? 'text-base-content/92' : 'text-base-content/40'
           }`}
         >
           {node.id === '__uncategorized__' ? t('collections:tree.uncategorized') : node.name}
         </span>
         {!node.is_enabled && (
-          <span className="badge badge-xs badge-neutral h-4 text-[9px] opacity-60">
+          <span className="badge badge-xs badge-neutral h-4 text-[10px] opacity-70">
             {t('collections:tree.object_off')}
           </span>
         )}
         <ChangeChip change={nodeChanges?.get(node.id)} />
-        <span className={`shrink-0 text-[10px] font-mono font-bold opacity-85 ${colorClass}`}>
+        <span
+          className={`shrink-0 text-xs font-mono font-medium tabular-nums opacity-85 ${colorClass}`}
+        >
           {t('collections:list.item.mod_count', { count: node.mod_count ?? 0 })}
         </span>
       </button>
@@ -120,7 +123,7 @@ function VirtualTreeRow({
         hasChildren ? 'hover:border-base-content/8 hover:bg-base-content/[0.03]' : ''
       } ${node.is_effectively_active ? '' : 'opacity-65'}`}
       style={{ paddingLeft: `${row.depth * 1.1 + 0.45}rem` }}
-      title={node.path ?? node.name}
+      title={formatWindowsPath(node.path ?? node.name)}
     >
       <span className="shrink-0 text-base-content/30">
         {hasChildren ? (

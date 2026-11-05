@@ -188,7 +188,7 @@ export function ImportBatchWizardDestinationPanel({
           <span className="block truncate text-sm font-semibold">
             {selectedName ?? t('no_destination')}
           </span>
-          <span className="block truncate text-[11px] text-base-content/50">
+          <span className="block truncate text-xs text-base-content/60">
             {selectedObject?.object_type ??
               (displayedSuggestion
                 ? t(`match_methods.${effectiveMatchMethod(displayedSuggestion)}`)
@@ -208,7 +208,7 @@ export function ImportBatchWizardDestinationPanel({
           >
             <LiquidSurface
               liquidRole="overlay"
-              className="w-full overflow-hidden rounded-xl shadow-2xl"
+              className="w-full overflow-hidden rounded-xl border border-base-content/10 shadow-sm"
             >
               <label className="relative block border-b border-base-content/10 p-2">
                 <Search
@@ -246,7 +246,7 @@ export function ImportBatchWizardDestinationPanel({
                         <span className="block truncate text-sm font-semibold">
                           {object?.name ?? suggestion.folderName}
                         </span>
-                        <span className="block truncate text-[11px] text-base-content/50">
+                        <span className="block truncate text-xs text-base-content/60">
                           {object?.object_type ??
                             t(`match_methods.${effectiveMatchMethod(suggestion)}`)}
                         </span>
@@ -277,7 +277,7 @@ export function ImportBatchWizardDestinationPanel({
                       <DestinationAvatar object={object} />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium">{object.name}</span>
-                        <span className="block truncate text-[11px] text-base-content/50">
+                        <span className="block truncate text-xs text-base-content/60">
                           {object.object_type} ·{' '}
                           {t(`match_methods.${effectiveMatchMethod(suggestion)}`)}
                         </span>
@@ -308,7 +308,7 @@ export function ImportBatchWizardDestinationPanel({
 
 function DestinationGroupLabel({ children }: { children: string }) {
   return (
-    <p className="sticky -top-px z-10 -mx-1.5 bg-base-100 px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-base-content/45 shadow-[0_1px_0_hsl(var(--bc)/0.08)]">
+    <p className="sticky -top-px z-10 -mx-1.5 bg-base-100 px-3 py-2 text-xs font-medium text-base-content/60 shadow-[0_1px_0_hsl(var(--bc)/0.08)]">
       {children}
     </p>
   );

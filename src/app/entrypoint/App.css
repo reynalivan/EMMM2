@@ -2,9 +2,8 @@
 @import 'tailwindcss';
 /* themes: false — otherwise daisyUI also emits its built-in `light` and `dark`
    themes. The built-in `light` collides with ours by name, and any *-content
-   token we forget to declare silently inherits the built-in value computed for
-   daisyUI's teal/pastel palette (e.g. dark-teal accent-content under our purple
-   accent). With the built-ins gone, the two blocks below are the only source. */
+   token we forget to declare silently inherits a default instead of the
+   semantic palette defined in the two blocks below. */
 @plugin "daisyui" {
   themes: false;
 }
@@ -27,9 +26,9 @@
   /* 2. Brand Colors (Solid bases for DaisyUI components) */
   --color-primary: #3b82f6; /* Bright Blue */
   --color-primary-content: #ffffff;
-  --color-secondary: #8b5cf6; /* Vibrant Purple */
+  --color-secondary: #2563eb;
   --color-secondary-content: #ffffff;
-  --color-accent: #b15eff; /* Neon Pink/Rose */
+  --color-accent: #3b82f6;
   --color-accent-content: #16171d;
   --color-accent-ink: #16171d;
   --color-neutral: #111218;
@@ -49,7 +48,7 @@
   /* 4. UI Elements & Radius */
   --radius-selector: 0.5rem;
   --radius-field: 0.5rem;
-  --radius-box: 1.25rem; /* Bubbly, rounded corners like the image */
+  --radius-box: 0.75rem;
   --size-selector: 0.25rem;
   --size-field: 0.25rem;
   --border: 1px;
@@ -78,12 +77,7 @@
   --glow-size: 15px;
   --mask-opacity: 65%;
 }
-/* Modern Light Mode (Slate-based, Classy).
-   Every semantic role here must stay in the SAME hue family as onyx above —
-   light simply steps one shade darker so the colour still holds contrast on
-   white. Previously `secondary` was green in light but purple in dark, and
-   `accent` was near-black in light but neon purple in dark, so `text-secondary`
-   and `badge-accent` meant different things depending on the theme. */
+/* Light mode uses the same blue identity, adjusted for readable contrast. */
 @plugin "daisyui/theme" {
   name: 'light';
   default: false;
@@ -96,9 +90,9 @@
 
   --color-primary: #2563eb; /* blue, matches onyx */
   --color-primary-content: #ffffff;
-  --color-secondary: #7c3aed; /* violet, matches onyx */
+  --color-secondary: #1d4ed8;
   --color-secondary-content: #ffffff;
-  --color-accent: #9333ea; /* purple, matches onyx */
+  --color-accent: #2563eb;
   --color-accent-content: #ffffff;
   --color-accent-ink: #ffffff;
   --color-neutral: #1e293b; /* dark neutral in both themes, per daisyUI's role */
@@ -118,7 +112,7 @@
 
   --radius-selector: 0.5rem;
   --radius-field: 0.5rem;
-  --radius-box: 1.25rem; /* same box geometry as onyx */
+  --radius-box: 0.75rem;
   --size-selector: 0.25rem;
   --size-field: 0.25rem;
   --border: 1px;
@@ -157,6 +151,7 @@
   --workspace-layer-popover: 1100;
   --workspace-layer-modal: 1400;
   --workspace-layer-overlay: 1300;
+  --workspace-layer-toast: 1500;
   --workspace-topbar-height: 4rem;
   --workspace-panel-content-inset: calc(var(--workspace-topbar-height) + 1rem);
 
@@ -419,6 +414,20 @@ body {
    this explicit layer also protects the remaining non-native DaisyUI modal hosts. */
 .modal {
   z-index: var(--workspace-layer-modal) !important;
+}
+
+.workspace-toast-layer {
+  position: fixed;
+  inset: auto 0 0 auto;
+  z-index: var(--workspace-layer-toast);
+  width: max-content;
+  max-width: 100vw;
+  margin: 0;
+  padding: 1rem;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  color: inherit;
 }
 
 dialog.modal {
@@ -860,28 +869,5 @@ html {
   .aurora-blob-2,
   .aurora-blob-3 {
     animation: none;
-  }
-}
-
-/* Welcome demo-strip scene timer (features/onboarding/welcome/SmartDemoStrip.tsx).
-   CSS-driven so `animation-play-state` can freeze it while the strip is paused. */
-@keyframes demo-progress {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
-  }
-}
-
-.demo-progress-fill {
-  transform-origin: left;
-  animation: demo-progress linear forwards;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .demo-progress-fill {
-    animation: none;
-    transform: scaleX(1);
   }
 }

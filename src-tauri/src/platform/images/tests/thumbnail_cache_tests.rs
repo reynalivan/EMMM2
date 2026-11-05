@@ -431,18 +431,21 @@ fn create_image_with_format(path: &std::path::Path, format: ImageFormat) {
 }
 
 #[tokio::test]
-async fn resolve_accepts_images_with_mismatched_extensions() {
+async fn resolve_decodes_gif_and_images_with_mismatched_extensions() {
     let tmp_dir = TempDir::new().unwrap();
     let app_data = tmp_dir.path().join("app_data");
     let png_named_jpg_dir = tmp_dir.path().join("PngNamedJpg");
     let jpeg_named_png_dir = tmp_dir.path().join("JpegNamedPng");
+    let gif_dir = tmp_dir.path().join("Gif");
     fs::create_dir_all(&png_named_jpg_dir).unwrap();
     fs::create_dir_all(&jpeg_named_png_dir).unwrap();
+    fs::create_dir_all(&gif_dir).unwrap();
     create_image_with_format(&png_named_jpg_dir.join("preview.jpg"), ImageFormat::Png);
     create_image_with_format(&jpeg_named_png_dir.join("preview.png"), ImageFormat::Jpeg);
+    create_image_with_format(&gif_dir.join("preview.gif"), ImageFormat::Gif);
     let cache = isolated_cache(&app_data);
 
-    for directory in [&png_named_jpg_dir, &jpeg_named_png_dir] {
+    for directory in [&png_named_jpg_dir, &jpeg_named_png_dir, &gif_dir] {
         let result =
             ThumbnailCache::resolve_with_cache(cache.clone(), &directory.to_string_lossy()).await;
         assert!(

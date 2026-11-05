@@ -13,6 +13,7 @@ import { pathsEqual } from '../../../../shared/lib/pathKey';
 import { applyDiskReconcileResult } from '@/features/file-watcher';
 import ConfirmDialog from '@/shared/ui/components/ui/ConfirmDialog';
 import { SettingsSection } from '../SettingsLayout';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 
 interface PendingSourceChange {
   game: GameConfig;
@@ -243,7 +244,7 @@ export default function GamesTab() {
                           <span className="font-semibold">
                             {t('settings:games.form.path_label_short')}:
                           </span>{' '}
-                          {game.mod_path}
+                          {formatWindowsPath(game.mod_path)}
                         </p>
                         <p className="flex items-center gap-1">
                           <span className="font-semibold">
@@ -341,8 +342,8 @@ export default function GamesTab() {
       />
       {pendingSourceChange && (
         <dialog open className="modal modal-open" aria-labelledby="settings-source-change-title">
-          <div className="modal-box max-w-lg">
-            <h3 id="settings-source-change-title" className="text-lg font-bold">
+          <div className="modal-box max-w-lg border border-base-content/10 bg-base-100 shadow-none">
+            <h3 id="settings-source-change-title" className="text-base font-medium">
               {t('grid:banners.source_dialog_title')}
             </h3>
             <p className="mt-3 text-sm text-warning" role="alert">
@@ -353,7 +354,7 @@ export default function GamesTab() {
               )}
             </p>
             <code className="mt-3 block break-all rounded bg-base-200 p-2 text-xs">
-              {pendingSourceChange.inspection.candidate_path}
+              {formatWindowsPath(pendingSourceChange.inspection.candidate_path)}
             </code>
             {sourceChangeError && (
               <p className="alert alert-error mt-3 text-sm" role="alert">

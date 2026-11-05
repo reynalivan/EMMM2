@@ -123,7 +123,11 @@ export default function TopBar({ launchBar, contextControls }: TopBarProps) {
                 ? t('nav.discover')
                 : workspaceView === 'downloads'
                   ? t('nav.downloads')
-                  : t('nav.storage_optimizer');
+                  : workspaceView === 'mod-conflicts'
+                    ? t('nav.mod_conflicts')
+                    : workspaceView === 'folder-conflicts'
+                      ? t('nav.folder_conflicts')
+                      : t('nav.storage_optimizer');
   const showLaunchBar = workspaceView === 'dashboard' || workspaceView === 'mods';
 
   const closeAppMenu = useCallback(() => {
@@ -360,7 +364,7 @@ export default function TopBar({ launchBar, contextControls }: TopBarProps) {
             <LiquidSurface
               liquidRole="overlay"
               data-testid="app-menu-overlay"
-              className="app-menu-overlay w-full rounded-xl shadow-lg"
+              className="app-menu-overlay w-full rounded-xl shadow-sm"
               contentClassName="p-2"
             >
               {appMenuContent}
@@ -399,7 +403,7 @@ export default function TopBar({ launchBar, contextControls }: TopBarProps) {
             <span className="font-bold text-lg leading-none tracking-tight text-base-content">
               {t('app.name')}
             </span>
-            <span className="hidden text-[9px] font-semibold uppercase tracking-[0.2em] text-base-content/50 sm:inline-block md:text-[10px]">
+            <span className="hidden text-xs text-base-content/50 sm:inline-block">
               {t('app.version')}
             </span>
           </div>
@@ -478,13 +482,13 @@ export default function TopBar({ launchBar, contextControls }: TopBarProps) {
       >
         {workspaceView === 'mods' && contextControls ? (
           <>
-            <span className="max-w-36 truncate text-[10px] font-bold uppercase tracking-[0.12em] text-muted sm:max-w-none sm:text-xs sm:tracking-[0.16em] lg:text-sm lg:tracking-[0.2em] xl:hidden">
+            <span className="max-w-36 truncate text-xs font-medium text-base-content/65 sm:max-w-none lg:text-sm xl:hidden">
               {pageTitle}
             </span>
             <div className="pointer-events-auto hidden min-w-0 xl:block">{contextControls}</div>
           </>
         ) : (
-          <span className="max-w-36 truncate text-[10px] font-bold uppercase tracking-[0.12em] text-muted sm:max-w-none sm:text-xs sm:tracking-[0.16em] lg:text-sm lg:tracking-[0.2em]">
+          <span className="max-w-36 truncate text-xs font-medium text-base-content/65 sm:max-w-none lg:text-sm">
             {pageTitle}
           </span>
         )}

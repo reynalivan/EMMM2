@@ -14,6 +14,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
+  Box,
   Ellipsis,
   Eye,
   EyeOff,
@@ -55,6 +56,12 @@ interface GallerySectionProps extends GalleryVisibilityProps {
   onImport: () => void;
   onRequestRemoveCurrent: () => void;
   onRequestClearAll: () => void;
+  modViewer?: {
+    visible: boolean;
+    actionLabel: string;
+    tooltip: string;
+    launch: () => Promise<void>;
+  };
 }
 
 const GalleryMenuContent = ({
@@ -575,6 +582,7 @@ export default function GallerySection({
   hasVisibleImages,
   onToggleShowHidden,
   onRestoreCurrent,
+  modViewer,
 }: GallerySectionProps) {
   const { t } = useTranslation(['preview']);
   const hasImages = images.length > 0;
@@ -714,7 +722,7 @@ export default function GallerySection({
                 <span
                   className={`h-2 w-2 rounded-full transition-colors ${
                     index === boundedIndex
-                      ? 'bg-primary shadow-[0_0_8px_var(--color-primary)]'
+                      ? 'bg-primary'
                       : 'bg-base-content/30 group-hover:bg-base-content/50'
                   }`}
                 />
@@ -722,6 +730,18 @@ export default function GallerySection({
             ),
           )}
         </div>
+      )}
+      {modViewer?.visible && (
+        <button
+          type="button"
+          className="btn btn-outline btn-sm mt-2 w-full gap-2"
+          aria-label={modViewer.actionLabel}
+          title={modViewer.tooltip}
+          onClick={() => void modViewer.launch()}
+        >
+          <Box size={15} />
+          {t('preview:gallery.view_3d')}
+        </button>
       )}
       {isFullscreenOpen && activePath && (
         <GalleryLightbox

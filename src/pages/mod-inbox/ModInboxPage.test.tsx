@@ -16,6 +16,7 @@ import type { AppSettings, ImportBatch } from '../../shared/api/tauri/bindings.g
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
 import type { ModInboxSnapshot } from './types';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 
 const mockSetWorkspaceView = vi.fn();
 const mockSetSettingsTab = vi.fn();
@@ -77,7 +78,7 @@ const readySnapshot = {
     {
       entryKey: 'entry-a',
       name: 'Raiden Pack',
-      path: 'C:/Downloads/Mods/Genshin/Raiden Pack',
+      path: '\\\\?\\C:/Downloads/Mods/Genshin/Raiden Pack',
       kind: 'folder' as const,
       archiveFormat: null,
       sizeBytes: 1024,
@@ -203,11 +204,11 @@ describe('ModInboxPage', () => {
         mockStoreState.activeGameId = 'game-2';
         if (retirement === 'unmount') render(<ModInboxPage />);
         else view.rerender(<ModInboxPage />);
-        expect(await screen.findByText(gameTwo.rootPath)).toBeInTheDocument();
+        expect(await screen.findByText(formatWindowsPath(gameTwo.rootPath))).toBeInTheDocument();
         if (retirement === 'game round trip') {
           mockStoreState.activeGameId = 'game-1';
           view.rerender(<ModInboxPage />);
-          await screen.findByText(readySnapshot.rootPath);
+          await screen.findByText(formatWindowsPath(readySnapshot.rootPath));
           expect(screen.getByRole('button', { name: 'Review selected (2)' })).toBeEnabled();
         }
         const scanCount = vi.mocked(modInboxCommands.getModInbox).mock.calls.length;
@@ -289,7 +290,7 @@ describe('ModInboxPage', () => {
       oldView.unmount();
       mockStoreState.activeGameId = 'game-2';
       render(<ModInboxPage />);
-      await screen.findByText(gameTwo.rootPath);
+      await screen.findByText(formatWindowsPath(gameTwo.rootPath));
       expect(modInboxCommands.startModInboxWatcher).not.toHaveBeenCalledWith('game-2');
       await act(async () => {
         oldStart.resolve();
@@ -463,6 +464,7 @@ describe('ModInboxPage', () => {
     );
 
     await screen.findByText('Raiden Pack');
+    expect(screen.getByText('C:\\Downloads\\Mods\\Genshin\\Raiden Pack')).toBeInTheDocument();
     expect(screen.queryByText('Mod pack · 2 roots')).not.toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Select all ready entries' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Select Raiden Pack' })).toBeChecked();
@@ -689,13 +691,13 @@ describe('ModInboxPage', () => {
       gameId: 'game-2',
       rootPath: 'D:/Inbox/Game Two',
     });
-    expect(await screen.findByText('D:/Inbox/Game Two')).toBeInTheDocument();
+    expect(await screen.findByText('D:\\Inbox\\Game Two')).toBeInTheDocument();
 
     await act(async () => {
       resolveGameOne(readySnapshot);
       await gameOneRequest;
     });
-    expect(screen.getByText('D:/Inbox/Game Two')).toBeInTheDocument();
+    expect(screen.getByText('D:\\Inbox\\Game Two')).toBeInTheDocument();
     expect(screen.queryByText(readySnapshot.rootPath)).not.toBeInTheDocument();
   });
 

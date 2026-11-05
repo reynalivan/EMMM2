@@ -65,11 +65,14 @@ export function SaveCollectionModal({
       aria-labelledby="save-collection-title"
       onClose={onClose}
     >
-      <div className="card bg-base-200 border border-base-content/10 shadow-2xl w-full max-w-sm my-auto animate-in fade-in zoom-in-95 duration-200">
-        <div className="card-body p-6">
+      <div className="modal-box my-auto w-full max-w-sm border border-base-content/10 bg-base-100 shadow-none">
+        <div className="p-5">
           <div className="flex items-center justify-between mb-2">
-            <h2 id="save-collection-title" className="card-title text-xl flex gap-2 items-center">
-              <Save size={20} className="text-secondary" />
+            <h2
+              id="save-collection-title"
+              className="flex items-center gap-2 text-base font-medium"
+            >
+              <Save size={16} className="text-base-content/60" />
               {isSnapshotSave
                 ? t('save.snapshot_title', 'Save Snapshot as New Collection')
                 : t('save.title')}
@@ -83,7 +86,7 @@ export function SaveCollectionModal({
             </button>
           </div>
 
-          <p className="text-sm text-base-content/60 mb-6">
+          <p className="mb-5 text-sm text-base-content/70">
             {isSnapshotSave
               ? t(
                   'save.snapshot_desc',
@@ -92,7 +95,7 @@ export function SaveCollectionModal({
               : t('save.desc')}
           </p>
 
-          <form onSubmit={handleSave} className="space-y-5">
+          <form onSubmit={handleSave} className="space-y-4">
             <div className="form-control">
               <label className="label py-1">
                 <span className="label-text font-medium text-base-content/80">
@@ -100,7 +103,7 @@ export function SaveCollectionModal({
                 </span>
               </label>
               <input
-                className="input input-bordered focus:border-secondary bg-base-300 w-full"
+                className="input input-bordered w-full focus:border-primary"
                 placeholder={t('save.placeholder')}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
@@ -109,11 +112,11 @@ export function SaveCollectionModal({
               />
             </div>
 
-            <div className="pt-2">
+            <div className="pt-1">
               <button
                 type="submit"
                 disabled={!name.trim() || createMutation.isPending}
-                className="btn btn-secondary w-full"
+                className="btn btn-primary w-full"
               >
                 {createMutation.isPending ? (
                   <>

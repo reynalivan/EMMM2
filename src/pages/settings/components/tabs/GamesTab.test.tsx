@@ -181,7 +181,7 @@ describe('GamesTab (TC-02)', () => {
     render(<GamesTab />);
     expect(screen.getByText('GIMI')).toBeInTheDocument();
     expect(screen.getByText('ACTIVE')).toBeInTheDocument();
-    expect(screen.getByText('C:/Mods')).toBeInTheDocument();
+    expect(screen.getByText('C:\\Mods')).toBeInTheDocument();
     expect(screen.queryByTitle('Repair Index')).not.toBeInTheDocument();
   });
 

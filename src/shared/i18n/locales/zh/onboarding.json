@@ -1,16 +1,16 @@
 {
   "welcome": {
-    "title": "欢迎使用 EMMM",
-    "subtitle": "3DMigoto 游戏的增强型模组管理器",
-    "auto_detect": "XXMI 自动检测",
-    "auto_detect_tip": "选择您的 XXMI 根文件夹，例如 D:/Games/XXMI Launcher/",
+    "title": "设置模组库",
+    "subtitle": "管理 3DMigoto 游戏模组",
+    "auto_detect": "通过 XXMI 查找游戏",
+    "auto_detect_tip": "选择 XXMI Launcher 文件夹，例如 D:/Games/XXMI Launcher/",
     "manual_setup": "手动添加游戏",
-    "description": "自动检测会扫描您的 XXMI Launcher 文件夹以查找已安装的游戏。",
+    "description": "扫描所选的 XXMI Launcher 文件夹，查找已安装的游戏",
     "select_folder_title": "选择您的 XXMI Launcher 文件夹",
     "duplicate_error": "此游戏文件夹已作为 \"{{name}}\" 添加。",
     "diagnostics": {
-      "title": "通过匿名诊断数据帮助改进 EMMM",
-      "description": "可选：每日汇总的可靠性计数，以及每个新错误的一条简短诊断代码。不会发送路径、名称、URL、消息或用户标识符。您可稍后在设置中更改。"
+      "title": "匿名诊断",
+      "description": "仅发送可靠性统计和错误代码。"
     },
     "language": {
       "change": "切换语言",
@@ -22,14 +22,14 @@
     }
   },
   "manual_setup": {
-    "title": "手动设置",
-    "subtitle": "手动添加 3DMigoto 游戏实例",
+    "title": "添加游戏",
+    "subtitle": "选择游戏类型和安装文件夹",
     "game_type": "游戏类型",
-    "game_type_placeholder": "选择游戏...",
+    "game_type_placeholder": "选择游戏",
     "game_folder": "游戏文件夹",
-    "game_folder_placeholder": "点击浏览以选择文件夹...",
+    "game_folder_placeholder": "选择文件夹",
     "browse": "浏览",
-    "hint": "选择包含 d3dx.ini、d3d11.dll 和 /Mods 的根文件夹",
+    "hint": "选择包含 d3dx.ini、d3d11.dll 和 Mods 文件夹的游戏根目录",
     "submit_button": "添加游戏",
     "submitting": "正在验证...",
     "game_types": {
@@ -40,8 +40,8 @@
       "efmi": "EFMI"
     },
     "validation": {
-      "game_type_required": "请选择游戏类型",
-      "path_required": "请选择游戏文件夹",
+      "game_type_required": "选择游戏类型",
+      "path_required": "选择游戏文件夹",
       "select_folder_title": "选择 3DMigoto 游戏文件夹"
     }
   },
@@ -49,17 +49,17 @@
     "managed_by_xxmi": "XXMI Managed",
     "back_to_welcome": "返回欢迎界面",
     "back": "返回",
-    "title_one": "找到 1 个游戏！",
-    "title_other": "找到 {{count}} 个游戏！",
-    "subtitle": "已检测到以下游戏，可以进行管理。",
-    "remove_tip": "从检测中移除",
-    "warnings_header": "设置警告。您仍可以继续",
-    "add_another": "添加另一个",
-    "confirm": "确认"
+    "title_one": "找到游戏",
+    "title_other": "找到 {{count}} 个游戏",
+    "subtitle": "确认要添加的游戏",
+    "remove_tip": "移除游戏",
+    "warnings_header": "设置警告 · 仍可继续",
+    "add_another": "再添加一个",
+    "confirm": "继续"
   },
   "scanning": {
-    "title": "正在扫描游戏...",
-    "subtitle": "正在 XXMI 子文件夹中查找 3DMigoto 实例"
+    "title": "正在查找已安装的游戏",
+    "subtitle": "正在检查所选的 XXMI Launcher 文件夹"
   },
   "indexing": {
     "activating_title": "正在准备您的工作区",
@@ -70,18 +70,18 @@
     "folders_classified": "已分类 {{count}} 个文件夹",
     "current_root": "当前文件夹：{{root}}",
     "elapsed": "已用时 {{duration}}",
-    "waiting_for_stage": "正在启动下一阶段...",
+    "waiting_for_stage": "正在启动下一阶段",
     "preparation": {
       "metadata": "正在检查文件夹结构",
       "classifying": "正在分类模组文件夹",
-      "rechecking": "资料库已变更，正在重新检查..."
+      "rechecking": "资料库已变更 · 正在重新检查"
     },
     "title": "正在索引您的模组...",
-    "subtitle": "请稍候，EMMM 正在扫描游戏文件夹。",
+    "subtitle": "EMMM 正在扫描游戏文件夹",
     "overall_progress": "总体进度",
     "game_progress": "游戏 {{current}} / {{total}} · {{game}}",
     "activity": {
-      "activating_first_game": "正在检查游戏是否就绪...",
+      "activating_first_game": "正在检查游戏是否就绪",
       "discovering": "正在准备扫描计划 · 第 {{step}} / {{total}} 步",
       "scanning": "正在扫描模组文件夹 [{{folder}}] · 第 {{step}} / {{total}} 步",
       "scanning_without_folder": "正在扫描模组文件夹 · 第 {{step}} / {{total}} 步",
@@ -101,11 +101,11 @@
       "finalizing": "4/4 正在完成",
       "completed": "已完成",
       "failed": "失败",
-      "starting": "正在启动引擎..."
+      "starting": "正在启动引擎"
     },
-    "finishing_up": "即将完成...",
+    "finishing_up": "即将完成",
     "first_game_not_ready": "{{game}} 无法完成索引。请先解决问题并重试，然后再打开仪表板。",
-    "initializing": "正在初始化工作区...",
+    "initializing": "正在初始化工作区",
     "processing": "正在处理 {{game}}"
   }
 }

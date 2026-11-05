@@ -43,7 +43,7 @@ export function DownloadInformationLoadingDialog({
   return (
     <dialog
       open
-      className="modal modal-open bg-overlay-mask backdrop-blur-sm z-10000"
+      className="modal modal-open bg-overlay-mask z-10000"
       aria-modal="true"
       aria-labelledby="download-information-title"
       aria-describedby="download-information-description"
@@ -52,17 +52,17 @@ export function DownloadInformationLoadingDialog({
         if (isFailure) onDismiss();
       }}
     >
-      <div className="modal-box max-w-md border border-base-300 p-5 shadow-xl">
+      <div className="modal-box max-w-md border border-base-content/10 bg-base-100 p-5 shadow-none">
         <div className="flex items-start gap-3">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-base-200 text-primary">
+          <span className="grid size-8 shrink-0 place-items-center rounded-md bg-base-200 text-base-content/70">
             {isFailure ? (
-              <AlertCircle size={19} className="text-error" aria-hidden />
+              <AlertCircle size={16} className="text-error" aria-hidden />
             ) : (
-              <FileSearch size={19} aria-hidden />
+              <FileSearch size={16} aria-hidden />
             )}
           </span>
           <div>
-            <h2 id="download-information-title" className="text-lg font-bold">
+            <h2 id="download-information-title" className="text-base font-medium">
               {t(titleKey)}
             </h2>
             <p id="download-information-description" className="mt-2 text-sm text-base-content/75">

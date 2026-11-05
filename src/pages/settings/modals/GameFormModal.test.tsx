@@ -4,6 +4,7 @@ import { GameType } from '@/entities/game';
 import type { GameConfig } from '@/entities/game';
 import { open } from '@tauri-apps/plugin-dialog';
 import GameFormModal from './GameFormModal';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import { commands } from '@/shared/api/tauri/bindings';
 
 vi.mock('../../../shared/lib/hooks/useDialogSync', () => ({ useDialogSync: vi.fn() }));
@@ -83,7 +84,7 @@ describe('GameFormModal', () => {
     fireEvent.click(await screen.findByText('games.executable_detection.use'));
     await waitFor(() =>
       expect(screen.getByPlaceholderText('games.form.exe_placeholder')).toHaveValue(
-        candidate.executable_path,
+        formatWindowsPath(candidate.executable_path),
       ),
     );
     await waitFor(() => expect(screen.getByTestId('game-form-submit')).toBeEnabled());
@@ -92,7 +93,7 @@ describe('GameFormModal', () => {
     expect(onSave).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByPlaceholderText('games.form.exe_placeholder')).toHaveValue(
-      candidate.executable_path,
+      formatWindowsPath(candidate.executable_path),
     );
   });
 
@@ -133,7 +134,9 @@ describe('GameFormModal', () => {
       />,
     );
     await waitFor(() => expect(screen.getByTestId('game-form-submit')).toBeEnabled());
-    expect(screen.getByPlaceholderText('games.form.exe_placeholder')).toHaveValue(gameA.game_exe);
+    expect(screen.getByPlaceholderText('games.form.exe_placeholder')).toHaveValue(
+      formatWindowsPath(gameA.game_exe),
+    );
     fireEvent.click(screen.getByTestId('game-form-submit'));
     await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ game_exe: gameA.game_exe }));
@@ -456,9 +459,9 @@ describe('GameFormModal', () => {
       );
       expect(open).toHaveBeenCalledOnce();
       view.rerender(tree(gameB));
-      expect(screen.getByPlaceholderText(placeholder)).toHaveValue(expected);
+      expect(screen.getByPlaceholderText(placeholder)).toHaveValue(formatWindowsPath(expected));
       await act(async () => picker.resolve(selected));
-      expect(screen.getByPlaceholderText(placeholder)).toHaveValue(expected);
+      expect(screen.getByPlaceholderText(placeholder)).toHaveValue(formatWindowsPath(expected));
     },
   );
 });

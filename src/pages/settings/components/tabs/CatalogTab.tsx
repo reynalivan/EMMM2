@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, FileArchive, FolderOpen, RefreshCw, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +29,8 @@ export default function CatalogTab() {
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [githubUrl, setGithubUrl] = useState('');
   const [catalogPreview, setCatalogPreview] = useState<CatalogImportPreview | null>(null);
+  const githubUrlInput = useRef<HTMLInputElement>(null);
+  const focusGithubUrlAfterPreview = useRef(false);
   const previewToken = catalogPreview?.stagingToken;
   useEffect(() => {
     if (!previewToken) return;
@@ -39,6 +41,13 @@ export default function CatalogTab() {
       });
     };
   }, [previewToken]);
+  useEffect(() => {
+    if (!catalogPreview && focusGithubUrlAfterPreview.current) {
+      focusGithubUrlAfterPreview.current = false;
+      githubUrlInput.current?.focus();
+      githubUrlInput.current?.select();
+    }
+  }, [catalogPreview]);
 
   const catalogPackQuery = useQuery<CatalogPackStatus>({
     queryKey: catalogPackKeys.status,
@@ -176,6 +185,12 @@ export default function CatalogTab() {
       : catalogPack?.state === 'invalid'
         ? catalogPack.message || t('general.catalog_assets.invalid')
         : t('general.catalog_assets.not_installed');
+  const isGithubUpdate =
+    catalogPreview?.sourceKind === 'github' &&
+    catalogPack?.state === 'ready' &&
+    catalogPack.pack_id === catalogPreview.review.packId;
+  const isGithubVersionInstalled =
+    isGithubUpdate && catalogPack?.version === catalogPreview.review.version;
 
   return (
     <div>
@@ -226,6 +241,7 @@ export default function CatalogTab() {
           </div>
           <div className="flex flex-wrap gap-2">
             <input
+              ref={githubUrlInput}
               aria-label={t('general.catalog_assets.github_url_label')}
               className="input input-bordered input-sm min-w-64 flex-1"
               disabled={isCatalogPending || !!catalogPreview}
@@ -343,12 +359,14 @@ export default function CatalogTab() {
           }}
           open
         >
-          <div className="modal-box max-w-xl">
+          <div className="modal-box max-w-xl border border-base-content/10 bg-base-100 shadow-none">
             <div className="flex items-start gap-3">
               <FileArchive className="mt-0.5 text-primary" size={20} />
               <div>
-                <h2 id="catalog-import-review-title" className="text-lg font-semibold">
-                  {t('general.catalog_assets.github_review_title')}
+                <h2 id="catalog-import-review-title" className="text-base font-medium">
+                  {isGithubUpdate
+                    ? t('general.catalog_assets.github_update_title')
+                    : t('general.catalog_assets.github_review_title')}
                 </h2>
                 <p className="mt-1 text-sm text-base-content/60">
                   {t('general.catalog_assets.review_source', {
@@ -377,7 +395,7 @@ export default function CatalogTab() {
               <dt className="text-base-content/60">{t('general.catalog_assets.github_entries')}</dt>
               <dd>{catalogPreview.review.entries}</dd>
             </dl>
-            {catalogPreview.replacesActivePack && (
+            {catalogPreview.replacesActivePack && !isGithubUpdate && (
               <p className="mt-4 rounded-box bg-warning/10 px-3 py-2 text-sm text-warning">
                 {t('general.catalog_assets.github_replaces')}
               </p>
@@ -388,6 +406,19 @@ export default function CatalogTab() {
               </p>
             )}
             <div className="modal-action">
+              {catalogPreview.sourceKind === 'github' && (
+                <button
+                  className="btn btn-ghost"
+                  disabled={isImportPending}
+                  onClick={() => {
+                    focusGithubUrlAfterPreview.current = true;
+                    closeCatalogPreview();
+                  }}
+                  type="button"
+                >
+                  {t('general.catalog_assets.github_change_url')}
+                </button>
+              )}
               <button
                 className="btn btn-ghost"
                 disabled={isImportPending}
@@ -398,7 +429,7 @@ export default function CatalogTab() {
               </button>
               <button
                 className="btn btn-primary gap-2"
-                disabled={isImportPending}
+                disabled={isImportPending || isGithubVersionInstalled}
                 onClick={() => installCatalogImportMutation.mutate(catalogPreview.stagingToken)}
                 type="button"
               >
@@ -406,7 +437,11 @@ export default function CatalogTab() {
                   size={15}
                   className={installCatalogImportMutation.isPending ? 'animate-pulse' : undefined}
                 />
-                {t('general.catalog_assets.github_install')}
+                {isGithubVersionInstalled
+                  ? t('general.catalog_assets.github_already_installed')
+                  : isGithubUpdate
+                    ? t('general.catalog_assets.github_update')
+                    : t('general.catalog_assets.github_install')}
               </button>
             </div>
           </div>

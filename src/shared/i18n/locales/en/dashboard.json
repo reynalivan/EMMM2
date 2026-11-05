@@ -14,23 +14,51 @@
   },
   "actions": {
     "quick_play": "Quick Play",
+    "play_games": "Play games",
     "mods_manager": "Mods Manager",
+    "mods_manager_desc": "Browse and switch your mod library",
     "mod_inbox": "Mod Inbox",
+    "mod_inbox_desc": "Review mods as they arrive",
     "storage_optimizer": "Storage Optimizer",
     "collections": "Collections",
     "settings": "Settings",
     "discover": "Discover",
+    "discover_desc": "Find mods and tools",
     "downloads": "Downloads",
+    "downloads_desc": "View downloaded files",
     "setup_executable": "Set up executable"
   },
   "stats": {
-    "total_mods": "Total Mods",
+    "total_mods": "Total mods",
     "enabled": "enabled",
     "disabled": "disabled",
     "games": "Games",
     "configured": "Configured",
     "collections": "Collections",
-    "presets_desc": "Presets saved"
+    "presets_desc": "Presets saved",
+    "open_collections": "Browse saved collections",
+    "hash_conflicts": "Mod hash conflicts",
+    "folder_conflicts": "Folder conflicts",
+    "storage_checking": "Checking…",
+    "storage_check_failed": "Recheck needed",
+    "open_report": "Open report"
+  },
+  "sections": {
+    "mod_library": "Mod Library",
+    "manage_mods": "Manage mods",
+    "discover": "Discover"
+  },
+  "conflict_pages": {
+    "hash_page_description": "{{count}} active hash conflicts for {{game}}.",
+    "folder_page_description": "{{count}} folder naming conflicts for {{game}}.",
+    "read_only_notice": "Review the conflict details here. Use the dialog to make changes.",
+    "open_dialog": "Resolve in dialog",
+    "refresh": "Refresh",
+    "loading": "Loading conflicts…",
+    "load_failed": "Could not load mod conflicts.",
+    "retry": "Retry",
+    "folder_candidate_count": "{{count}} folders",
+    "empty_folder": "No folder conflicts."
   },
   "identity_suggestions": {
     "setup_title": "Set up a catalog",
@@ -85,9 +113,14 @@
   },
   "keys": {
     "title": "Active Key Mapping",
+    "keyviewer_hint": "KeyViewer overlay",
+    "keyviewer_toggle": "Enable or disable the KeyViewer overlay",
+    "keyviewer_enabled": "Enabled",
+    "keyviewer_disabled": "Disabled",
+    "keyviewer_settings": "Open hotkey settings",
     "loading": "Loading active key mappings",
     "load_error": "Key mappings are unavailable. Retry indexing or return to Home to try again.",
-    "table_mod": "Mod",
+    "table_mod": "Details",
     "table_section": "Section",
     "table_key": "Key",
     "table_back": "Back",
@@ -105,6 +138,19 @@
     "filter_unclassified": "Unclassified",
     "clear_filters": "Clear filters",
     "no_matches": "No key mappings match the current filters",
-    "alias": "Alias: {{alias}}"
+    "alias": "Alias: {{alias}}",
+    "group_count_one": "{{count}} mapping",
+    "group_count_other": "{{count}} mappings",
+    "expand_group": "Expand mappings for {{mod}}",
+    "collapse_group": "Collapse mappings for {{mod}}",
+    "edit_title": "Edit key mapping",
+    "edit_help": "Change the existing key or back binding, or capture a combination from your keyboard.",
+    "edit_field": "Edit {{field}} for {{mod}}",
+    "edit_loading": "Loading INI mapping…",
+    "edit_missing": "This mapping is no longer in the mod INI. Refresh the dashboard and try again.",
+    "edit_ambiguous": "More than one INI entry matches this mapping. Open the mod in Preview to edit it.",
+    "edit_not_supported": "This INI could not be read in structured mode, so it cannot be edited here.",
+    "edit_unavailable": "The mapping details are incomplete. Reload the dashboard and try again.",
+    "edit_failed": "Could not save the key mapping: {{error}}"
   }
 }

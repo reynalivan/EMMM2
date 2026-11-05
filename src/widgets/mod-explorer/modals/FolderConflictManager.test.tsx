@@ -244,7 +244,7 @@ describe('FolderConflictManager', () => {
     expect(screen.getAllByRole('button', { name: 'Rename' })).toHaveLength(2);
     const keepBadge = screen.getByText('Keep');
     expect(keepBadge).toHaveClass('ml-auto');
-    expect(screen.getByText('C:/Mods/Alice/Blue')).toHaveClass('break-all', 'font-mono');
+    expect(screen.getByText('C:\\Mods\\Alice\\Blue')).toHaveClass('break-all', 'font-mono');
     const openFolderButtons = screen.getAllByRole('button', { name: 'Open folder' });
     expect(openFolderButtons).toHaveLength(3);
     expect(openFolderButtons[0]).toHaveClass('ml-1');
@@ -258,7 +258,7 @@ describe('FolderConflictManager', () => {
     });
     fireEvent.change(inputs[0], { target: { value: 'Blue Two' } });
     fireEvent.change(inputs[1], { target: { value: 'Blue Three' } });
-    fireEvent.click(screen.getByRole('button', { name: /Rename 2 folders.*Next/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply & Next' }));
 
     await waitFor(() => {
       expect(resolveFolderNameConflict).toHaveBeenCalledWith(
@@ -286,7 +286,7 @@ describe('FolderConflictManager', () => {
     });
 
     const inputs = await screen.findAllByRole('textbox');
-    const applyButton = screen.getByRole('button', { name: 'Rename 2 folders' });
+    const applyButton = screen.getByRole('button', { name: 'Apply' });
     fireEvent.change(inputs[0], { target: { value: '' } });
     fireEvent.blur(inputs[0]);
 

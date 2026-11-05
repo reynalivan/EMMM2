@@ -109,10 +109,10 @@ export default function ModHealthSection({
   if (!report && !isLoading && !errorMessage) return null;
 
   return (
-    <section className="mt-5 border-t border-base-content/8 pt-3">
-      <div className="flex items-center gap-2">
+    <section className="mt-3 border-t border-base-content/8 pt-2">
+      <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1">
         <HealthIcon
-          size={15}
+          size={14}
           className={
             errorCount > 0 ? 'text-error' : warningCount > 0 ? 'text-warning' : 'text-success'
           }
@@ -120,11 +120,38 @@ export default function ModHealthSection({
         />
         <h3 className="text-xs font-semibold text-base-content/80">{t('mod_health.title')}</h3>
         {report && (
-          <span className="text-[11px] text-base-content/45">
+          <span className="rounded bg-base-content/5 px-1.5 py-0.5 text-xs text-base-content/65">
             {t(`mod_health.support.${report.supportLevel}`)}
           </span>
         )}
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        {isLoading ? (
+          <span className="text-xs text-base-content/65">{t('mod_health.loading')}</span>
+        ) : errorMessage ? (
+          <span className="min-w-0 flex-1 truncate text-xs text-error" title={errorMessage}>
+            {t('mod_health.error', { error: errorMessage })}
+          </span>
+        ) : report && hasIssues ? (
+          <span className="flex items-center gap-1 text-xs">
+            {errorCount > 0 && (
+              <span className="text-error">
+                {t('mod_health.error_count', { count: errorCount })}
+              </span>
+            )}
+            {errorCount > 0 && warningCount > 0 && (
+              <span className="text-base-content/35" aria-hidden="true">
+                ·
+              </span>
+            )}
+            {warningCount > 0 && (
+              <span className="text-warning">
+                {t('mod_health.warning_count', { count: warningCount })}
+              </span>
+            )}
+          </span>
+        ) : report ? (
+          <span className="text-xs text-success">{t('mod_health.no_issues')}</span>
+        ) : null}
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
           <button
             className="btn btn-ghost btn-xs btn-square"
             type="button"
@@ -133,10 +160,10 @@ export default function ModHealthSection({
             aria-label={t('mod_health.recheck')}
             title={t('mod_health.recheck')}
           >
-            <RefreshCw size={14} />
+            <RefreshCw size={13} />
           </button>
           <button
-            className="btn btn-ghost btn-xs"
+            className="btn btn-ghost btn-xs min-h-7 px-2 text-xs"
             type="button"
             onClick={() => setDetailsOpen(true)}
             disabled={!report}
@@ -145,31 +172,6 @@ export default function ModHealthSection({
           </button>
         </div>
       </div>
-
-      {isLoading ? (
-        <p className="mt-1.5 text-xs text-base-content/55">{t('mod_health.loading')}</p>
-      ) : errorMessage ? (
-        <p className="mt-1.5 text-xs text-error">
-          {t('mod_health.error', { error: errorMessage })}
-        </p>
-      ) : (
-        <p
-          className={
-            hasIssues ? 'mt-1.5 text-xs text-base-content/65' : 'mt-1.5 text-xs text-success'
-          }
-        >
-          {errorCount > 0 && (
-            <span className="text-error">{t('mod_health.error_count', { count: errorCount })}</span>
-          )}
-          {errorCount > 0 && warningCount > 0 && <span className="text-base-content/35"> · </span>}
-          {warningCount > 0 && (
-            <span className="text-warning">
-              {t('mod_health.warning_count', { count: warningCount })}
-            </span>
-          )}
-          {!hasIssues && t('mod_health.no_issues')}
-        </p>
-      )}
 
       {externalReview && (
         <div className="mt-3 border-l-2 border-warning/60 pl-2.5">
@@ -219,7 +221,7 @@ export default function ModHealthSection({
           className="modal modal-bottom sm:modal-middle"
           onClose={() => setDetailsOpen(false)}
         >
-          <div className="modal-box max-w-2xl">
+          <div className="modal-box max-w-2xl border border-base-content/10 bg-base-100 shadow-none">
             <div className="mb-4 flex items-center justify-between gap-3">
               <h4 className="text-lg font-semibold">{t('mod_health.details_title')}</h4>
               <button

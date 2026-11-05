@@ -1252,9 +1252,9 @@ async setModViewerExecutable(path: string | null) : Promise<Result<AppSettings, 
     else return { status: "error", error: e  as any };
 }
 },
-async launchModViewer(gameId: string, modFolder: string) : Promise<Result<ModViewerLaunchReceipt, AppError>> {
+async launchModViewer(gameId: string, modFolder: string, compatibilityPlan: ModViewerCompatibilityPlan | null) : Promise<Result<ModViewerLaunchOutcome, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("launch_mod_viewer", { gameId, modFolder }) };
+    return { status: "ok", data: await TAURI_INVOKE("launch_mod_viewer", { gameId, modFolder, compatibilityPlan }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2637,6 +2637,8 @@ export type ModInfo = { actual_name?: string; author?: string; description?: str
  */
 export type ModInfoUpdate = { actual_name: string | null; author: string | null; description: string | null; version: string | null; tags: string[] | null; tags_add: string[] | null; tags_remove: string[] | null; is_safe: boolean | null; is_favorite: boolean | null; is_pinned: boolean | null; is_auto_sync: boolean | null; preset_name_add: string[] | null; preset_name_remove: string[] | null; metadata: Partial<{ [key in string]: string }> | null }
 export type ModPreviewImage = { path: string; is_hidden: boolean }
+export type ModViewerCompatibilityPlan = { relative_ini_path: string; source_hash: string; section_name: string; prepared_section_name: string }
+export type ModViewerLaunchOutcome = { status: "started"; data: { receipt: ModViewerLaunchReceipt } } | { status: "compatibility_required"; data: { plan: ModViewerCompatibilityPlan } }
 export type ModViewerLaunchReceipt = { game_id: string; mod_folder: string; file_manifest: ModFileManifestEntry[] }
 export type MoveModsToObjectInput = { game_id: string; folder_paths: string[]; target_object_id: string; target_subpath: string | null; status: string | null }
 export type NewlineStyle = "Lf" | "CrLf"

@@ -1,19 +1,20 @@
-import { AlertTriangle, Copy, Folder, Lock, PowerOff, Star } from 'lucide-react';
+import { AlertTriangle, Copy, Folder, Star } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { FolderTypeChipView } from '../utils/FolderTypeChip';
 import type { WorkspaceExplorerNode } from '@/entities/workspace';
+
+const THUMBNAIL_BLEND_MASK =
+  'linear-gradient(to bottom, #000 0%, #000 calc(100% - 32px), rgb(0 0 0 / 0.28) 100%)';
 
 interface FolderCardThumbnailProps {
   folder: WorkspaceExplorerNode;
-  typeChip: FolderTypeChipView | null;
   thumbnailSrc: string | null;
   thumbLoading: boolean;
   imgLoaded: boolean;
   imgError: boolean;
+  isActive?: boolean;
   isSelected: boolean;
   isHiddenByMask: boolean;
   isLockedByParent: boolean;
-  isSwitchChecked: boolean;
   hasConflict: boolean;
   hasNamingConflict: boolean;
   primaryWarningText: string | null;
@@ -26,15 +27,14 @@ interface FolderCardThumbnailProps {
 
 export default function FolderCardThumbnail({
   folder,
-  typeChip,
   thumbnailSrc,
   thumbLoading,
   imgLoaded,
   imgError,
+  isActive = false,
   isSelected,
   isHiddenByMask,
   isLockedByParent,
-  isSwitchChecked,
   hasConflict,
   hasNamingConflict,
   primaryWarningText,
@@ -44,11 +44,13 @@ export default function FolderCardThumbnail({
   onToggleFavorite,
   onToggleSelection,
 }: FolderCardThumbnailProps) {
-  const { t } = useTranslation(['grid']);
+  const { t } = useTranslation(['grid', 'common']);
   const isConflictGroup = Boolean(hasNamingConflict && folder.conflict_group_id);
 
   return (
-    <div className="aspect-square bg-base-300/50 relative group overflow-hidden flex items-center justify-center">
+    <div
+      className={`relative z-10 flex aspect-square items-center justify-center overflow-hidden bg-transparent group ${isSelected ? 'rounded-t-none' : 'rounded-t-xl'}`}
+    >
       {(thumbLoading || (thumbnailSrc && !imgLoaded && !imgError)) && (
         <div className="absolute inset-0 skeleton bg-base-300" />
       )}
@@ -58,11 +60,11 @@ export default function FolderCardThumbnail({
           src={thumbnailSrc}
           alt=""
           decoding="async"
-          className={`h-full w-full object-cover transition-opacity duration-150 motion-reduce:transition-none
-            ${isSelected ? 'opacity-100' : 'opacity-90 group-hover:opacity-100'}
-            ${imgLoaded ? (isSelected ? 'opacity-100' : 'opacity-85 group-hover:opacity-100') : 'opacity-0'}
+          className={`h-full w-full object-cover transition-opacity duration-200 motion-reduce:transition-none
+            ${imgLoaded ? (isSelected ? 'opacity-100' : 'opacity-90 group-hover:opacity-100') : 'opacity-0'}
             ${isHiddenByMask ? 'blur-xl' : ''}
           `}
+          style={{ maskImage: THUMBNAIL_BLEND_MASK, WebkitMaskImage: THUMBNAIL_BLEND_MASK }}
           draggable={false}
           onError={onImageError}
           onLoad={onImageLoaded}
@@ -78,26 +80,10 @@ export default function FolderCardThumbnail({
 
       {isLockedByParent && (
         <div
-          className="absolute top-1.5 left-1.5 flex items-center gap-1 px-1.5 py-0.5 bg-warning/85 text-warning-content rounded-md z-10 shadow-sm"
-          title={t('card.locked_by_parent')}
+          className="absolute left-2 top-10 z-10 rounded-md bg-black/65 px-2 py-1 text-xs font-medium text-white/90"
+          title={t('card.disabled_by_parent')}
         >
-          <Lock size={10} />
-          <span className="text-[9px] font-bold">{t('card.locked_badge')}</span>
-        </div>
-      )}
-
-      {!isLockedByParent && typeChip && (
-        <div
-          className={`absolute top-1.5 left-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 shadow-sm z-10 ${typeChip.className}`}
-        >
-          <typeChip.icon size={10} />
-          <span className="text-[9px] font-bold uppercase">{typeChip.label}</span>
-        </div>
-      )}
-
-      {!isConflictGroup && !isSwitchChecked && (
-        <div className="absolute inset-0 flex items-center justify-center bg-overlay-mask z-10 pointer-events-none">
-          <PowerOff size={24} className="text-base-content/90 drop-shadow-sm" />
+          {t('common:status.disabled')}
         </div>
       )}
 
@@ -107,11 +93,13 @@ export default function FolderCardThumbnail({
             event.stopPropagation();
             onToggleFavorite();
           }}
-          className={`absolute top-1.5 right-8 z-10 rounded-full p-1 transition-[color,opacity,transform] duration-150
+          className={`absolute left-1.5 top-1.5 z-10 rounded-full p-1 transition-[color,opacity,transform] duration-150
            ${
              folder.is_favorite
                ? 'text-warning opacity-100'
-               : 'text-base-content/45 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 hover:text-warning'
+               : isActive
+                 ? 'text-base-content/65 opacity-100 hover:text-warning'
+                 : 'text-base-content/45 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 hover:text-warning'
            }
          `}
           title={t(folder.is_favorite ? 'card.unfavorite' : 'card.favorite')}
@@ -126,10 +114,10 @@ export default function FolderCardThumbnail({
 
       {folder.is_misplaced && (
         <div
-          className="absolute bottom-1.5 right-1.5 p-1 bg-error/90 text-error-content rounded-full z-10 shadow-sm"
+          className="absolute bottom-2 right-2 rounded-md bg-base-100/95 p-1.5 text-error"
           title={t('card.misplaced_title')}
         >
-          <span className="text-[10px] font-bold px-1">!</span>
+          <AlertTriangle size={14} />
         </div>
       )}
 
@@ -161,11 +149,11 @@ export default function FolderCardThumbnail({
 
       {!hasNamingConflict && !hasConflict && folder.warnings.length > 0 && (
         <div
-          className="absolute bottom-1.5 left-1.5 flex items-center gap-1 px-1.5 py-0.5 bg-error/90 text-error-content rounded-md z-10 shadow-sm"
+          className="absolute bottom-2 left-2 z-10 flex items-center gap-1 rounded-md bg-base-100/95 px-2 py-1 text-error"
           title={primaryWarningText || folder.warnings.join('\n') || t('card.corrupt_ini_title')}
         >
-          <AlertTriangle size={10} />
-          <span className="text-[9px] font-bold uppercase">{t('badges.corrupt')}</span>
+          <AlertTriangle size={14} />
+          <span className="text-[11px] font-medium">{t('badges.corrupt')}</span>
         </div>
       )}
 

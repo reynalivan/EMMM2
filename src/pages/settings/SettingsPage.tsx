@@ -1,6 +1,7 @@
 import { formatAppError } from '../../shared/lib/appError';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import {
+  Cpu,
   Database,
   Gamepad2,
   Globe,
@@ -8,7 +9,6 @@ import {
   ScrollText,
   Shield,
   SlidersHorizontal,
-  Sparkles,
   PlugZap,
   Wrench,
 } from 'lucide-react';
@@ -37,7 +37,7 @@ const TABS = [
   { id: 'browser', Component: BrowserTab, Icon: Globe },
   { id: 'privacy', Component: PrivacyTab, Icon: Shield },
   { id: 'hotkeys', Component: HotkeyTab, Icon: Keyboard },
-  { id: 'ai', Component: AITab, Icon: Sparkles },
+  { id: 'ai', Component: AITab, Icon: Cpu },
   { id: 'maintenance', Component: MaintenanceTab, Icon: Wrench },
   { id: 'integrations', Component: IntegrationsTab, Icon: PlugZap },
   { id: 'logs', Component: LogsTab, Icon: ScrollText, dividerBefore: true },

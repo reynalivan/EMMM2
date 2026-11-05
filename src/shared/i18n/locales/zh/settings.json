@@ -169,6 +169,12 @@
   },
   "games": {
     "executable_detection": {
+      "add": "添加游戏程序",
+      "change": "更改",
+      "remove": "清除游戏程序",
+      "choose": "选择游戏程序",
+      "checking": "正在检查游戏程序…",
+      "unavailable": "无法扫描游戏程序",
       "previous": "上一页",
       "next": "下一页",
       "page": "{{current}} / {{total}}",

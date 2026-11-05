@@ -1,6 +1,7 @@
 import { AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { FolderNameConflictGroup } from '../../../shared/api/tauri/bindings';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 
 interface PreviewFolderConflictStateProps {
   conflict: FolderNameConflictGroup;
@@ -48,7 +49,9 @@ export default function PreviewFolderConflictState({
                   )}
                 </span>
               </div>
-              <p className="mt-1 break-all text-xs text-base-content/50">{candidate.path}</p>
+              <p className="mt-1 break-all text-xs text-base-content/50">
+                {formatWindowsPath(candidate.path)}
+              </p>
             </li>
           ))}
         </ul>

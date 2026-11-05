@@ -25,11 +25,11 @@ export default function CategorySection({
     >
       {/* Label + count */}
       <span
-        className={`text-[10px] font-bold uppercase tracking-widest ${isSelected ? 'text-primary' : 'text-base-content/40'}`}
+        className={`text-xs font-medium ${isSelected ? 'text-primary' : 'text-base-content/55'}`}
       >
         {category.label ?? category.name}
       </span>
-      <span className="text-[10px] tabular-nums font-bold text-base-content/25">{count}</span>
+      <span className="text-xs tabular-nums text-base-content/45">{count}</span>
 
       {/* Right line */}
       <div className={`flex-1 h-px ${isSelected ? 'bg-primary/20' : 'bg-base-content/5'}`} />

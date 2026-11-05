@@ -108,6 +108,60 @@ describe('FolderCard', () => {
     expect(screen.getByText('Test Mod')).toBeInTheDocument();
   });
 
+  it('shows the folder type beside the switch on hover instead of over the thumbnail', () => {
+    const modPack = { ...mockFolder, type_chip: 'mod_pack' } as WorkspaceExplorerNode;
+    render(
+      <FolderCard
+        folder={modPack}
+        isSelected={false}
+        onNavigate={vi.fn()}
+        toggleSelection={vi.fn()}
+      />,
+    );
+
+    const typeIcon = screen.getByRole('img', { name: 'Mod Pack' });
+    expect(typeIcon).toHaveClass('tooltip', 'z-50');
+    expect(typeIcon).toHaveAttribute('data-tip', 'Mod Pack');
+    expect(document.querySelector('.aspect-square')?.contains(typeIcon)).toBe(false);
+  });
+
+  it('distinguishes active and selected cards', () => {
+    const { rerender } = render(
+      <FolderCard
+        folder={mockFolder}
+        isSelected
+        isActive={false}
+        onNavigate={vi.fn()}
+        toggleSelection={vi.fn()}
+      />,
+    );
+
+    const card = screen.getByRole('gridcell');
+    expect(card).toHaveClass('border-primary/65');
+    expect(card).toHaveClass('rounded-none');
+    expect(card).toHaveClass('before:h-0.5', 'before:bg-primary');
+    expect(card).not.toHaveClass('after:h-px');
+
+    rerender(
+      <FolderCard
+        folder={mockFolder}
+        isSelected={false}
+        isActive
+        onNavigate={vi.fn()}
+        toggleSelection={vi.fn()}
+      />,
+    );
+
+    expect(card).not.toHaveClass('border-primary/65');
+    expect(card).toHaveClass('after:h-0.5');
+    expect(screen.getByText('Test Mod')).toHaveClass('text-primary');
+    expect(screen.getAllByRole('checkbox', { hidden: true })[0]?.parentElement).toHaveClass(
+      'sm:opacity-0',
+      'sm:group-hover:opacity-100',
+    );
+    expect(screen.getByTitle('Favorite')).toHaveClass('left-1.5', 'opacity-100');
+  });
+
   it('handles click events', () => {
     const toggleSelection = vi.fn();
     const onActivate = vi.fn();
@@ -180,6 +234,12 @@ describe('FolderCard', () => {
     );
 
     const card = screen.getByRole('gridcell');
+    expect(card).not.toHaveClass('overflow-hidden');
+    expect(card).toHaveClass('hover:z-50');
+    expect(screen.queryByRole('button', { name: /double-click to open/i })).not.toBeInTheDocument();
+    expect(document.querySelector('[data-tip="Folder · Double-click to open"]')).toHaveClass(
+      'z-50',
+    );
     fireEvent.doubleClick(card);
     expect(onNavigate).toHaveBeenCalledWith(mockFolder.folder_name);
   });
@@ -210,6 +270,7 @@ describe('FolderCard', () => {
       />,
     );
     expect(screen.getByText('Disabled')).toBeInTheDocument();
+    expect(screen.getByText('Disabled')).toHaveClass('text-white/45');
     expect(screen.getAllByRole('checkbox', { hidden: true })[1]).not.toBeChecked();
   });
 
@@ -298,7 +359,7 @@ describe('FolderCard', () => {
     expect(onToggleEnabled).toHaveBeenCalledWith(disabledFolder);
   });
 
-  it('renders naming conflict warning styles (TC-13)', () => {
+  it('keeps conflict state on the thumbnail without a card outline (TC-13)', () => {
     const conflictFolder = { ...mockFolder, conflict_state: 'both' } as WorkspaceExplorerNode;
     render(
       <FolderCard
@@ -311,8 +372,11 @@ describe('FolderCard', () => {
     );
 
     const card = screen.getByRole('gridcell');
-    expect(card).toHaveClass('border-warning/60');
-    expect(card).toHaveClass('ring-warning/40');
+    expect(card).not.toHaveClass('border-warning/60');
+    expect(card).not.toHaveClass('ring-1');
+    expect(card).not.toHaveClass('ring-warning/40');
+    expect(card).toHaveClass('after:bg-warning/90');
+    expect(screen.getByRole('img', { name: 'Name Conflict' })).toBeInTheDocument();
   });
 
   it('shows name and hash conflict indicators together', () => {

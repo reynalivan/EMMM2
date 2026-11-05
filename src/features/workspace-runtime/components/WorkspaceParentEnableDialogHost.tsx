@@ -79,7 +79,7 @@ export function WorkspaceParentEnableDialog({
         }
       }}
     >
-      <div className="modal-box max-w-lg border border-base-content/10 bg-base-100 shadow-2xl">
+      <div className="modal-box max-w-lg border border-base-content/10 bg-base-100 shadow-none">
         <div className="flex items-start gap-3">
           <div className="rounded-lg bg-warning/15 p-2 text-warning" aria-hidden="true">
             <Lock size={20} />

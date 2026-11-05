@@ -171,7 +171,7 @@ export default function AutoSetupModal({ open, onClose }: AutoSetupModalProps) {
       aria-labelledby="auto-setup-title"
       onClose={handleClose}
     >
-      <div className="modal-box w-11/12 max-w-4xl max-h-[90vh] flex flex-col p-4 bg-base-100 shadow-2xl overflow-hidden relative">
+      <div className="modal-box relative flex max-h-[90vh] w-11/12 max-w-4xl flex-col overflow-hidden border border-base-content/10 bg-base-100 p-4 shadow-none">
         <button
           className="btn btn-sm btn-circle btn-ghost absolute right-4 top-4"
           onClick={handleClose}
@@ -181,7 +181,7 @@ export default function AutoSetupModal({ open, onClose }: AutoSetupModalProps) {
           <X size={20} />
         </button>
 
-        <h3 id="auto-setup-title" className="font-bold text-xl mb-2">
+        <h3 id="auto-setup-title" className="mb-2 text-lg font-medium">
           {t('auto_setup_modal.title')}
         </h3>
         <p className="text-sm text-base-content/60 mb-4">
@@ -269,11 +269,11 @@ export default function AutoSetupModal({ open, onClose }: AutoSetupModalProps) {
                             {entry.name}
                           </span>
                           <div className="flex flex-wrap gap-1 mt-0.5">
-                            <span className="badge badge-outline text-[9px] h-4 leading-4 px-1">
+                            <span className="badge badge-outline h-5 px-1.5 text-xs">
                               {entry.object_type}
                             </span>
                             {!!entry.metadata?.rarity && (
-                              <span className="badge badge-ghost text-[9px] h-4 leading-4 px-1 border-warning/30 text-warning">
+                              <span className="badge badge-ghost h-5 border-warning/30 px-1.5 text-xs text-warning">
                                 {String(entry.metadata.rarity).replace('-Star', '★')}
                               </span>
                             )}

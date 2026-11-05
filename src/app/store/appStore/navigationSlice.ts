@@ -8,7 +8,9 @@ export type WorkspaceView =
   | 'settings'
   | 'browser'
   | 'downloads'
-  | 'storage-optimizer';
+  | 'storage-optimizer'
+  | 'mod-conflicts'
+  | 'folder-conflicts';
 export type MobilePane = 'sidebar' | 'grid' | 'details';
 export type SettingsTab =
   | 'general'

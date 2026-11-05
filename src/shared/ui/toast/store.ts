@@ -2,6 +2,8 @@ import { create } from 'zustand';
 
 export type ToastType = 'success' | 'error' | 'info' | 'warning';
 
+const MAX_TOASTS = 3;
+
 /** Optional action button shown inside the toast (e.g. "Undo"). */
 export interface ToastAction {
   label: string;
@@ -26,13 +28,9 @@ export const useToastStore = create<ToastState>((set) => ({
   toasts: [],
   addToast: (type, message, duration = 3000, action) => {
     const id = crypto.randomUUID();
-    set((state) => {
-      if (state.toasts.length >= 5) {
-        console.warn('Toast cap reached. Dropped toast:', type, message);
-        return state;
-      }
-      return { toasts: [...state.toasts, { id, type, message, duration, action }] };
-    });
+    set((state) => ({
+      toasts: [...state.toasts, { id, type, message, duration, action }].slice(-MAX_TOASTS),
+    }));
     return id;
   },
   removeToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),

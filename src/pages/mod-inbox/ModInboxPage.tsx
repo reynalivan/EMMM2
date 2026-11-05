@@ -403,7 +403,9 @@ export default function ModInboxPage() {
               onClick={() => void createBatch()}
             >
               {busyAction === 'create-batch' && <span className="loading loading-spinner" />}
-              {t('ready.review_selected', { count: readySelection.size })}
+              {busyAction === 'create-batch'
+                ? t('ready.preparing_review')
+                : t('ready.review_selected', { count: readySelection.size })}
             </button>
           ) : null
         }

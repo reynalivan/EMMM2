@@ -7,6 +7,8 @@ interface VirtualListProps<T> {
   getItemKey: (item: T) => string;
   estimateSize: (item: T) => number;
   renderItem: (item: T) => ReactNode;
+  stickyItemContent?: (item: T, index: number) => ReactNode;
+  stickyItemOffset?: string;
   ariaLabel: string;
   className?: string;
   contentClassName?: string;
@@ -20,6 +22,8 @@ export default function VirtualList<T>({
   getItemKey,
   estimateSize,
   renderItem,
+  stickyItemContent,
+  stickyItemOffset = '0px',
   ariaLabel,
   className,
   contentClassName,
@@ -28,6 +32,7 @@ export default function VirtualList<T>({
   onScrollOffsetChange,
 }: VirtualListProps<T>) {
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
+  const [scrollOffset, setScrollOffset] = useState(0);
   const [resolvedInitialOffset] = useState(() =>
     typeof initialOffset === 'function' ? initialOffset() : (initialOffset ?? 0),
   );
@@ -47,6 +52,11 @@ export default function VirtualList<T>({
     initialOffset: resolvedInitialOffset,
     initialRect: { width: 0, height: 1_000 },
   });
+  const firstVisibleItem = virtualizer.getVirtualItems().find((item) => item.end > scrollOffset);
+  const stickyItem =
+    firstVisibleItem && stickyItemContent
+      ? stickyItemContent(items[firstVisibleItem.index]!, firstVisibleItem.index)
+      : null;
 
   return (
     <div
@@ -54,8 +64,20 @@ export default function VirtualList<T>({
       className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain', className)}
       role="list"
       aria-label={ariaLabel}
-      onScroll={(event) => onScrollOffsetChange?.(event.currentTarget.scrollTop)}
+      onScroll={(event) => {
+        const nextOffset = event.currentTarget.scrollTop;
+        if (stickyItemContent) setScrollOffset(nextOffset);
+        onScrollOffsetChange?.(nextOffset);
+      }}
     >
+      {stickyItem && (
+        <div
+          className="pointer-events-none sticky z-[60] h-0 overflow-visible"
+          style={{ top: stickyItemOffset }}
+        >
+          <div className="pointer-events-auto">{stickyItem}</div>
+        </div>
+      )}
       <div
         className={cn('relative w-full', contentClassName)}
         style={{ height: `${virtualizer.getTotalSize()}px` }}

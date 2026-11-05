@@ -55,7 +55,7 @@ export function DownloadManagerPanel({ layout }: DownloadManagerPanelProps) {
       id="download-manager-panel"
       aria-label={t('downloads.title')}
       className={`
-        flex h-full min-h-0 flex-col border-l border-base-300 bg-base-200 shadow-2xl
+        flex h-full min-h-0 flex-col border-l border-base-300 bg-base-200
         ${layout === 'docked' ? 'w-[400px] shrink-0' : 'w-full'}
       `}
     >

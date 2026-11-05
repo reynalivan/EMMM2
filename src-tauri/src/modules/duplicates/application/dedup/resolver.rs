@@ -338,6 +338,20 @@ where
             Err(message) => {
                 failed += 1;
                 let _ = set_group_status(db, &request.group_id, "partial").await;
+                let log_message = [&request.folder_a, &request.folder_b]
+                    .iter()
+                    .fold(message.to_string(), |message, path| {
+                        message.replace(path.as_str(), "<mod-folder>")
+                    })
+                    .replace('\n', " ")
+                    .replace('\r', " ");
+                log::error!(
+                    "Duplicate resolution group failed game_id={} group_id={} action={:?} error={}",
+                    game_id,
+                    request.group_id,
+                    request.action,
+                    log_message,
+                );
                 errors.push(ResolutionError {
                     group_id: request.group_id.clone(),
                     action: request.action.clone(),

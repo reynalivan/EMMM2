@@ -674,13 +674,6 @@ export function useWorkspaceSwitchActions() {
           ...options,
           gameId,
         });
-        if (options?.shouldNotifyResult?.() !== false) {
-          toast.success(
-            t(desiredEnabled ? 'objects:toasts.enabled_one' : 'objects:toasts.disabled_one', {
-              count: 1,
-            }),
-          );
-        }
       }
 
       return {
@@ -699,7 +692,7 @@ export function useWorkspaceSwitchActions() {
             : undefined,
       };
     },
-    [activeGame, activationBlocksMutations, queryClient, t],
+    [activeGame, activationBlocksMutations, queryClient],
   );
 
   const executeNodeEnabled = useCallback(

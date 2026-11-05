@@ -310,66 +310,98 @@ pub async fn dup_resolve_batch(
     op_lock: State<'_, MutationCoordinator>,
     db: State<'_, sqlx::SqlitePool>,
 ) -> Result<ResolutionSummary, AppError> {
-    let config = app.state::<ConfigService>();
-    let all_folders: Vec<String> = requests
+    let log_game_id = game_id.clone();
+    let request_count = requests.len();
+    let log_paths: Vec<String> = requests
         .iter()
         .flat_map(|request| [request.folder_a.clone(), request.folder_b.clone()])
         .collect();
-    guard::validate_paths(&config, &game_id, &all_folders)?;
-    emit::ensure_mutation_preflight_for_paths(&app, db.inner(), &game_id, Some(&all_folders))
-        .await?;
+    let result = async {
+        let config = app.state::<ConfigService>();
+        let all_folders: Vec<String> = requests
+            .iter()
+            .flat_map(|request| [request.folder_a.clone(), request.folder_b.clone()])
+            .collect();
+        guard::validate_paths(&config, &game_id, &all_folders)?;
+        emit::ensure_mutation_preflight_for_paths(&app, db.inner(), &game_id, Some(&all_folders))
+            .await?;
 
-    let game_guard = disk_reconcile.game_lock(&game_id).lock_owned().await;
-    disk_reconcile.ensure_core_ready_for_mutation(&game_id)?;
-    let prepared = crate::modules::duplicates::application::dedup::resolver::prepare_durable_batch(
-        requests,
-        &game_id,
-        db.inner(),
-    )
-    .await?;
-    let Some(operation_plan) = prepared.operation_plan(&game_id) else {
-        drop(game_guard);
-        let op_guard = op_lock
-            .acquire_exempt(
-                crate::modules::mutation::coordinator::MutationExemption::DuplicateIgnoreRules,
+        let game_guard = disk_reconcile.game_lock(&game_id).lock_owned().await;
+        disk_reconcile.ensure_core_ready_for_mutation(&game_id)?;
+        let prepared =
+            crate::modules::duplicates::application::dedup::resolver::prepare_durable_batch(
+                requests,
+                &game_id,
+                db.inner(),
             )
             .await?;
-        return crate::modules::duplicates::application::dedup::resolver::resolve_batch(
-            prepared.requests(),
-            game_id,
+        let Some(operation_plan) = prepared.operation_plan(&game_id) else {
+            drop(game_guard);
+            let op_guard = op_lock
+                .acquire_exempt(
+                    crate::modules::mutation::coordinator::MutationExemption::DuplicateIgnoreRules,
+                )
+                .await?;
+            return crate::modules::duplicates::application::dedup::resolver::resolve_batch(
+                prepared.requests(),
+                game_id,
+                db.inner(),
+                op_guard.op_guard(),
+                &watcher_state.suppressor,
+                |progress: ResolutionProgress| {
+                    let _ = app.emit("dup-resolve-progress", &progress);
+                },
+            )
+            .await;
+        };
+        let operation_guard = op_lock.acquire_operation(operation_plan).await?;
+        let mutation_lease = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease::from_ready_durable_guard(
+            disk_reconcile.inner(),
+            &game_id,
+            game_guard,
+            operation_guard,
+        )?;
+        let result = crate::modules::duplicates::application::dedup::resolver::resolve_durable_batch(
+            &prepared,
+            &game_id,
             db.inner(),
-            op_guard.op_guard(),
+            &mutation_lease,
             &watcher_state.suppressor,
             |progress: ResolutionProgress| {
                 let _ = app.emit("dup-resolve-progress", &progress);
             },
         )
-        .await;
-    };
-    let operation_guard = op_lock.acquire_operation(operation_plan).await?;
-    let mutation_lease = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease::from_ready_durable_guard(
-        disk_reconcile.inner(),
-        &game_id,
-        game_guard,
-        operation_guard,
-    )?;
-    let result = crate::modules::duplicates::application::dedup::resolver::resolve_durable_batch(
-        &prepared,
-        &game_id,
-        db.inner(),
-        &mutation_lease,
-        &watcher_state.suppressor,
-        |progress: ResolutionProgress| {
-            let _ = app.emit("dup-resolve-progress", &progress);
-        },
-    )
-    .await?;
-    emit::run_full_internal_disk_reconcile_under_lease(&app, db.inner(), &game_id, &mutation_lease)
         .await?;
-    mutation_lease.mark_db_committed()?;
-    mutation_lease.commit()?;
-    prepared.finalize();
-    Ok(result)
+        emit::run_full_internal_disk_reconcile_under_lease(
+            &app,
+            db.inner(),
+            &game_id,
+            &mutation_lease,
+        )
+        .await?;
+        mutation_lease.mark_db_committed()?;
+        mutation_lease.commit()?;
+        prepared.finalize();
+        Ok(result)
+    }
+    .await;
+
+    if let Err(error) = &result {
+        let error_message = log_paths
+            .iter()
+            .fold(error.to_string(), |message, path| {
+                message.replace(path, "<mod-folder>")
+            })
+            .replace('\n', " ")
+            .replace('\r', " ");
+        log::error!(
+            "Duplicate resolution batch failed game_id={} request_count={} error={}",
+            log_game_id,
+            request_count,
+            error_message,
+        );
+    }
+    result
 }
 
 #[tauri::command]

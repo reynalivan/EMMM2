@@ -103,7 +103,7 @@ export function EditObjectTabManual({
       {/* Manual Custom Skin */}
       <div className="form-control w-full mt-4">
         <label className="label py-1">
-          <span className="label-text font-bold text-lg">{t('edit_modal.skin_mapping')}</span>
+          <span className="label-text text-base font-medium">{t('edit_modal.skin_mapping')}</span>
         </label>
         <div className="flex gap-4 mt-1 mb-2 px-1">
           <label className="label cursor-pointer justify-start gap-2">

@@ -6,7 +6,7 @@ describe('calculateFolderGridLayout', () => {
     expect(calculateFolderGridLayout(1200, true, 20)).toEqual({
       columnCount: 6,
       cardWidth: 190,
-      cardHeight: 260,
+      cardHeight: 282,
       rowCount: 4,
     });
   });

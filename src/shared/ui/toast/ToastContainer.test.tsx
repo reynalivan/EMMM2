@@ -52,11 +52,10 @@ describe('ToastContainer', () => {
     });
     expect(screen.getByText('Permission denied')).toBeInTheDocument();
 
-    const alertBox = screen.getByText('Permission denied').closest('.alert');
-    const dismissButton = alertBox?.querySelector('button');
+    const dismissButton = screen.getByRole('button', { name: /dismiss/i });
 
     act(() => {
-      if (dismissButton) fireEvent.click(dismissButton);
+      fireEvent.click(dismissButton);
     });
 
     act(() => {

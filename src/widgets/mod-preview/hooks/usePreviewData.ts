@@ -112,8 +112,9 @@ export function usePreviewImages(folderPath?: string | null) {
   });
 }
 
-export function useWriteModIni() {
-  const gameId = useActiveGameId();
+export function useWriteModIni(gameIdOverride?: string) {
+  const activeGameId = useActiveGameId();
+  const gameId = gameIdOverride ?? activeGameId;
   const queryClient = useQueryClient();
   const invalidate = useDetailsInvalidator();
   return useMutation({

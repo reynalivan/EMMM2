@@ -1,7 +1,7 @@
 import { useDialogSync } from '../../../shared/lib/hooks/useDialogSync';
 import { formatAppError } from '../../../shared/lib/appError';
 import { useRef } from 'react';
-import { X, Trash2, ShieldAlert, Ghost, Info } from 'lucide-react';
+import { X, Trash2, ShieldAlert, ShieldOff, Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/app/store';
 import { commands } from '../../../shared/api/tauri/bindings';
@@ -43,16 +43,18 @@ export default function IgnoreManagementModal({ open, onClose }: IgnoreManagemen
 
   return (
     <dialog ref={dialogRef} className="modal modal-bottom sm:modal-middle" onClose={onClose}>
-      <div className="modal-box bg-base-100 border border-base-content/10 shadow-2xl max-w-2xl p-0 overflow-hidden">
+      <div className="modal-box max-w-2xl overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-none">
         {/* Header */}
-        <div className="bg-base-200/50 px-6 py-4 border-b border-base-content/10 flex items-center justify-between">
+        <div className="flex items-center justify-between border-b border-base-content/10 bg-base-200 px-5 py-4">
           <div className="flex items-center gap-3">
-            <Ghost className="text-primary" size={24} />
+            <ShieldOff className="text-base-content/60" size={18} />
             <div>
-              <h3 className="font-bold text-lg text-base-content">
+              <h3 className="text-base font-medium text-base-content">
                 {t('ignore_management.title')}
               </h3>
-              <p className="text-xs text-base-content/60">{t('ignore_management.subtitle')}</p>
+              <p className="mt-0.5 text-sm text-base-content/65">
+                {t('ignore_management.subtitle')}
+              </p>
             </div>
           </div>
           <button className="btn btn-ghost btn-sm btn-circle" onClick={onClose}>
@@ -60,26 +62,28 @@ export default function IgnoreManagementModal({ open, onClose }: IgnoreManagemen
           </button>
         </div>
 
-        <div className="p-6">
+        <div className="p-5">
           {ignoredConflicts.length === 0 ? (
-            <div className="py-12 flex flex-col items-center justify-center text-center text-muted">
-              <ShieldAlert size={48} className="mb-4" />
-              <p className="text-sm font-medium">{t('ignore_management.empty_title')}</p>
-              <p className="text-xs">{t('ignore_management.empty_subtitle')}</p>
+            <div className="flex flex-col items-center justify-center py-10 text-center text-base-content/65">
+              <ShieldAlert size={32} className="mb-3" />
+              <p className="text-sm font-medium text-base-content">
+                {t('ignore_management.empty_title')}
+              </p>
+              <p className="mt-1 text-sm">{t('ignore_management.empty_subtitle')}</p>
             </div>
           ) : (
-            <div className="space-y-3 max-h-[50vh] overflow-y-auto pr-2 scrollbar-thin">
+            <div className="max-h-[50vh] space-y-2 overflow-y-auto pr-2 scrollbar-thin">
               {ignoredConflicts.map((item) => (
                 <div
                   key={item.id}
-                  className="group flex items-center justify-between gap-4 rounded-xl border border-base-content/5 bg-base-200/30 p-4 transition-[background-color,border-color] duration-150 hover:border-primary/20 hover:bg-primary/5"
+                  className="group flex items-center justify-between gap-4 rounded-lg border border-base-content/10 bg-base-200/50 p-3 transition-colors duration-150 hover:bg-base-200"
                 >
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-1">
-                      <span className="font-bold text-sm text-base-content truncate">
+                      <span className="truncate text-sm font-medium text-base-content">
                         {item.object_name || t('ignore_management.unknown_object')}
                       </span>
-                      <span className="text-[10px] bg-base-content/10 text-base-content/60 px-1.5 py-0.5 rounded font-mono uppercase">
+                      <span className="rounded bg-base-300 px-1.5 py-0.5 font-mono text-xs tabular-nums text-base-content/70">
                         {item.object_id.slice(0, 8)}
                       </span>
                     </div>
@@ -87,7 +91,7 @@ export default function IgnoreManagementModal({ open, onClose }: IgnoreManagemen
                       {(item.mod_names ?? []).map((name, idx) => (
                         <span
                           key={idx}
-                          className="badge badge-ghost badge-sm border-base-content/10 text-[10px] py-1"
+                          className="badge badge-ghost badge-sm border-base-content/10 text-xs"
                         >
                           {name}
                         </span>
@@ -95,7 +99,7 @@ export default function IgnoreManagementModal({ open, onClose }: IgnoreManagemen
                     </div>
                   </div>
                   <button
-                    className="btn btn-ghost btn-sm text-error opacity-0 group-hover:opacity-100 transition-opacity gap-2"
+                    className="btn btn-ghost btn-sm gap-2 text-error opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100"
                     onClick={() => handleRevoke(item.object_id)}
                     title={t('ignore_management.revoke_title')}
                   >
@@ -107,11 +111,9 @@ export default function IgnoreManagementModal({ open, onClose }: IgnoreManagemen
             </div>
           )}
 
-          <div className="mt-8 flex items-start gap-3 bg-primary/5 p-4 rounded-xl border border-primary/10">
-            <Info size={18} className="text-primary mt-0.5 shrink-0" />
-            <p className="text-[11px] text-base-content/70 leading-relaxed">
-              {t('ignore_management.note')}
-            </p>
+          <div className="mt-5 flex items-start gap-2 border-t border-base-content/10 pt-4 text-base-content/70">
+            <Info size={16} className="mt-0.5 shrink-0" />
+            <p className="text-sm leading-relaxed">{t('ignore_management.note')}</p>
           </div>
 
           <div className="mt-6 flex justify-end">
@@ -121,7 +123,7 @@ export default function IgnoreManagementModal({ open, onClose }: IgnoreManagemen
           </div>
         </div>
       </div>
-      <form method="dialog" className="modal-backdrop bg-base-300/40 backdrop-blur-sm">
+      <form method="dialog" className="modal-backdrop bg-base-300/40">
         <button tabIndex={-1}>{t('common:actions.close')}</button>
       </form>
     </dialog>

@@ -118,7 +118,7 @@ describe('WorkspaceSourceUnavailableDialog', () => {
     renderDialog();
 
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText('E:/Missing/Mods')).toBeInTheDocument();
+    expect(screen.getByText('E:\\Missing\\Mods')).toBeInTheDocument();
   });
 
   it('inspects and atomically applies a matching relocated Mods path', async () => {

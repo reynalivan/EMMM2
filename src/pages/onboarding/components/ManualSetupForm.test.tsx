@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ManualSetupForm } from './ManualSetupForm';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 
@@ -75,8 +76,8 @@ describe('ManualSetupForm (TC-03)', () => {
 
     // Wait for the zod schema errors to populate
     await waitFor(() => {
-      expect(screen.getByText('Please select a game type')).toBeInTheDocument();
-      expect(screen.getByText('Please select a game folder')).toBeInTheDocument();
+      expect(screen.getByText('Select a game type')).toBeInTheDocument();
+      expect(screen.getByText('Select a game folder')).toBeInTheDocument();
     });
 
     // API shouldn't be called
@@ -166,7 +167,7 @@ describe('ManualSetupForm (TC-03)', () => {
     expect(screen.getByLabelText('Game executable')).toHaveValue('C:/CustomGenshin.exe');
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'EFMI' } });
     fireEvent.click(screen.getByRole('button', { name: /Browse/i }));
-    await screen.findByDisplayValue('C:/EFMI');
+    await screen.findByDisplayValue(formatWindowsPath('C:/EFMI'));
     fireEvent.click(screen.getByRole('button', { name: /Add Game/i }));
     await waitFor(() =>
       expect(mockOnComplete).toHaveBeenCalledWith(
@@ -188,7 +189,7 @@ describe('ManualSetupForm (TC-03)', () => {
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'GIMI' } });
     fireEvent.click(screen.getByText('Select executable'));
     fireEvent.click(screen.getByRole('button', { name: /Browse/i }));
-    await screen.findByDisplayValue('C:/GIMI');
+    await screen.findByDisplayValue(formatWindowsPath('C:/GIMI'));
     fireEvent.click(screen.getByRole('button', { name: /Add Game/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Game executable is no longer available',
@@ -208,7 +209,7 @@ describe('ManualSetupForm (TC-03)', () => {
     render(<ManualSetupForm onBack={mockOnBack} onSuccess={mockOnComplete} />);
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'GIMI' } });
     fireEvent.click(screen.getByRole('button', { name: /Browse/i }));
-    await screen.findByDisplayValue('C:/GIMI');
+    await screen.findByDisplayValue(formatWindowsPath('C:/GIMI'));
     fireEvent.click(screen.getByRole('button', { name: /Add Game/i }));
     await waitFor(() => expect(screen.getByRole('button', { name: /Add Game/i })).toBeDisabled());
     fireEvent.click(screen.getByRole('button', { name: /Back/i }));

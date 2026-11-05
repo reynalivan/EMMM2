@@ -123,10 +123,8 @@ export default function FolderGridToolbar({
   }, [isSortOpen]);
 
   return (
-    <LiquidSurface
-      liquidRole="nav"
-      className="folder-grid-action-bar relative z-30 mt-[var(--workspace-topbar-height)] block w-full shrink-0"
-      contentClassName="h-auto"
+    <div
+      className="folder-grid-action-bar relative z-30 mt-[var(--workspace-topbar-height)] block w-full shrink-0 border-b border-base-content/8 bg-base-100"
       data-testid="folder-grid-toolbar"
     >
       <div
@@ -285,6 +283,6 @@ export default function FolderGridToolbar({
           )}
         </div>
       </div>
-    </LiquidSurface>
+    </div>
   );
 }

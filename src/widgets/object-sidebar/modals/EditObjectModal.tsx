@@ -255,7 +255,7 @@ export default function EditObjectModal({ open, object, onClose }: EditObjectMod
       aria-labelledby="edit-object-title"
       onClose={onClose}
     >
-      <div className="modal-box relative flex h-[90vh] max-h-[90vh] w-11/12 max-w-2xl flex-col overflow-hidden">
+      <div className="modal-box relative flex h-[90vh] max-h-[90vh] w-11/12 max-w-2xl flex-col overflow-hidden border border-base-content/10 bg-base-100 shadow-none">
         <button
           className="btn btn-sm btn-circle absolute right-2 top-2 z-60"
           onClick={onClose}
@@ -265,7 +265,7 @@ export default function EditObjectModal({ open, object, onClose }: EditObjectMod
         </button>
 
         {/* Header with Context */}
-        <h3 id="edit-object-title" className="font-bold text-lg mb-1">
+        <h3 id="edit-object-title" className="mb-1 text-base font-medium">
           {t('edit_modal.title')}
         </h3>
         <p className="text-sm text-muted mb-4 truncate">
@@ -362,7 +362,7 @@ export default function EditObjectModal({ open, object, onClose }: EditObjectMod
               </div>
             </div>
 
-            <div className="modal-action mt-0 border-t border-base-200 bg-base-100/90 pt-4 backdrop-blur-sm">
+            <div className="modal-action mt-0 border-t border-base-content/10 bg-base-100 pt-4">
               <button type="button" className="btn" onClick={onClose} disabled={isPending}>
                 {t('common:actions.cancel')}
               </button>

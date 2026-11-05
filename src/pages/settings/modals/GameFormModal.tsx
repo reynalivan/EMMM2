@@ -10,6 +10,7 @@ import type { TFunction } from 'i18next';
 import { GameType, type GameConfig } from '@/entities/game';
 import { pathsEqual } from '../../../shared/lib/pathKey';
 import { formatAppError } from '../../../shared/lib/appError';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import {
   GameExecutableField,
   validateSelectedGameExecutables,
@@ -101,6 +102,13 @@ function GameFormSession({
   const launchMode = useWatch({ control, name: 'launch_mode' });
   const gameType = useWatch({ control, name: 'game_type' });
   const { field: executableField } = useController({ control, name: 'game_exe' });
+  const { field: modPathField } = useController({ control, name: 'mod_path' });
+  const { field: readyToMovePathField } = useController({
+    control,
+    name: 'ready_to_move_path',
+  });
+  const { field: loaderExeField } = useController({ control, name: 'loader_exe' });
+  const { field: xxmiLauncherExeField } = useController({ control, name: 'xxmi_launcher_exe' });
   const xxmiLauncher = useWatch({ control, name: 'xxmi_launcher_exe' });
   const detectedExecutable = useRef<string | null>(null);
 
@@ -223,7 +231,7 @@ function GameFormSession({
   return (
     <dialog
       ref={dialogRef}
-      className="modal bg-overlay-mask backdrop-blur-sm"
+      className="modal bg-overlay-mask"
       onCancel={(event) => {
         if (isBusy) event.preventDefault();
       }}
@@ -231,9 +239,9 @@ function GameFormSession({
         if (sessionActive.current && !isBusy) onClose();
       }}
     >
-      <div className="bg-base-100 rounded-xl shadow-2xl w-full max-w-lg overflow-hidden border border-base-300">
-        <div className="flex items-center justify-between p-4 border-b border-base-300 bg-base-200/50">
-          <h3 className="font-bold text-lg">
+      <div className="w-full max-w-lg overflow-hidden rounded-lg border border-base-content/10 bg-base-100 shadow-none">
+        <div className="flex items-center justify-between border-b border-base-content/10 bg-base-200 px-5 py-4">
+          <h3 className="text-base font-medium">
             {initialData ? t('games.form.title_edit') : t('games.form.title_add')}
           </h3>
           <button onClick={onClose} className="btn btn-ghost btn-sm btn-square" disabled={isBusy}>
@@ -299,7 +307,8 @@ function GameFormSession({
                 type="text"
                 className={`input input-bordered join-item w-full ${errors.mod_path ? 'input-error' : ''}`}
                 placeholder={t('games.form.path_placeholder')}
-                {...register('mod_path')}
+                {...modPathField}
+                value={formatWindowsPath(modPathField.value ?? '')}
               />
               <button
                 type="button"
@@ -326,7 +335,8 @@ function GameFormSession({
                 type="text"
                 className="input input-bordered join-item w-full"
                 placeholder={t('games.form.ready_to_move_placeholder')}
-                {...register('ready_to_move_path')}
+                {...readyToMovePathField}
+                value={formatWindowsPath(readyToMovePathField.value ?? '')}
               />
               <button
                 type="button"
@@ -361,7 +371,8 @@ function GameFormSession({
                   type="text"
                   className={`input input-bordered join-item w-full ${errors.xxmi_launcher_exe ? 'input-error' : ''}`}
                   placeholder={t('games.form.xxmi_placeholder')}
-                  {...register('xxmi_launcher_exe')}
+                  {...xxmiLauncherExeField}
+                  value={formatWindowsPath(xxmiLauncherExeField.value ?? '')}
                 />
                 <button
                   type="button"
@@ -393,7 +404,8 @@ function GameFormSession({
                       type="text"
                       className="input input-bordered input-sm join-item w-full"
                       placeholder={t('games.form.loader_placeholder')}
-                      {...register('loader_exe')}
+                      {...loaderExeField}
+                      value={formatWindowsPath(loaderExeField.value ?? '')}
                     />
                     <button
                       type="button"

@@ -1,16 +1,16 @@
 {
   "welcome": {
-    "title": "Selamat Datang di EMMM",
-    "subtitle": "Mod Manager yang Ditingkatkan untuk Game 3DMigoto",
-    "auto_detect": "Deteksi Otomatis XXMI",
-    "auto_detect_tip": "Pilih folder root XXMI Anda, contoh: D:/Games/XXMI Launcher/",
-    "manual_setup": "Tambah Game Manual",
-    "description": "Deteksi otomatis memindai folder XXMI Launcher Anda untuk game yang terinstal.",
+    "title": "Siapkan library mod",
+    "subtitle": "Kelola mod untuk game 3DMigoto",
+    "auto_detect": "Deteksi game lewat XXMI",
+    "auto_detect_tip": "Pilih folder XXMI Launcher, misalnya D:/Games/XXMI Launcher/",
+    "manual_setup": "Tambah game manual",
+    "description": "Memindai folder XXMI Launcher untuk mencari game yang terpasang",
     "select_folder_title": "Pilih folder XXMI Launcher Anda",
     "duplicate_error": "Folder game ini sudah ditambahkan sebagai \"{{name}}\".",
     "diagnostics": {
-      "title": "Bantu tingkatkan EMMM dengan diagnostik anonim",
-      "description": "Opsional: hitungan keandalan agregat harian dan satu kode diagnostik singkat untuk error baru. Path, nama, URL, pesan, dan pengenal pengguna tidak dikirim. Anda dapat mengubahnya nanti di Pengaturan."
+      "title": "Diagnostik anonim",
+      "description": "Hanya statistik keandalan dan kode error."
     },
     "language": {
       "change": "Ganti bahasa",
@@ -22,15 +22,15 @@
     }
   },
   "manual_setup": {
-    "title": "Setup Manual",
-    "subtitle": "Tambah instance game 3DMigoto secara manual",
-    "game_type": "Tipe Game",
-    "game_type_placeholder": "Pilih game...",
-    "game_folder": "Folder Game",
-    "game_folder_placeholder": "Klik Telusuri untuk memilih folder...",
+    "title": "Tambah game",
+    "subtitle": "Pilih jenis game dan folder instalasinya",
+    "game_type": "Jenis game",
+    "game_type_placeholder": "Pilih game",
+    "game_folder": "Folder game",
+    "game_folder_placeholder": "Pilih folder",
     "browse": "Telusuri",
-    "hint": "Pilih folder root yang berisi d3dx.ini, d3d11.dll, dan /Mods",
-    "submit_button": "Tambah Game",
+    "hint": "Pilih folder utama game yang berisi d3dx.ini, d3d11.dll, dan folder Mods",
+    "submit_button": "Tambah game",
     "submitting": "Memvalidasi...",
     "game_types": {
       "gimi": "GIMI",
@@ -40,8 +40,8 @@
       "efmi": "EFMI"
     },
     "validation": {
-      "game_type_required": "Silakan pilih tipe game",
-      "path_required": "Silakan pilih folder game",
+      "game_type_required": "Pilih jenis game",
+      "path_required": "Pilih folder game",
       "select_folder_title": "Pilih folder game 3DMigoto"
     }
   },
@@ -49,22 +49,22 @@
     "managed_by_xxmi": "Dikelola oleh XXMI",
     "back_to_welcome": "Kembali ke Selamat Datang",
     "back": "Kembali",
-    "title_one": "Game Ditemukan!",
-    "title_other": "{{count}} Game Ditemukan!",
-    "subtitle": "Game berikut telah terdeteksi dan siap dikelola.",
-    "remove_tip": "Hapus dari deteksi",
-    "warnings_header": "Peringatan setup. Anda masih bisa melanjutkan",
-    "add_another": "Tambah Lagi",
-    "confirm": "Konfirmasi"
+    "title_one": "Game ditemukan",
+    "title_other": "{{count}} game ditemukan",
+    "subtitle": "Periksa game yang akan ditambahkan",
+    "remove_tip": "Hapus game",
+    "warnings_header": "Ada peringatan setup · Anda tetap bisa lanjut",
+    "add_another": "Tambah lagi",
+    "confirm": "Lanjutkan"
   },
   "scanning": {
-    "title": "Memindai game...",
-    "subtitle": "Mencari instance 3DMigoto di subfolder XXMI"
+    "title": "Mencari game terpasang",
+    "subtitle": "Memeriksa folder XXMI Launcher yang dipilih"
   },
   "indexing": {
     "title": "Mengindeks library Anda",
     "activating_title": "Menyiapkan workspace Anda",
-    "subtitle": "Harap tunggu sementara EMMM memindai folder game.",
+    "subtitle": "EMMM sedang memindai folder game",
     "overall_progress": "Progres keseluruhan",
     "phase_progress": "Tahap saat ini",
     "preparation_progress": "Progres persiapan",
@@ -73,15 +73,15 @@
     "folders_classified": "{{count}} folder diklasifikasikan",
     "current_root": "Folder saat ini: {{root}}",
     "elapsed": "Berlalu {{duration}}",
-    "waiting_for_stage": "Memulai tahap berikutnya...",
+    "waiting_for_stage": "Memulai tahap berikutnya",
     "preparation": {
       "metadata": "Memeriksa struktur folder",
       "classifying": "Mengklasifikasikan folder mod",
-      "rechecking": "Library berubah. Memeriksanya lagi..."
+      "rechecking": "Library berubah · memeriksa kembali"
     },
     "game_progress": "Game {{current}} dari {{total}} · {{game}}",
     "activity": {
-      "activating_first_game": "Memeriksa kesiapan game...",
+      "activating_first_game": "Memeriksa kesiapan game",
       "discovering": "Menyiapkan rencana scan · Tahap {{step}} dari {{total}}",
       "scanning": "Memindai folder mod [{{folder}}] · Tahap {{step}} dari {{total}}",
       "scanning_without_folder": "Memindai folder mod · Tahap {{step}} dari {{total}}",
@@ -101,11 +101,11 @@
       "finalizing": "4/4 Finalisasi",
       "completed": "Selesai",
       "failed": "Gagal",
-      "starting": "Memulai Mesin..."
+      "starting": "Memulai mesin"
     },
-    "finishing_up": "Menyelesaikan proses...",
+    "finishing_up": "Menyelesaikan proses",
     "first_game_not_ready": "{{game}} tidak dapat diindeks. Perbaiki masalahnya lalu coba lagi sebelum membuka dasbor.",
-    "initializing": "Menginisialisasi workspace...",
+    "initializing": "Menginisialisasi workspace",
     "processing": "Memproses {{game}}"
   }
 }

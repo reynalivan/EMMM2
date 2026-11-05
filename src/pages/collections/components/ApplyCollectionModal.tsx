@@ -16,6 +16,7 @@ import { ApplyCollectionActions } from './ApplyCollectionActions';
 import { extractMissingModsPayload, formatAppError } from '../../../shared/lib/appError';
 import type { ApplyResult } from '@/entities/collection';
 import WorkspacePanelSkeleton from '@/shared/ui/components/ui/WorkspacePanelSkeleton';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import {
   buildApplyPreviewDiff,
   filterPreviewTreeToChanges,
@@ -127,9 +128,9 @@ export function ApplyCollectionModal({ collectionId, onClose }: ApplyCollectionM
   if (previewQuery.isError) {
     return createPortal(
       <dialog ref={dialogRef} className="modal z-100" onCancel={handleCancel} onClose={handleClose}>
-        <div className="modal-box bg-base-200 border border-error/20 shadow-2xl max-w-lg">
-          <h3 className="font-bold text-lg text-error flex items-center gap-2">
-            <AlertTriangle size={20} /> {t('collections:apply.failed.title')}
+        <div className="modal-box max-w-lg border border-base-content/10 bg-base-100 shadow-none">
+          <h3 className="flex items-center gap-2 text-base font-medium text-base-content">
+            <AlertTriangle size={18} className="text-error" /> {t('collections:apply.failed.title')}
           </h3>
           <p className="py-4 text-sm text-base-content/80">{formatAppError(previewQuery.error)}</p>
           <div className="modal-action">
@@ -145,8 +146,8 @@ export function ApplyCollectionModal({ collectionId, onClose }: ApplyCollectionM
 
   return createPortal(
     <dialog ref={dialogRef} className="modal z-100" onCancel={handleCancel} onClose={handleClose}>
-      <div className="modal-box bg-base-200 border border-base-content/10 shadow-2xl max-w-5xl w-11/12 flex flex-col min-h-[360px] max-h-[76vh] p-0">
-        <div className="px-5 py-4 border-b border-base-content/8 shrink-0 bg-base-300 flex items-center">
+      <div className="modal-box flex min-h-[360px] max-h-[76vh] w-11/12 max-w-5xl flex-col border border-base-content/10 bg-base-100 p-0 shadow-none">
+        <div className="flex shrink-0 items-center border-b border-base-content/10 bg-base-200 px-5 py-4">
           <div className="flex items-center gap-3 min-w-0">
             <div
               className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${result ? 'bg-success/15 text-success' : 'bg-warning/15 text-warning'}`}
@@ -206,7 +207,7 @@ export function ApplyCollectionModal({ collectionId, onClose }: ApplyCollectionM
               <div className="rounded-2xl border border-base-content/8 bg-base-200/40 p-4">
                 <ul className="space-y-1 text-sm font-mono text-base-content/75">
                   {missingPaths.map((path) => (
-                    <li key={path}>{path}</li>
+                    <li key={path}>{formatWindowsPath(path)}</li>
                   ))}
                 </ul>
               </div>
@@ -244,7 +245,7 @@ export function ApplyCollectionModal({ collectionId, onClose }: ApplyCollectionM
                   </div>
                   <ul className="mt-3 space-y-1 text-xs font-mono text-base-content/70">
                     {result.skipped_missing_paths.map((path) => (
-                      <li key={path}>{path}</li>
+                      <li key={path}>{formatWindowsPath(path)}</li>
                     ))}
                   </ul>
                 </div>

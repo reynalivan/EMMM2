@@ -9,6 +9,8 @@ export type AppShellView =
   | 'browser'
   | 'downloads'
   | 'storage-optimizer'
+  | 'mod-conflicts'
+  | 'folder-conflicts'
   | 'mod-inbox'
   | 'mods';
 
@@ -25,6 +27,8 @@ export interface AppShellProps {
   downloads?: ReactNode;
   storageOptimizer?: ReactNode;
   modInbox?: ReactNode;
+  modConflicts?: ReactNode;
+  folderConflicts?: ReactNode;
   objectList?: ReactNode;
   folderGrid?: ReactNode;
   previewPanel?: ReactNode;
@@ -44,6 +48,8 @@ export default function AppShell({
   downloads,
   storageOptimizer,
   modInbox,
+  modConflicts,
+  folderConflicts,
   objectList,
   folderGrid,
   previewPanel,
@@ -67,6 +73,10 @@ export default function AppShell({
     storageOptimizer
   ) : workspaceView === 'mod-inbox' ? (
     modInbox
+  ) : workspaceView === 'mod-conflicts' ? (
+    modConflicts
+  ) : workspaceView === 'folder-conflicts' ? (
+    folderConflicts
   ) : (
     <ResizableWorkspace
       leftPanel={objectList}

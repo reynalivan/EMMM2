@@ -122,7 +122,7 @@ export default function FolderGridContent({
               return (
                 <div
                   key={virtualRow.index}
-                  className="absolute top-0 left-0 w-full grid gap-3 justify-center"
+                  className="absolute left-0 top-0 grid w-full justify-center gap-3 pb-3"
                   style={{
                     height: `${virtualRow.size}px`,
                     transform: `translateY(${virtualRow.start}px)`,
@@ -136,7 +136,7 @@ export default function FolderGridContent({
                     );
                     const folderMutationsDisabled = mutationsDisabled || protectedByConflict;
                     return (
-                      <div key={folder.path} className="min-w-0">
+                      <div key={folder.path} className="h-full min-w-0">
                         <FolderCard
                           folder={folder}
                           isSelected={isPathSelected(folder.path)}

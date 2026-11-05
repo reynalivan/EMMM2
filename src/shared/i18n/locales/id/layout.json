@@ -8,14 +8,16 @@
     "discover": "Temukan",
     "downloads": "Unduhan",
     "storage_optimizer": "Pengoptimal Penyimpanan",
+    "mod_conflicts": "Konflik Mod",
+    "folder_conflicts": "Konflik Folder",
     "app_menu_tip": "Menu Aplikasi",
     "quick_play": "Main Cepat",
     "no_game_selected": "Tidak ada game terpilih",
     "back_to_dashboard": "Kembali ke Dasbor"
   },
   "empty": {
-    "no_selection": "Tidak Ada Objek Terpilih",
-    "select_category": "Pilih kategori dari bilah sisi (seperti <0>Karakter</0> atau <1>Senjata</1>) untuk melihat dan mengelola mod Anda."
+    "no_selection": "Pilih objek",
+    "select_category": "Pilih objek untuk melihat modnya."
   },
   "maintenance": {
     "clear_success": "Berhasil membersihkan {{count}} thumbnail lama.",
@@ -38,6 +40,7 @@
   },
   "game_selector": {
     "select_game": "Pilih Game",
+    "configured_count": "{{count}} game",
     "loading": "Memuat...",
     "add_game": "Tambah Game",
     "retry": "Coba Lagi",

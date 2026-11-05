@@ -1,10 +1,12 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { commands } from '@/shared/api/tauri/bindings';
 import { GameExecutableField } from './GameExecutableField';
 import { validateSelectedGameExecutables } from './validateSelection';
+import { useGameExecutableDiscovery } from './useGameExecutableDiscovery';
+import { formatWindowsPath } from '@/shared/lib/windowsPath';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
 vi.mock('@/shared/api/tauri/bindings', () => ({
@@ -46,11 +48,57 @@ describe('GameExecutableField', () => {
     const use = await screen.findByRole('button', { name: 'Use this location' });
     expect(screen.getByRole('textbox')).toHaveValue('');
     fireEvent.click(use);
-    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(candidate.executable_path));
+    await waitFor(() => expect(commands.validateGameExecutable).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(screen.getByRole('textbox')).toHaveValue(formatWindowsPath(candidate.executable_path)),
+    );
     expect(commands.validateGameExecutable).toHaveBeenCalledWith({
       game_type: 4,
       executable_path: candidate.executable_path,
     });
+  });
+
+  it('shares an in-flight discovery when onboarding starts the same scan again', async () => {
+    const { result } = renderHook(() => useGameExecutableDiscovery(['E:/XXMI']));
+
+    await act(async () => {
+      await Promise.all([result.current.scan([4]), result.current.scan([4])]);
+    });
+
+    expect(commands.discoverGameExecutables).toHaveBeenCalledOnce();
+    expect(result.current.candidates).toEqual([candidate]);
+    expect(result.current.error).toBeNull();
+  });
+
+  it('waits for the discovery worker before validating an executable', async () => {
+    let complete!: (value: {
+      candidates: (typeof candidate)[];
+      issues: [];
+      complete: boolean;
+    }) => void;
+    vi.mocked(commands.discoverGameExecutables).mockReturnValueOnce(
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+    );
+    const { result } = renderHook(() => useGameExecutableDiscovery());
+    let scanning!: Promise<void>;
+    let validating!: Promise<void>;
+
+    act(() => {
+      scanning = result.current.scan([4]);
+      validating = validateSelectedGameExecutables(
+        [{ id: 'endfield', game_type: 4, game_exe: candidate.executable_path }],
+        new Map([['endfield', candidate.executable_path]]),
+      );
+    });
+    expect(commands.validateGameExecutable).not.toHaveBeenCalled();
+
+    await act(async () => {
+      complete({ candidates: [candidate], issues: [], complete: true });
+      await Promise.all([scanning, validating]);
+    });
+    expect(commands.validateGameExecutable).toHaveBeenCalledOnce();
   });
 
   it('does not apply validation after a newer manual edit', async () => {
@@ -65,7 +113,7 @@ describe('GameExecutableField', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Use this location' }));
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'E:/Manual/custom.exe' } });
     await act(async () => complete(candidate));
-    expect(screen.getByRole('textbox')).toHaveValue('E:/Manual/custom.exe');
+    expect(screen.getByRole('textbox')).toHaveValue('E:\\Manual\\custom.exe');
   });
 
   it('ignores a scan completing after the selected game type changes', async () => {
@@ -100,7 +148,17 @@ describe('GameExecutableField', () => {
       await screen.findByText('No executable found. Choose a file or try again.'),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Browse' }));
-    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('E:/Manual/custom.exe'));
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('E:\\Manual\\custom.exe'));
+  });
+
+  it('offers only an optional file action in the compact field without candidates', async () => {
+    vi.mocked(open).mockResolvedValueOnce('E:/Manual/custom.exe');
+    const change = vi.fn();
+    render(<GameExecutableField gameType={4} value="" compact onChange={change} />);
+
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add executable' }));
+    await waitFor(() => expect(change).toHaveBeenCalledWith('E:/Manual/custom.exe', false));
   });
 
   it('revalidates discovered selections before saving and preserves manual paths', async () => {
@@ -185,6 +243,6 @@ describe('GameExecutableField', () => {
     expect(screen.getAllByRole('button', { name: 'Use this location' })).toHaveLength(50);
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(screen.getAllByRole('button', { name: 'Use this location' })).toHaveLength(1);
-    expect(screen.getByText('E:/Install50/Endfield.exe')).toBeInTheDocument();
+    expect(screen.getByText('E:\\Install50\\Endfield.exe')).toBeInTheDocument();
   });
 });
