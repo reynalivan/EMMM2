@@ -29,7 +29,7 @@ cd src-tauri
 cargo clippy --all-targets    # must be 0 warnings
 cargo fmt
 cargo test --all-targets      # 629 passing as of this writing
-cargo test --lib specta       # regenerates src/lib/bindings.gen.ts
+cargo test --lib specta       # regenerates src/shared/api/tauri/bindings.gen.ts
 ```
 
 Frontend, from the repo root — **this project uses pnpm**, not npm:

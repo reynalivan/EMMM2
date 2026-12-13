@@ -62,6 +62,11 @@ Independent review confirmed the existing even-length guards and equivalent
 iteration semantics; archive/updater reachability and review deadlines did not
 change when renewing the source digest.
 
+The 2026-12-13 audit remediation pass (`ARCH-02`, `ARCH-03`, `SEC-01`..`SEC-03`,
+`BUG-01`..`BUG-03`, `PERF-01`..`PERF-02`) was reviewed before renewing the 30-day
+window and source digest. Archive readers (`zip_reader.rs`), `tauri-plugin-updater`
+features (`rustls-tls` only), and extraction entry points did not change.
+
 References: [RustSec ignores](https://github.com/rustsec/rustsec/blob/main/cargo-audit/README.md#ignoring-advisories),
 [OpenVEX justifications](https://github.com/openvex/spec/blob/main/OPENVEX-SPEC.md#status-labels),
 [ZIP advisory](https://rustsec.org/advisories/RUSTSEC-2026-0368.html).

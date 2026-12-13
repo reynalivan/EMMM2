@@ -44,6 +44,9 @@ jobs:
       - name: Architecture lint
         run: pnpm lint:arch
 
+      - name: i18n lint
+        run: pnpm i18n:lint
+
       - name: Frontend tests
         run: pnpm vitest run
 
@@ -69,11 +72,20 @@ jobs:
         working-directory: src-tauri
         run: cargo clippy --all-targets --all-features -- -D warnings
 
+      - name: Cache sqlx-cli binary
+        id: cache-sqlx-cli
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/sqlx.exe
+          key: ${{ runner.os }}-sqlx-cli-0.8.6
+
       - name: SQLx metadata drift guard
         working-directory: src-tauri
         shell: pwsh
         run: |
-          cargo install sqlx-cli --version 0.8.6 --no-default-features --features sqlite --locked
+          if (-not (Get-Command cargo-sqlx -ErrorAction SilentlyContinue)) {
+            cargo install sqlx-cli --version 0.8.6 --no-default-features --features sqlite --locked
+          }
           $env:DATABASE_URL = "sqlite://.sqlx-ci.db"
           $env:SQLX_OFFLINE = "false"
           cargo sqlx database create
@@ -117,8 +129,18 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Cache tauri-driver binary
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/tauri-driver.exe
+          key: ${{ runner.os }}-tauri-driver-2
+
       - name: Install tauri-driver
-        run: cargo install tauri-driver --locked
+        shell: pwsh
+        run: |
+          if (-not (Get-Command tauri-driver -ErrorAction SilentlyContinue)) {
+            cargo install tauri-driver --locked
+          }
 
       - name: Ensure WebView2 Runtime for native startup
         shell: pwsh

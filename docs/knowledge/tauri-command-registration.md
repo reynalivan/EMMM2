@@ -7,14 +7,14 @@ Every command exposed to the frontend must be registered in all IPC layers in th
 1. Add `#[tauri::command]` and `#[specta::specta]` to the Rust command.
 2. Register the command in the `collect_commands!` list in `src-tauri/src/lib.rs`. This list is used both by Tauri's invoke handler and Specta's binding export.
 3. Add the exact command name to `commands.allow` in `src-tauri/permissions/app-commands.toml`.
-4. Regenerate `src/lib/bindings.gen.ts` with `cargo test specta_tests::export_bindings` from `src-tauri`. Do not hand-write a duplicate wrapper in `bindings.ts`.
+4. Regenerate `src/shared/api/tauri/bindings.gen.ts` with `cargo test specta_tests::export_bindings` from `src-tauri`. Do not hand-write a duplicate wrapper in `bindings.ts`.
 5. Call the generated typed command from the frontend and handle its structured `AppError`.
 
 ## Verification gate
 
 - Run the relevant Rust test or `cargo check` to validate command registration.
 - Run `cargo test every_registered_command_is_allowed_by_the_app_permission`; it compares the invoke registry with the permission allowlist and prevents the common `command not allowed` regression.
-- Regenerate bindings and confirm the new command and DTO types exist in `src/lib/bindings.gen.ts`.
+- Regenerate bindings and confirm the new command and DTO types exist in `src/shared/api/tauri/bindings.gen.ts`.
 - Run the related frontend test with the generated command mocked.
 - Exercise the command through the Tauri runtime or E2E test when available; a unit test that calls the Rust function directly cannot detect a missing permission.
 

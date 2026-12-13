@@ -55,8 +55,18 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Cache cargo-audit binary
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit.exe
+          key: ${{ runner.os }}-cargo-audit-0.22.2
+
       - name: Install cargo-audit
-        run: cargo install cargo-audit --version 0.22.2 --locked
+        shell: pwsh
+        run: |
+          if (-not (Get-Command cargo-audit -ErrorAction SilentlyContinue)) {
+            cargo install cargo-audit --version 0.22.2 --locked
+          }
 
       - name: Test dependency exception policy
         run: node --test scripts/audit-rust-dependencies.test.mjs

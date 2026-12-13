@@ -1,0 +1,17 @@
+{
+  "$schema": "https://unpkg.com/knip@latest/schema.json",
+  "entry": [
+    "src/app/entrypoint/main.tsx",
+    "scripts/*.mjs",
+    "wdio.conf.ts",
+    "tests/e2e/specs/*.e2e.ts"
+  ],
+  "project": [
+    "src/**/*.{ts,tsx}",
+    "scripts/*.mjs",
+    "tests/e2e/**/*.ts"
+  ],
+  "ignore": [
+    "src/shared/api/tauri/bindings.gen.ts"
+  ]
+}
