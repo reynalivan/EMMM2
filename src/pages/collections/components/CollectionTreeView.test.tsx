@@ -193,7 +193,7 @@ describe('CollectionTreeView', () => {
   it('shows an inline thumbnail and path detail for active mod rows', () => {
     render(<CollectionTreeView nodes={createTree()} gameId="game-1" />);
 
-    expect(screen.getByText('AINOZ/Loose Skin.ini')).toBeInTheDocument();
+    expect(screen.getByText('AINOZ\\Loose Skin.ini')).toBeInTheDocument();
   });
 
   it('defers large object details until the object is expanded', () => {

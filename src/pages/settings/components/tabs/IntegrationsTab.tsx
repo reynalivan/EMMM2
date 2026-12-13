@@ -19,7 +19,7 @@ export default function IntegrationsTab() {
   const executable = settings?.external_tools?.mod_viewer_executable ?? null;
   const executablePresence = useQuery({
     queryKey: ['mod-viewer-executable-exists', executable],
-    queryFn: () => commands.checkPathExistsCmd(executable ?? ''),
+    queryFn: () => commands.checkConfiguredPathExistsCmd({ kind: 'mod_viewer_executable' }),
     enabled: executable !== null,
     retry: false,
   });

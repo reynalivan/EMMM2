@@ -35,6 +35,12 @@
     "will_disable": "Will disable",
     "will_enable": "Will enable",
     "game_preview": "Game preview",
-    "cycle_outfit": "Cycle outfit"
+    "cycle_outfit": "Cycle outfit",
+    "unsorted_folder": "Unsorted",
+    "destination_folder": "Aster",
+    "disabled_prefix": "DISABLED ",
+    "preset_title": "{{name}} Set",
+    "keyviewer_title": "KeyViewer",
+    "key_f6": "F6"
   }
 }

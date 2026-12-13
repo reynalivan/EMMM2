@@ -8,7 +8,7 @@ interface VirtualListProps<T> {
   estimateSize: (item: T) => number;
   renderItem: (item: T) => ReactNode;
   stickyItemContent?: (item: T, index: number) => ReactNode;
-  stickyItemOffset?: string;
+  stickyItemOffset?: number;
   ariaLabel: string;
   className?: string;
   contentClassName?: string;
@@ -23,7 +23,7 @@ export default function VirtualList<T>({
   estimateSize,
   renderItem,
   stickyItemContent,
-  stickyItemOffset = '0px',
+  stickyItemOffset = 0,
   ariaLabel,
   className,
   contentClassName,
@@ -54,14 +54,14 @@ export default function VirtualList<T>({
   });
   const firstVisibleItem = virtualizer.getVirtualItems().find((item) => item.end > scrollOffset);
   const stickyItem =
-    firstVisibleItem && stickyItemContent
+    (scrollOffset > 0 || stickyItemOffset > 0) && firstVisibleItem && stickyItemContent
       ? stickyItemContent(items[firstVisibleItem.index]!, firstVisibleItem.index)
       : null;
 
   return (
     <div
       ref={setScrollRef}
-      className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain', className)}
+      className={cn('relative min-h-0 flex-1 overflow-y-auto overscroll-contain', className)}
       role="list"
       aria-label={ariaLabel}
       onScroll={(event) => {
@@ -71,11 +71,8 @@ export default function VirtualList<T>({
       }}
     >
       {stickyItem && (
-        <div
-          className="pointer-events-none sticky z-[60] h-0 overflow-visible"
-          style={{ top: stickyItemOffset }}
-        >
-          <div className="pointer-events-auto">{stickyItem}</div>
+        <div className="pointer-events-none sticky z-30 h-0" style={{ top: stickyItemOffset }}>
+          <div className="pointer-events-auto absolute inset-x-0 top-0 pr-3">{stickyItem}</div>
         </div>
       )}
       <div

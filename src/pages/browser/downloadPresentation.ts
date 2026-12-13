@@ -6,6 +6,18 @@ export function getDownloadProgress(download: BrowserDownloadItem): number | nul
   return Math.min(100, Math.round((download.bytes_received / download.bytes_total) * 100));
 }
 
+/** Precomputes 1-based FIFO queue positions for all queued downloads. */
+export function buildQueuePositionMap(downloads: BrowserDownloadItem[]): Map<string, number> {
+  const queuedDownloads = downloads
+    .filter((download) => download.status === 'requested')
+    .sort((left, right) => left.queue_order - right.queue_order);
+  const positions = new Map<string, number>();
+  queuedDownloads.forEach((download, index) => {
+    positions.set(download.id, index + 1);
+  });
+  return positions;
+}
+
 /** FIFO queue position, calculated from the scheduler's admission order. */
 export function getQueuePosition(downloads: BrowserDownloadItem[], id: string): number | null {
   const queuedDownloads = downloads

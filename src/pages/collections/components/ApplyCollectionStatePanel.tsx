@@ -44,9 +44,7 @@ export function StatePanel({
   return (
     <div className={`flex-1 min-w-0 flex flex-col max-h-full overflow-hidden ${containerClass}`}>
       <div className="px-4 py-3 bg-base-300/30 border-b border-base-content/8 shrink-0">
-        <div className="text-xs font-medium text-base-content/65">
-          {heading}
-        </div>
+        <div className="text-xs font-medium text-base-content/65">{heading}</div>
         <div className={`mt-0.5 text-sm font-semibold truncate ${titleClass}`}>{title}</div>
         <div className="mt-1 text-xs text-base-content/55">
           {summary.active_root_count} {t('collections:apply.summary.mods', 'Active Roots')}

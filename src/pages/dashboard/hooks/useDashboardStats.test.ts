@@ -22,19 +22,21 @@ describe('useDashboardStats', () => {
     useAppStore.setState({ activeGameId: null, requestedGameId: null });
   });
 
-  it('fetches unfiltered dashboard stats', async () => {
+  it('fetches dashboard stats for the selected game', async () => {
     const mockPayload: DashboardPayload = {
       stats: {
         total_mods: 2,
         enabled_mods: 2,
         disabled_mods: 0,
+        favorite_mods: 0,
         total_games: 1,
         total_collections: 0,
+        pinned_objects: 0,
       },
       duplicate_waste_bytes: 0,
       category_distribution: [],
-      game_distribution: [],
       recent_mods: [],
+      object_mod_counts: [],
     };
     vi.mocked(invoke).mockResolvedValue(mockPayload);
 
@@ -44,7 +46,7 @@ describe('useDashboardStats', () => {
       expect(result.current.isLoading).toBe(false);
     });
 
-    expect(invoke).toHaveBeenCalledWith('get_dashboard_stats');
+    expect(invoke).toHaveBeenCalledWith('get_dashboard_stats', { gameId: null });
     expect(result.current.data).toEqual(mockPayload);
   });
 

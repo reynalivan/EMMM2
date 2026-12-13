@@ -159,14 +159,35 @@ export default function ModInboxPage() {
     void refresh();
     if (isDemoMode) return;
 
-    const unlistenPromise = listen('mod-inbox://changed', scheduleWatcherRefresh);
+    let disposed = false;
+    const unlistenPromise = listen<{ gameId?: string; error?: string | null }>(
+      'mod-inbox://changed',
+      (event) => {
+        if (event.payload?.gameId && event.payload.gameId !== activeGameId) {
+          return;
+        }
+        if (event.payload?.error) {
+          toast.error(event.payload.error);
+        }
+        scheduleWatcherRefresh();
+      },
+    )
+      .then((unlisten) => {
+        if (disposed) {
+          unlisten();
+        }
+        return unlisten;
+      })
+      .catch(() => undefined);
+
     return () => {
+      disposed = true;
       refreshSequence.current += 1;
       if (watcherRefreshTimer.current !== null) {
         clearTimeout(watcherRefreshTimer.current);
         watcherRefreshTimer.current = null;
       }
-      void unlistenPromise.then((unlisten) => unlisten());
+      void unlistenPromise.then((unlisten) => unlisten?.());
     };
   }, [activeGameId, refresh, scheduleWatcherRefresh]);
 

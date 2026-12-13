@@ -18,6 +18,7 @@ export default function LaunchBar() {
   const workspaceView = useAppStore((state) => state.workspaceView);
   const setWorkspaceView = useAppStore((state) => state.setWorkspaceView);
   const setSettingsTab = useAppStore((state) => state.setSettingsTab);
+  const showConflictAction = workspaceView === 'mods';
   const [isLaunching, setIsLaunching] = useState(false);
   const [randomizerOpen, setRandomizerOpen] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
@@ -76,7 +77,7 @@ export default function LaunchBar() {
           </button>
         )}
 
-        {hasConflicts && (
+        {showConflictAction && hasConflicts && (
           <button
             type="button"
             className="btn btn-ghost btn-sm min-h-11 gap-1.5 px-2.5 text-warning transition-colors hover:bg-warning/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-warning focus-visible:outline-offset-2 active:translate-y-px"
@@ -125,7 +126,7 @@ export default function LaunchBar() {
                 </button>
               )}
 
-              {hasConflicts && (
+              {showConflictAction && hasConflicts && (
                 <button
                   type="button"
                   className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 text-sm text-warning transition-colors hover:bg-warning/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-warning focus-visible:outline-offset-2"

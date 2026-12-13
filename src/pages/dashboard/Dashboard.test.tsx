@@ -46,24 +46,28 @@ vi.mock('@/features/mod-runtime', () => ({
   useActiveConflicts: () => ({ data: [], isLoading: false }),
 }));
 
-vi.mock('@/entities/game', async () => ({
-  requiresGameExecutable: (await import('@/entities/game/api/launchConfiguredGame'))
-    .requiresGameExecutable,
-  launchConfiguredGame: vi.fn(),
-  useActiveGame: () => ({
-    activeGame: {
-      id: 'g-1',
-      name: 'GIMI',
-      game_type: 'GIMI',
-      mod_path: 'E:/Mods',
-      game_exe: 'E:/Game/Genshin.exe',
-      loader_exe: null,
-      launch_args: null,
-      category: null,
-      warnings: [],
-    },
-  }),
-}));
+vi.mock('@/entities/game', async () => {
+  const actual = await vi.importActual<typeof import('@/entities/game')>('@/entities/game');
+  return {
+    ...actual,
+    requiresGameExecutable: (await import('@/entities/game/api/launchConfiguredGame'))
+      .requiresGameExecutable,
+    launchConfiguredGame: vi.fn(),
+    useActiveGame: () => ({
+      activeGame: {
+        id: 'g-1',
+        name: 'GIMI',
+        game_type: 'GIMI',
+        mod_path: 'E:/Mods',
+        game_exe: 'E:/Game/Genshin.exe',
+        loader_exe: null,
+        launch_args: null,
+        category: null,
+        warnings: [],
+      },
+    }),
+  };
+});
 
 import { useDashboardStats } from './hooks/useDashboardStats';
 import { useActiveKeybindings } from './hooks/useActiveKeybindings';
@@ -73,18 +77,16 @@ const mockFullStats = {
     total_mods: 42,
     enabled_mods: 30,
     disabled_mods: 12,
+    favorite_mods: 6,
     total_games: 2,
     total_collections: 3,
+    pinned_objects: 4,
   },
   duplicate_waste_bytes: 0,
   category_distribution: [
     { category: 'Character', count: 25 },
     { category: 'Weapon', count: 10 },
     { category: 'UI', count: 7 },
-  ],
-  game_distribution: [
-    { game_id: 'g-1', game_name: 'GIMI', count: 30 },
-    { game_id: 'g-2', game_name: 'HSR', count: 12 },
   ],
   recent_mods: [
     {
@@ -97,6 +99,7 @@ const mockFullStats = {
       indexed_at: '2026-05-13T00:00:00',
     },
   ],
+  object_mod_counts: [],
 };
 
 describe('Dashboard - TC-33', () => {
@@ -205,19 +208,22 @@ describe('Dashboard - TC-33', () => {
       expect(container.querySelector('.dashboard-entrance__content')).toBeInTheDocument();
     });
 
-    it('renders Total Mods stat tile correctly', () => {
+    it('renders Mod Library and Mod Status statistics correctly', () => {
       render(<Dashboard />);
 
-      expect(screen.getByText('Total Mods')).toBeInTheDocument();
-      expect(screen.getByText('42')).toBeInTheDocument();
-      expect(screen.getByText(/30 enabled · 12 disabled/i)).toBeInTheDocument();
+      expect(screen.getByText('Mod Library')).toBeInTheDocument();
+      expect(screen.getByText('Mod status')).toBeInTheDocument();
+      expect(screen.getByText('Enabled')).toBeInTheDocument();
+      expect(screen.getByText('30')).toBeInTheDocument();
+      expect(screen.getByText('Disabled')).toBeInTheDocument();
+      expect(screen.getByText('12')).toBeInTheDocument();
     });
 
-    it('renders Games stat tile correctly', () => {
+    it('renders Favorite mods and Pinned objects in Mod Status', () => {
       render(<Dashboard />);
 
-      expect(screen.getByText('Games')).toBeInTheDocument();
-      expect(screen.getByText('2')).toBeInTheDocument();
+      expect(screen.getByText('Favorite mods')).toBeInTheDocument();
+      expect(screen.getByText('Pinned objects')).toBeInTheDocument();
     });
 
     it('does not render a storage-size stat tile', () => {
@@ -249,7 +255,7 @@ describe('Dashboard - TC-33', () => {
 
       render(<Dashboard />);
 
-      expect(screen.getByRole('button', { name: /Storage Optimizer/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Potential space recovery/i })).toBeInTheDocument();
       expect(screen.getByText(/500 MB/i)).toBeInTheDocument();
     });
 
@@ -264,7 +270,7 @@ describe('Dashboard - TC-33', () => {
 
       render(<Dashboard />);
 
-      expect(screen.getByRole('button', { name: /Storage Optimizer/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Potential space recovery/i })).toBeInTheDocument();
       expect(screen.getByText(/Checking…/i)).toBeInTheDocument();
     });
   });
@@ -288,8 +294,8 @@ describe('Dashboard - TC-33', () => {
       expect(skeleton).toHaveAttribute('aria-busy', 'true');
       expect(skeleton.querySelectorAll('.skeleton')).toHaveLength(6);
       expect(screen.getByText('Hu Tao Quantum Mod')).toBeInTheDocument();
-      expect(screen.getByText('Total Mods')).toBeInTheDocument();
-      expect(screen.getByText('Quick Play')).toBeInTheDocument();
+      expect(screen.getByText('Mod Library')).toBeInTheDocument();
+      expect(screen.getByText('Play games')).toBeInTheDocument();
     });
 
     it('shows keybinding failure without hiding other Home cards', () => {
@@ -344,7 +350,7 @@ describe('Dashboard - TC-33', () => {
 
       render(<Dashboard />);
 
-      expect(screen.getByText('Active Key Mapping')).toBeInTheDocument();
+      expect(screen.getByText('Key Mappings')).toBeInTheDocument();
       expect(screen.getAllByText('Hu Tao Mod')).toHaveLength(2);
       expect(screen.getAllByText('F1')).toHaveLength(2);
       expect(screen.getAllByText('Key toggle')).toHaveLength(2);
@@ -420,7 +426,7 @@ describe('Dashboard - TC-33', () => {
       expect(screen.getByTestId('pie-chart')).toBeInTheDocument();
     });
 
-    it('renders mods per game bar chart when data exists', () => {
+    it('renders mod status statistics when data exists', () => {
       vi.mocked(useDashboardStats).mockReturnValue({
         data: mockFullStats,
         isLoading: false,
@@ -431,8 +437,12 @@ describe('Dashboard - TC-33', () => {
 
       render(<Dashboard />);
 
-      expect(screen.getByText(/mods per game/i)).toBeInTheDocument();
-      expect(screen.getByTestId('bar-chart')).toBeInTheDocument();
+      expect(screen.getByText('Mod status')).toBeInTheDocument();
+      expect(screen.getByText('Enabled share')).toBeInTheDocument();
+      expect(screen.getByRole('progressbar', { name: 'Enabled share' })).toHaveAttribute(
+        'aria-valuenow',
+        '71',
+      );
     });
   });
 });

@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
-import { useDedupReport, useStartDedupScan } from '@/features/scanner/hooks/useDedup';
-import { useDedupScanStore } from '@/features/scanner/stores/useDedupScanStore';
+import { useDedupReport, useStartDedupScan, useDedupScanStore } from '@/features/scanner';
 import { isDemoMode } from '@/shared/lib/appMode';
 import { useAppStore } from '@/app/store';
 

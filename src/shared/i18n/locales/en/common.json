@@ -67,7 +67,7 @@
       "title": "EMMM did not close normally",
       "description": "A short anonymous diagnostic code was saved locally. You can send it to help us investigate, or remove it. It does not include your files, folders, mod names, URLs, or error message.",
       "send": "Send anonymous report",
-      "dismiss": "Remove report"
+      "dismiss": "Don't report"
     }
   },
   "status": {

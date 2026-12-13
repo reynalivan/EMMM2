@@ -30,8 +30,15 @@
   },
   "stats": {
     "total_mods": "Total mods",
-    "enabled": "enabled",
-    "disabled": "disabled",
+    "game_mods": "{{game}} Mods",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "enabled_share": "Enabled share",
+    "favorite_mods": "Favorite mods",
+    "pinned_objects": "Pinned objects",
+    "mod_status": "Mod status",
+    "top_objects": "Objects with most mods",
+    "potential_recovery": "Potential space recovery",
     "games": "Games",
     "configured": "Configured",
     "collections": "Collections",
@@ -97,6 +104,7 @@
   },
   "charts": {
     "category_title": "Category Distribution",
+    "unassigned_objects": "Unassigned object",
     "no_mod_data": "No mod data yet",
     "game_title": "Mods per Game",
     "no_game_data": "No game data yet",
@@ -104,6 +112,9 @@
   },
   "activity": {
     "recent_title": "Recently Added",
+    "pagination": "Page {{current}} of {{total}}",
+    "previous_page": "Previous page",
+    "next_page": "Next page",
     "category": "Category: {{category}}",
     "uncategorized": "Uncategorized",
     "no_mods": "No mods indexed yet",
@@ -112,7 +123,7 @@
     "no_game": "No game selected"
   },
   "keys": {
-    "title": "Active Key Mapping",
+    "title": "Key Mappings",
     "keyviewer_hint": "KeyViewer overlay",
     "keyviewer_toggle": "Enable or disable the KeyViewer overlay",
     "keyviewer_enabled": "Enabled",
@@ -121,6 +132,7 @@
     "loading": "Loading active key mappings",
     "load_error": "Key mappings are unavailable. Retry indexing or return to Home to try again.",
     "table_mod": "Details",
+    "table_behavior": "Control / Cycle values",
     "table_section": "Section",
     "table_key": "Key",
     "table_back": "Back",

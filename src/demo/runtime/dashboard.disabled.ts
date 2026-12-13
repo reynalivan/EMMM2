@@ -5,7 +5,8 @@ function unavailableInAppMode(): never {
 }
 
 export const demoDashboardGateway = {
-  getDashboardStats: async (): Promise<DashboardPayload> => unavailableInAppMode(),
+  getDashboardStats: async (_gameId: string | null): Promise<DashboardPayload> =>
+    unavailableInAppMode(),
   getActiveKeybindings: async (_gameId: string): Promise<ActiveKeyBinding[]> =>
     unavailableInAppMode(),
 };

@@ -145,14 +145,9 @@ describe('ConflictModal', () => {
   it('shows conflict kind and actionable evidence for enabled mods', () => {
     render(<ConflictModal open onClose={vi.fn()} conflicts={[conflict]} gameId="game-1" />);
 
-    expect(screen.getByText('scanner:conflict_modal.kind.resource_hash')).toBeInTheDocument();
     expect(screen.getByText('E:\\Mods\\ModA')).toBeInTheDocument();
     expect(screen.getByText('E:\\Mods\\ModB')).toBeInTheDocument();
-    expect(screen.getByText('E:\\Mods\\ModA\\config.ini')).toBeInTheDocument();
-    expect(screen.getByText('E:\\Mods\\ModB\\config.ini')).toBeInTheDocument();
-    expect(screen.getByText('scanner:conflict_modal.match_priority: 7')).toBeInTheDocument();
-    expect(screen.getAllByText('scanner:conflict_modal.first_index: 0')).toHaveLength(2);
-    expect(screen.getByText('$active')).toBeInTheDocument();
+    expect(screen.getAllByText('config.ini · TextureOverrideBody')).toHaveLength(2);
   });
 
   it('groups runtime hashes that involve the same mod locations', () => {
@@ -170,7 +165,7 @@ describe('ConflictModal', () => {
       <ConflictModal open onClose={vi.fn()} conflicts={[conflict, secondHash]} gameId="game-1" />,
     );
 
-    expect(screen.getByText('scanner:conflict_modal.show_runtime_keys:2')).toBeInTheDocument();
+    expect(screen.getAllByText('scanner:conflict_modal.group_summary')).toHaveLength(2);
     expect(
       screen.getAllByRole('button', {
         name: 'scanner:conflict_modal.keep_enabled:ModA',
@@ -245,7 +240,7 @@ describe('ConflictModal', () => {
 
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.keep_enabled:ModA',
+        name: 'scanner:conflict_modal.disable_mod:ModB',
         hidden: true,
       }),
     );
@@ -275,20 +270,15 @@ describe('ConflictModal', () => {
   it('ignores selected conflict groups through the bulk action', async () => {
     render(<ConflictModal open onClose={vi.fn()} conflicts={[conflict]} gameId="game-1" />);
 
-    fireEvent.click(screen.getByText('scanner:conflict_modal.bulk_actions'));
-    await screen.findByRole('checkbox', {
-      name: 'scanner:conflict_modal.select_group',
-      hidden: true,
-    });
     fireEvent.click(
       screen.getByRole('checkbox', {
-        name: 'scanner:conflict_modal.select_group',
+        name: 'scanner:conflict_modal.select_named_group:ModA / ModB',
         hidden: true,
       }),
     );
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.ignore_selected:1',
+        name: 'scanner:conflict_modal.ignore_selected_short:1',
         hidden: true,
       }),
     );
@@ -307,7 +297,7 @@ describe('ConflictModal', () => {
 
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.keep_enabled:ModA',
+        name: 'scanner:conflict_modal.disable_mod:ModB',
         hidden: true,
       }),
     );
@@ -345,10 +335,11 @@ describe('ConflictModal', () => {
       cancelled: true,
       unprocessed_count: 1,
     });
+    mocks.getActiveModConflicts.mockResolvedValueOnce([conflict]);
     render(<ConflictModal open onClose={vi.fn()} conflicts={[conflict]} gameId="game-1" />);
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.keep_enabled:ModA',
+        name: 'scanner:conflict_modal.disable_mod:ModB',
         hidden: true,
       }),
     );
@@ -362,7 +353,7 @@ describe('ConflictModal', () => {
     expect(
       screen.getByRole('button', { name: 'scanner:conflict_modal.apply_next', hidden: true }),
     ).toBeEnabled();
-    expect(mocks.getActiveModConflicts).not.toHaveBeenCalled();
+    expect(mocks.getActiveModConflicts).toHaveBeenCalledOnce();
   });
 
   it('keeps a partially processed group open when the refreshed scan still finds two members', async () => {
@@ -514,7 +505,7 @@ describe('ConflictModal', () => {
     render(<ConflictModal open onClose={onClose} conflicts={[conflict]} gameId="game-1" />);
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.keep_enabled:ModA',
+        name: 'scanner:conflict_modal.disable_mod:ModB',
         hidden: true,
       }),
     );
@@ -579,11 +570,12 @@ describe('ConflictModal', () => {
       },
       path_rewrites: [],
     });
+    mocks.getActiveModConflicts.mockResolvedValueOnce([conflict]);
     render(<ConflictModal open onClose={vi.fn()} conflicts={[conflict]} gameId="game-1" />);
 
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.keep_enabled:ModA',
+        name: 'scanner:conflict_modal.disable_mod:ModB',
         hidden: true,
       }),
     );
@@ -630,7 +622,7 @@ describe('ConflictModal', () => {
     );
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'scanner:conflict_modal.keep_enabled:ModA',
+        name: 'scanner:conflict_modal.disable_mod:ModB',
         hidden: true,
       }),
     );

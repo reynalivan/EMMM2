@@ -20,7 +20,7 @@ export function useDashboardStats() {
 
   const query = useQuery<DashboardPayload>({
     queryKey: dashboardKeys.forGame(selectedGameId),
-    queryFn: () => dashboardGateway.getDashboardStats(),
+    queryFn: () => dashboardGateway.getDashboardStats(selectedGameId),
     staleTime: 30_000,
   });
 

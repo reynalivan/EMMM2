@@ -7,18 +7,18 @@ import { commands } from '@/shared/api/tauri/bindings';
 import { formatAppError } from '@/shared/lib/appError';
 import { publishQueryInvalidations } from '@/shared/lib/queryRefresh';
 import { toast } from '@/shared/ui/toast';
-import { AdvancedKeybindModal } from '@/widgets/mod-preview/components/AdvancedKeybindModal';
-import { fieldsFromSections } from '@/widgets/mod-preview/hooks/iniEditorSnapshot';
 import {
+  AdvancedKeybindModal,
+  fieldsFromSections,
   buildKeyBindSections,
   getConflictingKeys,
   toFieldValueMap,
   toIniWritePayload,
   type KeyBindEditableField,
   type KeyBindSectionGroup,
-} from '@/widgets/mod-preview/utils/previewPanelUtils';
-import { validateKeyBinding } from '@/widgets/mod-preview/utils/keybindingValidator';
-import { useWriteModIni } from '@/widgets/mod-preview/hooks/usePreviewData';
+  validateKeyBinding,
+  useWriteModIni,
+} from '@/widgets/mod-preview';
 
 type EditableFieldName = 'key' | 'back';
 

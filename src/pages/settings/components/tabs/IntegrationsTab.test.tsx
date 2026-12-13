@@ -31,7 +31,7 @@ vi.mock('@/entities/settings', () => ({
 vi.mock('@/shared/api/tauri/bindings', () => ({
   commands: {
     browserOpenExternally: vi.fn(),
-    checkPathExistsCmd: vi.fn(),
+    checkConfiguredPathExistsCmd: vi.fn(),
   },
 }));
 

@@ -362,7 +362,7 @@ describe('PreviewPanel', () => {
     render(<PreviewPanel />);
 
     expect(screen.getByText('Folder name conflict')).toBeInTheDocument();
-    expect(screen.getByText('E:/Mods/TestMod')).toBeInTheDocument();
+    expect(screen.getByText('E:\\Mods\\TestMod')).toBeInTheDocument();
     expect(screen.queryByDisplayValue('Test Mod')).not.toBeInTheDocument();
     expect(screen.queryByText('Preview Images')).not.toBeInTheDocument();
     const conflictPanel = document.querySelector('aside.workspace-scroll-owner');

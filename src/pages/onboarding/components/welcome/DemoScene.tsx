@@ -132,14 +132,14 @@ export function DemoScene({ scene }: { scene: SceneId }) {
         <div className={`${FRAME} p-2`}>
           <div className="relative">
             <div className="flex h-8 items-center gap-2 px-2 text-xs font-medium">
-              <Folder className="size-3.5 text-base-content/60" /> Unsorted
+              <Folder className="size-3.5 text-base-content/60" /> {t('demo.unsorted_folder')}
             </div>
             <div className="ml-3 flex h-8 items-center gap-2 border-l border-base-content/15 pl-3 text-xs">
               <Folder data-demo-before className="size-3.5 text-base-content/60" />
               <span data-demo-before>{MOD}</span>
             </div>
             <div className="flex h-8 items-center gap-2 px-2 text-xs font-medium">
-              <Folder className="size-3.5 text-primary" /> Aster
+              <Folder className="size-3.5 text-primary" /> {t('demo.destination_folder')}
             </div>
             <div className="relative ml-3 flex h-8 items-center gap-2 rounded-r-md border-l border-base-content/15 pl-3 text-xs">
               <Target />
@@ -189,7 +189,7 @@ export function DemoScene({ scene }: { scene: SceneId }) {
               before={MOD}
               after={
                 <>
-                  <span className="text-primary">DISABLED </span>
+                  <span className="text-primary">{t('demo.disabled_prefix')}</span>
                   {MOD}
                 </>
               }
@@ -202,7 +202,8 @@ export function DemoScene({ scene }: { scene: SceneId }) {
         <div className={`${FRAME} overflow-hidden`}>
           <div className="flex items-center justify-between gap-2 border-b border-base-content/10 bg-base-200/75 px-3 py-2 text-xs">
             <span className="flex items-center gap-2 font-medium">
-              <Layers className="size-3.5 text-primary" /> {ALTERNATIVE} Set
+              <Layers className="size-3.5 text-primary" />{' '}
+              {t('demo.preset_title', { name: ALTERNATIVE })}
             </span>
             <Swap
               before={<span data-demo-cue>{t('demo.review_changes')}</span>}
@@ -265,11 +266,11 @@ export function DemoScene({ scene }: { scene: SceneId }) {
               className="self-start rounded-md border border-base-content/10 bg-base-100 px-2 py-1.5 text-xs"
             >
               <div className="mb-1 flex items-center gap-1 font-medium">
-                <FileCode className="size-3 text-primary" /> KeyViewer
+                <FileCode className="size-3 text-primary" /> {t('demo.keyviewer_title')}
               </div>
               <span className="flex flex-wrap items-center gap-x-1.5 border-t border-base-content/10 pt-1">
                 <kbd className="rounded border border-primary/25 bg-primary/10 px-1 font-mono text-primary">
-                  F6
+                  {t('demo.key_f6')}
                 </kbd>
                 {t('demo.cycle_outfit')}
               </span>

@@ -43,17 +43,18 @@ describe('DashboardActivity active key mappings', () => {
         keybindings={keybindings}
         keybindingsLoading={false}
         recentMods={[]}
+        objectModCounts={[]}
       />,
     );
 
     const search = screen.getByRole('searchbox', { name: 'Search active key mappings' });
 
     fireEvent.change(search, { target: { value: 'Shogun' } });
-    expect(screen.getByText('Outfit Pack')).toBeInTheDocument();
+    expect(screen.getAllByText('Outfit Pack').length).toBeGreaterThan(0);
     expect(screen.queryByText('Blade Pack')).not.toBeInTheDocument();
 
     fireEvent.change(search, { target: { value: 'Mistsplitter' } });
-    expect(screen.getByText('Blade Pack')).toBeInTheDocument();
+    expect(screen.getAllByText('Blade Pack').length).toBeGreaterThan(0);
     expect(screen.queryByText('Outfit Pack')).not.toBeInTheDocument();
   });
 
@@ -64,17 +65,18 @@ describe('DashboardActivity active key mappings', () => {
         keybindings={keybindings}
         keybindingsLoading={false}
         recentMods={[]}
+        objectModCounts={[]}
       />,
     );
 
     const filter = screen.getByRole('combobox', { name: 'Filter by classification' });
     fireEvent.change(filter, { target: { value: 'Character' } });
 
-    expect(screen.getByText('Outfit Pack')).toBeInTheDocument();
+    expect(screen.getAllByText('Outfit Pack').length).toBeGreaterThan(0);
     expect(screen.queryByText('Blade Pack')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
-    expect(screen.getByText('Outfit Pack')).toBeInTheDocument();
-    expect(screen.getByText('Blade Pack')).toBeInTheDocument();
+    expect(screen.getAllByText('Outfit Pack').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Blade Pack').length).toBeGreaterThan(0);
   });
 });

@@ -1,5 +1,6 @@
+import { useMemo } from 'react';
 import { DOWNLOAD_STATUS_BADGE } from '../downloadStatusBadge';
-import { getDownloadProgress, getQueuePosition } from '../downloadPresentation';
+import { buildQueuePositionMap, getDownloadProgress } from '../downloadPresentation';
 import { useDownloads } from '../hooks/useDownloads';
 import { Download, Globe, Inbox, RefreshCw } from 'lucide-react';
 import type { DownloadStatus } from '../types';
@@ -40,7 +41,8 @@ export default function DownloadsPage() {
     isLoading,
     isRefreshing,
   } = useDownloads(activeGameId);
-  const usesVirtualList = downloads.length > 80;
+  const usesVirtualList = downloads.length > 25;
+  const queuePositionById = useMemo(() => buildQueuePositionMap(downloads), [downloads]);
 
   const renderStatus = (status: DownloadStatus) => {
     const badge = DOWNLOAD_STATUS_BADGE[status] ?? DOWNLOAD_STATUS_BADGE.requested;
@@ -99,7 +101,7 @@ export default function DownloadsPage() {
               renderItem={(item) => (
                 <DownloadRow
                   item={item}
-                  queuePosition={getQueuePosition(downloads, item.id)}
+                  queuePosition={queuePositionById.get(item.id) ?? null}
                   onRemoveFromList={() => deleteDownload({ id: item.id, deleteFile: false })}
                   onDeleteFile={() => deleteDownload({ id: item.id, deleteFile: true })}
                   onRename={(filename) => renameDownload({ id: item.id, filename })}
@@ -129,7 +131,7 @@ export default function DownloadsPage() {
               <tbody>
                 {downloads.map((item: BrowserDownloadItem) => {
                   const progress = getDownloadProgress(item);
-                  const queuePosition = getQueuePosition(downloads, item.id);
+                  const queuePosition = queuePositionById.get(item.id) ?? null;
 
                   return (
                     <tr key={item.id} className="hover">

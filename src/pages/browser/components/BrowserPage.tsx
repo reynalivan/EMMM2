@@ -383,12 +383,27 @@ export function BrowserPage() {
   }, []);
 
   useWebviewSync(containerRef, tabs, activeTabId, browserSurfacePresentation);
+  const activeTabIdRef = useRef(activeTabId);
+  useEffect(() => {
+    activeTabIdRef.current = activeTabId;
+  }, [activeTabId]);
 
   // Listen for navigation changes from the backend (run ONCE on mount)
   useEffect(() => {
     if (isDemoMode) {
       return;
     }
+
+    let disposed = false;
+    const register = (promise: Promise<() => void>) =>
+      promise
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+          }
+          return unlisten;
+        })
+        .catch(() => undefined);
 
     const unlistenUrlPromise = listen<{ label: string; url: string; title?: string }>(
       'browser:url-changed',
@@ -442,7 +457,7 @@ export function BrowserPage() {
     const unlistenImagePreview = listen<{ label: string; url: string }>(
       'browser:preview-image',
       (event) => {
-        if (event.payload.label !== activeTabId) return;
+        if (event.payload.label !== activeTabIdRef.current) return;
         try {
           const imageUrl = new URL(event.payload.url);
           if (imageUrl.protocol === 'http:' || imageUrl.protocol === 'https:') {
@@ -458,7 +473,7 @@ export function BrowserPage() {
       'browser:base64-decoded',
       (event) => {
         if (
-          event.payload.label !== activeTabId ||
+          event.payload.label !== activeTabIdRef.current ||
           typeof event.payload.text !== 'string' ||
           event.payload.text.length > MAX_DECODED_TEXT_CHARS
         ) {
@@ -468,16 +483,23 @@ export function BrowserPage() {
       },
     );
 
+    const unlistenPromises = [
+      unlistenUrlPromise,
+      unlistenFaviconPromise,
+      unlistenLoadingPromise,
+      unlistenAdblockUpdateFailure,
+      unlistenNavigationError,
+      unlistenImagePreview,
+      unlistenBase64Decoded,
+    ].map(register);
+
     return () => {
-      unlistenUrlPromise.then((f) => f());
-      unlistenFaviconPromise.then((f) => f());
-      unlistenLoadingPromise.then((f) => f());
-      unlistenAdblockUpdateFailure.then((f) => f());
-      unlistenNavigationError.then((f) => f());
-      unlistenImagePreview.then((f) => f());
-      unlistenBase64Decoded.then((f) => f());
+      disposed = true;
+      for (const promise of unlistenPromises) {
+        void promise.then((unlisten) => unlisten?.());
+      }
     };
-  }, [activeTabId, t]);
+  }, [t]);
 
   const handleReloadTab = useCallback(
     async (id: string) => {

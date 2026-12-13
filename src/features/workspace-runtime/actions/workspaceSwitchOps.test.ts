@@ -675,7 +675,7 @@ describe('workspace switch ops', () => {
       expect(onSyncError).toHaveBeenCalledOnce();
       expect(onOtherSyncError).toHaveBeenCalledOnce();
       expect(toastWarning).toHaveBeenCalledExactlyOnceWith(
-        'Changes were applied on disk, but workspace synchronization needs repair.',
+        'The mod change was saved, but the mod list could not be refreshed. Choose Sync mods from disk to try again.',
         7000,
       );
       expect(onSyncError.mock.calls[0]?.[0]).toBeInstanceOf(Error);

@@ -262,7 +262,7 @@ describe('ImportBatchWizard', () => {
     );
 
     expect(screen.getByRole('table')).toBeInTheDocument();
-    expect(screen.getByText('…/Downloads/unknown-mod')).toBeInTheDocument();
+    expect(screen.getByText('…\\Downloads\\unknown-mod')).toBeInTheDocument();
     fireEvent.change(screen.getByRole('combobox', { name: 'classification_object_type' }), {
       target: { value: 'Weapon' },
     });

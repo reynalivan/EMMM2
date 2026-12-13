@@ -4,12 +4,12 @@ import { isDemoMode } from '@/shared/lib/appMode';
 import { demoDashboardGateway } from '@/demo/dashboard';
 
 interface DashboardGateway {
-  getDashboardStats(): Promise<DashboardPayload>;
+  getDashboardStats(gameId: string | null): Promise<DashboardPayload>;
   getActiveKeybindings(gameId: string): Promise<ActiveKeyBinding[]>;
 }
 
 const tauriDashboardGateway: DashboardGateway = {
-  getDashboardStats: () => commands.getDashboardStats(),
+  getDashboardStats: (gameId) => commands.getDashboardStats(gameId),
   getActiveKeybindings: (gameId) => commands.getActiveKeybindings(gameId),
 };
 

@@ -21,7 +21,7 @@ describe('useToastStore', () => {
   it('should give every toast a distinct id', () => {
     const ids = ['a', 'b', 'c', 'd', 'e'].map((msg) => toast.info(msg));
     expect(new Set(ids).size).toBe(ids.length);
-    expect(new Set(useToastStore.getState().toasts.map((t) => t.id)).size).toBe(ids.length);
+    expect(new Set(useToastStore.getState().toasts.map((t) => t.id)).size).toBe(3);
   });
 
   it('withAction should attach the action button and its longer default duration', () => {

@@ -3,6 +3,8 @@ export * from '../actions/collectionReferenceImpact';
 export * from '../actions/fileInUseRetry';
 export * from '../actions/useWorkspaceSwitchActions';
 export { nextWorkspaceIntentRevision } from '../actions/workspaceSwitchOps';
+export { workspaceKeys } from '../hooks/useWorkspaceViewModel';
+export { normalizeWorkspacePath } from '../utils/pathRewrite';
 export * from '../optimistic/applyOptimisticEffects';
 export * from '../optimistic/descriptor';
 export * from '../optimistic/descriptorBuilders';

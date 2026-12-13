@@ -43,7 +43,7 @@ export default function WorkspaceSourceUnavailableDialog() {
     }
 
     commands
-      .checkPathExistsCmd(activeGame.mod_path)
+      .checkConfiguredPathExistsCmd({ kind: 'game_mods_root', game_id: activeGame.id })
       .then((exists) => {
         if (!cancelled) setPathMissing(!exists);
       })
@@ -70,7 +70,10 @@ export default function WorkspaceSourceUnavailableDialog() {
     if (busy || !activeGame?.mod_path) return;
     setBusy(true);
     try {
-      const exists = await commands.checkPathExistsCmd(activeGame.mod_path);
+      const exists = await commands.checkConfiguredPathExistsCmd({
+        kind: 'game_mods_root',
+        game_id: activeGame.id,
+      });
       setPathMissing(!exists);
       if (exists) await reconcile();
     } catch (error) {

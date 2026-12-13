@@ -1,5 +1,6 @@
 import { AlertCircle, CheckCircle, Info, Trash2 } from 'lucide-react';
-import type { CSSProperties } from 'react';
+import { useCallback, useState, type CSSProperties } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 
 import type { DupScanGroup, DuplicateSelection } from '@/entities/workspace';
 import { formatBytes } from '../../../shared/lib/utils/formatters';
@@ -37,6 +38,22 @@ export default function DuplicateTable({
   disabled,
 }: Props) {
   const { t } = useTranslation(['scanner']);
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
+  const setScrollRef = useCallback((element: HTMLDivElement | null) => {
+    setScrollElement(element);
+  }, []);
+  const getItemKey = useCallback((index: number) => groups[index]?.groupId ?? index, [groups]);
+
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: groups.length,
+    getScrollElement: () => scrollElement,
+    estimateSize: (index) => 96 + (groups[index]?.members.length ?? 1) * 76,
+    getItemKey,
+    overscan: 6,
+    initialRect: { width: 0, height: 1_000 },
+  });
+
   if (groups.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-12 px-4 border-2 border-dashed border-base-300 rounded-xl bg-base-200/30">
@@ -47,13 +64,28 @@ export default function DuplicateTable({
     );
   }
 
+  const shouldVirtualize = groups.length > 25;
+  const virtualItems = shouldVirtualize ? virtualizer.getVirtualItems() : [];
+  const totalSize = shouldVirtualize ? virtualizer.getTotalSize() : 0;
+  const paddingTop = shouldVirtualize && virtualItems.length > 0 ? virtualItems[0]!.start : 0;
+  const paddingBottom =
+    shouldVirtualize && virtualItems.length > 0
+      ? Math.max(0, totalSize - virtualItems[virtualItems.length - 1]!.end)
+      : 0;
+  const renderedIndices = shouldVirtualize
+    ? virtualItems.map((virtualRow) => virtualRow.index)
+    : groups.map((_, index) => index);
+
   return (
-    <div className="overflow-x-auto rounded-xl border border-base-300 bg-base-100 shadow-sm">
+    <div
+      ref={setScrollRef}
+      className="max-h-[70vh] overflow-auto rounded-xl border border-base-300 bg-base-100 shadow-sm"
+    >
       <table
         className="table table-zebra w-full border-separate border-spacing-0"
         aria-label={t('scanner:report.title')}
       >
-        <thead className="bg-base-200/50">
+        <thead className="sticky top-0 z-10 bg-base-200/95 backdrop-blur-sm">
           <tr>
             <th className="w-16 text-center">{t('scanner:table.header.group')}</th>
             <th className="w-1/3">{t('scanner:table.header.members')}</th>
@@ -62,12 +94,23 @@ export default function DuplicateTable({
           </tr>
         </thead>
         <tbody className="divide-y divide-base-300">
-          {groups.map((group, index) => {
+          {paddingTop > 0 && (
+            <tr aria-hidden="true">
+              <td colSpan={4} style={{ height: `${paddingTop}px`, padding: 0, border: 0 }} />
+            </tr>
+          )}
+          {renderedIndices.map((index) => {
+            const group = groups[index]!;
             const selectedAction = selections.get(group.groupId);
             const isExactMatch = group.confidenceScore === 100;
 
             return (
-              <tr key={group.groupId} className="hover:bg-base-200/30 transition-colors">
+              <tr
+                key={group.groupId}
+                data-index={index}
+                ref={virtualizer.measureElement}
+                className="hover:bg-base-200/30 transition-colors"
+              >
                 {/* ID/Index */}
                 <td className="text-center">
                   <span className="badge badge-outline font-mono text-xs text-muted">
@@ -291,6 +334,11 @@ export default function DuplicateTable({
               </tr>
             );
           })}
+          {paddingBottom > 0 && (
+            <tr aria-hidden="true">
+              <td colSpan={4} style={{ height: `${paddingBottom}px`, padding: 0, border: 0 }} />
+            </tr>
+          )}
         </tbody>
       </table>
     </div>

@@ -34,7 +34,7 @@ vi.mock('@/entities/settings', () => ({
 }));
 vi.mock('../../../shared/api/tauri/bindings', () => ({
   commands: {
-    checkPathExistsCmd: vi.fn(),
+    checkConfiguredPathExistsCmd: vi.fn(),
     resolveGameFolder: vi.fn(),
     inspectGameModsDirectory: vi.fn(),
     applyGameModsDirectory: vi.fn(),
@@ -69,7 +69,7 @@ describe('WorkspaceSourceUnavailableDialog', () => {
     vi.clearAllMocks();
     fixtures.settings.games = [{ ...fixtures.activeGame }];
     useAppStore.setState({ diskReconcileByGame: {} });
-    vi.mocked(commands.checkPathExistsCmd).mockResolvedValue(false);
+    vi.mocked(commands.checkConfiguredPathExistsCmd).mockResolvedValue(false);
     vi.mocked(commands.resolveGameFolder).mockResolvedValue({
       path: 'E:/GIMI',
       mods_path: 'E:/GIMI/Mods',

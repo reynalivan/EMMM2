@@ -67,7 +67,7 @@
       "title": "EMMM tidak tertutup secara normal",
       "description": "Kode diagnostik anonim singkat disimpan secara lokal. Anda dapat mengirimnya untuk membantu kami menyelidiki, atau menghapusnya. Kode ini tidak memuat file, folder, nama mod, URL, atau pesan error Anda.",
       "send": "Kirim laporan anonim",
-      "dismiss": "Hapus laporan"
+      "dismiss": "Jangan kirim laporan"
     }
   },
   "status": {

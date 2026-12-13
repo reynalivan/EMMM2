@@ -5,10 +5,10 @@ import { useActiveGame } from '@/entities/game';
 import { useActiveConflicts, useIgnoredActiveModConflictGroupKeys } from '@/features/mod-runtime';
 import {
   buildConflictModSetKey,
+  ConflictGroupCard,
   ConflictModal,
   groupConflictsByModSet,
 } from '@/features/conflict-report';
-import ConflictGroupCard from '@/features/conflict-report/ConflictGroupCard';
 import { useAppStore } from '@/app/store';
 import { openFolderConflictManagerDialog } from '@/features/workspace-runtime';
 import { formatWindowsPath } from '@/shared/lib/windowsPath';
@@ -17,9 +17,12 @@ import {
   WorkspacePageContent,
   WorkspacePageFrame,
 } from '@/shared/ui/components/layout/WorkspacePageFrame';
+import VirtualList from '@/shared/ui/components/ui/VirtualList';
 import type { FolderNameConflictGroup } from '@/shared/api/tauri/bindings';
 
 const EMPTY_GROUPS: FolderNameConflictGroup[] = [];
+const EMPTY_DECISIONS = new Map();
+const EMPTY_PATH_ERRORS = new Map<string, string>();
 const NOOP = () => undefined;
 const NOOP_ASYNC = async () => undefined;
 
@@ -142,13 +145,19 @@ export default function ConflictReportPage() {
             {t('scanner:conflict_modal.empty')}
           </div>
         ) : (
-          <div className="space-y-3">
-            {visibleModGroups.map((group) => (
-              <article key={group.key} className="workspace-surface p-4 sm:p-5">
+          <VirtualList
+            items={visibleModGroups}
+            getItemKey={(group) => group.key}
+            estimateSize={(group) => 120 + group.conflicts.length * 72}
+            ariaLabel={t('conflict_pages.active_title')}
+            className="max-h-[calc(100vh-14rem)] pr-1"
+            contentClassName="space-y-3"
+            renderItem={(group) => (
+              <article className="workspace-surface mb-3 p-4 sm:p-5">
                 <ConflictGroupCard
                   conflictSet={group}
-                  decisions={new Map()}
-                  pathErrors={new Map()}
+                  decisions={EMPTY_DECISIONS}
+                  pathErrors={EMPTY_PATH_ERRORS}
                   disabled={false}
                   readOnly
                   ignored={group.conflicts.every((conflict) =>
@@ -162,8 +171,8 @@ export default function ConflictReportPage() {
                   onRestoreGroup={NOOP}
                 />
               </article>
-            ))}
-          </div>
+            )}
+          />
         )}
       </WorkspacePageContent>
 
@@ -206,9 +215,14 @@ function FolderConflictList({
   }
 
   return (
-    <div className="space-y-3">
-      {groups.map((group) => (
-        <article key={group.group_id} className="workspace-surface p-4 sm:p-5">
+    <VirtualList
+      items={groups}
+      getItemKey={(group) => group.group_id}
+      estimateSize={(group) => 110 + group.candidates.length * 64}
+      ariaLabel={t('conflict_pages.folder_title')}
+      className="max-h-[calc(100vh-14rem)] pr-1"
+      renderItem={(group) => (
+        <article className="workspace-surface mb-3 p-4 sm:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <h2 className="truncate font-medium">{group.display_name}</h2>
@@ -260,7 +274,7 @@ function FolderConflictList({
             ))}
           </div>
         </article>
-      ))}
-    </div>
+      )}
+    />
   );
 }

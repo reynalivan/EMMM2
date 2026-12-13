@@ -6,6 +6,8 @@ import { formatBytes } from '@/shared/lib/utils/formatters';
 
 interface DashboardStatsProps {
   stats: DashboardStatsPayload;
+  selectedGameLabel: string | null;
+  selectedGameModCount: number | null;
   hashConflicts: number | null;
   folderConflicts: number;
   duplicateWasteBytes: number;
@@ -18,6 +20,8 @@ interface DashboardStatsProps {
 
 export function DashboardStats({
   stats,
+  selectedGameLabel,
+  selectedGameModCount,
   hashConflicts,
   folderConflicts,
   duplicateWasteBytes,
@@ -44,11 +48,20 @@ export function DashboardStats({
               <Package size={23} strokeWidth={1.8} aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <div className="text-xs font-medium text-base-content/60">
-                {t('stats.total_mods')}
+              <div
+                className="truncate text-sm font-semibold text-base-content"
+                title={
+                  selectedGameLabel
+                    ? t('stats.game_mods', { game: selectedGameLabel })
+                    : t('activity.no_game')
+                }
+              >
+                {selectedGameLabel
+                  ? t('stats.game_mods', { game: selectedGameLabel })
+                  : t('activity.no_game')}
               </div>
-              <div className="mt-0.5 text-2xl font-semibold leading-none tabular-nums">
-                {stats.total_mods.toLocaleString()}
+              <div className="mt-1 text-2xl font-semibold leading-none tabular-nums">
+                {selectedGameModCount === null ? '—' : selectedGameModCount.toLocaleString()}
               </div>
             </div>
           </div>
@@ -75,7 +88,7 @@ export function DashboardStats({
               accent="warning"
             />
             <StatTile
-              title={t('actions.storage_optimizer')}
+              title={t('stats.potential_recovery')}
               value={
                 storageEstimateStatus === 'ready' || duplicateWasteBytes > 0
                   ? formatBytes(duplicateWasteBytes)

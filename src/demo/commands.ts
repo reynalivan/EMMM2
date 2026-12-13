@@ -114,7 +114,7 @@ export function resolveDemoCommand(name: string, _args: unknown[]): DemoCommandR
     case 'testAiConnection':
       return handled(undefined);
     case 'getDashboardStats':
-      return handled(demoDashboardGateway.getDashboardStats());
+      return handled(demoDashboardGateway.getDashboardStats(String(_args[0] ?? '') || null));
     case 'getActiveKeybindings':
       return handled(demoDashboardGateway.getActiveKeybindings(String(_args[0] ?? '')));
     case 'getGameSchema':

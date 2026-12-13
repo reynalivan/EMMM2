@@ -35,6 +35,12 @@
     "will_disable": "Akan nonaktif",
     "will_enable": "Akan aktif",
     "game_preview": "Pratinjau game",
-    "cycle_outfit": "Ganti outfit"
+    "cycle_outfit": "Ganti outfit",
+    "unsorted_folder": "Belum diurutkan",
+    "destination_folder": "Aster",
+    "disabled_prefix": "DISABLED ",
+    "preset_title": "Set {{name}}",
+    "keyviewer_title": "KeyViewer",
+    "key_f6": "F6"
   }
 }

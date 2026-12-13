@@ -22,11 +22,15 @@ const DOWNLOAD_INFORMATION_TIMEOUT_MS = 10_000;
  * while the user visits the Downloads workspace, where retry can also produce
  * a confirmation request.
  */
+interface TrackedDownloadInformationLoading extends DownloadInformationLoading {
+  startedAt: number;
+}
+
 export function DownloadConfirmationHost() {
   const { t } = useTranslation(['browser']);
   const setWorkspaceView = useAppStore((state) => state.setWorkspaceView);
   const [requests, setRequests] = useState<DownloadConfirmationRequest[]>([]);
-  const [loadingRequests, setLoadingRequests] = useState<DownloadInformationLoading[]>([]);
+  const [loadingRequests, setLoadingRequests] = useState<TrackedDownloadInformationLoading[]>([]);
   const [informationFailures, setInformationFailures] = useState<DownloadInformationFailure[]>([]);
   const currentRequest = requests[0] ?? null;
   const currentLoadingRequest = loadingRequests[0] ?? null;
@@ -72,9 +76,19 @@ export function DownloadConfirmationHost() {
   });
 
   useEffect(() => {
-    const unlistenConfirmation = listen<DownloadConfirmationRequest>(
-      'browser:download-confirmation-requested',
-      (event) => {
+    let disposed = false;
+    const register = (promise: Promise<() => void>) =>
+      promise
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+          }
+          return unlisten;
+        })
+        .catch(() => undefined);
+
+    const unlistenConfirmation = register(
+      listen<DownloadConfirmationRequest>('browser:download-confirmation-requested', (event) => {
         setInformationFailures((current) =>
           current.filter((request) => request.id !== event.payload.id),
         );
@@ -86,21 +100,19 @@ export function DownloadConfirmationHost() {
             ? current
             : [...current, event.payload],
         );
-      },
+      }),
     );
-    const unlistenLoading = listen<DownloadInformationLoading>(
-      'browser:download-information-loading',
-      (event) => {
+    const unlistenLoading = register(
+      listen<DownloadInformationLoading>('browser:download-information-loading', (event) => {
         setLoadingRequests((current) =>
           current.some((request) => request.id === event.payload.id)
             ? current
-            : [...current, event.payload],
+            : [...current, { ...event.payload, startedAt: Date.now() }],
         );
-      },
+      }),
     );
-    const unlistenFailure = listen<DownloadInformationFailure>(
-      'browser:download-information-failed',
-      (event) => {
+    const unlistenFailure = register(
+      listen<DownloadInformationFailure>('browser:download-information-failed', (event) => {
         setRequests((current) => current.filter((request) => request.id !== event.payload.id));
         setLoadingRequests((current) =>
           current.filter((request) => request.id !== event.payload.id),
@@ -110,27 +122,30 @@ export function DownloadConfirmationHost() {
             ? current
             : [...current, event.payload],
         );
-      },
+      }),
     );
 
     return () => {
-      unlistenConfirmation.then((unlisten) => unlisten());
-      unlistenLoading.then((unlisten) => unlisten());
-      unlistenFailure.then((unlisten) => unlisten());
+      disposed = true;
+      void unlistenConfirmation.then((unlisten) => unlisten?.());
+      void unlistenLoading.then((unlisten) => unlisten?.());
+      void unlistenFailure.then((unlisten) => unlisten?.());
     };
   }, []);
 
   useEffect(() => {
-    const timers = loadingRequests.map((request) =>
-      window.setTimeout(() => {
+    const now = Date.now();
+    const timers = loadingRequests.map((request) => {
+      const remainingMs = Math.max(0, DOWNLOAD_INFORMATION_TIMEOUT_MS - (now - request.startedAt));
+      return window.setTimeout(() => {
         setLoadingRequests((current) => current.filter((item) => item.id !== request.id));
         setInformationFailures((current) =>
           current.some((item) => item.id === request.id)
             ? current
-            : [...current, { ...request, reason: 'timeout' }],
+            : [...current, { id: request.id, source_url: request.source_url, reason: 'timeout' }],
         );
-      }, DOWNLOAD_INFORMATION_TIMEOUT_MS),
-    );
+      }, remainingMs);
+    });
     return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, [loadingRequests]);
 

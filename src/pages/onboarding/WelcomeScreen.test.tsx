@@ -281,7 +281,7 @@ describe('WelcomeScreen (TC-03)', () => {
 
     await waitFor(() => expect(mockOnComplete).toHaveBeenCalled());
     expect(screen.getByRole('heading', { name: 'Preparing your workspace' })).toBeInTheDocument();
-    expect(screen.getByText('Checking game readiness...')).toBeInTheDocument();
+    expect(screen.getByText('Checking game readiness')).toBeInTheDocument();
     expect(screen.queryByText(/Finishing indexing/)).not.toBeInTheDocument();
     expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).not.toContain(
       'continue_onboarding_indexing_in_background',
@@ -599,7 +599,7 @@ describe('WelcomeScreen (TC-03)', () => {
         },
       });
     });
-    expect(screen.getByText('Library changed. Checking it again...')).toBeInTheDocument();
+    expect(screen.getByText('Library changed · checking again')).toBeInTheDocument();
     expect(screen.queryByText(/%/)).not.toBeInTheDocument();
 
     act(() => {
@@ -618,7 +618,7 @@ describe('WelcomeScreen (TC-03)', () => {
       });
     });
     expect(screen.getByText('Syncing library · Step 3 of 4')).toBeInTheDocument();
-    expect(screen.queryByText('Library changed. Checking it again...')).not.toBeInTheDocument();
+    expect(screen.queryByText('Library changed · checking again')).not.toBeInTheDocument();
 
     unblock();
     await waitFor(() => expect(mockOnComplete).toHaveBeenCalled());

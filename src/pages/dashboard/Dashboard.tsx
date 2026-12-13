@@ -4,7 +4,7 @@ import type { DashboardPayload } from './model/dashboard';
 import { useAppStore } from '@/app/store';
 import { useDashboardStats } from './hooks/useDashboardStats';
 import { useActiveKeybindings } from './hooks/useActiveKeybindings';
-import { useActiveGame } from '@/entities/game';
+import { getGameTypeKey, useActiveGame, type GameType } from '@/entities/game';
 import { useActiveConflicts } from '@/features/mod-runtime';
 import { DashboardActivity } from './components/DashboardActivity';
 import { DashboardCharts } from './components/DashboardCharts';
@@ -56,7 +56,7 @@ export default function Dashboard() {
   const { stats } = data;
   const duplicateWasteBytes = data.duplicate_waste_bytes;
   const categoryDistribution = data.category_distribution;
-  const gameDistribution = data.game_distribution;
+  const selectedGameLabel = activeGame ? getGameTypeKey(activeGame.game_type as GameType) : null;
   const recentMods: DashboardPayload['recent_mods'] = data.recent_mods;
 
   return (
@@ -86,13 +86,11 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className="dashboard-entrance__actions">
-          <DashboardQuickActions setWorkspaceView={setWorkspaceView} />
-        </div>
-
-        <div className="dashboard-entrance__content space-y-6">
+        <div className="dashboard-entrance__content">
           <DashboardStats
             stats={stats}
+            selectedGameLabel={selectedGameLabel}
+            selectedGameModCount={activeGame ? stats.total_mods : null}
             hashConflicts={activeConflicts.data?.length ?? (activeConflicts.isLoading ? null : 0)}
             folderConflicts={folderConflictCount}
             duplicateWasteBytes={duplicateWasteBytes}
@@ -104,6 +102,13 @@ export default function Dashboard() {
               activeGameId ? () => setWorkspaceView('folder-conflicts') : undefined
             }
           />
+        </div>
+
+        <div className="dashboard-entrance__actions">
+          <DashboardQuickActions setWorkspaceView={setWorkspaceView} />
+        </div>
+
+        <div className="dashboard-entrance__content space-y-6">
           <DashboardIdentitySuggestions
             gameId={activeGameId}
             onOpenSettings={() => {
@@ -112,17 +117,14 @@ export default function Dashboard() {
             }}
           />
 
-          <DashboardCharts
-            stats={stats}
-            categoryDistribution={categoryDistribution}
-            gameDistribution={gameDistribution}
-          />
+          <DashboardCharts stats={stats} categoryDistribution={categoryDistribution} />
           <DashboardActivity
             activeGame={activeGame}
             keybindings={keybindings}
             keybindingsLoading={keybindingsLoading}
             keybindingsError={keybindingsError}
             recentMods={recentMods}
+            objectModCounts={data.object_mod_counts}
           />
         </div>
       </div>

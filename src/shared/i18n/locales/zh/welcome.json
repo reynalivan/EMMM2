@@ -35,6 +35,12 @@
     "will_disable": "将禁用",
     "will_enable": "将启用",
     "game_preview": "游戏预览",
-    "cycle_outfit": "切换服装"
+    "cycle_outfit": "切换服装",
+    "unsorted_folder": "未分类",
+    "destination_folder": "Aster",
+    "disabled_prefix": "DISABLED ",
+    "preset_title": "{{name}} 预设组",
+    "keyviewer_title": "KeyViewer",
+    "key_f6": "F6"
   }
 }

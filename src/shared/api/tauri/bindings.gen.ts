@@ -91,9 +91,9 @@ async dismissFileLockRecovery(recoveryId: string) : Promise<Result<null, AppErro
  * Fetch all dashboard data in a single command for minimal IPC overhead.
  *
  */
-async getDashboardStats() : Promise<Result<DashboardPayload, AppError>> {
+async getDashboardStats(gameId: string | null) : Promise<Result<DashboardPayload, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_dashboard_stats") };
+    return { status: "ok", data: await TAURI_INVOKE("get_dashboard_stats", { gameId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -213,11 +213,11 @@ async resetDatabase() : Promise<Result<null, AppError>> {
 }
 },
 /**
- * Check if a given absolute path exists on the disk.
- * Bypasses restrictive Tauri v2 plugin-fs scopes.
+ * Check if a configured path (mod viewer executable or game mods root) exists on disk.
+ * Resolves the target from `ConfigService` server-side instead of exposing an arbitrary path oracle.
  */
-async checkPathExistsCmd(path: string) : Promise<boolean> {
-    return await TAURI_INVOKE("check_path_exists_cmd", { path });
+async checkConfiguredPathExistsCmd(target: ConfiguredPathTarget) : Promise<boolean> {
+    return await TAURI_INVOKE("check_configured_path_exists_cmd", { target });
 },
 /**
  * Auto-detect games by scanning an XXMI root folder.
@@ -2245,6 +2245,7 @@ export type ConfidenceTier = "high" | "medium" | "low" | "no_match"
  * Startup config status returned to frontend
  */
 export type ConfigStatus = "FreshInstall" | "HasConfig"
+export type ConfiguredPathTarget = { kind: "mod_viewer_executable" } | { kind: "game_mods_root"; game_id: string }
 export type ConflictCertainty = "definite" | "potential"
 export type ConflictEvidence = { mod_path: string; source_path: string; section_name: string; namespace: string | null; condition: string | null; priority: number | null; match_first_index: number | null; shader_stage: string | null }
 /**
@@ -2318,11 +2319,11 @@ export type CustomTheme = { id: string; label: string; config: ThemeConfig }
 /**
  * Full dashboard payload struct (mirrors the command type).
  */
-export type DashboardPayload = { stats: DashboardStats; duplicate_waste_bytes: number; category_distribution: CategorySlice[]; game_distribution: GameSlice[]; recent_mods: RecentMod[] }
+export type DashboardPayload = { stats: DashboardStats; duplicate_waste_bytes: number; category_distribution: CategorySlice[]; recent_mods: RecentMod[]; object_mod_counts: ObjectModCount[] }
 /**
- * Global overview statistics for the dashboard tiles.
+ * Overview statistics scoped to the selected game.
  */
-export type DashboardStats = { total_mods: number; enabled_mods: number; disabled_mods: number; total_games: number; total_collections: number }
+export type DashboardStats = { total_mods: number; enabled_mods: number; disabled_mods: number; favorite_mods: number; total_games: number; total_collections: number; pinned_objects: number }
 /**
  * A single DB entry from Master DB.
  */
@@ -2508,10 +2509,6 @@ ini_key_whitelist?: string[];
  * Extensions to inspect while matching a mod folder.
  */
 match_extensions?: string[] }
-/**
- * A single bar of the game distribution bar chart.
- */
-export type GameSlice = { game_id: string; game_name: string; count: number }
 export type GetObjectsResult = { objects: ObjectSummary[]; lost_objects: string[] }
 /**
  * Strongly-typed payload for an object's known hashed files
@@ -2653,6 +2650,10 @@ export type ObjectFilter = { game_id: string; search_query: string | null; objec
 export type ObjectIdentitySuggestionItem = { objectId: string; objectName: string; entryKey: string; entryName: string; confidencePercentage: number; evidence: MatchEvidence[]; thumbnailPath: string | null }
 export type ObjectIdentitySuggestionPage = { items: ObjectIdentitySuggestionItem[]; total: number; nextOffset: number | null }
 export type ObjectIdentitySuggestionStatus = { state: string; catalogId: string | null; catalogVersion: string | null; suggestedCount: number; checkedCount: number; totalCount: number; failedCount: number; hasKeyviewerTargets: boolean; message: string | null }
+/**
+ * A named object's mod count for the selected game.
+ */
+export type ObjectModCount = { object_name: string; thumbnail_path: string | null; count: number }
 export type ObjectSummary = { id: string; name: string; folder_path: string; matched_entry_key: string | null; matched_alias_name: string | null; matched_confidence: number | null; matched_reason: string | null; matched_source: string | null; object_type: string; randomizer_mode: RandomizerMode | null; sub_category: string | null; status: number; metadata: string; tags: string; hash_db: HashDbPayload | null; custom_skins: CustomSkinsPayload | null; is_pinned: boolean; is_auto_sync: boolean; thumbnail_path: string | null; created_at: string | null; mod_count: number; enabled_count: number; safe_mod_count: number; unsafe_mod_count: number; unclassified_mod_count: number; is_object_disabled: boolean; has_naming_conflict: boolean; active_mod_paths: string | null }
 export type OnboardingIndexingBackgroundGameStatus = { game_id: string; phase: OnboardingIndexingBackgroundPhase }
 /**
