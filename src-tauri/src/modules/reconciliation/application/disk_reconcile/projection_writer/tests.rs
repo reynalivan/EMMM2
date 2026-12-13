@@ -122,6 +122,7 @@ async fn run_writer(
             change_summary: &mut change_summary,
             protected_object_keys: &std::collections::HashSet::new(),
             protected_mod_keys: &std::collections::HashSet::new(),
+            metadata_observations: None,
             on_progress: Some(&on_progress),
         },
     )
@@ -314,6 +315,7 @@ async fn benchmark_fresh_projection_and_unchanged_sync() {
                     change_summary: &mut summary,
                     protected_object_keys: &HashSet::new(),
                     protected_mod_keys: &HashSet::new(),
+                    metadata_observations: None,
                     on_progress: None,
                 },
             )
@@ -373,6 +375,7 @@ async fn failed_later_insert_batch_rolls_back_and_never_reports_finishing() {
             change_summary: &mut summary,
             protected_object_keys: &std::collections::HashSet::new(),
             protected_mod_keys: &std::collections::HashSet::new(),
+            metadata_observations: None,
             on_progress: Some(&report),
         },
     )

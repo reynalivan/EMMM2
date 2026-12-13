@@ -104,26 +104,40 @@ pub async fn dup_scan_start(
         crate::modules::system::application::telemetry::capture_background_telemetry(&app);
 
     tokio::spawn(async move {
-        let candidates = match walker::scan_mod_folders(&mods_root_for_task) {
-            Ok(items) => items,
-            Err(error) => {
-                crate::modules::system::application::telemetry::record_background_failure(
-                    &telemetry,
-                    &AppError::Scanner(error.clone()),
-                )
-                .await;
-                let message = error.to_string();
-                drop(running_guard);
-                let _ = on_event.send(DupScanEvent::Failed {
-                    scan_id,
-                    processed_folders: 0,
-                    total_folders: 0,
-                    message: message.clone(),
-                });
-                log::warn!("Failed to enumerate mods for duplicate scan: {message}");
-                return;
-            }
-        };
+        let scan_root = mods_root_for_task.clone();
+        let candidates =
+            match tokio::task::spawn_blocking(move || walker::scan_mod_folders(&scan_root)).await {
+                Ok(Ok(items)) => items,
+                Ok(Err(error)) => {
+                    crate::modules::system::application::telemetry::record_background_failure(
+                        &telemetry,
+                        &AppError::Scanner(error.clone()),
+                    )
+                    .await;
+                    let message = error.to_string();
+                    drop(running_guard);
+                    let _ = on_event.send(DupScanEvent::Failed {
+                        scan_id,
+                        processed_folders: 0,
+                        total_folders: 0,
+                        message: message.clone(),
+                    });
+                    log::warn!("Failed to enumerate mods for duplicate scan: {message}");
+                    return;
+                }
+                Err(join_error) => {
+                    let message = format!("Duplicate scan enumeration task failed: {join_error}");
+                    drop(running_guard);
+                    let _ = on_event.send(DupScanEvent::Failed {
+                        scan_id,
+                        processed_folders: 0,
+                        total_folders: 0,
+                        message: message.clone(),
+                    });
+                    log::warn!("{message}");
+                    return;
+                }
+            };
 
         let total_folders = candidates.len();
         let _ = on_event.send(DupScanEvent::Started {
@@ -363,15 +377,17 @@ pub async fn dup_resolve_batch(
         )?;
         let mut applied_steps =
             crate::modules::duplicates::application::dedup::resolver::AppliedDurableSteps::default();
-        let fs_outcome = crate::modules::duplicates::application::dedup::resolver::resolve_durable_batch(
-            &prepared,
-            &mutation_lease,
-            &watcher_state.suppressor,
-            &mut applied_steps,
-            |progress: ResolutionProgress| {
-                let _ = app.emit("dup-resolve-progress", &progress);
-            },
-        );
+        let fs_outcome = tokio::task::block_in_place(|| {
+            crate::modules::duplicates::application::dedup::resolver::resolve_durable_batch(
+                &prepared,
+                &mutation_lease,
+                &watcher_state.suppressor,
+                &mut applied_steps,
+                |progress: ResolutionProgress| {
+                    let _ = app.emit("dup-resolve-progress", &progress);
+                },
+            )
+        });
         let result = match fs_outcome {
             Ok(summary) => {
                 let reconcile_outcome =
@@ -386,70 +402,32 @@ pub async fn dup_resolve_batch(
                 match reconcile_outcome {
                     Ok(_) => summary,
                     Err(error) => {
-                        mutation_lease.begin_rollback()?;
-                        if let Err(rollback_error) = prepared.rollback_applied(
+                        return Err(rollback_failed_durable_batch(
+                            &app,
+                            db.inner(),
+                            &game_id,
+                            &prepared,
                             &applied_steps,
-                            &mutation_lease,
+                            mutation_lease,
                             &watcher_state.suppressor,
-                        ) {
-                            let combined = format!(
-                                "{error}; duplicate resolution rollback failed: {rollback_error}"
-                            );
-                            mutation_lease.fail(combined.clone())?;
-                            return Err(AppError::Io(combined));
-                        }
-                        if let Err(rb_reconcile_err) =
-                            emit::run_full_internal_disk_reconcile_under_lease(
-                                &app,
-                                db.inner(),
-                                &game_id,
-                                &mutation_lease,
-                            )
-                            .await
-                            .and_then(emit::require_applied_reconcile)
-                        {
-                            let combined = format!(
-                                "{error}; duplicate rollback reconcile failed: {rb_reconcile_err}"
-                            );
-                            mutation_lease.fail(combined.clone())?;
-                            return Err(AppError::Io(combined));
-                        }
-                        mutation_lease.finish_rollback()?;
-                        return Err(error);
+                            error,
+                        )
+                        .await);
                     }
                 }
             }
             Err(error) => {
-                mutation_lease.begin_rollback()?;
-                if let Err(rollback_error) = prepared.rollback_applied(
+                return Err(rollback_failed_durable_batch(
+                    &app,
+                    db.inner(),
+                    &game_id,
+                    &prepared,
                     &applied_steps,
-                    &mutation_lease,
+                    mutation_lease,
                     &watcher_state.suppressor,
-                ) {
-                    let combined = format!(
-                        "{error}; duplicate resolution rollback failed: {rollback_error}"
-                    );
-                    mutation_lease.fail(combined.clone())?;
-                    return Err(AppError::Io(combined));
-                }
-                if let Err(rb_reconcile_err) =
-                    emit::run_full_internal_disk_reconcile_under_lease(
-                        &app,
-                        db.inner(),
-                        &game_id,
-                        &mutation_lease,
-                    )
-                    .await
-                    .and_then(emit::require_applied_reconcile)
-                {
-                    let combined = format!(
-                        "{error}; duplicate rollback reconcile failed: {rb_reconcile_err}"
-                    );
-                    mutation_lease.fail(combined.clone())?;
-                    return Err(AppError::Io(combined));
-                }
-                mutation_lease.finish_rollback()?;
-                return Err(error);
+                    error,
+                )
+                .await);
             }
         };
         if let Err(db_error) =
@@ -465,7 +443,9 @@ pub async fn dup_resolve_batch(
         }
         mutation_lease.mark_db_committed()?;
         mutation_lease.commit()?;
-        prepared.finalize();
+        if let Err(error) = tokio::task::spawn_blocking(move || prepared.finalize()).await {
+            log::warn!("Duplicate resolution finalize task failed: {error}");
+        }
         Ok(result)
     }
     .await;
@@ -485,6 +465,46 @@ pub async fn dup_resolve_batch(
         );
     }
     result
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn rollback_failed_durable_batch(
+    app: &AppHandle,
+    db: &sqlx::SqlitePool,
+    game_id: &str,
+    prepared: &crate::modules::duplicates::application::dedup::resolver::DurableResolutionBatch,
+    applied_steps: &crate::modules::duplicates::application::dedup::resolver::AppliedDurableSteps,
+    mutation_lease: crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease,
+    suppressor: &Arc<crate::modules::workspace::application::scanner::watcher::WatcherSuppressor>,
+    error: AppError,
+) -> AppError {
+    if let Err(lease_error) = mutation_lease.begin_rollback() {
+        return lease_error;
+    }
+    if let Err(rollback_error) = tokio::task::block_in_place(|| {
+        prepared.rollback_applied(applied_steps, &mutation_lease, suppressor)
+    }) {
+        let combined = format!("{error}; duplicate resolution rollback failed: {rollback_error}");
+        if let Err(lease_error) = mutation_lease.fail(combined.clone()) {
+            return lease_error;
+        }
+        return AppError::Io(combined);
+    }
+    if let Err(rb_reconcile_err) =
+        emit::run_full_internal_disk_reconcile_under_lease(app, db, game_id, &mutation_lease)
+            .await
+            .and_then(emit::require_applied_reconcile)
+    {
+        let combined = format!("{error}; duplicate rollback reconcile failed: {rb_reconcile_err}");
+        if let Err(lease_error) = mutation_lease.fail(combined.clone()) {
+            return lease_error;
+        }
+        return AppError::Io(combined);
+    }
+    if let Err(lease_error) = mutation_lease.finish_rollback() {
+        return lease_error;
+    }
+    error
 }
 
 #[tauri::command]

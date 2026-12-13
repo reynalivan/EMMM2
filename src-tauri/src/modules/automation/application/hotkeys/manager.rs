@@ -286,6 +286,29 @@ impl Default for HotkeyManager {
     }
 }
 
+struct HotkeyActionGuard {
+    app: tauri::AppHandle,
+    shortcut_id: Option<u32>,
+    waiter: Arc<tokio::sync::Notify>,
+}
+
+impl Drop for HotkeyActionGuard {
+    fn drop(&mut self) {
+        if let Some(hotkey_manager) = self.app.try_state::<HotkeyManager>() {
+            if let Some(id) = self.shortcut_id {
+                let mut waiters = lock(&hotkey_manager.release_waiters);
+                if waiters
+                    .get(&id)
+                    .is_some_and(|current| Arc::ptr_eq(current, &self.waiter))
+                {
+                    waiters.remove(&id);
+                }
+            }
+            hotkey_manager.inner().release();
+        }
+    }
+}
+
 impl HotkeyManager {
     /// Create a new HotkeyManager.
     pub fn new() -> Self {
@@ -413,12 +436,14 @@ impl HotkeyManager {
         lock(&self.state).release();
     }
 
-    fn arm_shortcut_release(&self, shortcut: &str) -> Arc<tokio::sync::Notify> {
+    fn arm_shortcut_release(&self, shortcut: &str) -> (Option<u32>, Arc<tokio::sync::Notify>) {
         let waiter = Arc::new(tokio::sync::Notify::new());
-        if let Ok(shortcut) = parse_os_shortcut(shortcut) {
-            lock(&self.release_waiters).insert(shortcut.id(), Arc::clone(&waiter));
-        }
-        waiter
+        let shortcut_id = parse_os_shortcut(shortcut).ok().map(|parsed| {
+            let id = parsed.id();
+            lock(&self.release_waiters).insert(id, Arc::clone(&waiter));
+            id
+        });
+        (shortcut_id, waiter)
     }
 
     /// Called by the global-shortcut handler for a release event.
@@ -486,8 +511,14 @@ impl HotkeyManager {
 
             let app_handle = app.clone();
             let notice_settings = settings.clone();
-            let release_waiter = self.arm_shortcut_release(shortcut);
+            let (shortcut_id, release_waiter) = self.arm_shortcut_release(shortcut);
+            let action_guard = HotkeyActionGuard {
+                app: app_handle.clone(),
+                shortcut_id,
+                waiter: Arc::clone(&release_waiter),
+            };
             tauri::async_runtime::spawn(async move {
+                let _action_guard = action_guard;
                 let result = match Self::wait_for_shortcut_release(release_waiter).await {
                     Ok(()) => execute_cycle_preset(&app_handle, direction, &context).await,
                     Err(error) => Err(error),
@@ -502,10 +533,6 @@ impl HotkeyManager {
                         .await;
                         log::error!("Preset cycle hotkey {:?} failed: {error}", action);
                     }
-                }
-
-                if let Some(hotkey_manager) = app_handle.try_state::<HotkeyManager>() {
-                    hotkey_manager.inner().release();
                 }
             });
 
@@ -527,8 +554,14 @@ impl HotkeyManager {
 
             let app_handle = app.clone();
             let notice_settings = settings.clone();
-            let release_waiter = self.arm_shortcut_release(shortcut);
+            let (shortcut_id, release_waiter) = self.arm_shortcut_release(shortcut);
+            let action_guard = HotkeyActionGuard {
+                app: app_handle.clone(),
+                shortcut_id,
+                waiter: Arc::clone(&release_waiter),
+            };
             tauri::async_runtime::spawn(async move {
+                let _action_guard = action_guard;
                 let result = match Self::wait_for_shortcut_release(release_waiter).await {
                     Ok(()) => {
                         super::safe_mode::execute_toggle_safe_mode(&app_handle, &context).await
@@ -546,10 +579,6 @@ impl HotkeyManager {
                         log::error!("Safe Mode hotkey failed: {error}");
                     }
                 }
-
-                if let Some(hotkey_manager) = app_handle.try_state::<HotkeyManager>() {
-                    hotkey_manager.inner().release();
-                }
             });
             return;
         }
@@ -561,10 +590,16 @@ impl HotkeyManager {
             }
 
             let app_handle = app.clone();
-            let release_waiter = self.arm_shortcut_release(shortcut);
+            let (shortcut_id, release_waiter) = self.arm_shortcut_release(shortcut);
+            let action_guard = HotkeyActionGuard {
+                app: app_handle.clone(),
+                shortcut_id,
+                waiter: Arc::clone(&release_waiter),
+            };
             let binding =
                 get_key_string(&settings.hotkeys, HotkeyAction::ToggleOverlay).to_string();
             tauri::async_runtime::spawn(async move {
+                let _action_guard = action_guard;
                 let released = async {
                     Self::wait_for_shortcut_release(release_waiter).await?;
                     super::reload::wait_for_input_release(&binding).await
@@ -609,10 +644,6 @@ impl HotkeyManager {
                         log::error!("Overlay hotkey failed: {error}");
                     }
                 }
-
-                if let Some(hotkey_manager) = app_handle.try_state::<HotkeyManager>() {
-                    hotkey_manager.inner().release();
-                }
             });
         }
     }
@@ -622,11 +653,17 @@ impl HotkeyManager {
 pub(crate) fn validate_binding_configuration(config: &HotkeyConfig) -> Result<(), AppError> {
     let mut configured = HashSet::new();
     for action in HotkeyAction::ALL {
-        let shortcut = parse_os_shortcut(get_key_string(config, action))?;
+        let key_str = get_key_string(config, action);
+        let shortcut = parse_os_shortcut(key_str)?;
         if !configured.insert(shortcut.id()) {
             return Err(AppError::Validation(
                 "Hotkey bindings must not use the same shortcut".to_string(),
             ));
+        }
+        if action == HotkeyAction::ToggleOverlay {
+            super::reload::parse_chord(key_str).map_err(|err| {
+                AppError::Validation(format!("Unsupported overlay replay key '{key_str}': {err}"))
+            })?;
         }
     }
     Ok(())

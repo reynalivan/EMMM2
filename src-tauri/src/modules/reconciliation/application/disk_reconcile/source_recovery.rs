@@ -17,6 +17,9 @@ fn move_generated_emmm_data_directory(
     from_mods_path: &Path,
     to_mods_path: &Path,
 ) -> Result<bool, AppError> {
+    if from_mods_path == to_mods_path {
+        return Ok(false);
+    }
     let source = from_mods_path.join(GENERATED_EMMM_DATA_DIRECTORY);
     if !source.is_dir() {
         return Ok(false);
@@ -490,6 +493,7 @@ mod tests {
         ReconcileObjectRow {
             id: format!("object-{path}"),
             name: path.to_string(),
+            object_type: "Other".to_string(),
             folder_path: path.to_string(),
             folder_path_key: crate::shared::path_key::folder_path_key(path, None),
             status: ItemStatus::Enabled,

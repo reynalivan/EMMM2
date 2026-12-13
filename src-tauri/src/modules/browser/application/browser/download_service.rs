@@ -318,9 +318,11 @@ pub async fn rename_download(
 /// Open a downloaded file with the Windows file association.
 pub async fn open_download_file(db: &SqlitePool, download_id: &str) -> Result<(), BrowserError> {
     let path = existing_download_path(db, download_id).await?;
-    if crate::shared::payload_security::blocked_mod_payload_extension(&path).is_some() {
+    if crate::shared::payload_security::blocked_mod_payload_extension(&path).is_some()
+        || !crate::shared::payload_security::is_safe_open_download_extension(&path)
+    {
         return Err(BrowserError::Download(
-            "Executable and script files cannot be opened directly".into(),
+            "Only safe archive, image, or text files can be opened directly".into(),
         ));
     }
     crate::platform::process::open_path(&path).map_err(|error| BrowserError::Io(error.to_string()))
@@ -425,15 +427,26 @@ pub async fn cancel_download(
     download_id: &str,
     delete_file: Option<bool>,
 ) -> Result<(), BrowserError> {
+    let _ = cancel_download_if_non_terminal(db, download_id, delete_file).await?;
+    Ok(())
+}
+
+async fn cancel_download_if_non_terminal(
+    db: &SqlitePool,
+    download_id: &str,
+    delete_file: Option<bool>,
+) -> Result<bool, BrowserError> {
     if download_handler::request_cancel(download_id).is_some() {
-        return Ok(());
+        return Ok(true);
     }
 
-    update_status(db, download_id, "canceled", None, None, None, None).await?;
+    if !browser::cancel_non_terminal_status(db, download_id).await? {
+        return Ok(false);
+    }
     if delete_file.unwrap_or(false) {
         delete_download(db, download_id, true).await?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Cancel a download and immediately notify the UI if it was still queued.
@@ -451,22 +464,33 @@ pub async fn cancel_download_with_feedback(
     match download_handler::request_cancel(download_id) {
         Some(download_handler::CancelRequest::InProgress) => Ok(()),
         Some(download_handler::CancelRequest::Queued) => {
+            let meta = browser::get_download_event_meta(db, download_id)
+                .await
+                .ok()
+                .flatten();
             update_status(db, download_id, "canceled", None, None, None, None).await?;
             if delete_file.unwrap_or(false) {
                 delete_download(db, download_id, true).await?;
             }
-            let _ = app.emit(
-                "browser:download-status",
-                serde_json::json!({ "id": download_id, "status": "canceled" }),
-            );
+            let mut payload = serde_json::json!({ "id": download_id, "status": "canceled" });
+            if let Some(meta) = meta.as_ref() {
+                attach_download_event_meta(&mut payload, meta);
+            }
+            let _ = app.emit("browser:download-status", payload);
             Ok(())
         }
         None => {
-            cancel_download(db, download_id, delete_file).await?;
-            let _ = app.emit(
-                "browser:download-status",
-                serde_json::json!({ "id": download_id, "status": "canceled" }),
-            );
+            let meta = browser::get_download_event_meta(db, download_id)
+                .await
+                .ok()
+                .flatten();
+            if cancel_download_if_non_terminal(db, download_id, delete_file).await? {
+                let mut payload = serde_json::json!({ "id": download_id, "status": "canceled" });
+                if let Some(meta) = meta.as_ref() {
+                    attach_download_event_meta(&mut payload, meta);
+                }
+                let _ = app.emit("browser:download-status", payload);
+            }
             Ok(())
         }
     }
@@ -563,8 +587,10 @@ pub async fn mark_download_finished(
 ) -> Result<(), BrowserError> {
     complete_download_record(db, download_id, file_path, bytes_received).await?;
 
-    let _ = app.emit(
-        "browser:download-status",
+    emit_download_status(
+        db,
+        app,
+        download_id,
         serde_json::json!({
             "id": download_id,
             "status": "finished",
@@ -572,9 +598,31 @@ pub async fn mark_download_finished(
             "bytes_received": bytes_received,
             "bytes_total": bytes_received,
         }),
-    );
+    )
+    .await;
 
     Ok(())
+}
+
+fn attach_download_event_meta(payload: &mut serde_json::Value, meta: &browser::DownloadEventMeta) {
+    if let Some(obj) = payload.as_object_mut() {
+        obj.entry("game_id")
+            .or_insert_with(|| serde_json::json!(meta.game_id));
+        obj.entry("filename")
+            .or_insert_with(|| serde_json::json!(meta.filename));
+    }
+}
+
+pub async fn emit_download_status(
+    db: &SqlitePool,
+    app: &AppHandle,
+    download_id: &str,
+    mut payload: serde_json::Value,
+) {
+    if let Ok(Some(meta)) = browser::get_download_event_meta(db, download_id).await {
+        attach_download_event_meta(&mut payload, &meta);
+    }
+    let _ = app.emit("browser:download-status", payload);
 }
 
 async fn complete_download_record(

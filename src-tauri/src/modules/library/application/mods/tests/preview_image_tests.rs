@@ -75,3 +75,23 @@ fn hiding_fallback_image_preserves_runtime_asset_bytes() {
     assert_eq!(fs::read(&asset).unwrap(), b"runtime texture bytes");
     assert!(thumbnail::find_thumbnail(tmp.path()).is_none());
 }
+
+#[test]
+fn save_preview_image_rejects_excessive_dimensions_before_allocating() {
+    let tmp = TempDir::new().unwrap();
+    // Minimal 10000x10000 PNG header (IHDR only): triggers image::Limits before allocating pixel buffer.
+    let mut header = Vec::new();
+    header.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    header.extend_from_slice(&13u32.to_be_bytes());
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(b"IHDR");
+    ihdr.extend_from_slice(&10_000u32.to_be_bytes());
+    ihdr.extend_from_slice(&10_000u32.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    header.extend_from_slice(&ihdr);
+    header.extend_from_slice(&0u32.to_be_bytes());
+
+    let err = save_preview_image(tmp.path(), "Amber", &header)
+        .expect_err("oversized dimension image must be rejected");
+    assert!(err.to_string().contains("Invalid preview image data"));
+}

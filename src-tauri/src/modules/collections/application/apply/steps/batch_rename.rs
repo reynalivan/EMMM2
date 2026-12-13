@@ -137,6 +137,296 @@ pub(crate) async fn rename_with_test_hook(
     rename_with_hook(ctx, before_reconcile).await
 }
 
+async fn rollback_with_reconcile(
+    ctx: &mut ApplyContext,
+    planned_count: usize,
+    applied: &[AppliedRename],
+    namespace_proof: Arc<FilesystemNamespaceProof>,
+    error: CollectionError,
+    reconcile_on_failure: bool,
+) -> CollectionError {
+    let rollback = rollback_applied(ctx, planned_count, applied, namespace_proof).await;
+    if reconcile_on_failure {
+        reconcile_after_mutation_failure(ctx).await;
+    }
+    with_rollback_error(error, rollback)
+}
+
+async fn apply_mod_plans(
+    ctx: &mut ApplyContext,
+    prepared: &PreparedCollectionRenames,
+    planned_count: usize,
+    retry_budget: &mut crate::platform::fs::retry::RetryBudget,
+    applied: &mut Vec<AppliedRename>,
+    runtime_projection_participants: &mut Vec<(std::path::PathBuf, String)>,
+    changed_paths: &mut Vec<String>,
+) -> Result<(), CollectionError> {
+    for plan in &prepared.mod_plans {
+        if let Err(error) = plan.apply_async(retry_budget).await {
+            return Err(rollback_with_reconcile(
+                ctx,
+                planned_count,
+                applied,
+                prepared.namespace_proof.clone(),
+                crate::modules::mutation::application::workspace_mutation::engine::classify_rename_failure_with_identity(
+                    plan.old_path(),
+                    plan.expected_identity(),
+                    error,
+                ),
+                true,
+            )
+            .await);
+        }
+        runtime_projection_participants.push((
+            plan.new_path().to_path_buf(),
+            plan.expected_identity().to_string(),
+        ));
+        if plan.old_path() == plan.new_path() {
+            changed_paths.extend([
+                plan.requested_path().to_string_lossy().to_string(),
+                plan.new_path().to_string_lossy().to_string(),
+            ]);
+            ctx.runtime_path_rewrites.push(WorkspacePathRewrite {
+                old_path: plan.requested_path().to_string_lossy().to_string(),
+                new_path: plan.new_path().to_string_lossy().to_string(),
+            });
+            continue;
+        }
+        let sequence = applied.len() as u32;
+        applied.push(AppliedRename {
+            sequence,
+            old_path: plan.old_path().to_path_buf(),
+            new_path: plan.new_path().to_path_buf(),
+            expected_identity: plan.expected_identity().to_string(),
+        });
+        if let Some(guard) = ctx.mutation_guard.as_ref() {
+            if let Err(error) = guard.mark_step_applied(sequence) {
+                return Err(rollback_with_reconcile(
+                    ctx,
+                    planned_count,
+                    applied,
+                    prepared.namespace_proof.clone(),
+                    object_toggle_error(error),
+                    true,
+                )
+                .await);
+            }
+        }
+        changed_paths.extend([
+            plan.old_path().to_string_lossy().to_string(),
+            plan.new_path().to_string_lossy().to_string(),
+        ]);
+        if plan.requested_path() != plan.new_path() {
+            ctx.runtime_path_rewrites.push(WorkspacePathRewrite {
+                old_path: plan.requested_path().to_string_lossy().to_string(),
+                new_path: plan.new_path().to_string_lossy().to_string(),
+            });
+        }
+        if plan.target_enabled() {
+            ctx.mods_enabled += 1;
+        } else {
+            ctx.mods_disabled += 1;
+        }
+    }
+    Ok(())
+}
+
+async fn apply_object_plans(
+    ctx: &mut ApplyContext,
+    prepared: &PreparedCollectionRenames,
+    planned_count: usize,
+    retry_budget: &mut crate::platform::fs::retry::RetryBudget,
+    applied: &mut Vec<AppliedRename>,
+    changed_paths: &mut Vec<String>,
+) -> Result<(), CollectionError> {
+    for plan in &prepared.object_plans {
+        if let Err(error) =
+            apply_object_plan(plan, prepared.namespace_proof.clone(), retry_budget).await
+        {
+            return Err(rollback_with_reconcile(
+                ctx,
+                planned_count,
+                applied,
+                prepared.namespace_proof.clone(),
+                object_toggle_error(error),
+                true,
+            )
+            .await);
+        }
+        let sequence = applied.len() as u32;
+        applied.push(AppliedRename {
+            sequence,
+            old_path: plan.old_path().to_path_buf(),
+            new_path: plan.new_path().to_path_buf(),
+            expected_identity: plan.expected_identity().to_string(),
+        });
+        if let Some(guard) = ctx.mutation_guard.as_ref() {
+            if let Err(error) = guard.mark_step_applied(sequence) {
+                return Err(rollback_with_reconcile(
+                    ctx,
+                    planned_count,
+                    applied,
+                    prepared.namespace_proof.clone(),
+                    object_toggle_error(error),
+                    true,
+                )
+                .await);
+            }
+        }
+        let original_path = plan.old_path().to_string_lossy().to_string();
+        let next_path = plan.new_path().to_string_lossy().to_string();
+        changed_paths.extend([original_path.clone(), next_path.clone()]);
+        ctx.runtime_path_rewrites.push(WorkspacePathRewrite {
+            old_path: original_path,
+            new_path: next_path,
+        });
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn reconcile_renamed_workspace(
+    ctx: &mut ApplyContext,
+    prepared: &PreparedCollectionRenames,
+    planned_count: usize,
+    applied: &[AppliedRename],
+    runtime_projection_participants: &[(std::path::PathBuf, String)],
+    object_applied_start: usize,
+    changed_paths: &[String],
+    before_reconcile: impl FnOnce(),
+) -> Result<(), CollectionError> {
+    if let Some(proof) = ctx.source_root_proof.as_ref() {
+        if let Err(error) = proof.validate(&ctx.mods_path) {
+            return Err(rollback_with_reconcile(
+                ctx,
+                planned_count,
+                applied,
+                prepared.namespace_proof.clone(),
+                CollectionError::Io(error.to_string()),
+                false,
+            )
+            .await);
+        }
+    }
+    let object_sources = prepared
+        .object_plans
+        .iter()
+        .map(|plan| plan.old_path())
+        .collect::<Vec<_>>();
+    let unchanged_ancestry_paths = prepared
+        .mod_plans
+        .iter()
+        .filter(|plan| {
+            !object_sources.iter().any(|source| {
+                plan.old_path().starts_with(source) || plan.new_path().starts_with(source)
+            })
+        })
+        .flat_map(|plan| [plan.old_path().to_path_buf(), plan.new_path().to_path_buf()])
+        .chain(
+            prepared
+                .object_plans
+                .iter()
+                .flat_map(|plan| [plan.old_path().to_path_buf(), plan.new_path().to_path_buf()]),
+        )
+        .collect::<Vec<_>>();
+    if let Err(error) = prepared
+        .namespace_proof
+        .validate_paths(&unchanged_ancestry_paths)
+    {
+        return Err(rollback_with_reconcile(
+            ctx,
+            planned_count,
+            applied,
+            prepared.namespace_proof.clone(),
+            CollectionError::Io(error.to_string()),
+            false,
+        )
+        .await);
+    }
+    let object_rewrites = prepared
+        .object_plans
+        .iter()
+        .map(|plan| (plan.old_path().to_path_buf(), plan.new_path().to_path_buf()))
+        .collect::<Vec<_>>();
+    let projection_pins = match pin_trusted_projection_scope(
+        &prepared.namespace_proof,
+        &unchanged_ancestry_paths,
+        runtime_projection_participants,
+        &applied[object_applied_start..],
+        &object_rewrites,
+        &ctx.mods_path,
+        before_reconcile,
+    ) {
+        Ok(pins) => pins,
+        Err(error) => {
+            return Err(rollback_with_reconcile(
+                ctx,
+                planned_count,
+                applied,
+                prepared.namespace_proof.clone(),
+                error,
+                false,
+            )
+            .await);
+        }
+    };
+    let reconcile = crate::modules::reconciliation::application::disk_reconcile::reconcile::reconcile_disk_projection(
+        crate::modules::reconciliation::application::disk_reconcile::reconcile::ReconcileDiskProjectionRequest {
+            pool: &ctx.pool,
+            game_id: &ctx.game_id,
+            mods_path: &ctx.mods_path,
+            safe_mode_keywords: &ctx.settings.safety.keywords,
+            reason: &crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason::InternalMutation,
+            changed_paths,
+            force_full: false,
+            watcher_events: None,
+            path_hints: &[],
+            // Every plan was identity-checked immediately before a
+            // same-parent enable/disable rename and is journaled with that
+            // identity. No unrelated root can participate in this write.
+            trusted_mutation_scope: true,
+            progress_reporter: None,
+            precomputed_discovery: None,
+        },
+    )
+    .await;
+    drop(projection_pins);
+    match reconcile {
+        Ok(outcome) if outcome.status.applied() => {
+            log::debug!(
+                "apply_pipeline[batch_rename]: scan_scope={:?} full_scan_count={}",
+                outcome.scan_scope,
+                usize::from(
+                    outcome.scan_scope
+                        == crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileScanScope::Full
+                )
+            );
+            Ok(())
+        }
+        Ok(outcome) => Err(rollback_with_reconcile(
+            ctx,
+            planned_count,
+            applied,
+            prepared.namespace_proof.clone(),
+            CollectionError::Db(format!(
+                "Post-rename disk reconcile did not apply: {:?}",
+                outcome.status
+            )),
+            true,
+        )
+        .await),
+        Err(error) => Err(rollback_with_reconcile(
+            ctx,
+            planned_count,
+            applied,
+            prepared.namespace_proof.clone(),
+            CollectionError::Db(format!("Post-rename disk reconcile failed: {error}")),
+            true,
+        )
+        .await),
+    }
+}
+
 async fn rename_with_hook(
     ctx: &mut ApplyContext,
     before_reconcile: impl FnOnce(),
@@ -174,258 +464,39 @@ async fn rename_with_hook(
     let mut changed_paths = Vec::with_capacity(planned_count * 2);
     let mut retry_budget = crate::platform::fs::retry::RetryBudget::default();
 
-    for plan in &prepared.mod_plans {
-        if let Err(error) = plan.apply_async(&mut retry_budget).await {
-            let rollback = rollback_applied(
-                ctx,
-                planned_count,
-                &applied,
-                prepared.namespace_proof.clone(),
-            )
-            .await;
-            reconcile_after_mutation_failure(ctx).await;
-            return Err(with_rollback_error(
-                crate::modules::mutation::application::workspace_mutation::engine::classify_rename_failure_with_identity(plan.old_path(), plan.expected_identity(), error),
-                rollback,
-            ));
-        }
-        runtime_projection_participants.push((
-            plan.new_path().to_path_buf(),
-            plan.expected_identity().to_string(),
-        ));
-        if plan.old_path() == plan.new_path() {
-            changed_paths.extend([
-                plan.requested_path().to_string_lossy().to_string(),
-                plan.new_path().to_string_lossy().to_string(),
-            ]);
-            ctx.runtime_path_rewrites.push(WorkspacePathRewrite {
-                old_path: plan.requested_path().to_string_lossy().to_string(),
-                new_path: plan.new_path().to_string_lossy().to_string(),
-            });
-            continue;
-        }
-        let sequence = applied.len() as u32;
-        applied.push(AppliedRename {
-            sequence,
-            old_path: plan.old_path().to_path_buf(),
-            new_path: plan.new_path().to_path_buf(),
-            expected_identity: plan.expected_identity().to_string(),
-        });
-        if let Some(guard) = ctx.mutation_guard.as_ref() {
-            if let Err(error) = guard.mark_step_applied(sequence) {
-                let rollback = rollback_applied(
-                    ctx,
-                    planned_count,
-                    &applied,
-                    prepared.namespace_proof.clone(),
-                )
-                .await;
-                reconcile_after_mutation_failure(ctx).await;
-                return Err(with_rollback_error(object_toggle_error(error), rollback));
-            }
-        }
-        changed_paths.extend([
-            plan.old_path().to_string_lossy().to_string(),
-            plan.new_path().to_string_lossy().to_string(),
-        ]);
-        if plan.requested_path() != plan.new_path() {
-            ctx.runtime_path_rewrites.push(WorkspacePathRewrite {
-                old_path: plan.requested_path().to_string_lossy().to_string(),
-                new_path: plan.new_path().to_string_lossy().to_string(),
-            });
-        }
-        if plan.target_enabled() {
-            ctx.mods_enabled += 1;
-        } else {
-            ctx.mods_disabled += 1;
-        }
-    }
-
+    apply_mod_plans(
+        ctx,
+        &prepared,
+        planned_count,
+        &mut retry_budget,
+        &mut applied,
+        &mut runtime_projection_participants,
+        &mut changed_paths,
+    )
+    .await?;
     let object_applied_start = applied.len();
-    for plan in &prepared.object_plans {
-        let object_result =
-            apply_object_plan(plan, prepared.namespace_proof.clone(), &mut retry_budget).await;
-        if let Err(error) = object_result {
-            let rollback = rollback_applied(
-                ctx,
-                planned_count,
-                &applied,
-                prepared.namespace_proof.clone(),
-            )
-            .await;
-            reconcile_after_mutation_failure(ctx).await;
-            return Err(with_rollback_error(object_toggle_error(error), rollback));
-        }
-        let sequence = applied.len() as u32;
-        applied.push(AppliedRename {
-            sequence,
-            old_path: plan.old_path().to_path_buf(),
-            new_path: plan.new_path().to_path_buf(),
-            expected_identity: plan.expected_identity().to_string(),
-        });
-        if let Some(guard) = ctx.mutation_guard.as_ref() {
-            if let Err(error) = guard.mark_step_applied(sequence) {
-                let rollback = rollback_applied(
-                    ctx,
-                    planned_count,
-                    &applied,
-                    prepared.namespace_proof.clone(),
-                )
-                .await;
-                reconcile_after_mutation_failure(ctx).await;
-                return Err(with_rollback_error(object_toggle_error(error), rollback));
-            }
-        }
-        let original_path = plan.old_path().to_string_lossy().to_string();
-        let next_path = plan.new_path().to_string_lossy().to_string();
-        changed_paths.extend([original_path.clone(), next_path.clone()]);
-        ctx.runtime_path_rewrites.push(WorkspacePathRewrite {
-            old_path: original_path,
-            new_path: next_path,
-        });
-    }
+    apply_object_plans(
+        ctx,
+        &prepared,
+        planned_count,
+        &mut retry_budget,
+        &mut applied,
+        &mut changed_paths,
+    )
+    .await?;
 
     if !changed_paths.is_empty() {
-        if let Some(proof) = ctx.source_root_proof.as_ref() {
-            if let Err(error) = proof.validate(&ctx.mods_path) {
-                let rollback = rollback_applied(
-                    ctx,
-                    planned_count,
-                    &applied,
-                    prepared.namespace_proof.clone(),
-                )
-                .await;
-                return Err(with_rollback_error(
-                    CollectionError::Io(error.to_string()),
-                    rollback,
-                ));
-            }
-        }
-        let object_sources = prepared
-            .object_plans
-            .iter()
-            .map(|plan| plan.old_path())
-            .collect::<Vec<_>>();
-        let unchanged_ancestry_paths =
-            prepared
-                .mod_plans
-                .iter()
-                .filter(|plan| {
-                    !object_sources.iter().any(|source| {
-                        plan.old_path().starts_with(source) || plan.new_path().starts_with(source)
-                    })
-                })
-                .flat_map(|plan| [plan.old_path().to_path_buf(), plan.new_path().to_path_buf()])
-                .chain(prepared.object_plans.iter().flat_map(|plan| {
-                    [plan.old_path().to_path_buf(), plan.new_path().to_path_buf()]
-                }))
-                .collect::<Vec<_>>();
-        if let Err(error) = prepared
-            .namespace_proof
-            .validate_paths(&unchanged_ancestry_paths)
-        {
-            let rollback = rollback_applied(
-                ctx,
-                planned_count,
-                &applied,
-                prepared.namespace_proof.clone(),
-            )
-            .await;
-            return Err(with_rollback_error(
-                CollectionError::Io(error.to_string()),
-                rollback,
-            ));
-        }
-        let object_rewrites = prepared
-            .object_plans
-            .iter()
-            .map(|plan| (plan.old_path().to_path_buf(), plan.new_path().to_path_buf()))
-            .collect::<Vec<_>>();
-        let projection_pins = match pin_trusted_projection_scope(
-            &prepared.namespace_proof,
-            &unchanged_ancestry_paths,
+        reconcile_renamed_workspace(
+            ctx,
+            &prepared,
+            planned_count,
+            &applied,
             &runtime_projection_participants,
-            &applied[object_applied_start..],
-            &object_rewrites,
-            &ctx.mods_path,
+            object_applied_start,
+            &changed_paths,
             before_reconcile,
-        ) {
-            Ok(pins) => pins,
-            Err(error) => {
-                let rollback = rollback_applied(
-                    ctx,
-                    planned_count,
-                    &applied,
-                    prepared.namespace_proof.clone(),
-                )
-                .await;
-                return Err(with_rollback_error(error, rollback));
-            }
-        };
-        let reconcile = crate::modules::reconciliation::application::disk_reconcile::reconcile::reconcile_disk_projection(
-            crate::modules::reconciliation::application::disk_reconcile::reconcile::ReconcileDiskProjectionRequest {
-                pool: &ctx.pool,
-                game_id: &ctx.game_id,
-                mods_path: &ctx.mods_path,
-                safe_mode_keywords: &ctx.settings.safety.keywords,
-                reason: &crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason::InternalMutation,
-                changed_paths: &changed_paths,
-                force_full: false,
-                watcher_events: None,
-                path_hints: &[],
-                // Every plan was identity-checked immediately before a
-                // same-parent enable/disable rename and is journaled with that
-                // identity. No unrelated root can participate in this write.
-                trusted_mutation_scope: true,
-                progress_reporter: None,
-                precomputed_discovery: None,
-            },
         )
-        .await;
-        drop(projection_pins);
-        match reconcile {
-            Ok(outcome) if outcome.status.applied() => {
-                log::debug!(
-                    "apply_pipeline[batch_rename]: scan_scope={:?} full_scan_count={}",
-                    outcome.scan_scope,
-                    usize::from(
-                        outcome.scan_scope
-                            == crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileScanScope::Full
-                    )
-                );
-            }
-            Ok(outcome) => {
-                let rollback = rollback_applied(
-                    ctx,
-                    planned_count,
-                    &applied,
-                    prepared.namespace_proof.clone(),
-                )
-                .await;
-                reconcile_after_mutation_failure(ctx).await;
-                return Err(with_rollback_error(
-                    CollectionError::Db(format!(
-                        "Post-rename disk reconcile did not apply: {:?}",
-                        outcome.status
-                    )),
-                    rollback,
-                ));
-            }
-            Err(error) => {
-                let rollback = rollback_applied(
-                    ctx,
-                    planned_count,
-                    &applied,
-                    prepared.namespace_proof.clone(),
-                )
-                .await;
-                reconcile_after_mutation_failure(ctx).await;
-                return Err(with_rollback_error(
-                    CollectionError::Db(format!("Post-rename disk reconcile failed: {error}")),
-                    rollback,
-                ));
-            }
-        }
+        .await?;
     }
     log::info!(
         "apply_pipeline[batch_rename]: {} enabled, {} disabled",

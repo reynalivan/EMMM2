@@ -53,7 +53,7 @@ pub fn trigger_binding_while_focused(
     })
 }
 
-fn parse_chord(key_str: &str) -> Result<(Vec<Key>, Key), AppError> {
+pub(super) fn parse_chord(key_str: &str) -> Result<(Vec<Key>, Key), AppError> {
     // Same normalization the OS registration uses, so a key we registered is a
     // key we can replay.
     let normalized = normalize_shortcut(key_str);

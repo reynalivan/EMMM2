@@ -5,7 +5,6 @@ use super::security::{
     validate_entry_path, validate_entry_type, EntryKind, ExtractionBudget, OutputPathRegistry,
 };
 use super::types::{ArchiveFormat, ExtractionEvent};
-use super::zip_reader::extract_zip_to_dir;
 use crate::shared::errors::AppError;
 use compress_tools::{ArchiveContents, ArchiveIteratorBuilder, ArchivePassword};
 use std::fs;
@@ -32,20 +31,25 @@ pub(super) fn extract_to_dir_with_budget(
     reject_multi_volume_archive(archive_path)?;
     validate_archive_signature(archive_path, format)?;
 
-    if format == ArchiveFormat::Zip {
-        return extract_zip_to_dir(
+    let zip_cd = if format == ArchiveFormat::Zip {
+        Some(super::zip_metadata::read_zip_central_directory(
             archive_path,
-            dest_path,
-            password,
-            cancel_token,
-            on_progress,
-            budget,
-        );
-    }
+            usize::MAX,
+        )?)
+    } else {
+        None
+    };
+    let total_files = zip_cd
+        .as_ref()
+        .map(|cd| cd.entries.iter().filter(|entry| !entry.is_dir_name).count())
+        .unwrap_or(0);
 
     let file = fs::File::open(archive_path)?;
     let password_supplied = password.is_some();
     let mut builder = ArchiveIteratorBuilder::new(file).mtree_format(false);
+    if format == ArchiveFormat::Zip {
+        builder = builder.decoder(|bytes| Ok(String::from_utf8_lossy(bytes).into_owned()));
+    }
     if let Some(value) = password {
         let password = ArchivePassword::new(value)
             .map_err(|error| map_archive_error(error, password_supplied))?;
@@ -60,6 +64,7 @@ pub(super) fn extract_to_dir_with_budget(
     let mut last_progress = Instant::now();
     let mut last_file_name = String::new();
     let mut output_paths = OutputPathRegistry::default();
+    let mut entry_idx = 0_usize;
 
     for content in iterator.by_ref() {
         if is_cancelled(&cancel_token) {
@@ -72,11 +77,32 @@ pub(super) fn extract_to_dir_with_budget(
                         "Archive started an entry before ending the previous entry".to_string(),
                     ));
                 }
-                let kind = validate_entry_type(stat.st_mode.into(), stat.st_nlink.max(0) as u64)?;
+                let (name, effective_mode, announced_size) = if let Some(cd) = zip_cd.as_ref() {
+                    let cd_entry = cd
+                        .entries
+                        .get(entry_idx)
+                        .ok_or_else(|| AppError::Validation("ZIP archive is corrupt".to_string()))?;
+                    entry_idx += 1;
+                    let raw_mode = stat.st_mode as u32;
+                    let mode = if (raw_mode & 0o170000) == 0 {
+                        if cd_entry.is_dir_name {
+                            0o040755
+                        } else {
+                            0o100644
+                        }
+                    } else {
+                        raw_mode
+                    };
+                    let size = (stat.st_size.max(0) as u64).max(cd_entry.uncompressed_size);
+                    (cd_entry.name.clone(), mode, size)
+                } else {
+                    (name, stat.st_mode.into(), stat.st_size.max(0) as u64)
+                };
+                let kind = validate_entry_type(effective_mode, stat.st_nlink.max(0) as u64)?;
                 let relative_path = validate_entry_path(Path::new(""), &name, kind)?;
                 output_paths.register(&relative_path, kind)?;
                 let output_path = root.join(relative_path);
-                budget.start_entry(stat.st_size.max(0) as u64)?;
+                budget.start_entry(announced_size)?;
                 let file = match kind {
                     EntryKind::Directory => {
                         fs::create_dir_all(&output_path)?;
@@ -142,7 +168,7 @@ pub(super) fn extract_to_dir_with_budget(
                             &mut last_progress,
                             last_file_name.clone(),
                             files_extracted,
-                            0,
+                            total_files,
                         );
                     }
                 }
@@ -160,14 +186,24 @@ pub(super) fn extract_to_dir_with_budget(
             "Archive ended before the current entry completed".to_string(),
         ));
     }
+    if let Some(cd) = zip_cd.as_ref() {
+        if entry_idx != cd.entries.len() {
+            return Err(AppError::Validation("ZIP archive is corrupt".to_string()));
+        }
+    }
     if let Some(channel) = on_progress {
         if files_extracted > 0 {
+            let final_total = if total_files > 0 {
+                total_files
+            } else {
+                files_extracted
+            };
             emit_throttled_progress(
                 channel,
                 &mut last_progress,
                 last_file_name,
                 files_extracted,
-                files_extracted,
+                final_total,
             );
         }
     }
@@ -258,9 +294,7 @@ pub(super) fn unpack_nested_archives(
             }
         };
         total_extracted += extracted;
-        if let Err(error) = crate::platform::fs::recycle_bin::move_path_to_recycle_bin(&path) {
-            log::warn!("Failed to move extracted nested archive to the Recycle Bin: {error}");
-        }
+        fs::remove_file(&path)?;
         total_extracted += unpack_nested_archives(
             &sub_dest,
             current_depth + 1,

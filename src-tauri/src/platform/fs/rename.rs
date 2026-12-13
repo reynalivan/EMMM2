@@ -104,7 +104,14 @@ impl PinnedDirectory {
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(path)?;
         let metadata = handle.metadata()?;
-        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        #[cfg(windows)]
+        let is_reparse_point = {
+            use std::os::windows::fs::MetadataExt;
+            (metadata.file_attributes() & 0x0400) != 0
+        };
+        #[cfg(not(windows))]
+        let is_reparse_point = false;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() || is_reparse_point {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Owned source must be a non-linked directory",
@@ -429,14 +436,15 @@ pub(crate) fn rename_no_replace_into(
 ) -> io::Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{
-        DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE,
+        FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
 
     validate_child_name(destination_name)?;
     let source_handle = fs::OpenOptions::new()
         .access_mode(DELETE)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(source)?;
     rename_handle_into(&source_handle, destination_parent, destination_name)
 }

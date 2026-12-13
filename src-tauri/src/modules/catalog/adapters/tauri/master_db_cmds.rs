@@ -241,11 +241,16 @@ pub async fn preview_catalog_local_import(
     AppError,
 > {
     use tauri_plugin_dialog::DialogExt;
-    let selected = app
-        .dialog()
-        .file()
-        .add_filter("Catalog Pack", &["zip"])
-        .blocking_pick_file();
+    let app_for_dialog = app.clone();
+    let selected = tokio::task::spawn_blocking(move || {
+        app_for_dialog
+            .dialog()
+            .file()
+            .add_filter("Catalog Pack", &["zip"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("Catalog file picker task failed: {error}")))?;
     let Some(selected) = selected else {
         return Ok(None);
     };

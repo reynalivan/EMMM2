@@ -6,10 +6,12 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    io::Cursor,
+    io::{Cursor, Write},
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
+
+use compress_tools::{ArchiveContents, ArchiveIteratorBuilder};
 
 use futures_util::StreamExt;
 use serde::Deserialize;
@@ -515,68 +517,191 @@ fn network_error(error: reqwest::Error) -> ScannerError {
 }
 
 pub(crate) fn extract_archive(bytes: &[u8], destination: &Path) -> Result<(), ScannerError> {
-    let mut archive =
-        zip::ZipArchive::new(Cursor::new(bytes)).map_err(|error| ScannerError::Parse {
-            what: "catalog archive".to_string(),
-            detail: error.to_string(),
-        })?;
-    if archive.len() > MAX_ARCHIVE_ENTRIES {
-        return Err(ScannerError::Validation(
-            "Catalog archive contains too many entries".to_string(),
-        ));
-    }
+    extract_catalog_archive(bytes, destination, "Catalog archive")
+}
+
+struct CatalogOpenEntry {
+    is_dir: bool,
+    file: Option<std::fs::File>,
+}
+
+pub(super) fn extract_catalog_archive(
+    bytes: &[u8],
+    destination: &Path,
+    label: &str,
+) -> Result<(), ScannerError> {
+    let parse_error = |detail: String| ScannerError::Parse {
+        what: label.to_ascii_lowercase(),
+        detail,
+    };
+    let mut iterator = ArchiveIteratorBuilder::new(Cursor::new(bytes))
+        .mtree_format(false)
+        .build()
+        .map_err(|error| parse_error(error.to_string()))?;
+
+    let mut entry_count = 0_usize;
     let mut written = HashSet::new();
     let mut total_uncompressed = 0_u64;
-    for index in 0..archive.len() {
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|error| ScannerError::Parse {
-                what: "catalog archive".to_string(),
-                detail: error.to_string(),
-            })?;
-        if entry.is_symlink() {
-            return Err(ScannerError::Security(
-                "Catalog archive contains a symbolic link".to_string(),
-            ));
-        }
-        let path = entry.enclosed_name().ok_or_else(|| {
-            ScannerError::Security("Catalog archive contains an unsafe path".to_string())
-        })?;
-        if entry.is_dir() {
-            if !is_allowed_directory(&path) {
-                return Err(ScannerError::Validation(
-                    "Catalog archive contains an unsupported directory".to_string(),
-                ));
+    let mut current: Option<CatalogOpenEntry> = None;
+
+    for content in iterator.by_ref() {
+        match content {
+            ArchiveContents::StartOfEntry(name, stat) => {
+                if current.is_some() {
+                    return Err(parse_error(
+                        "archive started an entry before ending the previous entry".to_string(),
+                    ));
+                }
+                entry_count += 1;
+                if entry_count > MAX_ARCHIVE_ENTRIES {
+                    return Err(ScannerError::Validation(format!(
+                        "{label} contains too many entries"
+                    )));
+                }
+                if stat.st_nlink > 1 {
+                    return Err(ScannerError::Security(format!(
+                        "{label} contains a hard link"
+                    )));
+                }
+                let is_dir = match stat.st_mode as u32 & 0o170000 {
+                    0o120000 => {
+                        return Err(ScannerError::Security(format!(
+                            "{label} contains a symbolic link"
+                        )));
+                    }
+                    0o040000 => true,
+                    0o100000 => false,
+                    0 => name.ends_with('/') || name.ends_with('\\'),
+                    _ => {
+                        return Err(ScannerError::Security(format!(
+                            "{label} contains an unsupported entry type"
+                        )));
+                    }
+                };
+                let path = sanitize_catalog_entry_path(&name, is_dir, label)?;
+                if is_dir {
+                    if !is_allowed_directory(&path) {
+                        return Err(ScannerError::Validation(format!(
+                            "{label} contains an unsupported directory"
+                        )));
+                    }
+                    std::fs::create_dir_all(destination.join(&path))?;
+                    current = Some(CatalogOpenEntry {
+                        is_dir: true,
+                        file: None,
+                    });
+                    continue;
+                }
+                if !is_allowed_file(&path) {
+                    return Err(ScannerError::Validation(format!(
+                        "{label} contains an unsupported file"
+                    )));
+                }
+                let announced = stat.st_size.max(0) as u64;
+                if total_uncompressed
+                    .checked_add(announced)
+                    .is_none_or(|total| total > MAX_UNCOMPRESSED_BYTES)
+                {
+                    return Err(ScannerError::Validation(format!("{label} is too large")));
+                }
+                if !written.insert(path.clone()) {
+                    return Err(ScannerError::Validation(format!(
+                        "{label} contains duplicate files"
+                    )));
+                }
+                let target = destination.join(&path);
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(target)?;
+                current = Some(CatalogOpenEntry {
+                    is_dir: false,
+                    file: Some(file),
+                });
             }
-            std::fs::create_dir_all(destination.join(path))?;
-            continue;
+            ArchiveContents::DataChunk(chunk) => {
+                let entry = current.as_mut().ok_or_else(|| {
+                    parse_error("archive produced data outside an entry".to_string())
+                })?;
+                if entry.is_dir {
+                    return Err(ScannerError::Security(format!(
+                        "{label} directory entry contained file data"
+                    )));
+                }
+                total_uncompressed = total_uncompressed
+                    .checked_add(chunk.len() as u64)
+                    .ok_or_else(|| ScannerError::Validation(format!("{label} is too large")))?;
+                if total_uncompressed > MAX_UNCOMPRESSED_BYTES {
+                    return Err(ScannerError::Validation(format!("{label} is too large")));
+                }
+                entry
+                    .file
+                    .as_mut()
+                    .ok_or_else(|| parse_error("archive output file was not open".to_string()))?
+                    .write_all(&chunk)?;
+            }
+            ArchiveContents::EndOfEntry => {
+                if let Some(mut entry) = current.take() {
+                    if let Some(file) = entry.file.as_mut() {
+                        file.flush()?;
+                    }
+                }
+            }
+            ArchiveContents::Err(error) => {
+                return Err(parse_error(error.to_string()));
+            }
         }
-        if !is_allowed_file(&path) {
-            return Err(ScannerError::Validation(
-                "Catalog archive contains an unsupported file".to_string(),
-            ));
-        }
-        total_uncompressed = total_uncompressed
-            .checked_add(entry.size())
-            .ok_or_else(|| ScannerError::Validation("Catalog archive is too large".to_string()))?;
-        if total_uncompressed > MAX_UNCOMPRESSED_BYTES {
-            return Err(ScannerError::Validation(
-                "Catalog archive is too large".to_string(),
-            ));
-        }
-        if !written.insert(path.clone()) {
-            return Err(ScannerError::Validation(
-                "Catalog archive contains duplicate files".to_string(),
-            ));
-        }
-        let target = destination.join(path);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut output = std::fs::File::create(target)?;
-        std::io::copy(&mut entry, &mut output)?;
+    }
+    iterator
+        .close()
+        .map_err(|error| parse_error(error.to_string()))?;
+    if current.is_some() {
+        return Err(parse_error(
+            "archive ended before the current entry completed".to_string(),
+        ));
     }
     Ok(())
+}
+
+fn sanitize_catalog_entry_path(
+    entry_name: &str,
+    is_dir: bool,
+    label: &str,
+) -> Result<PathBuf, ScannerError> {
+    let unsafe_err = || ScannerError::Security(format!("{label} contains an unsafe path"));
+    if entry_name.is_empty()
+        || entry_name.contains('\0')
+        || entry_name.starts_with('/')
+        || entry_name.starts_with('\\')
+    {
+        return Err(unsafe_err());
+    }
+    let trimmed = if is_dir {
+        entry_name.strip_suffix(['/', '\\']).unwrap_or(entry_name)
+    } else {
+        entry_name
+    };
+    if trimmed.is_empty() {
+        return Err(unsafe_err());
+    }
+    let mut path = PathBuf::new();
+    for component in trimmed.split(['/', '\\']) {
+        if component.is_empty()
+            || component == "."
+            || component == ".."
+            || component.contains(':')
+            || component
+                .chars()
+                .any(|c| matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
+        {
+            return Err(unsafe_err());
+        }
+        path.push(component);
+    }
+    Ok(path)
 }
 
 fn is_allowed_directory(path: &Path) -> bool {
@@ -586,7 +711,7 @@ fn is_allowed_directory(path: &Path) -> bool {
         || matches!(components.as_slice(), [Component::Normal(root), Component::Normal(_), Component::Normal(category)] if *root == "assets" && matches!(category.to_str(), Some("characters" | "weapons")))
 }
 
-fn is_allowed_file(path: &Path) -> bool {
+pub(super) fn is_allowed_file(path: &Path) -> bool {
     let components = path.components().collect::<Vec<_>>();
     if path == Path::new("manifest.json") {
         return true;

@@ -383,3 +383,84 @@ async fn events_without_rename_hints_are_a_no_op() {
             .expect("mod row");
     assert_eq!(mod_folder_path, "Alice/Blue");
 }
+
+#[tokio::test]
+async fn explicit_rename_resolution_heals_missing_identity_and_backfills_identity() {
+    let ctx = init_test_db().await;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mods_path = temp.path().join("Mods");
+    std::fs::create_dir_all(&mods_path).expect("mods root");
+    seed_game_object_mod(&ctx.pool, &mods_path, "Alice/Old Mod").await;
+    sqlx::query(
+        "UPDATE mods SET filesystem_identity = NULL, is_safe = 0, safety_source = 'manual' WHERE id = 'mod-old'",
+    )
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
+
+    std::fs::rename(
+        mods_path.join("Alice/Old Mod"),
+        mods_path.join("Alice/Confirmed Mod"),
+    )
+    .unwrap();
+
+    let events = vec![ModWatchEvent::RenameResolution {
+        group_id: "group-1".to_string(),
+        from: Some(mods_path.join("Alice/Old Mod").to_string_lossy().to_string()),
+        to: Some(
+            mods_path
+                .join("Alice/Confirmed Mod")
+                .to_string_lossy()
+                .to_string(),
+        ),
+        apply_as_rename: true,
+    }];
+    let run = run_healer(&ctx.pool, &mods_path, &events).await;
+
+    assert_eq!(run.path_updates.len(), 1);
+    let row: (String, i64, Option<String>) = sqlx::query_as(
+        "SELECT folder_path, is_safe, filesystem_identity FROM mods WHERE game_id = 'game-1'",
+    )
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(PathBuf::from(row.0), PathBuf::from("Alice/Confirmed Mod"));
+    assert_eq!(row.1, 0, "is_safe must be preserved on explicit rename heal");
+    assert!(row.2.is_some(), "filesystem_identity must be backfilled");
+}
+
+#[tokio::test]
+async fn simultaneous_parent_object_and_child_mod_rename_heals_both() {
+    let ctx = init_test_db().await;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mods_path = temp.path().join("Mods");
+    std::fs::create_dir_all(&mods_path).expect("mods root");
+    seed_game_object_mod(&ctx.pool, &mods_path, "Alice/Old Mod").await;
+
+    std::fs::rename(mods_path.join("Alice"), mods_path.join("Bob")).unwrap();
+    std::fs::rename(
+        mods_path.join("Bob/Old Mod"),
+        mods_path.join("Bob/New Mod"),
+    )
+    .unwrap();
+
+    let events = vec![
+        ModWatchEvent::Renamed {
+            from: mods_path.join("Alice").to_string_lossy().to_string(),
+            to: mods_path.join("Bob").to_string_lossy().to_string(),
+        },
+        ModWatchEvent::Renamed {
+            from: mods_path.join("Alice/Old Mod").to_string_lossy().to_string(),
+            to: mods_path.join("Bob/New Mod").to_string_lossy().to_string(),
+        },
+    ];
+    let run = run_healer(&ctx.pool, &mods_path, &events).await;
+
+    assert!(!run.path_updates.is_empty());
+    let mod_folder: String =
+        sqlx::query_scalar("SELECT folder_path FROM mods WHERE game_id = 'game-1'")
+            .fetch_one(&ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(PathBuf::from(mod_folder), PathBuf::from("Bob/New Mod"));
+}

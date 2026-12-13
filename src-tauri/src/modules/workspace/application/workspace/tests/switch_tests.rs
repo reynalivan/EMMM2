@@ -157,3 +157,102 @@ async fn resolves_stale_enabled_cache_path_to_disabled_disk_sibling() {
         vec!["o_switch_resolve_disabled".to_string()]
     );
 }
+
+#[tokio::test]
+async fn execute_with_outcome_rolls_back_failing_child_batch_before_parent_batch() {
+    use super::{PreparedModSwitch, PreparedWorkspaceExecutionError};
+    use crate::modules::library::application::mods::bulk::prepare_bulk_toggle;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let disabled_parent = tmp.path().join("DISABLED Parent");
+    let enabled_parent = tmp.path().join("Parent");
+    let child_one_disabled = enabled_parent.join("DISABLED Child1");
+    let child_one_enabled = enabled_parent.join("Child1");
+    let child_two_disabled = enabled_parent.join("DISABLED Child2");
+
+    std::fs::create_dir_all(&disabled_parent).unwrap();
+    let parent_batch = prepare_bulk_toggle(std::slice::from_ref(&disabled_parent), true);
+
+    std::fs::create_dir_all(&child_one_disabled).unwrap();
+    std::fs::create_dir_all(&child_two_disabled).unwrap();
+    let child_batch = prepare_bulk_toggle(&[child_one_disabled.clone(), child_two_disabled], true);
+    std::fs::remove_dir_all(&enabled_parent).unwrap();
+    std::fs::create_dir_all(disabled_parent.join("DISABLED Child1")).unwrap();
+
+    let prepared = PreparedModSwitch {
+        target_path: child_one_disabled.to_string_lossy().into_owned(),
+        final_target_path: child_one_enabled.to_string_lossy().into_owned(),
+        changed_object_ids: Vec::new(),
+        duplicates: Vec::new(),
+        batches: vec![parent_batch, child_batch],
+        logical_rewrites: Vec::new(),
+    };
+    let watcher = crate::modules::workspace::application::scanner::watcher::WatcherState::new();
+
+    let err = prepared
+        .execute_batches(None, &watcher)
+        .await
+        .expect_err("second step in child batch does not exist and must trigger rollback");
+
+    assert!(
+        matches!(err, PreparedWorkspaceExecutionError::Apply(_)),
+        "LIFO rollback must restore child before parent without Compensation error, got: {err:?}"
+    );
+    assert!(
+        disabled_parent.is_dir(),
+        "parent must be restored to DISABLED"
+    );
+    assert!(
+        disabled_parent.join("DISABLED Child1").is_dir(),
+        "child must be restored to DISABLED under restored parent"
+    );
+}
+
+#[tokio::test]
+async fn prepare_workspace_switch_rejects_configured_mods_root() {
+    let context = crate::test_utils::init_test_db().await;
+    let pool = &context.pool;
+    let temp = tempfile::TempDir::new().unwrap();
+    let mods_root = temp.path().join("Mods");
+    std::fs::create_dir_all(&mods_root).unwrap();
+    let game_path_str = temp.path().to_string_lossy().into_owned();
+    let mods_root_str = mods_root.to_string_lossy().into_owned();
+
+    insert_test_game(
+        pool,
+        &TestGameFixture {
+            id: "g-root",
+            name: "RootTest",
+            game_type: GameType::Gimi,
+            path: &game_path_str,
+            mods_path: Some(&mods_root_str),
+        },
+    )
+    .await
+    .unwrap();
+    let config =
+        crate::modules::settings::application::config::ConfigService::new_for_test_async(
+            pool.clone(),
+        )
+        .await;
+
+    let input = super::WorkspaceSwitchInput {
+        game_id: "g-root".to_string(),
+        target: crate::modules::workspace::domain::workspace::WorkspaceSwitchTarget {
+            kind: super::WorkspaceSwitchTargetKind::ModPath,
+            value: mods_root_str,
+            expected_identity: None,
+        },
+        desired_enabled: false,
+        resolution: super::WorkspaceSwitchResolution::Normal,
+        enable_disabled_ancestors: false,
+        parent_enable_confirmation: None,
+        origin_surface:
+            crate::modules::workspace::domain::workspace::WorkspaceSwitchOriginSurface::FolderGrid,
+    };
+
+    let err = super::prepare_switch(&input, &config, pool)
+        .await
+        .expect_err("mods_root itself must never be a switch target");
+    assert!(matches!(err, crate::shared::errors::AppError::Security(_)));
+}

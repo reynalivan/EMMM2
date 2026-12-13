@@ -13,6 +13,16 @@ fn build_mod_folder_with_path(
     sub_path: Option<&str>,
     entry_meta: Option<std::fs::Metadata>,
 ) -> Option<ModFolder> {
+    build_mod_folder_with_path_and_identity(path, sub_path, entry_meta, None, true)
+}
+
+fn build_mod_folder_with_path_and_identity(
+    path: &Path,
+    sub_path: Option<&str>,
+    entry_meta: Option<std::fs::Metadata>,
+    precomputed_identity: Option<String>,
+    lookup_identity_if_missing: bool,
+) -> Option<ModFolder> {
     if !path.is_dir() {
         return None;
     }
@@ -50,7 +60,12 @@ fn build_mod_folder_with_path(
         name: display_name,
         folder_name,
         path: path.to_string_lossy().to_string(),
-        filesystem_identity: crate::platform::fs::file_utils::filesystem_identity(path),
+        filesystem_identity: if lookup_identity_if_missing {
+            precomputed_identity
+                .or_else(|| crate::platform::fs::file_utils::filesystem_identity(path))
+        } else {
+            precomputed_identity
+        },
         is_enabled,
         is_directory: true,
         thumbnail_path: None,
@@ -74,6 +89,15 @@ fn build_mod_folder_with_path(
 pub fn build_mod_folder_from_path(path: &Path, sub_path: Option<&str>) -> Option<ModFolder> {
     let entry_meta = std::fs::metadata(path).ok();
     build_mod_folder_with_path(path, sub_path, entry_meta)
+}
+
+pub fn build_mod_folder_from_path_with_identity(
+    path: &Path,
+    sub_path: Option<&str>,
+    filesystem_identity: Option<String>,
+) -> Option<ModFolder> {
+    let entry_meta = std::fs::metadata(path).ok();
+    build_mod_folder_with_path_and_identity(path, sub_path, entry_meta, filesystem_identity, false)
 }
 
 pub fn build_mod_folder_from_fs_entry(

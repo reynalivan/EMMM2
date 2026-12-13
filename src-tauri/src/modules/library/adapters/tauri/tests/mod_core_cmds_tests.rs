@@ -513,3 +513,110 @@ fn rename_updates_info_json_preserves_other_keys() {
     assert_eq!(parsed["description"], "Don't touch this");
     assert_eq!(parsed["is_favorite"], true);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn open_in_explorer_rejects_file_targets_inside_mods_root() {
+    let tmp = TempDir::new().unwrap();
+    let mods_root = tmp.path().join("Mods");
+    let mod_dir = mods_root.join("ModA");
+    fs::create_dir_all(&mod_dir).unwrap();
+    let script_file = mod_dir.join("payload.bat");
+    fs::write(&script_file, "@echo off\n").unwrap();
+
+    let pool = crate::test_utils::init_test_db().await.pool;
+    let config =
+        crate::modules::settings::application::config::ConfigService::new_for_test_async(pool)
+            .await;
+    let mut settings = config.get_settings();
+    settings
+        .games
+        .push(crate::modules::settings::application::config::GameConfig {
+            id: "game-1".to_string(),
+            name: "Test Game".to_string(),
+            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            instance_path: tmp.path().to_path_buf(),
+            mod_path: mods_root,
+            ready_to_move_path: None,
+            launch_mode: crate::modules::games::domain::models::LaunchMode::Standalone,
+            game_exe: Some(tmp.path().join("game.exe")),
+            loader_exe: None,
+            xxmi_launcher_exe: None,
+            launch_args: None,
+            warnings: Vec::new(),
+        });
+    config.save_settings(settings).unwrap();
+
+    assert!(validate_explorer_dir_target(&config, "game-1", &mod_dir.to_string_lossy()).is_ok());
+    let err = validate_explorer_dir_target(&config, "game-1", &script_file.to_string_lossy())
+        .expect_err("file targets must not be passed to explorer");
+    assert!(err.to_string().contains("directory"));
+}
+
+#[test]
+fn plan_rename_target_name_preserves_lowercase_disabled_prefix() {
+    assert_eq!(
+        plan_rename_target_name("disabled OldMod", "NewMod"),
+        "DISABLED NewMod"
+    );
+    assert_eq!(plan_rename_target_name("OldMod", "NewMod"), "NewMod");
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn rename_windows_path_limit_accounts_for_disabled_prefix() {
+    let tmp = TempDir::new().unwrap();
+    let base_len = tmp.path().to_string_lossy().len();
+    let max_enabled_name_len = 260usize.saturating_sub(base_len + 1);
+    // Fits without "DISABLED " prefix, exceeds 260 chars once "DISABLED " (9 chars) is prepended
+    let borderline_name = "a".repeat(max_enabled_name_len.saturating_sub(2));
+
+    assert!(
+        crate::modules::library::application::mods::core_ops::validate_rename_path_length(
+            tmp.path(),
+            "Short",
+            &borderline_name,
+        )
+        .is_ok()
+    );
+    let err = crate::modules::library::application::mods::core_ops::validate_rename_path_length(
+        tmp.path(),
+        "disabled Short",
+        &borderline_name,
+    )
+    .expect_err("DISABLED prefix pushing total path >= 260 must be rejected");
+    assert!(err.to_string().contains("Windows path limit exceeded"));
+}
+
+#[tokio::test]
+async fn rollback_renamed_mod_folder_rejects_externally_replaced_target() {
+    let tmp = TempDir::new().unwrap();
+    let mods_root = tmp.path().join("Mods");
+    let old_path = mods_root.join("Char/OldMod");
+    let new_path = mods_root.join("Char/NewMod");
+    fs::create_dir_all(&old_path).unwrap();
+    let source_proof =
+        crate::platform::fs::file_utils::FilesystemIdentityProof::capture(&old_path).unwrap();
+    let root_proof =
+        crate::platform::fs::file_utils::FilesystemIdentityProof::capture(&mods_root).unwrap();
+
+    // Simulate rename succeeded, then an external actor replaced `new_path`.
+    fs::rename(&old_path, &new_path).unwrap();
+    let stolen = mods_root.join("Char/Stolen");
+    fs::rename(&new_path, &stolen).unwrap();
+    fs::create_dir(&new_path).unwrap();
+    fs::write(new_path.join("foreign.txt"), b"foreign").unwrap();
+
+    let err = rollback_renamed_mod_folder(
+        new_path.clone(),
+        old_path.clone(),
+        mods_root,
+        source_proof,
+        root_proof,
+        None,
+    )
+    .await
+    .expect_err("rollback must refuse to move an externally replaced directory");
+    assert!(!old_path.exists());
+    assert!(new_path.join("foreign.txt").is_file());
+    let _ = err;
+}

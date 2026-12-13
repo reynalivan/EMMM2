@@ -202,8 +202,19 @@ pub async fn run_full_internal_disk_reconcile_under_lease(
     crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
     AppError,
 > {
-    run_full_internal_disk_reconcile_under_lease_with_runtime(app, pool, game_id, lease, false)
-        .await
+    run_internal_disk_reconcile_with_path_hints_under_lease_options(
+        app,
+        pool,
+        game_id,
+        Vec::new(),
+        Vec::new(),
+        lease,
+        InternalReconcileOptions {
+            force_full: true,
+            ..Default::default()
+        },
+    )
+    .await
 }
 
 pub async fn run_deferred_full_internal_disk_reconcile_under_lease(
@@ -215,67 +226,18 @@ pub async fn run_deferred_full_internal_disk_reconcile_under_lease(
     crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
     AppError,
 > {
-    run_full_internal_disk_reconcile_under_lease_with_runtime(app, pool, game_id, lease, true).await
-}
-
-async fn run_full_internal_disk_reconcile_under_lease_with_runtime(
-    app: &tauri::AppHandle,
-    pool: &sqlx::SqlitePool,
-    game_id: &str,
-    lease: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease,
-    defer_runtime: bool,
-) -> Result<
-    crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
-    AppError,
-> {
-    let config = app
-        .try_state::<crate::modules::settings::application::config::ConfigService>()
-        .ok_or_else(|| {
-            AppError::Internal("ConfigService state missing for disk reconcile".to_string())
-        })?;
-    let watcher = app
-        .try_state::<crate::modules::workspace::application::scanner::watcher::WatcherState>()
-        .ok_or_else(|| AppError::Internal("WatcherState missing for disk reconcile".to_string()))?;
-    let state = app.try_state::<DiskReconcileState>().ok_or_else(|| {
-        AppError::Internal("DiskReconcileState missing for disk reconcile".to_string())
-    })?;
-    let operation_lock = app
-        .try_state::<crate::modules::mutation::coordinator::MutationCoordinator>()
-        .ok_or_else(|| {
-            AppError::Internal("MutationCoordinator missing for disk reconcile".to_string())
-        })?;
-    let reason = DiskReconcileReason::InternalMutation;
-
-    let request =
-        DiskReconcileRequest::manual(game_id.to_string(), reason.clone(), Vec::new(), true);
-    let request = if defer_runtime {
-        request.defer_overlay_sync()
-    } else {
-        request
-    };
-
-    let mods_root = config
-        .mods_root_for(game_id)
-        .ok_or_else(|| AppError::NotFound("Game mods path not found".to_string()))?;
-    crate::modules::reconciliation::application::disk_reconcile::orchestrator::reconcile_disk_state_under_lease_with_authority(
-        DiskReconcileContext {
-            pool,
-            config: config.inner(),
-            state: state.inner(),
-            watcher_suppressor: watcher.suppressor.clone(),
-            operation_lock: operation_lock.inner_lock(),
-            progress_reporter: Some(std::sync::Arc::new(
-                crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileProgressReporter::new(
-                    app.clone(),
-                    game_id,
-                    reason.clone(),
-                ),
-            )),
-        },
-        request,
-        watcher.inner(),
-        &mods_root,
+    run_internal_disk_reconcile_with_path_hints_under_lease_options(
+        app,
+        pool,
+        game_id,
+        Vec::new(),
+        Vec::new(),
         lease,
+        InternalReconcileOptions {
+            force_full: true,
+            defer_runtime: true,
+            ..Default::default()
+        },
     )
     .await
 }
@@ -307,6 +269,7 @@ pub async fn run_trusted_internal_disk_reconcile_under_lease(
             defer_runtime: true,
             trusted_scope: true,
             rename_events,
+            ..Default::default()
         },
     )
     .await
@@ -382,11 +345,7 @@ pub async fn run_internal_disk_reconcile_with_path_hints_under_lease(
         changed_paths,
         path_hints,
         lease,
-        InternalReconcileOptions {
-            defer_runtime: false,
-            trusted_scope: false,
-            rename_events: Vec::new(),
-        },
+        InternalReconcileOptions::default(),
     )
     .await
 }
@@ -413,69 +372,48 @@ pub async fn run_deferred_internal_disk_reconcile_with_path_hints_under_lease(
         lease,
         InternalReconcileOptions {
             defer_runtime: true,
-            trusted_scope: false,
-            rename_events: Vec::new(),
+            ..Default::default()
         },
     )
     .await
 }
 
-pub async fn run_trusted_internal_disk_reconcile_with_path_hints_under_lease(
-    app: &tauri::AppHandle,
-    pool: &sqlx::SqlitePool,
-    game_id: &str,
-    changed_paths: Vec<String>,
-    path_hints: Vec<
-        crate::modules::library::application::mods::organizer_move::OrganizerMovePathHint,
-    >,
-    lease: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease,
-) -> Result<
-    crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
-    AppError,
-> {
-    let config = app
-        .try_state::<crate::modules::settings::application::config::ConfigService>()
-        .ok_or_else(|| {
-            AppError::Internal("ConfigService state missing for disk reconcile".to_string())
-        })?;
-    validate_trusted_toggle_batch_scope(config.inner(), game_id, &changed_paths)?;
-    run_internal_disk_reconcile_with_path_hints_under_lease_options(
-        app,
-        pool,
-        game_id,
-        changed_paths,
-        path_hints,
-        lease,
-        InternalReconcileOptions {
-            defer_runtime: true,
-            trusted_scope: true,
-            rename_events: Vec::new(),
-        },
-    )
-    .await
-}
-
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct InternalReconcileOptions {
+    force_full: bool,
     defer_runtime: bool,
     trusted_scope: bool,
     rename_events: Vec<crate::modules::workspace::application::scanner::watcher::ModWatchEvent>,
 }
 
-async fn run_internal_disk_reconcile_with_path_hints_under_lease_options(
-    app: &tauri::AppHandle,
-    pool: &sqlx::SqlitePool,
+fn map_organizer_path_hints(
+    path_hints: Vec<crate::modules::library::application::mods::organizer_move::OrganizerMovePathHint>,
+) -> Vec<crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcilePathHint>{
+    path_hints
+        .into_iter()
+        .map(
+            |hint| crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcilePathHint {
+                old_path: hint.old_path,
+                new_path: hint.new_path,
+                target_object_id: hint.target_object_id,
+            },
+        )
+        .collect()
+}
+
+struct ReconcileRuntimeEnv<'a> {
+    config: tauri::State<'a, crate::modules::settings::application::config::ConfigService>,
+    watcher:
+        tauri::State<'a, crate::modules::workspace::application::scanner::watcher::WatcherState>,
+    state: tauri::State<'a, DiskReconcileState>,
+    operation_lock: tauri::State<'a, crate::modules::mutation::coordinator::MutationCoordinator>,
+    mods_root: std::path::PathBuf,
+}
+
+fn resolve_reconcile_env<'a>(
+    app: &'a tauri::AppHandle,
     game_id: &str,
-    changed_paths: Vec<String>,
-    path_hints: Vec<
-        crate::modules::library::application::mods::organizer_move::OrganizerMovePathHint,
-    >,
-    lease: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease,
-    options: InternalReconcileOptions,
-) -> Result<
-    crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
-    AppError,
-> {
+) -> Result<ReconcileRuntimeEnv<'a>, AppError> {
     let config = app
         .try_state::<crate::modules::settings::application::config::ConfigService>()
         .ok_or_else(|| {
@@ -492,22 +430,44 @@ async fn run_internal_disk_reconcile_with_path_hints_under_lease_options(
         .ok_or_else(|| {
             AppError::Internal("MutationCoordinator missing for disk reconcile".to_string())
         })?;
+    let mods_root = config
+        .mods_root_for(game_id)
+        .ok_or_else(|| AppError::NotFound("Game mods path not found".to_string()))?;
+    Ok(ReconcileRuntimeEnv {
+        config,
+        watcher,
+        state,
+        operation_lock,
+        mods_root,
+    })
+}
+
+async fn run_internal_disk_reconcile_with_path_hints_under_lease_options(
+    app: &tauri::AppHandle,
+    pool: &sqlx::SqlitePool,
+    game_id: &str,
+    changed_paths: Vec<String>,
+    path_hints: Vec<
+        crate::modules::library::application::mods::organizer_move::OrganizerMovePathHint,
+    >,
+    lease: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease,
+    options: InternalReconcileOptions,
+) -> Result<
+    crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
+    AppError,
+> {
+    let env = resolve_reconcile_env(app, game_id)?;
     let reason = DiskReconcileReason::InternalMutation;
-    let request = DiskReconcileRequest::manual_with_path_hints(
-        game_id.to_string(),
-        reason.clone(),
-        changed_paths,
-        path_hints
-            .into_iter()
-            .map(
-                |hint| crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcilePathHint {
-                    old_path: hint.old_path,
-                    new_path: hint.new_path,
-                    target_object_id: hint.target_object_id,
-                },
-            )
-            .collect(),
-    );
+    let request = if options.force_full {
+        DiskReconcileRequest::manual(game_id.to_string(), reason.clone(), Vec::new(), true)
+    } else {
+        DiskReconcileRequest::manual_with_path_hints(
+            game_id.to_string(),
+            reason.clone(),
+            changed_paths,
+            map_organizer_path_hints(path_hints),
+        )
+    };
     let request = request.with_internal_rename_events(options.rename_events);
     let request = if options.trusted_scope {
         request.trust_durable_mutation_scope()
@@ -520,16 +480,13 @@ async fn run_internal_disk_reconcile_with_path_hints_under_lease_options(
         request
     };
 
-    let mods_root = config
-        .mods_root_for(game_id)
-        .ok_or_else(|| AppError::NotFound("Game mods path not found".to_string()))?;
     crate::modules::reconciliation::application::disk_reconcile::orchestrator::reconcile_disk_state_under_lease_with_authority(
         DiskReconcileContext {
             pool,
-            config: config.inner(),
-            state: state.inner(),
-            watcher_suppressor: watcher.suppressor.clone(),
-            operation_lock: operation_lock.inner_lock(),
+            config: env.config.inner(),
+            state: env.state.inner(),
+            watcher_suppressor: env.watcher.suppressor.clone(),
+            operation_lock: env.operation_lock.inner_lock(),
             progress_reporter: Some(std::sync::Arc::new(
                 crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileProgressReporter::new(
                     app.clone(),
@@ -539,8 +496,8 @@ async fn run_internal_disk_reconcile_with_path_hints_under_lease_options(
             )),
         },
         request,
-        watcher.inner(),
-        &mods_root,
+        env.watcher.inner(),
+        &env.mods_root,
         lease,
     )
     .await
@@ -730,26 +687,7 @@ async fn run_internal_disk_reconcile_with_options(
     crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
     AppError,
 > {
-    let config = app
-        .try_state::<crate::modules::settings::application::config::ConfigService>()
-        .ok_or_else(|| {
-            AppError::Internal("ConfigService state missing for disk reconcile".to_string())
-        })?;
-    let watcher = app
-        .try_state::<crate::modules::workspace::application::scanner::watcher::WatcherState>()
-        .ok_or_else(|| AppError::Internal("WatcherState missing for disk reconcile".to_string()))?;
-    let disk_reconcile_state = app.try_state::<DiskReconcileState>().ok_or_else(|| {
-        AppError::Internal("DiskReconcileState missing for disk reconcile".to_string())
-    })?;
-    let operation_lock = app
-        .try_state::<crate::modules::mutation::coordinator::MutationCoordinator>()
-        .ok_or_else(|| {
-            AppError::Internal("MutationCoordinator missing for disk reconcile".to_string())
-        })?;
-
-    let mods_root = config
-        .mods_root_for(game_id)
-        .ok_or_else(|| AppError::NotFound("Game mods path not found".to_string()))?;
+    let env = resolve_reconcile_env(app, game_id)?;
     let request = if path_hints.is_empty() {
         DiskReconcileRequest::manual(
             game_id.to_string(),
@@ -773,10 +711,10 @@ async fn run_internal_disk_reconcile_with_options(
     let result = crate::modules::reconciliation::application::disk_reconcile::orchestrator::reconcile_disk_state_with_authority(
         DiskReconcileContext {
             pool,
-            config: config.inner(),
-            state: disk_reconcile_state.inner(),
-            watcher_suppressor: watcher.suppressor.clone(),
-            operation_lock: operation_lock.inner_lock(),
+            config: env.config.inner(),
+            state: env.state.inner(),
+            watcher_suppressor: env.watcher.suppressor.clone(),
+            operation_lock: env.operation_lock.inner_lock(),
             progress_reporter: Some(std::sync::Arc::new(
                 crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileProgressReporter::new(
                     app.clone(),
@@ -786,8 +724,8 @@ async fn run_internal_disk_reconcile_with_options(
             )),
         },
         request,
-        watcher.inner(),
-        &mods_root,
+        env.watcher.inner(),
+        &env.mods_root,
     )
     .await?;
     if emit_when_blocked
@@ -819,16 +757,7 @@ pub async fn run_internal_disk_reconcile_with_path_hints(
         DiskReconcileReason::InternalMutation,
         false,
         true,
-        path_hints
-            .into_iter()
-            .map(
-                |hint| crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcilePathHint {
-                    old_path: hint.old_path,
-                    new_path: hint.new_path,
-                    target_object_id: hint.target_object_id,
-                },
-            )
-            .collect(),
+        map_organizer_path_hints(path_hints),
         None,
     )
     .await

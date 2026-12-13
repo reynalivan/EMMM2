@@ -6,6 +6,36 @@ use crate::modules::browser::adapters::sqlite::browser;
 use crate::test_utils::init_test_db;
 
 #[tokio::test]
+async fn cancel_download_does_not_overwrite_finished_download_or_delete_file() {
+    let db = init_test_db().await.pool;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("finished.zip");
+    std::fs::write(&file, b"completed mod").unwrap();
+    let id = create_download(
+        &db,
+        "game-1",
+        None,
+        "finished.zip",
+        "https://example.test/finished.zip",
+        &file.to_string_lossy(),
+    )
+    .await
+    .unwrap();
+    browser::update_status(&db, &id, "finished", Some(13), Some(13), None, None, None)
+        .await
+        .unwrap();
+
+    cancel_download(&db, &id, Some(true)).await.unwrap();
+    let status: String = sqlx::query_scalar("SELECT status FROM browser_downloads WHERE id = ?")
+        .bind(&id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(status, "finished");
+    assert!(file.exists());
+}
+
+#[tokio::test]
 async fn uncommitted_native_staging_cannot_be_deleted_through_stale_history() {
     let db = init_test_db().await.pool;
     let dir = tempfile::tempdir().unwrap();

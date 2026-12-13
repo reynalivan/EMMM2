@@ -205,6 +205,24 @@ pub async fn create_mod_folder(
     Err(reconcile_error)
 }
 
+pub(crate) fn validate_explorer_dir_target(
+    config: &ConfigService,
+    game_id: &str,
+    path: &str,
+) -> Result<crate::platform::fs::guard::ValidatedPath, AppError> {
+    let mods_root = config.mods_root_for(game_id).ok_or_else(|| {
+        AppError::Validation(format!("Mods path not configured for game: {game_id}"))
+    })?;
+    let resolved_path = resolve_open_explorer_target(&mods_root, Path::new(path));
+    let canonical_path = validate_path(config, game_id, &resolved_path.to_string_lossy())?;
+    if !canonical_path.is_dir() {
+        return Err(AppError::Validation(
+            "Target path must be a directory".to_string(),
+        ));
+    }
+    Ok(canonical_path)
+}
+
 #[specta::specta]
 #[tauri::command]
 pub async fn open_in_explorer(
@@ -214,11 +232,7 @@ pub async fn open_in_explorer(
     game_id: String,
     path: String,
 ) -> Result<(), AppError> {
-    let mods_root = config.mods_root_for(&game_id).ok_or_else(|| {
-        AppError::Validation(format!("Mods path not configured for game: {game_id}"))
-    })?;
-    let resolved_path = resolve_open_explorer_target(&mods_root, Path::new(&path));
-    let canonical_path = validate_path(&config, &game_id, &resolved_path.to_string_lossy())?;
+    let canonical_path = validate_explorer_dir_target(&config, &game_id, &path)?;
     ensure_path_can_be_opened(&app, pool.inner(), &game_id, &canonical_path).await?;
     #[cfg(target_os = "windows")]
     {
@@ -394,6 +408,13 @@ fn open_explorer_select(path: &str) -> Result<String, AppError> {
     ))
 }
 
+pub(crate) fn plan_rename_target_name(source_name: &str, new_name: &str) -> String {
+    standardize_prefix(
+        new_name,
+        !crate::modules::workspace::domain::normalizer::is_disabled_folder(source_name),
+    )
+}
+
 #[specta::specta]
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // Tauri command boundary keeps the existing IPC payload stable.
@@ -437,8 +458,7 @@ pub async fn rename_mod_folder(
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| AppError::Validation("Mod folder has no valid UTF-8 name".to_string()))?;
-    let target_name =
-        standardize_prefix(&new_name, !source_name.starts_with(crate::DISABLED_PREFIX));
+    let target_name = plan_rename_target_name(source_name, &new_name);
     let target = folder.with_file_name(target_name);
     let game_guard = disk_reconcile_state.game_lock(&game_id).lock_owned().await;
     root_proof.validate(&root)?;
@@ -486,6 +506,18 @@ pub async fn rename_mod_folder(
         mutation_lease.abort_unapplied()?;
         return Err(error);
     }
+    let expected_echo_evidence = state.current_session_for_root(&root).map(|session| {
+        state.suppressor.expect_rename_echoes(
+            &game_id,
+            &session,
+            [crate::modules::workspace::application::scanner::watcher::ExpectedRenameEcho {
+                old_path: folder.to_path_buf(),
+                new_path: target.clone(),
+                expected_identity: source_proof.identity().to_string(),
+            }],
+        )
+    });
+    let pre_rename_info_json = std::fs::read(folder.join("info.json")).ok();
     let mut result =
         match crate::modules::library::application::mods::core_ops::rename_mod_folder_inner_service(
             &config,
@@ -500,6 +532,9 @@ pub async fn rename_mod_folder(
         {
             Ok(result) => result,
             Err(error) => {
+                if let Some(evidence) = &expected_echo_evidence {
+                    state.suppressor.discard_expected_rename_echoes(evidence);
+                }
                 mutation_lease.abort_unapplied()?;
                 return Err(error);
             }
@@ -517,21 +552,31 @@ pub async fn rename_mod_folder(
     .await
     .and_then(crate::modules::reconciliation::application::disk_reconcile::emit::require_applied_reconcile)
     {
-        Ok(reconcile) => reconcile,
+        Ok(reconcile) => {
+            if let Some(evidence) = &expected_echo_evidence {
+                state.suppressor.commit_expected_rename_echoes(evidence);
+            }
+            reconcile
+        }
         Err(reconcile_error) => {
+            if let Some(evidence) = &expected_echo_evidence {
+                state.suppressor.discard_expected_rename_echoes(evidence);
+            }
             mutation_lease.begin_rollback()?;
             let rollback_result = {
                 let _suppression =
                     crate::modules::workspace::application::scanner::watcher::SuppressionGuard::new(
                         &state.suppressor,
                     );
-                let new_path = std::path::Path::new(&result.new_path);
-                let old_path = std::path::Path::new(&result.old_path);
-                if new_path.exists() {
-                    crate::platform::fs::rename::rename_no_replace(new_path, old_path)
-                } else {
-                    Ok(())
-                }
+                rollback_renamed_mod_folder(
+                    std::path::PathBuf::from(&result.new_path),
+                    std::path::PathBuf::from(&result.old_path),
+                    root.clone(),
+                    source_proof.clone(),
+                    root_proof.clone(),
+                    pre_rename_info_json,
+                )
+                .await
             };
             if let Err(rollback_error) = rollback_result {
                 let combined =
@@ -569,6 +614,52 @@ pub async fn rename_mod_folder(
     mutation_lease.commit()?;
 
     Ok(result)
+}
+
+async fn rollback_renamed_mod_folder(
+    new_path: std::path::PathBuf,
+    old_path: std::path::PathBuf,
+    mods_root: std::path::PathBuf,
+    source_proof: crate::platform::fs::file_utils::FilesystemIdentityProof,
+    root_proof: crate::platform::fs::file_utils::FilesystemIdentityProof,
+    pre_rename_info_json: Option<Vec<u8>>,
+) -> Result<(), AppError> {
+    if !new_path.exists() {
+        return Ok(());
+    }
+    let mut budget = crate::platform::fs::retry::RetryBudget::default();
+    budget
+        .run(|| {
+            let new_path = new_path.clone();
+            let old_path = old_path.clone();
+            let mods_root = mods_root.clone();
+            let source_proof = source_proof.clone();
+            let root_proof = root_proof.clone();
+            let pre_rename_info_json = pre_rename_info_json.clone();
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    root_proof
+                        .validate(&mods_root)
+                        .map_err(|error| std::io::Error::other(error.to_string()))?;
+                    source_proof
+                        .validate(&new_path)
+                        .map_err(|error| std::io::Error::other(error.to_string()))?;
+                    crate::platform::fs::rename::rename_no_replace(&new_path, &old_path)?;
+                    if let Some(bytes) = pre_rename_info_json.as_deref() {
+                        crate::platform::fs::atomic_file::atomic_write(
+                            &old_path.join("info.json"),
+                            bytes,
+                        )
+                        .map_err(|error| std::io::Error::other(error.to_string()))?;
+                    }
+                    Ok::<(), std::io::Error>(())
+                })
+                .await
+                .map_err(crate::platform::fs::retry::blocking_error)?
+            }
+        })
+        .await
+        .map_err(AppError::from)
 }
 
 #[cfg(test)]

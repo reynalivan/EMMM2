@@ -1077,13 +1077,16 @@ fn snapshot_checksum(
     operation_ids: &[String],
     entries: &[Operation],
 ) -> Result<String, AppError> {
-    let payload = JournalSnapshotPayload {
+    json_blake3_checksum(&JournalSnapshotPayload {
         format_version,
         revision,
         operation_ids,
         entries,
-    };
-    Ok(blake3::hash(&serde_json::to_vec(&payload)?)
+    })
+}
+
+fn json_blake3_checksum<T: Serialize>(payload: &T) -> Result<String, AppError> {
+    Ok(blake3::hash(&serde_json::to_vec(payload)?)
         .to_hex()
         .to_string())
 }
@@ -1217,69 +1220,51 @@ fn serialize_active_state(operation: &Operation, revision: u64) -> Result<Vec<u8
         )));
     }
     let step_statuses = encode_step_statuses(&operation.steps);
-    serialize_active_state_fields(
+    serialize_active_state_payload(ActiveOperationStatePayload {
+        format_version: ACTIVE_STATE_FORMAT_VERSION,
         revision,
-        &operation.id,
-        operation.status,
-        operation.database_projection_status,
-        &step_statuses,
-        &operation.last_error,
-        operation.disk_revision,
-    )
+        operation_id: &operation.id,
+        status: operation.status,
+        database_projection_status: operation.database_projection_status,
+        step_statuses: &step_statuses,
+        last_error: &operation.last_error,
+        disk_revision: operation.disk_revision,
+    })
 }
 
 fn persist_active_state_snapshot(
     path: &Path,
     state: &ActiveOperationState,
 ) -> Result<(), AppError> {
-    let bytes = serialize_active_state_fields(
-        state.revision,
-        &state.operation_id,
-        state.status,
-        state.database_projection_status,
-        &encode_step_statuses_from_statuses(&state.step_statuses),
-        &state.last_error,
-        state.disk_revision,
-    )?;
+    let step_statuses = encode_step_statuses_from_statuses(&state.step_statuses);
+    let bytes = serialize_active_state_payload(ActiveOperationStatePayload {
+        format_version: ACTIVE_STATE_FORMAT_VERSION,
+        revision: state.revision,
+        operation_id: &state.operation_id,
+        status: state.status,
+        database_projection_status: state.database_projection_status,
+        step_statuses: &step_statuses,
+        last_error: &state.last_error,
+        disk_revision: state.disk_revision,
+    })?;
     atomic_write(path, &bytes)
 }
 
-fn serialize_active_state_fields(
-    revision: u64,
-    operation_id: &str,
-    status: OperationStatus,
-    database_projection_status: DatabaseProjectionStatus,
-    step_statuses: &str,
-    last_error: &Option<String>,
-    disk_revision: Option<u64>,
+fn serialize_active_state_payload(
+    payload: ActiveOperationStatePayload<'_>,
 ) -> Result<Vec<u8>, AppError> {
-    let checksum = active_state_checksum(&ActiveOperationStatePayload {
-        format_version: ACTIVE_STATE_FORMAT_VERSION,
-        revision,
-        operation_id,
-        status,
-        database_projection_status,
-        step_statuses,
-        last_error,
-        disk_revision,
-    })?;
+    let checksum = json_blake3_checksum(&payload)?;
     Ok(serde_json::to_vec(&ActiveOperationStateSnapshot {
-        format_version: ACTIVE_STATE_FORMAT_VERSION,
-        revision,
-        operation_id: operation_id.to_string(),
-        status,
-        database_projection_status,
-        step_statuses: step_statuses.to_string(),
-        last_error: last_error.clone(),
-        disk_revision,
+        format_version: payload.format_version,
+        revision: payload.revision,
+        operation_id: payload.operation_id.to_string(),
+        status: payload.status,
+        database_projection_status: payload.database_projection_status,
+        step_statuses: payload.step_statuses.to_string(),
+        last_error: payload.last_error.clone(),
+        disk_revision: payload.disk_revision,
         checksum,
     })?)
-}
-
-fn active_state_checksum(payload: &ActiveOperationStatePayload<'_>) -> Result<String, AppError> {
-    Ok(blake3::hash(&serde_json::to_vec(payload)?)
-        .to_hex()
-        .to_string())
 }
 
 fn decode_active_state(
@@ -1314,7 +1299,7 @@ fn decode_active_state(
             "Mutation progress disk revision is invalid".to_string(),
         ));
     }
-    let expected_checksum = active_state_checksum(&ActiveOperationStatePayload {
+    let expected_checksum = json_blake3_checksum(&ActiveOperationStatePayload {
         format_version: snapshot.format_version,
         revision: snapshot.revision,
         operation_id: &snapshot.operation_id,
@@ -1902,7 +1887,7 @@ mod disk_revision_format_tests {
                 step_statuses: statuses.clone(),
                 last_error: None,
                 disk_revision: None,
-                checksum: active_state_checksum(&ActiveOperationStatePayload {
+                checksum: json_blake3_checksum(&ActiveOperationStatePayload {
                     format_version: legacy_version,
                     revision: 1,
                     operation_id: &operation.id,

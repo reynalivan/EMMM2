@@ -123,17 +123,32 @@ pub async fn batch_set_safety(
     }
 
     let mods_path = get_game_mod_path(pool, game_id).await?;
+    let path_keys = chunk_path_keys(
+        paths
+            .iter()
+            .map(|path| folder_path_key(path, mods_path.as_deref()))
+            .collect(),
+    );
+    if path_keys.is_empty() {
+        return Ok(());
+    }
+
     let mut tx = pool.begin().await?;
-    for path in paths {
-        sqlx::query(
-            "UPDATE mods SET is_safe = ?, safety_source = ? WHERE folder_path_key = ? AND game_id = ?",
-        )
-        .bind(safe)
-        .bind(crate::shared::safety_constants::SAFETY_SOURCE_MANUAL)
-        .bind(folder_path_key(path, mods_path.as_deref()))
-        .bind(game_id)
-        .execute(&mut *tx)
-        .await?;
+    for path_key_batch in path_keys {
+        let placeholders = std::iter::repeat_n("?", path_key_batch.len())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let statement = format!(
+            "UPDATE mods SET is_safe = ?, safety_source = ? WHERE game_id = ? AND folder_path_key IN ({placeholders})"
+        );
+        let mut query = sqlx::query(&statement)
+            .bind(safe)
+            .bind(crate::shared::safety_constants::SAFETY_SOURCE_MANUAL)
+            .bind(game_id);
+        for path_key in path_key_batch {
+            query = query.bind(path_key);
+        }
+        query.execute(&mut *tx).await?;
     }
     tx.commit().await?;
     Ok(())

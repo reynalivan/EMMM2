@@ -584,3 +584,78 @@ async fn test_cache_hits_for_toggled_disabled_state() {
         "L2 disk cache is identity-keyed too"
     );
 }
+
+#[test]
+fn generate_rejects_oversized_source_files_before_decoding() {
+    let temp = TempDir::new().unwrap();
+    let cache = isolated_cache(&temp.path().join("app_data"));
+    let folder = temp.path().join("ModHuge");
+    fs::create_dir(&folder).unwrap();
+    let huge = folder.join("preview.png");
+    let file = fs::File::create(&huge).unwrap();
+    file.set_len(MAX_SOURCE_IMAGE_BYTES + 1).unwrap();
+
+    let err = ThumbnailCache::generate(&cache, &huge)
+        .expect_err("oversized image source must be rejected before decode");
+    assert!(matches!(err, AppError::Validation(_)), "got: {err:?}");
+}
+
+#[test]
+fn in_place_source_edit_busts_l2_filename_and_cleans_old_webp() {
+    let temp = TempDir::new().unwrap();
+    let cache = isolated_cache(&temp.path().join("app_data"));
+    let folder = temp.path().join("ModEdit");
+    fs::create_dir(&folder).unwrap();
+    let src = folder.join("preview.png");
+    create_dummy_image(&src);
+
+    let first = ThumbnailCache::generate(&cache, &src).unwrap();
+    assert!(first.exists());
+
+    // Simulate an in-place edit with a strictly newer mtime.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let img = DynamicImage::new_rgb8(32, 32);
+    img.write_to(&mut Cursor::new(Vec::new()), ImageFormat::Png)
+        .unwrap();
+    img.save(&src).unwrap();
+
+    let second = ThumbnailCache::generate(&cache, &src).unwrap();
+    assert!(second.exists());
+    assert_ne!(first, second, "in-place edit must produce a new cache-busted path");
+    assert!(!first.exists(), "previous L2 .webp must be cleaned up");
+}
+
+#[tokio::test]
+async fn concurrent_resolve_coalesces_singleflight_and_prune_enforces_limits() {
+    let temp = TempDir::new().unwrap();
+    let cache = isolated_cache(&temp.path().join("app_data"));
+    let folder = temp.path().join("ModSingleflight");
+    fs::create_dir(&folder).unwrap();
+    create_dummy_image(&folder.join("preview.png"));
+
+    let path_str = folder.to_string_lossy().to_string();
+    let (r1, r2, r3) = tokio::join!(
+        ThumbnailCache::resolve_with_cache(cache.clone(), &path_str),
+        ThumbnailCache::resolve_with_cache(cache.clone(), &path_str),
+        ThumbnailCache::resolve_with_cache(cache.clone(), &path_str),
+    );
+    let p1 = r1.unwrap().unwrap();
+    assert_eq!(p1, r2.unwrap().unwrap());
+    assert_eq!(p1, r3.unwrap().unwrap());
+    assert!(lock(&cache).in_flight.is_empty());
+
+    // Test prune_to_limits enforces max_files & max_bytes oldest-first
+    let prune_dir = temp.path().join("prune");
+    fs::create_dir(&prune_dir).unwrap();
+    fs::write(prune_dir.join("a.webp"), vec![0u8; 100]).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(prune_dir.join("b.webp"), vec![0u8; 100]).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(prune_dir.join("c.webp"), vec![0u8; 100]).unwrap();
+
+    let deleted = ThumbnailCache::prune_to_limits(&prune_dir, 250, 2).unwrap();
+    assert_eq!(deleted, 1);
+    assert!(!prune_dir.join("a.webp").exists(), "oldest file must be evicted first");
+    assert!(prune_dir.join("b.webp").exists());
+    assert!(prune_dir.join("c.webp").exists());
+}

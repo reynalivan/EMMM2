@@ -86,7 +86,7 @@ pub async fn get_rows_for_reconcile(
     game_id: &str,
 ) -> Result<Vec<ReconcileObjectRow>, sqlx::Error> {
     sqlx::query_as::<_, ReconcileObjectRow>(
-        "SELECT id, name, folder_path, folder_path_key, status, filesystem_identity FROM objects WHERE game_id = ?",
+        "SELECT id, name, object_type, folder_path, folder_path_key, status, filesystem_identity FROM objects WHERE game_id = ?",
     )
     .bind(game_id)
     .fetch_all(&mut *conn)
@@ -110,7 +110,7 @@ pub async fn get_rows_for_reconcile_scope(
 
     for keys in root_keys.chunks(LOOKUP_CHUNK_SIZE) {
         let mut query = QueryBuilder::<Sqlite>::new(
-            "SELECT id, name, folder_path, folder_path_key, status, filesystem_identity FROM objects WHERE game_id = ",
+            "SELECT id, name, object_type, folder_path, folder_path_key, status, filesystem_identity FROM objects WHERE game_id = ",
         );
         query.push_bind(game_id);
         query.push(" AND folder_path_key IN (");
@@ -134,7 +134,7 @@ pub async fn get_rows_for_reconcile_scope(
 
     for identities in filesystem_identities.chunks(LOOKUP_CHUNK_SIZE) {
         let mut query = QueryBuilder::<Sqlite>::new(
-            "SELECT id, name, folder_path, folder_path_key, status, filesystem_identity FROM objects WHERE game_id = ",
+            "SELECT id, name, object_type, folder_path, folder_path_key, status, filesystem_identity FROM objects WHERE game_id = ",
         );
         query.push_bind(game_id);
         query.push(" AND filesystem_identity IN (");

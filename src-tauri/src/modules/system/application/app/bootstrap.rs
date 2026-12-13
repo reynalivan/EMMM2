@@ -90,13 +90,17 @@ async fn initialize_mutation_coordinator(
             })
         })
         .collect::<Vec<_>>();
-    for warning in crate::modules::library::api::mods::trash::finalize_recorded_quarantines(
-        recorded_quarantines,
-    ) {
-        log::warn!("Pending trash quarantine cleanup failed: {warning}");
-    }
     app.state::<crate::modules::mutation::coordinator::MutationCoordinator>()
         .configure(journal)?;
+    if !recorded_quarantines.is_empty() {
+        tokio::task::spawn_blocking(move || {
+            for warning in crate::modules::library::api::mods::trash::finalize_recorded_quarantines(
+                recorded_quarantines,
+            ) {
+                log::warn!("Pending trash quarantine cleanup failed: {warning}");
+            }
+        });
+    }
     Ok(recovered)
 }
 
@@ -218,8 +222,7 @@ pub fn init_hotkey_manager(
 /// Marks browser downloads that were mid-flight when the process last exited as
 /// `failed`. The import-batch recovery below owns resumable import state.
 async fn recover_interrupted_transfers(pool: &sqlx::SqlitePool) {
-    match crate::modules::browser::adapters::sqlite::browser::fail_interrupted_downloads(pool).await
-    {
+    match crate::modules::browser::api::fail_interrupted_downloads(pool).await {
         Ok(count) if count > 0 => log::info!("startup: failed {count} interrupted download(s)"),
         Ok(_) => {}
         Err(error) => log::warn!("startup: download recovery failed: {error}"),
@@ -768,6 +771,9 @@ pub fn run_startup_reconcile(app: tauri::AppHandle) {
             {
                 continue;
             }
+            if sessions.background_game_is_ready(session_id, &game_id) {
+                continue;
+            }
             update_resumed_onboarding_background_phase(
                 &app,
                 sessions.inner(),
@@ -829,4 +835,69 @@ pub fn run_deferred_staging_cleanup(app: tauri::AppHandle) {
             Err(error) => log::error!("ready: deferred staging cleanup worker failed: {error}"),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::init_pool;
+
+    #[test]
+    fn init_pool_creates_fresh_wal_database_and_applies_migrations() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pool = init_pool(dir.path());
+
+        tauri::async_runtime::block_on(async {
+            let journal_mode: (String,) = sqlx::query_as("PRAGMA journal_mode;")
+                .fetch_one(&pool)
+                .await
+                .expect("journal_mode pragma");
+            assert_eq!(journal_mode.0.to_lowercase(), "wal");
+
+            let table_exists: Option<(String,)> = sqlx::query_as(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'mods'",
+            )
+            .fetch_optional(&pool)
+            .await
+            .expect("query sqlite_master");
+            assert!(
+                table_exists.is_some(),
+                "migrations should create mods table"
+            );
+
+            pool.close().await;
+        });
+    }
+
+    #[test]
+    fn init_pool_quarantines_corrupt_database_and_rebuilds_cleanly() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("app.db");
+        std::fs::write(&db_path, b"not a valid sqlite database payload").expect("seed corrupt db");
+
+        let pool = init_pool(dir.path());
+
+        tauri::async_runtime::block_on(async {
+            let integrity: (String,) = sqlx::query_as("PRAGMA integrity_check;")
+                .fetch_one(&pool)
+                .await
+                .expect("integrity_check");
+            assert_eq!(integrity.0.to_lowercase(), "ok");
+
+            pool.close().await;
+        });
+
+        let quarantined = std::fs::read_dir(dir.path())
+            .expect("read_dir")
+            .filter_map(Result::ok)
+            .any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("app_corrupt_")
+            });
+        assert!(
+            quarantined,
+            "corrupt database must be quarantined as app_corrupt_*.db"
+        );
+    }
 }

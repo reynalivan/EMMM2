@@ -340,6 +340,9 @@ pub(crate) struct ProjectionWriteRequest<'a> {
     pub change_summary: &'a mut ChangeSummaryBuilder,
     pub protected_object_keys: &'a HashSet<String>,
     pub protected_mod_keys: &'a HashSet<String>,
+    pub metadata_observations: Option<
+        &'a [crate::modules::reconciliation::application::disk_reconcile::helpers::DiskModMetadata],
+    >,
     pub on_progress: Option<&'a (dyn Fn(DiskReconcilePhase, u64, Option<u64>) + Sync)>,
 }
 
@@ -479,6 +482,7 @@ pub(crate) async fn reconcile_projection_in_tx(
             index,
             resolved_objects: &resolved_objects,
             identity_transitions: &identity_transitions,
+            metadata_observations: request.metadata_observations,
             on_progress: request.on_progress,
         },
         &mut state,

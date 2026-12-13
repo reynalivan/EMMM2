@@ -28,6 +28,19 @@ const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_THUMBNAIL_DIMENSION: u32 = 2_048;
 const MAX_THUMBNAIL_DECODE_BYTES: u64 = 32 * 1024 * 1024;
 
+pub(crate) fn read_bounded_image_bytes(path: &Path) -> Result<Vec<u8>, AppError> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take((MAX_IMAGE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(image_too_large_error());
+    }
+    Ok(bytes)
+}
+
 fn image_too_large_error() -> AppError {
     AppError::Metadata(MetadataError::Validation(
         "Image too large. Max 10MB.".to_string(),

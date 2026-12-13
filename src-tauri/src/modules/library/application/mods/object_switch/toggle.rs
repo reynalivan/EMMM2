@@ -1,8 +1,10 @@
 //! Explicit enable/disable of an object root folder (Workspace Switch).
 
-use super::resolve::{heal_object_root_path, resolve_object_root_path, resolve_object_root_paths};
+#[cfg(test)]
+use super::resolve::heal_object_root_path;
+use super::resolve::{resolve_object_root_path, resolve_object_root_paths};
 use crate::modules::library::application::mods::core_ops::{
-    plan_toggle_rename, rename_toggle_on_disk, ToggleRenamePlan,
+    plan_toggle_rename, ToggleRenamePlan,
 };
 use crate::modules::workspace::application::scanner::watcher::WatcherState;
 use crate::shared::errors::AppError;
@@ -46,29 +48,6 @@ impl PreparedObjectSwitch {
 
     pub fn current_path(&self) -> &Path {
         &self.current_path
-    }
-
-    pub fn execute(&self, watcher: &WatcherState) -> Result<ObjectSwitchOutcome, AppError> {
-        let paths = self
-            .plan
-            .as_ref()
-            .map(|plan| vec![plan.old_path(), plan.new_path()])
-            .unwrap_or_else(|| vec![self.current_path.as_path()]);
-        let _suppression = watcher.suppressor.suppress_paths(paths);
-        if let Some(plan) = &self.plan {
-            plan.apply("object folder")?;
-        }
-        Ok(ObjectSwitchOutcome {
-            object_id: self.object_id.clone(),
-            original_path: self.original_path.clone(),
-            next_path: self
-                .plan
-                .as_ref()
-                .map(|plan| plan.new_path())
-                .unwrap_or(&self.current_path)
-                .to_string_lossy()
-                .into_owned(),
-        })
     }
 
     pub(crate) async fn execute_with_budget(
@@ -129,16 +108,6 @@ impl PreparedObjectSwitch {
             &mut crate::platform::fs::retry::RetryBudget::default(),
         )
         .await
-    }
-
-    pub fn rollback(&self, watcher: &WatcherState) -> Result<(), AppError> {
-        let Some(plan) = &self.plan else {
-            return Ok(());
-        };
-        let _suppression = watcher
-            .suppressor
-            .suppress_paths([plan.old_path(), plan.new_path()]);
-        plan.rollback("object folder")
     }
 }
 
@@ -210,23 +179,10 @@ pub async fn prepare_object_root_switches(
         .collect()
 }
 
-/// Rename one resolved object root without changing projection state.
-pub fn toggle_object_root_on_disk(
-    current_path: &Path,
-    enable: bool,
-) -> Result<Option<std::path::PathBuf>, AppError> {
-    if !current_path.exists() || !current_path.is_dir() {
-        return Err(AppError::RuntimePathNotFound {
-            target: current_path.to_string_lossy().to_string(),
-        });
-    }
-
-    rename_toggle_on_disk(current_path, enable, "object folder")
-}
-
 /// Workspace Switch owns explicit object-root enable/disable.
 /// Do not route object targets through mod-toggle services. Disk-only: the
 /// caller's scoped reconcile settles the DB afterwards.
+#[cfg(test)]
 pub async fn toggle_object_root_service(
     pool: &sqlx::SqlitePool,
     watcher_state: &WatcherState,

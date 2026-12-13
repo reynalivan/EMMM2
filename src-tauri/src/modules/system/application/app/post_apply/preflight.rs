@@ -80,6 +80,7 @@ pub(super) fn ascii_ini_assignments(content: &[u8]) -> impl Iterator<Item = (&[u
     })
 }
 
+#[cfg(test)]
 pub(super) fn has_ini_assignment(
     content: &[u8],
     expected_key: &[u8],
@@ -88,6 +89,15 @@ pub(super) fn has_ini_assignment(
     ascii_ini_assignments(content).any(|(key, value)| {
         key.eq_ignore_ascii_case(expected_key) && value.eq_ignore_ascii_case(expected_value)
     })
+}
+
+pub(super) fn extract_ini_assignment(content: &[u8], expected_key: &[u8]) -> Option<String> {
+    ascii_ini_assignments(content)
+        .find(|(key, _)| key.eq_ignore_ascii_case(expected_key))
+        .and_then(|(_, value)| std::str::from_utf8(value).ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
 }
 
 pub(super) fn contains_ascii_case_insensitive(content: &[u8], expected: &[u8]) -> bool {
@@ -229,18 +239,10 @@ pub(super) fn read_runtime_preflight_uncached(
     configured_mods_root: &Path,
     game_type: crate::modules::games::domain::models::GameType,
 ) -> Result<RuntimePreflight, AppError> {
-    let expected_namespace = match game_type {
-        crate::modules::games::domain::models::GameType::Gimi => "GIMIv8",
-        crate::modules::games::domain::models::GameType::Srmi => "SRMIv1",
-        crate::modules::games::domain::models::GameType::Zzmi => "ZZMIv1",
-        crate::modules::games::domain::models::GameType::Wwmi => "WWMIv1",
-        crate::modules::games::domain::models::GameType::Efmi => {
-            return Err(AppError::Validation(
-                "RuntimeCapabilitiesUnsupported: EFMI has no KeyViewer renderer profile"
-                    .to_string(),
-            ));
-        }
-    };
+    let default_namespace =
+        crate::modules::automation::application::keyviewer::generator::default_text_api_namespace(
+            game_type,
+        );
 
     let importer_root = canonical_or_original(importer_root);
     let configured_mods_root = canonical_or_original(configured_mods_root);
@@ -257,7 +259,7 @@ pub(super) fn read_runtime_preflight_uncached(
         return Ok(RuntimePreflight {
             runtime_mods_root: configured_mods_root.clone(),
             runtime_include_roots: vec![configured_mods_root],
-            text_namespace: expected_namespace.to_string(),
+            text_namespace: default_namespace.unwrap_or_default().to_string(),
             renderer_available: false,
             callback_slots: HashSet::new(),
             diagnostics: vec![format!(
@@ -311,6 +313,7 @@ pub(super) fn read_runtime_preflight_uncached(
     }
 
     let mut renderer_available = false;
+    let mut discovered_namespace: Option<String> = None;
     let mut callback_slots = HashSet::new();
     let mut inspected_files = 0usize;
     for entry in importer_configuration_entries(&importer_root, &configured_mods_root) {
@@ -341,12 +344,18 @@ pub(super) fn read_runtime_preflight_uncached(
                 entry.path().display()
             ))
         })?;
-        if has_ini_assignment(&content, b"namespace", expected_namespace.as_bytes())
-            && contains_ascii_case_insensitive(&content, b"resourcetext")
+        if contains_ascii_case_insensitive(&content, b"resourcetext")
             && contains_ascii_case_insensitive(&content, b"resourcetextparams")
             && contains_ascii_case_insensitive(&content, b"commandlistprinttext")
         {
-            renderer_available = true;
+            if let Some(namespace) = extract_ini_assignment(&content, b"namespace") {
+                let is_default = default_namespace
+                    .is_some_and(|expected| namespace.eq_ignore_ascii_case(expected));
+                if is_default || discovered_namespace.is_none() {
+                    discovered_namespace = Some(namespace);
+                }
+                renderer_available = true;
+            }
         }
         for (key, value) in ascii_ini_assignments(&content) {
             if key.eq_ignore_ascii_case(b"checktextureoverride") {
@@ -359,11 +368,19 @@ pub(super) fn read_runtime_preflight_uncached(
         }
     }
 
+    let text_namespace = discovered_namespace
+        .or_else(|| default_namespace.map(str::to_string))
+        .unwrap_or_default();
+
     let mut diagnostics = Vec::new();
     if !renderer_available {
-        diagnostics.push(format!(
-            "RendererUnsupported: {expected_namespace} ResourceText/ResourceTextParams/CommandListPrintText were not found"
-        ));
+        diagnostics.push(if text_namespace.is_empty() {
+            "RendererUnsupported: no TextPrinter ResourceText/ResourceTextParams/CommandListPrintText namespace was found".to_string()
+        } else {
+            format!(
+                "RendererUnsupported: {text_namespace} ResourceText/ResourceTextParams/CommandListPrintText were not found"
+            )
+        });
     }
     if callback_slots.is_empty() {
         diagnostics.push("CallbackUnsupported: no checktextureoverride slot is active".to_string());
@@ -371,7 +388,7 @@ pub(super) fn read_runtime_preflight_uncached(
     Ok(RuntimePreflight {
         runtime_mods_root: configured_mods_root,
         runtime_include_roots: resolved_roots,
-        text_namespace: expected_namespace.to_string(),
+        text_namespace,
         renderer_available,
         callback_slots,
         diagnostics,

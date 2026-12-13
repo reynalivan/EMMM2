@@ -342,7 +342,7 @@ fn unrelated_registry_is_not_read_for_endfield_or_wuthering_waves() {
 fn known_regions_beta_and_launcher_hints_remain_distinct_candidates() {
     let temp = tempfile::tempdir().unwrap();
     let cn_root = temp.path().join("CN");
-    fs::create_dir_all(cn_root.join("GenshinImpact_Data")).unwrap();
+    fs::create_dir_all(cn_root.join("YuanShen_Data")).unwrap();
     fs::write(cn_root.join("YuanShen.exe"), []).unwrap();
     let beta = temp.path().join("Beta");
     fs::create_dir_all(beta.join("ZenlessZoneZero_Data")).unwrap();

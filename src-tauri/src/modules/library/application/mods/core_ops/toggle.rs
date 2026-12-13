@@ -225,18 +225,9 @@ impl ToggleRenamePlan {
     }
 
     pub fn rebase_paths(&mut self, rewrites: &[(PathBuf, PathBuf)]) {
-        self.old_path = rebase_path(self.old_path.clone(), rewrites);
-        self.new_path = rebase_path(self.new_path.clone(), rewrites);
+        self.old_path = crate::shared::path_key::rebase_path(self.old_path.clone(), rewrites);
+        self.new_path = crate::shared::path_key::rebase_path(self.new_path.clone(), rewrites);
     }
-}
-
-fn rebase_path(mut path: PathBuf, rewrites: &[(PathBuf, PathBuf)]) -> PathBuf {
-    for (old_path, new_path) in rewrites {
-        if let Ok(suffix) = path.strip_prefix(old_path) {
-            path = new_path.join(suffix);
-        }
-    }
-    path
 }
 
 pub fn plan_toggle_rename(src: &Path, enable: bool) -> Result<Option<ToggleRenamePlan>, AppError> {
@@ -295,20 +286,6 @@ pub fn plan_toggle_rename_with_sibling_index(
         expected_parent_identity,
         namespace_proof: None,
     }))
-}
-
-/// Rename `src` to its enabled/disabled form on disk.
-/// Returns `Ok(None)` when the folder already has the desired prefix state.
-pub(crate) fn rename_toggle_on_disk(
-    src: &Path,
-    enable: bool,
-    noun: &str,
-) -> Result<Option<PathBuf>, AppError> {
-    let Some(plan) = plan_toggle_rename(src, enable)? else {
-        return Ok(None);
-    };
-    plan.apply(noun)?;
-    Ok(Some(plan.new_path))
 }
 
 pub async fn toggle_mod_inner(

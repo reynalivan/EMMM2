@@ -60,3 +60,22 @@ pub async fn delete_mod_tx(conn: &mut sqlx::SqliteConnection, id: &str) -> Resul
         .await?;
     Ok(())
 }
+
+pub async fn delete_mods_by_ids_tx(
+    conn: &mut sqlx::SqliteConnection,
+    ids: &[String],
+) -> Result<(), sqlx::Error> {
+    const DELETE_CHUNK_SIZE: usize = 450;
+    for chunk in ids.chunks(DELETE_CHUNK_SIZE) {
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new("DELETE FROM mods WHERE id IN (");
+        {
+            let mut separated = query.separated(", ");
+            for id in chunk {
+                separated.push_bind(id);
+            }
+        }
+        query.push(")");
+        query.build().execute(&mut *conn).await?;
+    }
+    Ok(())
+}

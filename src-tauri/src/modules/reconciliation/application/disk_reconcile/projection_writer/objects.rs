@@ -212,11 +212,18 @@ pub(super) async fn apply_disk_objects(
         state.touched_object_ids.insert(object_id.clone());
 
         let existing_by_id = index.object_by_id(&object_id);
-        let object_type: String =
+        let object_type: String = if let Some(existing_object) = existing {
+            existing_object.object_type.clone()
+        } else if let Some(existing_by_id) = existing_by_id {
+            existing_by_id.object_type.clone()
+        } else if new_objects_count > 0 {
+            "Other".to_string()
+        } else {
             sqlx::query_scalar("SELECT object_type FROM objects WHERE id = ?")
                 .bind(&object_id)
                 .fetch_one(&mut *conn)
-                .await?;
+                .await?
+        };
 
         // The row may be indexed under a key the disk entry no longer produces;
         // retire every key that resolved to it so prune leaves it alone.

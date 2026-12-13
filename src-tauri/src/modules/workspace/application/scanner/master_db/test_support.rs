@@ -24,8 +24,7 @@ pub(crate) fn catalog_archive(id: &str) -> Vec<u8> {
 
 pub(crate) fn write_catalog(root: &Path, id: &str) {
     let archive = catalog_archive(id);
-    let mut zip = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
-    zip.extract(root).unwrap();
+    super::catalog_import::extract_archive(&archive, root).unwrap();
 }
 
 pub(crate) async fn catalog_pool() -> sqlx::SqlitePool {

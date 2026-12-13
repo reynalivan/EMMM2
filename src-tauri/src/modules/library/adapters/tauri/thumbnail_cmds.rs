@@ -1,6 +1,6 @@
 use crate::modules::settings::application::config::ConfigService;
 use crate::modules::workspace::application::scanner::watcher::WatcherState;
-use crate::platform::fs::guard::validate_path;
+use crate::platform::fs::guard::{validate_path, ModFolderIdentityProof};
 use crate::shared::errors::AppError;
 
 #[cfg(test)]
@@ -40,6 +40,7 @@ pub async fn delete_mod_thumbnail(
     use crate::platform::images::thumbnail_cache::ThumbnailCache;
 
     let path = validate_path(&config, &game_id, &folder_path)?;
+    let folder_proof = ModFolderIdentityProof::capture(&config, &path)?;
     let preflight_paths = [path.to_string_lossy().to_string()];
     crate::modules::reconciliation::application::disk_reconcile::emit::ensure_mutation_preflight_for_paths(
         &app,
@@ -53,16 +54,22 @@ pub async fn delete_mod_thumbnail(
         .acquire_exempt(crate::modules::mutation::coordinator::MutationExemption::Thumbnail)
         .await?;
     crate::modules::reconciliation::application::disk_reconcile::emit::ensure_initial_recovery_allows_mutation(&app, &game_id)?;
+    folder_proof.validate(&config)?;
     let guard = watcher.suppressor.suppress_paths([path.as_ref()]);
-    if let Some(thumb_path) = find_thumbnail(&path) {
-        crate::modules::library::application::mods::preview_image::remove_preview_image(
-            &path,
-            &thumb_path,
-        )?;
-    }
+    tokio::task::spawn_blocking(move || -> Result<(), AppError> {
+        if let Some(thumb_path) = find_thumbnail(&path) {
+            crate::modules::library::application::mods::preview_image::remove_preview_image(
+                &path,
+                &thumb_path,
+            )?;
+        }
 
-    // Always invalidate the folder-keyed cache entry regardless of whether a file was found.
-    ThumbnailCache::invalidate_folder(&folder_path);
+        // Always invalidate the folder-keyed cache entry regardless of whether a file was found.
+        ThumbnailCache::invalidate_folder(&path.to_string_lossy());
+        Ok(())
+    })
+    .await
+    .map_err(|error| AppError::Io(error.to_string()))??;
     drop(lock);
     drop(guard);
     Ok(())

@@ -94,10 +94,15 @@ fn is_valid_retention_days(days: i64) -> bool {
     (MIN_RETENTION_DAYS..=MAX_RETENTION_DAYS).contains(&days)
 }
 
-/// Validate that URL is http or https only.
+/// Validate that URL is http or https only with a valid host.
 pub fn validate_http_url(url: &str) -> Result<(), BrowserError> {
-    let lower = url.trim().to_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") {
+    let trimmed = url.trim();
+    let parsed = tauri::Url::parse(trimmed).map_err(|_| {
+        BrowserError::InvalidUrl(format!(
+            "only http:// and https:// are allowed, got '{url}'"
+        ))
+    })?;
+    if matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some() {
         return Ok(());
     }
     Err(BrowserError::InvalidUrl(format!(

@@ -501,6 +501,7 @@ pub async fn create_object_cmd_inner_with_thumbnail(
                 return Err(error.into());
             }
         });
+        crate::platform::images::thumbnail_cache::ThumbnailCache::invalidate(dest);
         crate::platform::fs::atomic_file::atomic_write(dest, thumbnail_bytes).map_err(|error| {
             cleanup_created_object_folder(&target_dir, created_folder);
             AppError::Io(format!(
@@ -508,7 +509,9 @@ pub async fn create_object_cmd_inner_with_thumbnail(
                 dest.display()
             ))
         })?;
-        crate::platform::images::thumbnail_cache::ThumbnailCache::invalidate(dest);
+        crate::platform::images::thumbnail_cache::ThumbnailCache::invalidate_folder(
+            &target_dir.to_string_lossy(),
+        );
     }
 
     let res = crate::modules::catalog::adapters::sqlite::object::create_object(

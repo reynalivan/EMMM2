@@ -162,6 +162,22 @@ pub async fn store_gamebanana_content_hash(
 /// Update status plus optional progress columns. `finished_at` is only applied
 /// when `Some` (the caller decides which statuses are terminal).
 #[allow(clippy::too_many_arguments)]
+pub async fn cancel_non_terminal_status(
+    db: &SqlitePool,
+    download_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE browser_downloads
+         SET status = 'canceled', error_msg = NULL, can_resume = 0
+         WHERE id = ? AND status IN ('requested', 'in_progress', 'paused')",
+    )
+    .bind(download_id)
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn update_status(
     db: &SqlitePool,
     download_id: &str,
@@ -251,6 +267,24 @@ pub async fn list_downloads(
         .collect()
 }
 
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct DownloadEventMeta {
+    pub game_id: String,
+    pub filename: String,
+}
+
+pub async fn get_download_event_meta(
+    db: &SqlitePool,
+    download_id: &str,
+) -> Result<Option<DownloadEventMeta>, sqlx::Error> {
+    sqlx::query_as::<_, DownloadEventMeta>(
+        "SELECT game_id, filename FROM browser_downloads WHERE id = ?",
+    )
+    .bind(download_id)
+    .fetch_optional(db)
+    .await
+}
+
 #[derive(sqlx::FromRow)]
 pub struct DownloadFileState {
     pub file_path: Option<String>,
@@ -337,96 +371,7 @@ pub async fn get_retryable_download(
     }))
 }
 
+
 #[cfg(test)]
-mod tests {
-    use super::{
-        find_gamebanana_provenance_for_source_path, insert_download, store_gamebanana_content_hash,
-        update_status, NewDownloadRow,
-    };
-
-    #[tokio::test]
-    async fn provenance_requires_a_finished_download_with_matching_signature() {
-        let context = crate::test_utils::init_test_db().await;
-        let source_path = "C:/Games/Genshin/Mods/.mod-inbox/ayaka.zip";
-        insert_download(
-            &context.pool,
-            NewDownloadRow {
-                id: "gamebanana-download",
-                game_id: "gimi",
-                session_id: None,
-                filename: "ayaka.zip",
-                source_url: "https://cdn.gamebanana.com/ayaka.zip",
-                file_path: source_path,
-                queue_order: 1,
-                started_at: "2026-09-14T00:00:00",
-                tab_label: None,
-                origin_page_url: Some("https://gamebanana.com/mods/528562"),
-                gamebanana_item_type: Some("Mod"),
-                gamebanana_item_id: Some(528562),
-            },
-        )
-        .await
-        .expect("insert browser download");
-
-        assert!(find_gamebanana_provenance_for_source_path(
-            &context.pool,
-            "gimi",
-            source_path,
-            2048,
-            "download-sha",
-        )
-        .await
-        .expect("look up requested download")
-        .is_none());
-
-        update_status(
-            &context.pool,
-            "gamebanana-download",
-            "finished",
-            Some(2048),
-            Some(2048),
-            None,
-            Some(source_path),
-            Some("2026-09-14T00:00:01".to_string()),
-        )
-        .await
-        .expect("finish browser download");
-        store_gamebanana_content_hash(&context.pool, "gamebanana-download", "download-sha")
-            .await
-            .expect("store browser download hash");
-
-        assert!(find_gamebanana_provenance_for_source_path(
-            &context.pool,
-            "gimi",
-            source_path,
-            1024,
-            "download-sha",
-        )
-        .await
-        .expect("look up mismatched file")
-        .is_none());
-        assert!(find_gamebanana_provenance_for_source_path(
-            &context.pool,
-            "gimi",
-            source_path,
-            2048,
-            "wrong-sha",
-        )
-        .await
-        .expect("look up mismatched content")
-        .is_none());
-        assert_eq!(
-            find_gamebanana_provenance_for_source_path(
-                &context.pool,
-                "gimi",
-                source_path,
-                2048,
-                "download-sha",
-            )
-            .await
-            .expect("look up finished download")
-            .map(|provenance| provenance.item_id),
-            Some(528562)
-        );
-    }
-}
+#[path = "downloads_tests.rs"]
+mod tests;

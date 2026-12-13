@@ -4,7 +4,8 @@ use tempfile::TempDir;
 
 use crate::modules::automation::application::keyviewer::generator::{
     atomic_write, create_staging_directory, discover_reload_key, generate_keybind_text,
-    generate_keyviewer_ini as generate_keyviewer_ini_for_game, generate_status_text,
+    generate_keyviewer_ini as generate_keyviewer_ini_for_game,
+    generate_keyviewer_ini_for_namespace_with_options, generate_status_text,
     replace_directory, resolve_d3dx_ini_path, write_keybind_files, write_status_file,
     SourceKeyBinding, StatusFields,
 };

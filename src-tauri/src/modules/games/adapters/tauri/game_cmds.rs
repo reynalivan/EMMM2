@@ -182,6 +182,17 @@ pub async fn save_onboarding_games(
             )
             .await;
     }
+    use tauri::Manager;
+    let app_data_dir = app.path().app_data_dir().ok();
+    for game in &games {
+        if game.id.trim().is_empty() {
+            return Err(AppError::Validation("Game id cannot be empty".to_string()));
+        }
+        crate::modules::settings::api::config::validate_game_mod_path(
+            &game.mod_path,
+            app_data_dir.as_deref(),
+        )?;
+    }
     let result = save_onboarding_games_inner(&state, games).await;
     if result.is_ok() {
         crate::modules::system::api::sync_asset_protocol_scope(&app);
@@ -217,10 +228,14 @@ pub async fn save_onboarding_games_inner(
             });
 
             if !is_duplicate {
+                if game.id.trim().is_empty() {
+                    return Err(AppError::Validation("Game id cannot be empty".to_string()));
+                }
                 settings.games.push(game);
                 added_count += 1;
             }
         }
+        crate::modules::settings::api::config::ensure_unique_game_ids(settings)?;
         Ok(added_count)
     })?;
     log::info!("Onboarding complete: saved {} game(s)", added_count);
@@ -255,7 +270,7 @@ pub async fn launch_game(
         .ok_or_else(|| AppError::NotFound("Game config not found".to_string()))?;
 
     let result = match game.launch_mode {
-        LaunchMode::XxmiManaged => launch_xxmi_managed_game(&game),
+        LaunchMode::XxmiManaged => launch_xxmi_managed_game(&game).await,
         LaunchMode::Standalone => launch_standalone_game(&game).await,
     };
     if diagnostics_enabled && result.is_ok() {
@@ -272,19 +287,27 @@ pub async fn launch_game(
     result
 }
 
-fn launch_xxmi_managed_game(game: &GameConfig) -> Result<(), AppError> {
-    let launcher_path = game.xxmi_launcher_exe.as_ref().ok_or_else(|| {
-        AppError::Validation("XXMI launcher is not configured for this game.".to_string())
-    })?;
-    ensure_executable_file(launcher_path, "XXMI launcher")?;
+async fn launch_xxmi_managed_game(game: &GameConfig) -> Result<(), AppError> {
+    let launcher_path = game
+        .xxmi_launcher_exe
+        .as_ref()
+        .ok_or_else(|| {
+            AppError::Validation("XXMI launcher is not configured for this game.".to_string())
+        })?
+        .clone();
+    ensure_executable_file(&launcher_path, "XXMI launcher")?;
 
-    let launcher_dir = launcher_path.parent().unwrap_or(launcher_path);
-    crate::platform::process::launch_elevated_with_args(
-        launcher_path,
-        launcher_dir,
-        &xxmi_launch_args(game.game_type),
-    )
-    .map_err(|error| AppError::Io(format!("Failed to start XXMI launcher: {error}")))?;
+    let launcher_dir = launcher_path
+        .parent()
+        .unwrap_or(&launcher_path)
+        .to_path_buf();
+    let args = xxmi_launch_args(game.game_type);
+    tokio::task::spawn_blocking(move || {
+        crate::platform::process::launch_elevated_with_args(&launcher_path, &launcher_dir, &args)
+            .map_err(|error| AppError::Io(format!("Failed to start XXMI launcher: {error}")))
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("Launch task failed: {error}")))??;
 
     Ok(())
 }
@@ -311,28 +334,44 @@ async fn launch_standalone_game(game: &GameConfig) -> Result<(), AppError> {
     if let Some(launcher_path) = &game.loader_exe {
         ensure_executable_file(launcher_path, "Loader")?;
 
-        let mut sys = System::new_all();
-        sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-
-        let is_loader_running = configured_loader_is_running(
-            launcher_path,
-            sys.processes().values().filter_map(|process| process.exe()),
-        )?;
+        let probe_path = launcher_path.clone();
+        let is_loader_running = tokio::task::spawn_blocking(move || {
+            let mut sys = System::new();
+            sys.refresh_processes_specifics(
+                sysinfo::ProcessesToUpdate::All,
+                true,
+                sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::OnlyIfNotSet),
+            );
+            configured_loader_is_running(
+                &probe_path,
+                sys.processes().values().filter_map(|process| process.exe()),
+            )
+        })
+        .await
+        .map_err(|error| AppError::Internal(format!("Loader probe failed: {error}")))??;
 
         if !is_loader_running {
             log::info!("Starting Loader: {}", launcher_path.display());
 
-            let launcher_dir = launcher_path.parent().unwrap_or(launcher_path);
+            let launcher_path_owned = launcher_path.clone();
+            let launcher_dir = launcher_path
+                .parent()
+                .unwrap_or(launcher_path)
+                .to_path_buf();
 
             #[cfg(target_os = "windows")]
             {
-                crate::platform::process::launch_elevated(launcher_path, launcher_dir)?;
+                tokio::task::spawn_blocking(move || {
+                    crate::platform::process::launch_elevated(&launcher_path_owned, &launcher_dir)
+                })
+                .await
+                .map_err(|error| AppError::Internal(format!("Loader launch failed: {error}")))??;
             }
 
             #[cfg(not(target_os = "windows"))]
             {
-                std::process::Command::new(launcher_path)
-                    .current_dir(launcher_dir)
+                std::process::Command::new(&launcher_path_owned)
+                    .current_dir(&launcher_dir)
                     .spawn()
                     .map_err(|error| AppError::Io(format!("Failed to start loader: {error}")))?;
             }
@@ -341,10 +380,13 @@ async fn launch_standalone_game(game: &GameConfig) -> Result<(), AppError> {
         }
     }
 
-    log::info!("Starting Game: {}", game_path.display());
-    let game_dir = game_path.parent().unwrap_or(game_path);
+    let normalized_game_path = crate::platform::process::strip_windows_verbatim_prefix(game_path);
+    log::info!("Starting Game: {}", normalized_game_path.display());
+    let game_dir = normalized_game_path
+        .parent()
+        .unwrap_or(&normalized_game_path);
 
-    let mut cmd = std::process::Command::new(game_path);
+    let mut cmd = std::process::Command::new(&normalized_game_path);
     cmd.current_dir(game_dir);
 
     // Apply args

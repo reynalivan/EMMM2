@@ -70,6 +70,7 @@ pub fn atomic_write(path: &Path, content: &[u8]) -> Result<(), AppError> {
         ));
     }
     if let Err(error) = fs::rename(&temp, path) {
+        let _ = fs::remove_file(&temp);
         return Err(restore_file(path, &recovery, error));
     }
     if let Err(error) = fs::remove_file(&recovery) {

@@ -3,7 +3,6 @@ use crate::modules::mutation::coordinator::MutationCoordinator;
 use crate::modules::settings::application::config::ConfigService;
 use crate::modules::workspace::application::scanner::watcher::WatcherState;
 use crate::platform::fs::guard::{validate_path, ModFolderIdentityProof};
-use crate::platform::images::thumbnail_cache::ThumbnailCache;
 use crate::shared::errors::AppError;
 
 #[specta::specta]
@@ -30,7 +29,10 @@ pub async fn update_mod_thumbnail(
     crate::modules::reconciliation::application::disk_reconcile::emit::ensure_initial_recovery_allows_mutation(&app, &game_id)?;
     folder_proof.validate(&config)?;
     let guard = watcher.suppressor.suppress_paths([folder.as_ref()]);
-    let abs_path = metadata::update_mod_thumbnail(&folder, &source_path)?;
+    let abs_path =
+        tokio::task::spawn_blocking(move || metadata::update_mod_thumbnail(&folder, &source_path))
+            .await
+            .map_err(|error| AppError::Io(error.to_string()))??;
     drop(lock);
     drop(guard);
 
@@ -75,25 +77,29 @@ pub async fn paste_thumbnail_inner(
     folder_path: String,
     image_data: Vec<u8>,
 ) -> Result<String, AppError> {
-    let encoded = crate::modules::library::application::mods::preview_ops::normalize_thumbnail_png(
-        &image_data,
-    )?;
+    if image_data.len() > 10 * 1024 * 1024 {
+        return Err(AppError::Validation(
+            "Image too large. Max 10MB.".to_string(),
+        ));
+    }
     let path = validate_path(config, &game_id, &folder_path)?;
-    let target_path = path.join("preview_custom.png");
-    crate::platform::fs::atomic_file::atomic_write(&target_path, &encoded)?;
+    let saved = tokio::task::spawn_blocking(move || -> Result<String, AppError> {
+        let encoded =
+            crate::modules::library::application::mods::preview_ops::normalize_thumbnail_png(
+                &image_data,
+            )?;
+        let target_path =
+            crate::modules::library::application::mods::preview_image::write_custom_thumbnail(
+                &path,
+                &encoded,
+            )?;
 
-    // Invalidate stale cache entries (both image-keyed and folder-keyed)
-    // so the next resolve() call re-generates the WebP from the new file.
-    ThumbnailCache::invalidate(&target_path);
-    ThumbnailCache::invalidate_folder(&path.to_string_lossy());
-    crate::platform::images::preview_visibility::set_hidden(
-        &path,
-        std::slice::from_ref(&target_path),
-        false,
-    )?;
+        Ok(target_path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|error| AppError::Io(error.to_string()))??;
 
-    // Return the absolute path
-    Ok(target_path.to_string_lossy().to_string())
+    Ok(saved)
 }
 
 #[cfg(test)]

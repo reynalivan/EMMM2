@@ -215,3 +215,57 @@ fn keyviewer_ini_rejects_unsupported_profile_and_invalid_sentinel() {
     assert!(generate_keyviewer_ini_for_game(&invalid, "F7", GameType::Gimi).is_err());
     assert!(generate_keyviewer_ini_for_game(&[], "F7\n[Constants]", GameType::Gimi).is_err());
 }
+
+#[test]
+fn keyviewer_ini_renders_at_most_one_character_panel_per_frame_with_elif() {
+    use crate::modules::games::domain::models::GameType;
+
+    let matches = vec![
+        make_panel("Albedo", &["aabb1111"]),
+        make_panel("Amber", &["ccdd2222"]),
+    ];
+    let ini = generate_keyviewer_ini_for_namespace_with_options(
+        &matches,
+        "F7",
+        GameType::Gimi,
+        None,
+        "generations",
+        true,
+        false,
+    )
+    .unwrap();
+
+    assert!(ini.contains("    if $emmm_kv_detect_000 == 1"));
+    assert!(ini.contains("    elif $emmm_kv_detect_001 == 1"));
+    assert_eq!(ini.matches("    endif").count(), 1);
+}
+
+#[test]
+fn keyviewer_ini_supports_dynamic_text_namespace_including_efmi() {
+    use crate::modules::games::domain::models::GameType;
+
+    let panels = vec![make_panel("Endmin", &["aabb1111"])];
+    let efmi_ini = generate_keyviewer_ini_for_namespace_with_options(
+        &panels,
+        "F7",
+        GameType::Efmi,
+        Some("EFMIv1"),
+        "generations",
+        true,
+        true,
+    )
+    .unwrap();
+    assert!(efmi_ini.contains(r"Resource\EFMIv1\Text"));
+    assert!(efmi_ini.contains(r"CommandList\EFMIv1\PrintText"));
+
+    assert!(generate_keyviewer_ini_for_namespace_with_options(
+        &panels,
+        "F7",
+        GameType::Efmi,
+        Some("Bad\nNamespace"),
+        "generations",
+        true,
+        false,
+    )
+    .is_err());
+}

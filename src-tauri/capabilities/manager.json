@@ -11,12 +11,10 @@
     "core:webview:allow-webview-hide",
     "core:webview:allow-set-webview-focus",
     "core:webview:allow-webview-close",
-    "core:webview:allow-create-webview",
     "core:webview:allow-get-all-webviews",
     "core:webview:allow-clear-all-browsing-data",
     "core:webview:allow-webview-position",
     "core:webview:allow-webview-size",
-    "core:webview:allow-set-webview-zoom",
-    "updater:default"
+    "core:webview:allow-set-webview-zoom"
   ]
 }

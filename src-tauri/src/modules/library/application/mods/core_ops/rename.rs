@@ -60,8 +60,8 @@ pub async fn rename_mod_folder_inner(
         return Err(rename_conflict_error(&new_path, &existing_path, &base_name));
     }
 
-    // A real rename changes identity, so both sides need their own entry;
-    // the guard's tail keeps suppressing the async event pair after return.
+    // A real rename changes identity, so both sides need their own entry
+    // during the rename; echo suppression is handled by `expect_rename_echoes`.
     let _guard = state.suppressor.suppress_paths([path, new_path.as_path()]);
 
     let source_proof = crate::platform::fs::file_utils::FilesystemIdentityProof::capture(path)?;
@@ -117,8 +117,41 @@ fn update_info_json_name(folder_path: &Path, new_name: &str) {
             actual_name: Some(new_name.to_string()),
             ..Default::default()
         };
-        let _ = info_json::update_info_json(folder_path, &update);
+        if let Err(error) = info_json::update_info_json(folder_path, &update) {
+            log::warn!(
+                "Failed to update info.json actual_name in '{}': {error}",
+                folder_path.display()
+            );
+        }
     }
+}
+
+pub(crate) fn validate_rename_path_length(
+    parent: &Path,
+    old_folder_name: &str,
+    new_name: &str,
+) -> Result<(), AppError> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let target_folder_name =
+            if crate::modules::workspace::domain::normalizer::is_disabled_folder(old_folder_name) {
+                format!("{}{}", crate::DISABLED_PREFIX, new_name)
+            } else {
+                new_name.to_string()
+            };
+        let new_abs_path = parent.join(&target_folder_name);
+        let utf16_len = new_abs_path.as_os_str().encode_wide().count();
+        if utf16_len >= 260 {
+            return Err(AppError::Io(format!(
+                "Windows path limit exceeded ({} UTF-16 code units). Please use a shorter name.",
+                utf16_len
+            )));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (parent, old_folder_name, new_name);
+    Ok(())
 }
 
 pub async fn rename_mod_folder_inner_service(
@@ -133,18 +166,12 @@ pub async fn rename_mod_folder_inner_service(
     let canonical_path = old_path;
 
     // AC-21.1.6: Windows path limit check (260 characters)
-    #[cfg(target_os = "windows")]
-    {
-        let parent = canonical_path.parent().unwrap_or_else(|| Path::new(""));
-        let new_abs_path = parent.join(&new_name);
-        let path_str = new_abs_path.to_string_lossy();
-        if path_str.len() >= 260 {
-            return Err(AppError::Io(format!(
-                "Windows path limit exceeded ({} chars). Please use a shorter name.",
-                path_str.len()
-            )));
-        }
-    }
+    let parent = canonical_path.parent().unwrap_or_else(|| Path::new(""));
+    let old_folder_name = canonical_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    validate_rename_path_length(parent, old_folder_name, &new_name)?;
 
     rename_mod_folder_inner(
         state,

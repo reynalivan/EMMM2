@@ -20,8 +20,13 @@ impl HttpAiRerankProvider {
         credentials: &CredentialStore,
         base_url: Option<String>,
     ) -> Result<Option<Self>, AppError> {
+        let client = Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .unwrap_or_else(|_| Client::new());
         Ok(credentials.get_ai_api_key()?.map(|api_key| Self {
-            client: Client::new(),
+            client,
             api_key,
             base_url: base_url
                 .unwrap_or_else(|| "https://api.openai.com/v1/chat/completions".to_string()),
@@ -114,7 +119,7 @@ impl AiRerankProvider for HttpAiRerankProvider {
         }
 
         let payload = ChatRequest {
-            model: "gpt-3.5-turbo-1106".to_string(),
+            model: "gpt-4o-mini".to_string(),
             messages: vec![ChatMessage {
                 role: "user".to_string(),
                 content: prompt,

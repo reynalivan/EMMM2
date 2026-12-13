@@ -2,7 +2,7 @@ use super::*;
 use std::fs;
 use tempfile::TempDir;
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn paste_thumbnail_rejects_oversize() {
     let pool = crate::test_utils::init_test_db().await.pool;
     let config =
@@ -75,4 +75,46 @@ async fn paste_thumbnail_restores_the_replaced_hidden_preview() {
         thumbnail::find_thumbnail(&folder),
         Some(folder.join("preview_custom.png"))
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn update_mod_thumbnail_rejects_unc_and_non_image_sources() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("Mods");
+    let folder = root.join("Mod");
+    fs::create_dir_all(&folder).unwrap();
+    let pool = crate::test_utils::init_test_db().await.pool;
+    let config = ConfigService::new_for_test_async(pool).await;
+    let mut settings = config.get_settings();
+    settings
+        .games
+        .push(crate::modules::settings::application::config::GameConfig {
+            id: "game-1".to_string(),
+            name: "Test Game".to_string(),
+            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            instance_path: temp.path().to_path_buf(),
+            mod_path: root,
+            ready_to_move_path: None,
+            launch_mode: crate::modules::games::domain::models::LaunchMode::Standalone,
+            game_exe: Some(temp.path().join("game.exe")),
+            loader_exe: None,
+            xxmi_launcher_exe: None,
+            launch_args: None,
+            warnings: Vec::new(),
+        });
+    config.save_settings(settings).unwrap();
+
+    let validated =
+        crate::platform::fs::guard::validate_path(&config, "game-1", &folder.to_string_lossy())
+            .unwrap();
+
+    let unc_err = metadata::update_mod_thumbnail(&validated, r"\\127.0.0.1\share\thumb.png")
+        .expect_err("UNC paths must be rejected");
+    assert!(unc_err.to_string().contains("Network and device paths"));
+
+    let txt_path = temp.path().join("not_an_image.txt");
+    fs::write(&txt_path, b"hello").unwrap();
+    let ext_err = metadata::update_mod_thumbnail(&validated, &txt_path.to_string_lossy())
+        .expect_err("non-image files must be rejected");
+    assert!(ext_err.to_string().contains("supported image"));
 }

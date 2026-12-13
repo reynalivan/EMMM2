@@ -19,23 +19,43 @@ pub fn keybind_file_name(index: usize) -> String {
     format!("character_{index:03}.txt")
 }
 
+fn format_control_label(section_name: &str) -> String {
+    let trimmed = section_name.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    for prefix in ["keyswap", "keytoggle", "keycycle", "key"] {
+        if lower.starts_with(prefix) {
+            let rest = trimmed[prefix.len()..]
+                .trim_start_matches(['_', '-', ' '])
+                .trim();
+            return if rest.is_empty() {
+                trimmed.replace('_', " ")
+            } else {
+                rest.replace('_', " ")
+            };
+        }
+    }
+    trimmed.replace('_', " ")
+}
+
 fn keybind_lines(keybind: &KeyBinding, show_section: bool) -> Vec<String> {
-    let mut lines = Vec::new();
+    let mut parts = Vec::new();
     if let Some(key) = keybind
         .key
         .as_deref()
         .map(str::trim)
         .filter(|key| !key.is_empty())
     {
-        if keybind
+        let label = match keybind
             .binding_type
             .as_deref()
-            .is_some_and(|binding_type| binding_type.eq_ignore_ascii_case("toggle"))
+            .map(|value| value.trim().to_ascii_lowercase())
+            .as_deref()
         {
-            lines.push(format!("Toggle: {key}"));
-        } else {
-            lines.push(format!("Key: {key}"));
-        }
+            Some("toggle") => "Toggle",
+            Some("hold") => "Hold",
+            _ => "Key",
+        };
+        parts.push(format!("{label}: {key}"));
     }
     if let Some(back) = keybind
         .back
@@ -43,13 +63,21 @@ fn keybind_lines(keybind: &KeyBinding, show_section: bool) -> Vec<String> {
         .map(str::trim)
         .filter(|back| !back.is_empty())
     {
-        lines.push(format!("Back: {back}"));
+        parts.push(format!("Back: {back}"));
     }
-    if show_section && !lines.is_empty() {
-        lines.insert(0, format!("[{}]", keybind.section_name));
+    if parts.is_empty() {
+        return Vec::new();
     }
 
-    lines
+    let summary = parts.join(" | ");
+    if show_section {
+        vec![format!(
+            "[{}] {summary}",
+            format_control_label(&keybind.section_name)
+        )]
+    } else {
+        vec![summary]
+    }
 }
 
 fn truncate_utf8(value: &str, maximum_bytes: usize) -> String {

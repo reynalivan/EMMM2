@@ -391,7 +391,9 @@ pub fn dismiss_file_lock_recovery(id: &str) -> Result<(), AppError> {
             .try_lock()
             .map_err(|_| AppError::Validation("A recovery action is still running".into()))?;
         context.revoked = true;
-        context.issued = Instant::now() - CONTEXT_TTL;
+        if let Some(expired) = Instant::now().checked_sub(CONTEXT_TTL) {
+            context.issued = expired;
+        }
     }
     entries.remove_revoked(id);
     Ok(())
@@ -912,5 +914,19 @@ mod tests {
         let disabled_identity =
             crate::platform::fs::file_utils::filesystem_identity(&disabled).unwrap();
         assert!(validate_replay_scope(&context, &[(disabled, disabled_identity)]).is_err());
+    }
+
+    #[test]
+    fn invalidate_context_does_not_panic_on_ttl_subtraction() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("mod");
+        std::fs::create_dir(&target).unwrap();
+        let game = FileLockGameSnapshot {
+            game_id: "ttl-test".into(),
+            root: root.path().into(),
+        };
+        let context = create_context(&target, game).unwrap();
+        let id = contexts().lock().unwrap().insert(context).unwrap();
+        dismiss_file_lock_recovery(&id).unwrap();
     }
 }

@@ -200,7 +200,7 @@ pub async fn delete_whitelist_entry(pool: &SqlitePool, entry_id: &str) -> Result
 }
 
 pub async fn insert_whitelist_pair(
-    pool: &SqlitePool,
+    executor: impl sqlx::SqliteExecutor<'_>,
     game_id: &str,
     canonical_a: &str,
     canonical_b: &str,
@@ -214,13 +214,13 @@ pub async fn insert_whitelist_pair(
     .bind(canonical_a)
     .bind(canonical_b)
     .bind("Manual duplicate ignore")
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(())
 }
 
 pub async fn update_group_status(
-    pool: &SqlitePool,
+    executor: impl sqlx::SqliteExecutor<'_>,
     group_id: &str,
     status: &str,
     set_resolved_at: bool,
@@ -234,7 +234,7 @@ pub async fn update_group_status(
     let result = sqlx::query(query)
         .bind(status)
         .bind(group_id)
-        .execute(pool)
+        .execute(executor)
         .await?;
 
     Ok(result.rows_affected())

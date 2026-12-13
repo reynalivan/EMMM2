@@ -179,11 +179,15 @@ pub(crate) async fn analyze_import_batch_with_options_and_index(
             payload_representatives
                 .insert(payload_manifest.content_sha256.clone(), item.id.clone());
         }
-        let inspected = inspect_source_with_content(&InspectionRequest {
+        let inspection_request = InspectionRequest {
             source_path: analysis_path.clone(),
             planned_name: Some(item.planned_name.clone()),
             match_extensions: match_extensions.to_vec(),
-        })?;
+        };
+        let inspected =
+            tokio::task::spawn_blocking(move || inspect_source_with_content(&inspection_request))
+                .await
+                .map_err(|error| AppError::Io(format!("Inspection task failed: {error}")))??;
         let mut signal_cache =
             crate::modules::matching::application::deep_matcher::state::signal_cache::SignalCache::new();
         let categories = classify_source_with_content(

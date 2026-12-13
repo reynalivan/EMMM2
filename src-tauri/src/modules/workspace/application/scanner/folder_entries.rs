@@ -14,47 +14,40 @@ pub struct FolderEntry {
 }
 
 /// List the immediate children (up to 50) of `folder_path` after verifying it
-/// is safe (within the game's mods root) and resolving the game's mods_path from DB.
+/// is canonically contained within the game's mods root.
 pub async fn list_folder_entries(
-    pool: &sqlx::SqlitePool,
+    config: &crate::modules::settings::application::config::ConfigService,
     game_id: &str,
     folder_path: &str,
 ) -> Result<Vec<FolderEntry>, ScannerError> {
-    use std::path::Path;
+    let validated = crate::platform::fs::guard::validate_path(config, game_id, folder_path)
+        .map_err(|error| ScannerError::Validation(error.to_string()))?;
+    let dir_path = validated.to_path_buf();
 
-    let mods_path = crate::modules::games::adapters::sqlite::game::get_mod_path(pool, game_id)
-        .await?
-        .ok_or_else(|| ScannerError::Validation("Failed to fetch game mods path".to_string()))?;
+    tokio::task::spawn_blocking(move || {
+        if !dir_path.is_dir() {
+            return Err(ScannerError::Validation(format!(
+                "Not a directory: {}",
+                dir_path.display()
+            )));
+        }
 
-    let base = Path::new(&mods_path);
-    let path = Path::new(folder_path);
+        let read_dir = std::fs::read_dir(&dir_path)?;
 
-    if !crate::platform::fs::path_utils::is_path_safe(base, path) {
-        return Err(ScannerError::Validation(
-            "Path attempts to escape mods directory bounds".to_string(),
-        ));
-    }
+        let mut entries: Vec<FolderEntry> = read_dir
+            .filter_map(|e| e.ok())
+            .map(|e| FolderEntry {
+                name: e.file_name().to_string_lossy().to_string(),
+                is_dir: e.file_type().map(|ft| ft.is_dir()).unwrap_or(false),
+            })
+            .take(50)
+            .collect();
 
-    if !path.is_dir() {
-        return Err(ScannerError::Validation(format!(
-            "Not a directory: {}",
-            folder_path
-        )));
-    }
+        // Sort: directories first, then alphabetically
+        entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
 
-    let read_dir = std::fs::read_dir(path)?;
-
-    let mut entries: Vec<FolderEntry> = read_dir
-        .filter_map(|e| e.ok())
-        .map(|e| FolderEntry {
-            name: e.file_name().to_string_lossy().to_string(),
-            is_dir: e.file_type().map(|ft| ft.is_dir()).unwrap_or(false),
-        })
-        .take(50)
-        .collect();
-
-    // Sort: directories first, then alphabetically
-    entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
-
-    Ok(entries)
+        Ok(entries)
+    })
+    .await
+    .map_err(|error| ScannerError::Io(error.to_string()))?
 }

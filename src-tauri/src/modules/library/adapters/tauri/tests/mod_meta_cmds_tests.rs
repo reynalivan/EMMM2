@@ -625,3 +625,39 @@ async fn committed_metadata_mutation_stages_runtime_effects_when_finalization_fa
         "the existing reconcile state retains the failed post-commit intent"
     );
 }
+
+#[tokio::test]
+async fn any_unsafe_mod_for_keys_detects_unsafe_mods_only() {
+    let pool = setup_object_mods_fixture().await;
+    sqlx::query("UPDATE mods SET is_safe = 0 WHERE id = 'm2'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let safe_key: String = sqlx::query_scalar("SELECT folder_path_key FROM mods WHERE id = 'm1'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let unsafe_key: String = sqlx::query_scalar("SELECT folder_path_key FROM mods WHERE id = 'm2'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    assert!(
+        !crate::modules::library::adapters::sqlite::mods::any_unsafe_mod_for_keys(
+            &pool,
+            "g_object_mods",
+            std::slice::from_ref(&safe_key),
+        )
+        .await
+        .unwrap()
+    );
+    assert!(
+        crate::modules::library::adapters::sqlite::mods::any_unsafe_mod_for_keys(
+            &pool,
+            "g_object_mods",
+            &[safe_key, unsafe_key],
+        )
+        .await
+        .unwrap()
+    );
+}

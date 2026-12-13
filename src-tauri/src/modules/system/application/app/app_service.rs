@@ -46,31 +46,46 @@ pub(super) async fn database_is_corrupt(database_path: &Path) -> bool {
     )
 }
 
-/// Grant `asset://` protocol access to app data (thumbnails, themes, cache)
-/// and every configured game's mod directory, replacing the static `**` wildcard.
+const ASSET_MEDIA_SUBDIRS: &[&str] = &[
+    "thumbnails",
+    "themes",
+    "custom-themes",
+    "asset-pack",
+    "catalog",
+    "import-staging",
+];
+const ASSET_FORBIDDEN_SUBDIRS: &[&str] = &["discover", "trash", "logs"];
+
+/// Grant `asset://` protocol access only to explicit media subdirectories under
+/// `app_data_dir` and currently configured game mod directories.
 pub fn sync_asset_protocol_scope(app: &tauri::AppHandle) {
     use tauri::Manager;
     let scope = app.asset_protocol_scope();
     if let Ok(app_data_dir) = app.path().app_data_dir() {
-        if let Err(error) = scope.allow_directory(&app_data_dir, true) {
-            log::warn!("asset_protocol_scope: could not allow app_data_dir: {error}");
+        for subdir in ASSET_MEDIA_SUBDIRS {
+            let dir = app_data_dir.join(subdir);
+            if let Err(error) = scope.allow_directory(&dir, true) {
+                log::warn!("asset_protocol_scope: could not allow {subdir}: {error}");
+            }
+        }
+        for subdir in ASSET_FORBIDDEN_SUBDIRS {
+            let dir = app_data_dir.join(subdir);
+            let _ = scope.forbid_directory(&dir, true);
         }
     }
     if let Some(config) =
         app.try_state::<crate::modules::settings::application::config::ConfigService>()
     {
-        let mod_roots: Vec<std::path::PathBuf> = config.with_settings(|settings| {
-            settings
-                .games
+        let next_roots: std::collections::HashSet<std::path::PathBuf> = config.with_settings(|s| {
+            s.games
                 .iter()
                 .map(|game| game.mod_path.clone())
+                .filter(|root| !root.as_os_str().is_empty())
                 .collect()
         });
-        for root in mod_roots {
-            if !root.as_os_str().is_empty() {
-                if let Err(error) = scope.allow_directory(&root, true) {
-                    log::warn!("asset_protocol_scope: could not allow game mod root: {error}");
-                }
+        for root in &next_roots {
+            if let Err(error) = scope.allow_directory(root, true) {
+                log::warn!("asset_protocol_scope: could not allow game mod root: {error}");
             }
         }
     }

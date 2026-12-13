@@ -13,6 +13,7 @@ mod prune;
 mod state;
 mod write;
 
+pub(crate) use mods::observe_metadata_batch;
 pub(crate) use write::*;
 
 #[cfg(test)]

@@ -4,16 +4,37 @@ use crate::shared::errors::AppError;
 
 use super::keybind_text::keybind_file_name;
 
-fn text_api_namespace(game_type: GameType) -> Result<&'static str, AppError> {
+pub fn default_text_api_namespace(game_type: GameType) -> Option<&'static str> {
     match game_type {
-        GameType::Gimi => Ok("GIMIv8"),
-        GameType::Srmi => Ok("SRMIv1"),
-        GameType::Wwmi => Ok("WWMIv1"),
-        GameType::Zzmi => Ok("ZZMIv1"),
-        GameType::Efmi => Err(AppError::Validation(
-            "KeyViewer text overlay is not supported by the installed EFMI profile".to_string(),
-        )),
+        GameType::Gimi => Some("GIMIv8"),
+        GameType::Srmi => Some("SRMIv1"),
+        GameType::Wwmi => Some("WWMIv1"),
+        GameType::Zzmi => Some("ZZMIv1"),
+        GameType::Efmi => None,
     }
+}
+
+fn text_api_namespace(game_type: GameType) -> Result<&'static str, AppError> {
+    default_text_api_namespace(game_type).ok_or_else(|| {
+        AppError::Validation(
+            "KeyViewer text overlay is not supported by the installed EFMI profile".to_string(),
+        )
+    })
+}
+
+fn validate_text_namespace(namespace: &str) -> Result<&str, AppError> {
+    let trimmed = namespace.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || !trimmed
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.'))
+    {
+        return Err(AppError::Validation(format!(
+            "KeyViewer text renderer namespace is invalid: {namespace}"
+        )));
+    }
+    Ok(trimmed)
 }
 
 fn section_component(name: &str) -> String {
@@ -62,7 +83,7 @@ const OVERLAY_VERTICAL_ANCHOR_BOTTOM: u8 = 3;
 const OVERLAY_STATUS_SCALE: f32 = 1.00;
 const OVERLAY_CHARACTER_SCALE: f32 = 0.92;
 /// Bumped when generated overlay output changes so existing overlays are republished.
-pub const KEYVIEWER_LAYOUT_REVISION: u8 = 7;
+pub const KEYVIEWER_LAYOUT_REVISION: u8 = 8;
 
 fn text_box_data(left: f32, top: f32, right: f32, bottom: f32, scale: f32) -> String {
     format!(
@@ -172,7 +193,32 @@ pub fn generate_keyviewer_ini_for_resources_with_options(
     keyviewer_enabled: bool,
     preset_status_overlay_enabled: bool,
 ) -> Result<String, AppError> {
-    let text_namespace = text_api_namespace(game_type)?;
+    generate_keyviewer_ini_for_namespace_with_options(
+        panels,
+        toggle_key,
+        game_type,
+        None,
+        resource_root,
+        keyviewer_enabled,
+        preset_status_overlay_enabled,
+    )
+}
+
+/// Generate an entrypoint using an optionally discovered `TextPrinter` namespace
+/// (falling back to the game profile's default when `None`).
+pub fn generate_keyviewer_ini_for_namespace_with_options(
+    panels: &[KeyViewerPanel],
+    toggle_key: &str,
+    game_type: GameType,
+    text_namespace_override: Option<&str>,
+    resource_root: &str,
+    keyviewer_enabled: bool,
+    preset_status_overlay_enabled: bool,
+) -> Result<String, AppError> {
+    let text_namespace = match text_namespace_override {
+        Some(namespace) => validate_text_namespace(namespace)?,
+        None => text_api_namespace(game_type)?,
+    };
     let toggle_key = if keyviewer_enabled {
         Some(
             crate::modules::automation::application::hotkeys::validate_3dmigoto_binding(
@@ -272,10 +318,11 @@ pub fn generate_keyviewer_ini_for_resources_with_options(
         ]);
     }
 
-    if keyviewer_enabled {
+    if keyviewer_enabled && !panels.is_empty() {
         lines.push("if $emmm_kv_active == 1".to_string());
         for (match_index, _) in panels.iter().enumerate() {
-            lines.push(format!("    if {} == 1", detection_variable(match_index)));
+            let keyword = if match_index == 0 { "if" } else { "elif" };
+            lines.push(format!("    {keyword} {} == 1", detection_variable(match_index)));
             lines.push(format!(
                 "        Resource\\{text_namespace}\\Text = ref {}",
                 keyviewer_resource(match_index)
@@ -287,8 +334,8 @@ pub fn generate_keyviewer_ini_for_resources_with_options(
             lines.push(format!(
                 "        run = CommandList\\{text_namespace}\\PrintText"
             ));
-            lines.push("    endif".to_string());
         }
+        lines.push("    endif".to_string());
         lines.push("endif".to_string());
     }
     lines.push(String::new());

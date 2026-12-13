@@ -53,12 +53,7 @@ pub async fn disable_object_roots(
         let source = source.canonicalize().map_err(|error| {
             AppError::Validation(format!("Object folder is unavailable: {error}"))
         })?;
-        if !source.starts_with(&mods_root) {
-            return Err(AppError::Security(format!(
-                "Object folder escapes the configured Mods root: {}",
-                source.display()
-            )));
-        }
+        validate_disable_object_source(&mods_root, &source)?;
         let name = source
             .file_name()
             .and_then(|value| value.to_str())
@@ -134,6 +129,15 @@ pub async fn disable_object_roots(
                         namespace_proof
                             .validate_paths(&[source.clone(), target.clone()])
                             .map_err(|error| std::io::Error::other(error.to_string()))?;
+                        let parent = source.parent().ok_or_else(|| {
+                            std::io::Error::other("Object folder has no parent directory")
+                        })?;
+                        let _pinned_parent =
+                            crate::platform::fs::rename::PinnedDirectory::open(parent)
+                                .map_err(|error| std::io::Error::other(error.to_string()))?;
+                        let _pinned_source =
+                            crate::platform::fs::rename::PinnedDirectory::open(&source)
+                                .map_err(|error| std::io::Error::other(error.to_string()))?;
                         crate::platform::fs::rename::rename_no_replace(&source, &target)?;
                         Ok(source_proof)
                     })
@@ -228,9 +232,38 @@ pub async fn disable_object_roots(
     })
 }
 
+fn validate_disable_object_source(mods_root: &Path, source: &Path) -> Result<(), AppError> {
+    if source == mods_root || !source.starts_with(mods_root) {
+        return Err(AppError::Security(format!(
+            "Object folder escapes or equals the configured Mods root: {}",
+            source.display()
+        )));
+    }
+    Ok(())
+}
+
 fn result_label<T, E: std::fmt::Display>(result: Result<T, E>) -> String {
     match result {
         Ok(_) => "ok".to_string(),
         Err(error) => error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_disable_object_source_rejects_mods_root_and_escapes() {
+        let root = Path::new("E:/Games/Mods");
+        assert!(matches!(
+            validate_disable_object_source(root, root),
+            Err(AppError::Security(_))
+        ));
+        assert!(matches!(
+            validate_disable_object_source(root, Path::new("E:/Games/Other")),
+            Err(AppError::Security(_))
+        ));
+        assert!(validate_disable_object_source(root, &root.join("Char")).is_ok());
     }
 }

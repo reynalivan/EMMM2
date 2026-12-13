@@ -45,65 +45,40 @@ SELECT
     o.game_id,
     o.id,
     o.object_type,
-    (
-        SELECT COUNT(*)
-        FROM mods m
-        WHERE m.object_id = o.id
-          AND (
-            {safe_visible}
-          )
-    ) AS mod_count_safe,
-    (
-        SELECT COUNT(*)
-        FROM mods m
-        WHERE m.object_id = o.id
-          AND (
-            {unsafe_visible}
-          )
-    ) AS mod_count_unsafe,
-    (
-        SELECT COUNT(*)
-        FROM mods m
-        WHERE m.object_id = o.id
-          AND m.status = 1
-          AND (
-            {safe_visible}
-          )
-    ) AS enabled_count_safe,
-    (
-        SELECT COUNT(*)
-        FROM mods m
-        WHERE m.object_id = o.id
-          AND m.status = 1
-          AND (
-            {unsafe_visible}
-          )
-    ) AS enabled_count_unsafe,
+    COALESCE(agg.mod_count_safe, 0),
+    COALESCE(agg.mod_count_unsafe, 0),
+    COALESCE(agg.enabled_count_safe, 0),
+    COALESCE(agg.enabled_count_unsafe, 0),
     CASE
         WHEN o.status = 0 THEN 1
         ELSE 0
     END AS is_object_disabled,
     0 AS has_naming_conflict,
-    COALESCE((
-        SELECT json_group_array(m.folder_path)
-        FROM mods m
-        WHERE m.object_id = o.id
-          AND m.status = 1
-          AND (
-            {safe_visible}
-          )
-    ), '[]') AS active_mod_paths_safe_json,
-    COALESCE((
-        SELECT json_group_array(m.folder_path)
-        FROM mods m
-        WHERE m.object_id = o.id
-          AND m.status = 1
-          AND (
-            {unsafe_visible}
-          )
-    ), '[]') AS active_mod_paths_unsafe_json,
+    COALESCE(agg.active_mod_paths_safe_json, '[]'),
+    COALESCE(agg.active_mod_paths_unsafe_json, '[]'),
     CURRENT_TIMESTAMP
 FROM objects o
+LEFT JOIN (
+    SELECT
+        m.object_id,
+        SUM(CASE WHEN ({safe_visible}) THEN 1 ELSE 0 END) AS mod_count_safe,
+        SUM(CASE WHEN ({unsafe_visible}) THEN 1 ELSE 0 END) AS mod_count_unsafe,
+        SUM(CASE WHEN m.status = 1 AND ({safe_visible}) THEN 1 ELSE 0 END) AS enabled_count_safe,
+        SUM(CASE WHEN m.status = 1 AND ({unsafe_visible}) THEN 1 ELSE 0 END) AS enabled_count_unsafe,
+        COALESCE(
+            json_group_array(CASE WHEN m.status = 1 AND ({safe_visible}) THEN m.folder_path ELSE NULL END)
+            FILTER (WHERE m.status = 1 AND ({safe_visible})),
+            '[]'
+        ) AS active_mod_paths_safe_json,
+        COALESCE(
+            json_group_array(CASE WHEN m.status = 1 AND ({unsafe_visible}) THEN m.folder_path ELSE NULL END)
+            FILTER (WHERE m.status = 1 AND ({unsafe_visible})),
+            '[]'
+        ) AS active_mod_paths_unsafe_json
+    FROM mods m
+    WHERE m.game_id = ? AND m.object_id IS NOT NULL
+    GROUP BY m.object_id
+) agg ON agg.object_id = o.id
 WHERE o.game_id = ?
 "#
     )
@@ -125,6 +100,7 @@ pub async fn rebuild_game_projection_tx(
         .execute(&mut *conn)
         .await?;
     sqlx::query(&INSERT_PROJECTION_SQL)
+        .bind(game_id)
         .bind(game_id)
         .execute(&mut *conn)
         .await?;
@@ -156,13 +132,8 @@ pub async fn refresh_projection_for_object_ids(
         return Ok(());
     }
 
-    // One transaction for the whole batch. Per-object commits made a cold
-    // projection pay a commit per object, and left the read model observable
-    // in a half-refreshed state between them.
     let mut tx = pool.begin().await?;
-    for object_id in &unique_ids {
-        refresh_object_projection_tx(&mut tx, game_id, object_id).await?;
-    }
+    refresh_projection_for_object_ids_tx(&mut tx, game_id, unique_ids).await?;
     tx.commit().await?;
 
     Ok(())
@@ -173,12 +144,68 @@ pub async fn refresh_projection_for_object_ids_tx(
     game_id: &str,
     object_ids: impl IntoIterator<Item = String>,
 ) -> Result<(), sqlx::Error> {
-    let unique_ids = object_ids
+    let unique_ids: Vec<String> = object_ids
         .into_iter()
         .filter(|value| !value.trim().is_empty())
-        .collect::<HashSet<_>>();
-    for object_id in unique_ids {
-        refresh_object_projection_tx(conn, game_id, &object_id).await?;
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    if unique_ids.is_empty() {
+        return Ok(());
+    }
+
+    for chunk in unique_ids.chunks(450) {
+        let placeholders = std::iter::repeat_n("?", chunk.len())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let delete_sql = format!(
+            "DELETE FROM object_runtime_projection \
+             WHERE game_id = ? AND object_id IN ({placeholders}) \
+             AND NOT EXISTS (SELECT 1 FROM objects o WHERE o.game_id = object_runtime_projection.game_id AND o.id = object_runtime_projection.object_id)"
+        );
+        let mut del_query = sqlx::query(&delete_sql).bind(game_id);
+        for id in chunk {
+            del_query = del_query.bind(id);
+        }
+        del_query.execute(&mut *conn).await?;
+
+        let scoped_insert = INSERT_PROJECTION_SQL.replacen(
+            "GROUP BY m.object_id",
+            &format!("AND m.object_id IN ({placeholders}) GROUP BY m.object_id"),
+            1,
+        );
+        let upsert_sql = format!(
+            "{scoped_insert} AND o.id IN ({placeholders}) \
+             ON CONFLICT(game_id, object_id) DO UPDATE SET \
+                object_type = excluded.object_type, \
+                mod_count_safe = excluded.mod_count_safe, \
+                mod_count_unsafe = excluded.mod_count_unsafe, \
+                enabled_count_safe = excluded.enabled_count_safe, \
+                enabled_count_unsafe = excluded.enabled_count_unsafe, \
+                is_object_disabled = excluded.is_object_disabled, \
+                has_naming_conflict = excluded.has_naming_conflict, \
+                active_mod_paths_safe_json = excluded.active_mod_paths_safe_json, \
+                active_mod_paths_unsafe_json = excluded.active_mod_paths_unsafe_json, \
+                updated_at = CURRENT_TIMESTAMP \
+             WHERE object_runtime_projection.object_type IS NOT excluded.object_type \
+                OR object_runtime_projection.mod_count_safe != excluded.mod_count_safe \
+                OR object_runtime_projection.mod_count_unsafe != excluded.mod_count_unsafe \
+                OR object_runtime_projection.enabled_count_safe != excluded.enabled_count_safe \
+                OR object_runtime_projection.enabled_count_unsafe != excluded.enabled_count_unsafe \
+                OR object_runtime_projection.is_object_disabled != excluded.is_object_disabled \
+                OR object_runtime_projection.has_naming_conflict != excluded.has_naming_conflict \
+                OR object_runtime_projection.active_mod_paths_safe_json != excluded.active_mod_paths_safe_json \
+                OR object_runtime_projection.active_mod_paths_unsafe_json != excluded.active_mod_paths_unsafe_json",
+        );
+        let mut upsert_query = sqlx::query(&upsert_sql).bind(game_id);
+        for id in chunk {
+            upsert_query = upsert_query.bind(id);
+        }
+        upsert_query = upsert_query.bind(game_id);
+        for id in chunk {
+            upsert_query = upsert_query.bind(id);
+        }
+        upsert_query.execute(&mut *conn).await?;
     }
     Ok(())
 }
@@ -189,26 +216,8 @@ pub async fn refresh_object_projection(
     object_id: &str,
 ) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
-    refresh_object_projection_tx(&mut tx, game_id, object_id).await?;
+    refresh_projection_for_object_ids_tx(&mut tx, game_id, [object_id.to_string()]).await?;
     tx.commit().await?;
-    Ok(())
-}
-
-async fn refresh_object_projection_tx(
-    conn: &mut sqlx::SqliteConnection,
-    game_id: &str,
-    object_id: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM object_runtime_projection WHERE game_id = ? AND object_id = ?")
-        .bind(game_id)
-        .bind(object_id)
-        .execute(&mut *conn)
-        .await?;
-    sqlx::query(&format!("{} AND o.id = ?", *INSERT_PROJECTION_SQL))
-        .bind(game_id)
-        .bind(object_id)
-        .execute(&mut *conn)
-        .await?;
     Ok(())
 }
 

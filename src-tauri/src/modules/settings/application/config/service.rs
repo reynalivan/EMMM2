@@ -15,11 +15,23 @@ use crate::modules::automation::application::hotkeys::{HotkeyConfig, KeyViewerCo
 
 pub struct ConfigService {
     pub(super) pool: SqlitePool,
-    pub(super) settings: Mutex<AppSettings>,
+    pub(super) settings: std::sync::RwLock<AppSettings>,
+    pub(super) write_lock: Mutex<()>,
     pub(super) settings_authoritative: AtomicBool,
 }
 
 impl ConfigService {
+    fn read_settings(&self) -> std::sync::RwLockReadGuard<'_, AppSettings> {
+        self.settings
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn write_settings(&self) -> std::sync::RwLockWriteGuard<'_, AppSettings> {
+        self.settings
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
     /// Run an async future from a synchronous context.
     /// Use the async constructors from current-thread `#[tokio::test]`.
     pub(super) fn run_async<F: std::future::Future>(f: F) -> F::Output {
@@ -43,7 +55,8 @@ impl ConfigService {
 
         Self {
             pool,
-            settings: Mutex::new(settings),
+            settings: std::sync::RwLock::new(settings),
+            write_lock: Mutex::new(()),
             settings_authoritative: AtomicBool::new(settings_authoritative),
         }
     }
@@ -61,7 +74,8 @@ impl ConfigService {
 
         Self {
             pool,
-            settings: Mutex::new(settings),
+            settings: std::sync::RwLock::new(settings),
+            write_lock: Mutex::new(()),
             settings_authoritative: AtomicBool::new(settings_authoritative),
         }
     }
@@ -78,17 +92,22 @@ impl ConfigService {
 
         Self {
             pool,
-            settings: Mutex::new(settings),
+            settings: std::sync::RwLock::new(settings),
+            write_lock: Mutex::new(()),
             settings_authoritative: AtomicBool::new(settings_authoritative),
         }
     }
 
     /// Reset persistent and in-memory settings under the same writer lock.
     pub fn reset_database(&self, app_data_dir: &std::path::Path) -> Result<(), AppError> {
-        let mut current = lock(&self.settings);
-        let next_revision = current.revision.checked_add(1).ok_or_else(|| {
-            AppError::Internal("Settings revision counter overflowed during reset".to_string())
-        })?;
+        let _writer = lock(&self.write_lock);
+        let next_revision = self
+            .read_settings()
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| {
+                AppError::Internal("Settings revision counter overflowed during reset".to_string())
+            })?;
         let pool = self.pool.clone();
         Self::run_async(async {
             crate::modules::system::api::app::app_service::reset_database_service(
@@ -102,17 +121,18 @@ impl ConfigService {
             revision: next_revision,
             ..AppSettings::default()
         };
-        *current = defaults;
+        *self.write_settings() = defaults;
         self.settings_authoritative.store(true, Ordering::Release);
         Ok(())
     }
 
     pub fn get_settings(&self) -> AppSettings {
-        lock(&self.settings).clone()
+        self.read_settings().clone()
     }
 
     pub fn set_ai_key_status(&self, has_api_key: bool) {
-        lock(&self.settings).ai.has_api_key = has_api_key;
+        let _writer = lock(&self.write_lock);
+        self.write_settings().ai.has_api_key = has_api_key;
     }
 
     /// Read a projection of the settings without cloning the whole struct.
@@ -121,7 +141,7 @@ impl ConfigService {
     /// binding — fine once per operation, wasteful when a caller only needs one
     /// field and runs per grid card or per bulk item.
     pub fn with_settings<R>(&self, read: impl FnOnce(&AppSettings) -> R) -> R {
-        read(&lock(&self.settings))
+        read(&self.read_settings())
     }
 
     /// The configured game whose mods root contains `path`, if any. Used by
@@ -207,7 +227,8 @@ impl ConfigService {
                     .to_string(),
             ));
         }
-        let mut current = lock(&self.settings);
+        let _writer = lock(&self.write_lock);
+        let current = self.get_settings();
         let mut next = current.clone();
         let output = update(&mut next)?;
         next.revision = current.revision.checked_add(1).ok_or_else(|| {
@@ -225,7 +246,7 @@ impl ConfigService {
         Self::run_async(async {
             Self::write_settings_to_db(&pool, &next, &removed_game_ids).await
         })?;
-        *current = next;
+        *self.write_settings() = next;
         Ok(output)
     }
 
@@ -380,6 +401,53 @@ fn ensure_existing_mod_paths_unchanged(
         if old_key != new_key {
             return Err(AppError::Validation(
                 "Use source recovery to change an existing game's mods directory".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_game_mod_path(
+    path: &std::path::Path,
+    app_data_dir: Option<&std::path::Path>,
+) -> Result<(), AppError> {
+    if path.as_os_str().is_empty() || !path.is_absolute() {
+        return Err(AppError::Validation(
+            "Game mods directory must be a non-empty absolute path".to_string(),
+        ));
+    }
+    let has_unc_or_device = path.components().any(|component| {
+        matches!(
+            component,
+            std::path::Component::Prefix(prefix)
+                if matches!(
+                    prefix.kind(),
+                    std::path::Prefix::UNC(..)
+                        | std::path::Prefix::VerbatimUNC(..)
+                        | std::path::Prefix::DeviceNS(..)
+                )
+        )
+    });
+    let raw = path.to_string_lossy();
+    if has_unc_or_device || raw.starts_with("\\\\.\\") || raw.starts_with("\\\\?\\UNC\\") {
+        return Err(AppError::Validation(
+            "Game mods directory cannot be a UNC or device path".to_string(),
+        ));
+    }
+    if path.parent().is_none() {
+        return Err(AppError::Validation(
+            "Game mods directory cannot be a filesystem root".to_string(),
+        ));
+    }
+    if let Some(app_data) = app_data_dir {
+        let norm_path = crate::shared::path_key::canonical_path_key_for_path(path);
+        let norm_app_data = crate::shared::path_key::canonical_path_key_for_path(app_data);
+        if norm_path == norm_app_data
+            || norm_path.starts_with(&format!("{norm_app_data}/"))
+            || norm_app_data.starts_with(&format!("{norm_path}/"))
+        {
+            return Err(AppError::Validation(
+                "Game mods directory cannot overlap the application data directory".to_string(),
             ));
         }
     }

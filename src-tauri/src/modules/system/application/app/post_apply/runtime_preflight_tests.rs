@@ -576,3 +576,35 @@ fn benchmark_runtime_preflight_pruning() {
         }
     }
 }
+
+#[test]
+fn runtime_preflight_discovers_dynamic_text_printer_namespace_for_efmi_and_upgraded_profiles() {
+    let temp = TempDir::new().unwrap();
+    let mods = temp.path().join("Mods");
+    let core = temp.path().join("Core");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::create_dir_all(&core).unwrap();
+    std::fs::write(
+        temp.path().join("d3dx.ini"),
+        "[Include]\ninclude_recursive = Mods\n",
+    )
+    .unwrap();
+    std::fs::write(
+        core.join("TextPrinter.ini"),
+        "namespace = EFMIv1\nResourceText = null\nResourceTextParams = null\n[CommandListPrintText]\nchecktextureoverride = vb0\n",
+    )
+    .unwrap();
+
+    let efmi = read_runtime_preflight_uncached(temp.path(), &mods, GameType::Efmi).unwrap();
+    assert!(efmi.renderer_available);
+    assert_eq!(efmi.text_namespace, "EFMIv1");
+
+    std::fs::write(
+        core.join("TextPrinter.ini"),
+        "namespace = GIMIv9\nResourceText = null\nResourceTextParams = null\n[CommandListPrintText]\nchecktextureoverride = vb0\n",
+    )
+    .unwrap();
+    let gimi = read_runtime_preflight_uncached(temp.path(), &mods, GameType::Gimi).unwrap();
+    assert!(gimi.renderer_available);
+    assert_eq!(gimi.text_namespace, "GIMIv9");
+}

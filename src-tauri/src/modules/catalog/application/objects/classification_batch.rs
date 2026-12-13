@@ -161,11 +161,20 @@ pub async fn preview_object_classification_batch(
             .cloned()
             .ok_or_else(|| AppError::NotFound(format!("Object '{object_id}'")))?;
         let source = Path::new(&mods_root).join(&object.folder_path);
-        let inspected = inspect_source_with_content(&InspectionRequest {
-            source_path: source.clone(),
-            planned_name: Some(object.name.clone()),
-            match_extensions: match_extensions.to_vec(),
-        })?;
+        let source_for_inspect = source.clone();
+        let planned_name = object.name.clone();
+        let extensions = match_extensions.to_vec();
+        let inspected = tokio::task::spawn_blocking(move || {
+            inspect_source_with_content(&InspectionRequest {
+                source_path: source_for_inspect,
+                planned_name: Some(planned_name),
+                match_extensions: extensions,
+            })
+        })
+        .await
+        .map_err(|error| {
+            AppError::Internal(format!("Classification inspection failed: {error}"))
+        })??;
         let canonical_suggestions = match_canonical_objects_with_prepared_content(
             &source,
             &object.name,
@@ -233,11 +242,20 @@ pub async fn apply_object_classification_batch(
             .cloned()
             .ok_or_else(|| AppError::NotFound(format!("Object '{}'", item.object_id)))?;
         let source = Path::new(&mods_root).join(&object.folder_path);
-        let inspected = inspect_source_with_content(&InspectionRequest {
-            source_path: source.clone(),
-            planned_name: Some(object.name.clone()),
-            match_extensions: match_extensions.to_vec(),
-        })?;
+        let source_for_inspect = source.clone();
+        let planned_name = object.name.clone();
+        let extensions = match_extensions.to_vec();
+        let inspected = tokio::task::spawn_blocking(move || {
+            inspect_source_with_content(&InspectionRequest {
+                source_path: source_for_inspect,
+                planned_name: Some(planned_name),
+                match_extensions: extensions,
+            })
+        })
+        .await
+        .map_err(|error| {
+            AppError::Internal(format!("Classification inspection failed: {error}"))
+        })??;
         if inspected.inspection.fingerprint != item.fingerprint {
             return Err(AppError::Validation(format!(
                 "stale_preview: object '{}' changed after classification preview",

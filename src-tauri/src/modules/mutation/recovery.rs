@@ -781,8 +781,17 @@ fn rollback_rename_into_pinned_parent(
 }
 
 fn rollback_hardlink(target: &Path, backup: &Path) -> Result<(), AppError> {
-    std::fs::remove_file(target)?;
-    std::fs::rename(backup, target)?;
+    let backup_meta = std::fs::symlink_metadata(backup)?;
+    if !backup_meta.file_type().is_file() {
+        return Err(AppError::Security(format!(
+            "Recovery backup is not a regular file: {}",
+            backup.display()
+        )));
+    }
+    if target.exists() {
+        std::fs::remove_file(target)?;
+    }
+    crate::platform::fs::rename::rename_no_replace(backup, target)?;
     Ok(())
 }
 
@@ -806,9 +815,13 @@ fn finalize_committed_step(
 }
 
 fn validate_recovery_path(path: &Path, allowed_root: &Path) -> Result<(), AppError> {
-    if !path.is_absolute() {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
         return Err(AppError::Validation(format!(
-            "Recovery path must be absolute: {}",
+            "Recovery path must be absolute without parent traversal: {}",
             path.display()
         )));
     }
@@ -824,9 +837,18 @@ fn validate_recovery_path(path: &Path, allowed_root: &Path) -> Result<(), AppErr
             path.display()
         ))
     })?;
+    if std::fs::symlink_metadata(existing)?
+        .file_type()
+        .is_symlink()
+    {
+        return Err(AppError::Security(format!(
+            "Recovery path traverses a symlink: {}",
+            existing.display()
+        )));
+    }
     let canonical_existing = std::fs::canonicalize(existing)?;
     if !canonical_existing.starts_with(&canonical_root)
-        || (path.try_exists()? && canonical_existing == canonical_root)
+        || (std::fs::symlink_metadata(path).is_ok() && canonical_existing == canonical_root)
     {
         return Err(AppError::Security(format!(
             "Recovery path escapes its configured root: {}",
@@ -849,7 +871,8 @@ fn validate_external_source_path(path: &Path, allowed_root: &Path) -> Result<(),
 }
 
 fn nearest_existing_ancestor(path: &Path) -> Option<&Path> {
-    path.ancestors().find(|candidate| candidate.exists())
+    path.ancestors()
+        .find(|candidate| std::fs::symlink_metadata(candidate).is_ok())
 }
 
 #[cfg(test)]

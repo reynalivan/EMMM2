@@ -48,6 +48,7 @@ pub fn discover_reload_key(d3dx_ini_path: &Path) -> Result<ReloadKeyConfig, AppE
 
     let mut in_hunting_section = false;
     let mut reload_config_key = None;
+    let mut last_error: Option<AppError> = None;
 
     for line in content.lines() {
         let trimmed = line.trim();
@@ -70,18 +71,27 @@ pub fn discover_reload_key(d3dx_ini_path: &Path) -> Result<ReloadKeyConfig, AppE
             .unwrap_or_default()
             .trim();
         if key_part.trim().eq_ignore_ascii_case("reload_config") {
-            reload_config_key = Some(normalize_reload_binding(value)?);
+            match normalize_reload_binding(value) {
+                Ok(key) => {
+                    reload_config_key = Some(key);
+                }
+                Err(error) => {
+                    last_error = Some(error);
+                }
+            }
         }
     }
 
-    Ok(ReloadKeyConfig {
-        reload_config_key: reload_config_key.ok_or_else(|| {
-            AppError::Validation(format!(
-                "NeedsManualReload: [Hunting] reload_config is not bound in {}",
-                d3dx_ini_path.display()
-            ))
-        })?,
-    })
+    if let Some(reload_config_key) = reload_config_key {
+        return Ok(ReloadKeyConfig { reload_config_key });
+    }
+    if let Some(error) = last_error {
+        return Err(error);
+    }
+    Err(AppError::Validation(format!(
+        "NeedsManualReload: [Hunting] reload_config is not bound in {}",
+        d3dx_ini_path.display()
+    )))
 }
 
 pub fn discover_reload_key_for_game(game: &GameConfig) -> Result<ReloadKeyConfig, AppError> {
@@ -106,11 +116,12 @@ fn normalize_reload_binding(value: &str) -> Result<String, AppError> {
             continue;
         }
 
-        let modifier = match token.as_str() {
-            "ctrl" | "control" => Some("Ctrl"),
-            "shift" => Some("Shift"),
-            "alt" | "menu" => Some("Alt"),
-            "meta" | "win" | "windows" | "super" => Some("Meta"),
+        let key_token = token.strip_prefix("vk_").unwrap_or(&token);
+        let modifier = match key_token {
+            "ctrl" | "control" | "lctrl" | "rctrl" | "lcontrol" | "rcontrol" => Some("Ctrl"),
+            "shift" | "lshift" | "rshift" => Some("Shift"),
+            "alt" | "menu" | "lalt" | "ralt" | "lmenu" | "rmenu" => Some("Alt"),
+            "meta" | "win" | "windows" | "super" | "lwin" | "rwin" => Some("Meta"),
             _ => None,
         };
         if let Some(modifier) = modifier {
@@ -120,13 +131,12 @@ fn normalize_reload_binding(value: &str) -> Result<String, AppError> {
             continue;
         }
 
-        let key = token.strip_prefix("vk_").unwrap_or(&token);
-        if key.starts_with("xb_") || key.starts_with("gamepad_") {
+        if key_token.starts_with("xb_") || key_token.starts_with("gamepad_") {
             return Err(AppError::Validation(format!(
                 "Controller-only reload binding is not replayable: {value}"
             )));
         }
-        if main_key.replace(key.to_ascii_uppercase()).is_some() {
+        if main_key.replace(key_token.to_ascii_uppercase()).is_some() {
             return Err(AppError::Validation(format!(
                 "Reload binding must contain exactly one keyboard key: {value}"
             )));

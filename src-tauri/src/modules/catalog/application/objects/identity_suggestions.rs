@@ -181,35 +181,8 @@ pub async fn status(
         result.catalog_version = Some(pack.version().to_string());
         return Ok(result);
     }
-    let suggested_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM object_identity_checks checks
-         JOIN objects object ON object.id = checks.object_id
-         WHERE checks.game_id = ?
-           AND checks.catalog_id = ?
-           AND checks.catalog_version = ?
-           AND checks.matcher_revision = ?
-           AND checks.object_revision = object.updated_at
-           AND checks.candidate_entry_key IS NOT NULL
-           AND checks.match_status = 'auto_matched'
-           AND checks.confidence_percentage >= 75
-           AND object.matched_entry_key IS NULL
-           AND NOT EXISTS (SELECT 1 FROM object_runtime_projection projection
-             WHERE projection.game_id = object.game_id AND projection.object_id = object.id
-               AND projection.has_naming_conflict = 1)
-           AND NOT EXISTS (
-             SELECT 1 FROM object_identity_dismissals dismissals
-             WHERE dismissals.game_id = checks.game_id
-               AND dismissals.object_id = checks.object_id
-               AND dismissals.catalog_id = checks.catalog_id
-               AND dismissals.candidate_entry_key = checks.candidate_entry_key
-           )",
-    )
-    .bind(game_id)
-    .bind(pack.id())
-    .bind(pack.version())
-    .bind(MATCHER_REVISION)
-    .fetch_one(pool)
-    .await?;
+    let suggested_count =
+        count_active_suggestions(pool, game_id, pack.id(), pack.version()).await?;
     let job = app
         .state::<IdentitySuggestionState>()
         .inner()
@@ -514,5 +487,123 @@ fn empty_status(state: &str) -> ObjectIdentitySuggestionStatus {
         failed_count: 0,
         has_keyviewer_targets: false,
         message: None,
+    }
+}
+
+async fn count_active_suggestions(
+    pool: &SqlitePool,
+    game_id: &str,
+    catalog_id: &str,
+    catalog_version: &str,
+) -> Result<i64, AppError> {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM object_identity_checks checks
+         JOIN objects object ON object.id = checks.object_id
+         WHERE checks.game_id = ?
+           AND checks.catalog_id = ?
+           AND checks.catalog_version = ?
+           AND checks.matcher_revision = ?
+           AND checks.object_revision = object.updated_at
+           AND checks.candidate_entry_key IS NOT NULL
+           AND checks.match_status = 'auto_matched'
+           AND checks.confidence_percentage >= 75
+           AND object.matched_entry_key IS NULL
+           AND NOT EXISTS (SELECT 1 FROM object_runtime_projection projection
+             WHERE projection.game_id = object.game_id AND projection.object_id = object.id
+               AND projection.has_naming_conflict = 1)
+           AND NOT EXISTS (
+             SELECT 1 FROM object_identity_dismissals dismissals
+             WHERE dismissals.game_id = checks.game_id
+               AND dismissals.object_id = checks.object_id
+               AND dismissals.catalog_id = checks.catalog_id
+               AND dismissals.candidate_entry_key = checks.candidate_entry_key
+           )",
+    )
+    .bind(game_id)
+    .bind(catalog_id)
+    .bind(catalog_version)
+    .bind(MATCHER_REVISION)
+    .fetch_one(pool)
+    .await?;
+    Ok(count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn count_active_suggestions_filters_dismissals_and_naming_conflicts() {
+        let context = crate::test_utils::init_test_db().await;
+        let pool = &context.pool;
+        let game_id = "game-1";
+
+        sqlx::query(
+            "INSERT INTO games (id, name, game_type, path, mods_path) VALUES (?, 'Test Game', 1, 'E:/Game', 'E:/Mods')",
+        )
+        .bind(game_id)
+        .execute(pool)
+        .await
+        .unwrap();
+
+        for (obj_id, rev) in [
+            ("obj-1", "2026-01-01"),
+            ("obj-2", "2026-01-01"),
+            ("obj-3", "2026-01-01"),
+        ] {
+            sqlx::query(
+                "INSERT INTO objects (id, game_id, name, folder_path, object_type, updated_at)
+                 VALUES (?, ?, ?, ?, 'Character', ?)",
+            )
+            .bind(obj_id)
+            .bind(game_id)
+            .bind(obj_id)
+            .bind(obj_id)
+            .bind(rev)
+            .execute(pool)
+            .await
+            .unwrap();
+
+            sqlx::query(
+                "INSERT INTO object_identity_checks (
+                    game_id, object_id, object_revision, source_fingerprint,
+                    catalog_id, catalog_version, matcher_revision,
+                    candidate_entry_key, candidate_name, confidence_percentage,
+                    match_status, evidence_json
+                 ) VALUES (?, ?, ?, '{}', 'cat-1', 'v1', ?, ?, ?, 90, 'auto_matched', '[]')",
+            )
+            .bind(game_id)
+            .bind(obj_id)
+            .bind(rev)
+            .bind(MATCHER_REVISION)
+            .bind(format!("key-{obj_id}"))
+            .bind(format!("Name {obj_id}"))
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+
+        sqlx::query(
+            "INSERT INTO object_identity_dismissals (game_id, object_id, catalog_id, candidate_entry_key)
+             VALUES (?, 'obj-2', 'cat-1', 'key-obj-2')",
+        )
+        .bind(game_id)
+        .execute(pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO object_runtime_projection (game_id, object_id, has_naming_conflict)
+             VALUES (?, 'obj-3', 1)",
+        )
+        .bind(game_id)
+        .execute(pool)
+        .await
+        .unwrap();
+
+        let count = count_active_suggestions(pool, game_id, "cat-1", "v1")
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
     }
 }

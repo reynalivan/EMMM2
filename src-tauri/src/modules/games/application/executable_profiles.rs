@@ -138,7 +138,13 @@ pub(crate) fn inspect_game_executable(
         .into());
     }
     let markers: &[&str] = match game_type {
-        GameType::Gimi => &["GenshinImpact_Data"],
+        GameType::Gimi => {
+            if name.eq_ignore_ascii_case("YuanShen.exe") {
+                &["YuanShen_Data"]
+            } else {
+                &["GenshinImpact_Data"]
+            }
+        }
         GameType::Srmi => &["StarRail_Data"],
         GameType::Zzmi => &["ZenlessZoneZero_Data"],
         GameType::Wwmi => &["Client", "Engine"],
@@ -195,4 +201,24 @@ pub fn resolve_process_executable(
             .map(|candidate| PathBuf::from(candidate.process_executable_path));
     }
     Some(configured.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gimi_yuanshen_exe_validates_with_yuanshen_data_marker() {
+        let root = tempfile::tempdir().unwrap();
+        let exe = root.path().join("YuanShen.exe");
+        let data = root.path().join("YuanShen_Data");
+        std::fs::write(&exe, b"mz").unwrap();
+        std::fs::create_dir(&data).unwrap();
+
+        let candidate = inspect_game_executable(GameType::Gimi, &exe.to_string_lossy())
+            .ok()
+            .expect("valid YuanShen.exe");
+        assert_eq!(candidate.game_type, GameType::Gimi);
+        assert!(candidate.executable_path.ends_with("YuanShen.exe"));
+    }
 }

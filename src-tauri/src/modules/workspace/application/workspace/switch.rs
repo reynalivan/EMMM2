@@ -278,24 +278,18 @@ impl PreparedWorkspaceSwitch {
                 } else {
                     WorkspaceSwitchStatus::Applied
                 };
-                Ok(WorkspaceSwitchResult {
+                Ok(base_switch_result(
                     status,
-                    primary_path: Some(outcome.next_path.clone()),
-                    changed_folder_paths: changed_folder_paths.clone(),
-                    changed_object_ids: vec![outcome.object_id.clone()],
-                    duplicates: Vec::new(),
-                    parent_enable_requirement: None,
-                    impact: build_switch_impact(
+                    Some(outcome.next_path.clone()),
+                    changed_folder_paths.clone(),
+                    vec![outcome.object_id.clone()],
+                    build_switch_impact(
                         Some(&outcome.original_path),
                         Some(&outcome.next_path),
                         &changed_folder_paths,
                         std::slice::from_ref(&outcome.object_id),
                     ),
-                    sync_warning: None,
-                    runtime_sync_generation: None,
-                    source_epoch: None,
-                    disk_revision: None,
-                })
+                ))
             }
             Self::Objects(prepared_objects) => {
                 let mut applied = Vec::new();
@@ -349,98 +343,15 @@ impl PreparedWorkspaceSwitch {
                 let mut impact =
                     build_switch_impact(None, None, &changed_folder_paths, &changed_object_ids);
                 impact.rewrites = rewrites;
-                Ok(WorkspaceSwitchResult {
+                Ok(base_switch_result(
                     status,
-                    primary_path: None,
+                    None,
                     changed_folder_paths,
                     changed_object_ids,
-                    duplicates: Vec::new(),
-                    parent_enable_requirement: None,
                     impact,
-                    sync_warning: None,
-                    runtime_sync_generation: None,
-                    source_epoch: None,
-                    disk_revision: None,
-                })
+                ))
             }
-            Self::Mod(prepared) => {
-                let cancel = AtomicBool::new(false);
-                let mut executions: Vec<(
-                    &crate::modules::library::application::mods::bulk::PreparedBulkToggle,
-                    Vec<u32>,
-                )> = Vec::new();
-                let mut success = Vec::new();
-                let mut rewrites = Vec::new();
-                for batch in &prepared.batches {
-                    let execution = crate::modules::library::application::mods::bulk::execute_prepared_bulk_toggle(
-                        app,
-                        watcher,
-                        batch,
-                        &cancel,
-                        "workspace-switch",
-                        false,
-                    ).await;
-                    if !execution.result.failures.is_empty() {
-                        for (rollback_batch, rollback_sequences) in executions.iter().rev() {
-                            if let Err(error) = crate::modules::library::application::mods::bulk::rollback_prepared_bulk_toggle(
-                                watcher,
-                                rollback_batch,
-                                rollback_sequences,
-                            ).await {
-                                return Err(PreparedWorkspaceExecutionError::Compensation(error));
-                            }
-                        }
-                        if let Err(error) = crate::modules::library::application::mods::bulk::rollback_prepared_bulk_toggle(
-                            watcher,
-                            batch,
-                            &execution.applied_sequences,
-                        ).await {
-                            return Err(PreparedWorkspaceExecutionError::Compensation(error));
-                        }
-                        return Err(PreparedWorkspaceExecutionError::Apply(
-                            execution.result.failures[0].error.clone(),
-                        ));
-                    }
-                    success.extend(execution.result.success.iter().cloned());
-                    rewrites.extend(execution.result.path_rewrites.iter().cloned());
-                    executions.push((batch, execution.applied_sequences));
-                }
-
-                rewrites.extend(prepared.logical_rewrites.iter().cloned());
-                let primary_path = Some(prepared.final_target_path.clone());
-                let mut seen = HashSet::new();
-                let changed_folder_paths = rewrites
-                    .iter()
-                    .flat_map(|rewrite| [rewrite.old_path.clone(), rewrite.new_path.clone()])
-                    .chain(success)
-                    .filter(|path| seen.insert(path.clone()))
-                    .collect::<Vec<_>>();
-                let status = if rewrites.is_empty() {
-                    WorkspaceSwitchStatus::Noop
-                } else {
-                    WorkspaceSwitchStatus::Applied
-                };
-                let mut impact = build_switch_impact(
-                    Some(&prepared.target_path),
-                    primary_path.as_deref(),
-                    &changed_folder_paths,
-                    &prepared.changed_object_ids,
-                );
-                impact.rewrites = rewrites;
-                Ok(WorkspaceSwitchResult {
-                    status,
-                    primary_path,
-                    changed_folder_paths,
-                    changed_object_ids: prepared.changed_object_ids.clone(),
-                    duplicates: prepared.duplicates.clone(),
-                    parent_enable_requirement: None,
-                    impact,
-                    sync_warning: None,
-                    runtime_sync_generation: None,
-                    source_epoch: None,
-                    disk_revision: None,
-                })
-            }
+            Self::Mod(prepared) => prepared.execute_batches(Some(app), watcher).await,
         }
     }
 
@@ -466,6 +377,28 @@ impl PreparedWorkspaceSwitch {
                 Ok(())
             }
         }
+    }
+}
+
+fn base_switch_result(
+    status: WorkspaceSwitchStatus,
+    primary_path: Option<String>,
+    changed_folder_paths: Vec<String>,
+    changed_object_ids: Vec<String>,
+    impact: WorkspaceImpact,
+) -> WorkspaceSwitchResult {
+    WorkspaceSwitchResult {
+        status,
+        primary_path,
+        changed_folder_paths,
+        changed_object_ids,
+        duplicates: Vec::new(),
+        parent_enable_requirement: None,
+        impact,
+        sync_warning: None,
+        runtime_sync_generation: None,
+        source_epoch: None,
+        disk_revision: None,
     }
 }
 
@@ -563,8 +496,11 @@ pub async fn prepare_switch(
         input.desired_enabled,
     )
     .await?;
-    let validated_target =
-        crate::platform::fs::guard::validate_path(config, &input.game_id, &resolved_target.path)?;
+    let validated_target = crate::platform::fs::guard::validate_mod_target_path(
+        config,
+        &input.game_id,
+        &resolved_target.path,
+    )?;
     let configured_mods_root = config
         .mods_root_for(&input.game_id)
         .ok_or_else(|| AppError::NotFound("Game mods path not found".to_string()))?;
@@ -694,7 +630,7 @@ fn prepare_normal_leaf_switch(
     else {
         return Ok(None);
     };
-    let validated = crate::platform::fs::guard::validate_path(
+    let validated = crate::platform::fs::guard::validate_mod_target_path(
         config,
         &input.game_id,
         &physical_path.to_string_lossy(),
@@ -769,14 +705,7 @@ fn prepare_normal_leaf_switch(
     })))
 }
 
-fn rebase_path(mut path: PathBuf, rewrites: &[(PathBuf, PathBuf)]) -> PathBuf {
-    for (old_path, new_path) in rewrites {
-        if let Ok(suffix) = path.strip_prefix(old_path) {
-            path = new_path.join(suffix);
-        }
-    }
-    path
-}
+use crate::shared::path_key::rebase_path;
 
 fn has_disabled_component(path: &Path) -> bool {
     path.components().any(|component| {
@@ -1072,8 +1001,11 @@ pub async fn prepare_randomized_loadout_switch(
 
     for target_value in target_values {
         let resolved_target = resolve_mod_target_path(pool, game_id, target_value, true).await?;
-        let validated_target =
-            crate::platform::fs::guard::validate_path(config, game_id, &resolved_target.path)?;
+        let validated_target = crate::platform::fs::guard::validate_mod_target_path(
+            config,
+            game_id,
+            &resolved_target.path,
+        )?;
         for object_id in resolved_target.changed_object_ids {
             if exclusive_object_ids.contains(&object_id) {
                 let sibling_paths =
@@ -1250,6 +1182,97 @@ fn build_switch_impact(
         changed_folder_paths: changed_folder_paths.to_vec(),
         refresh_scopes: default_switch_refresh_scopes(),
         warnings: Vec::new(),
+    }
+}
+
+impl PreparedModSwitch {
+    pub(crate) async fn execute_batches(
+        &self,
+        app: Option<&tauri::AppHandle>,
+        watcher: &WatcherState,
+    ) -> Result<WorkspaceSwitchResult, PreparedWorkspaceExecutionError> {
+        let cancel = AtomicBool::new(false);
+        let mut executions: Vec<(
+            &crate::modules::library::application::mods::bulk::PreparedBulkToggle,
+            Vec<u32>,
+        )> = Vec::new();
+        let mut success = Vec::new();
+        let mut rewrites = Vec::new();
+        for batch in &self.batches {
+            let execution = crate::modules::library::application::mods::bulk::execute_prepared_bulk_toggle_maybe_app(
+                app,
+                watcher,
+                batch,
+                &cancel,
+                "workspace-switch",
+                false,
+            )
+            .await;
+            if !execution.result.failures.is_empty() {
+                if let Err(error) =
+                    crate::modules::library::application::mods::bulk::rollback_prepared_bulk_toggle(
+                        watcher,
+                        batch,
+                        &execution.applied_sequences,
+                    )
+                    .await
+                {
+                    return Err(PreparedWorkspaceExecutionError::Compensation(error));
+                }
+                for (rollback_batch, rollback_sequences) in executions.iter().rev() {
+                    if let Err(error) = crate::modules::library::application::mods::bulk::rollback_prepared_bulk_toggle(
+                        watcher,
+                        rollback_batch,
+                        rollback_sequences,
+                    )
+                    .await
+                    {
+                        return Err(PreparedWorkspaceExecutionError::Compensation(error));
+                    }
+                }
+                return Err(PreparedWorkspaceExecutionError::Apply(
+                    execution.result.failures[0].error.clone(),
+                ));
+            }
+            success.extend(execution.result.success.iter().cloned());
+            rewrites.extend(execution.result.path_rewrites.iter().cloned());
+            executions.push((batch, execution.applied_sequences));
+        }
+
+        rewrites.extend(self.logical_rewrites.iter().cloned());
+        let primary_path = Some(self.final_target_path.clone());
+        let mut seen = HashSet::new();
+        let changed_folder_paths = rewrites
+            .iter()
+            .flat_map(|rewrite| [rewrite.old_path.clone(), rewrite.new_path.clone()])
+            .chain(success)
+            .filter(|path| seen.insert(path.clone()))
+            .collect::<Vec<_>>();
+        let status = if rewrites.is_empty() {
+            WorkspaceSwitchStatus::Noop
+        } else {
+            WorkspaceSwitchStatus::Applied
+        };
+        let mut impact = build_switch_impact(
+            Some(&self.target_path),
+            primary_path.as_deref(),
+            &changed_folder_paths,
+            &self.changed_object_ids,
+        );
+        impact.rewrites = rewrites;
+        Ok(WorkspaceSwitchResult {
+            status,
+            primary_path,
+            changed_folder_paths,
+            changed_object_ids: self.changed_object_ids.clone(),
+            duplicates: self.duplicates.clone(),
+            parent_enable_requirement: None,
+            impact,
+            sync_warning: None,
+            runtime_sync_generation: None,
+            source_epoch: None,
+            disk_revision: None,
+        })
     }
 }
 

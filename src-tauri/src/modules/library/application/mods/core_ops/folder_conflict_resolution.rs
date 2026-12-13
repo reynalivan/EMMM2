@@ -178,62 +178,6 @@ fn reject_occupied_destination_from_index(
     Ok(())
 }
 
-#[cfg(test)]
-fn rollback_pending(pending: &[PendingRename]) -> Result<(), AppError> {
-    let mut failures = Vec::new();
-    for rename in pending {
-        if rename.target_path.exists() && !rename.stage_path.exists() && !rename.old_path.exists() {
-            if let Err(error) = require_expected_identity(
-                &rename.target_path,
-                &rename.expected_identity,
-            )
-            .and_then(|_| {
-                rename_no_replace(&rename.target_path, &rename.stage_path).map_err(AppError::from)
-            }) {
-                failures.push(format!(
-                    "'{}' to '{}': {error}",
-                    rename.target_path.display(),
-                    rename.stage_path.display()
-                ));
-            }
-        }
-    }
-    for rename in pending.iter().rev() {
-        if rename.stage_path.exists() && !rename.old_path.exists() {
-            if let Err(error) = require_expected_identity(
-                &rename.stage_path,
-                &rename.expected_identity,
-            )
-            .and_then(|_| {
-                rename_no_replace(&rename.stage_path, &rename.old_path).map_err(AppError::from)
-            }) {
-                failures.push(format!(
-                    "'{}' to '{}': {error}",
-                    rename.stage_path.display(),
-                    rename.old_path.display()
-                ));
-            }
-        }
-        if !has_expected_identity(&rename.old_path, &rename.expected_identity)
-            || rename.stage_path.exists()
-            || rename.target_path.exists()
-        {
-            failures.push(format!(
-                "rollback state for '{}' could not be verified",
-                rename.old_path.display()
-            ));
-        }
-    }
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(AppError::Io(format!(
-            "Failed to roll back conflict rename(s): {}",
-            failures.join("; ")
-        )))
-    }
-}
-
 /// Rename one complete current conflict group on disk and return every exact
 /// rewrite. It deliberately does not touch SQLite or collection references.
 pub fn plan_folder_conflict_renames(
@@ -551,69 +495,7 @@ pub async fn rollback_folder_conflict_rename_plan_with_retry(
 }
 
 #[cfg(test)]
-pub fn apply_folder_conflict_rename_plan(
-    suppressor: &Arc<WatcherSuppressor>,
-    plan: &FolderConflictRenamePlan,
-) -> Result<Vec<FolderPathRename>, AppError> {
-    let suppressed = plan
-        .pending
-        .iter()
-        .flat_map(|rename| [&rename.old_path, &rename.stage_path, &rename.target_path]);
-    let _guard = suppressor.suppress_paths(suppressed);
-
-    for (index, rename) in plan.pending.iter().enumerate() {
-        if let Err(error) = require_expected_identity(&rename.old_path, &rename.expected_identity)
-            .and_then(|_| require_free(&rename.stage_path))
-            .and_then(|_| {
-                rename_no_replace(&rename.old_path, &rename.stage_path).map_err(AppError::from)
-            })
-        {
-            return match rollback_pending(&plan.pending[..index]) {
-                Ok(()) => Err(AppError::Io(format!(
-                    "Failed to stage conflict rename: {error}"
-                ))),
-                Err(rollback_error) => Err(AppError::Io(format!(
-                    "Failed to stage conflict rename: {error}; rollback failed: {rollback_error}"
-                ))),
-            };
-        }
-    }
-    for rename in &plan.pending {
-        if let Err(error) = require_expected_identity(&rename.stage_path, &rename.expected_identity)
-            .and_then(|_| require_free(&rename.target_path))
-            .and_then(|_| {
-                rename_no_replace(&rename.stage_path, &rename.target_path).map_err(AppError::from)
-            })
-        {
-            return match rollback_pending(&plan.pending) {
-                Ok(()) => Err(AppError::Io(format!(
-                    "Failed to apply conflict rename: {error}"
-                ))),
-                Err(rollback_error) => Err(AppError::Io(format!(
-                    "Failed to apply conflict rename: {error}; rollback failed: {rollback_error}"
-                ))),
-            };
-        }
-    }
-
-    Ok(plan.rewrites())
-}
-
-#[cfg(test)]
-pub fn rollback_folder_conflict_rename_plan(
-    suppressor: &Arc<WatcherSuppressor>,
-    plan: &FolderConflictRenamePlan,
-) -> Result<(), AppError> {
-    let suppressed = plan
-        .pending
-        .iter()
-        .flat_map(|rename| [&rename.old_path, &rename.stage_path, &rename.target_path]);
-    let _guard = suppressor.suppress_paths(suppressed);
-    rollback_pending(&plan.pending)
-}
-
-#[cfg(test)]
-pub fn apply_folder_conflict_renames(
+async fn apply_folder_conflict_renames_for_test(
     mods_root: &Path,
     game_id: &str,
     suppressor: &Arc<WatcherSuppressor>,
@@ -621,7 +503,7 @@ pub fn apply_folder_conflict_renames(
     renames: &[FolderConflictRename],
 ) -> Result<Vec<FolderPathRename>, AppError> {
     let plan = plan_folder_conflict_renames(mods_root, game_id, group_id, renames)?;
-    apply_folder_conflict_rename_plan(suppressor, &plan)
+    apply_folder_conflict_rename_plan_with_retry(suppressor, &plan).await
 }
 
 #[cfg(test)]
@@ -666,8 +548,8 @@ mod tests {
         .remove(0)
     }
 
-    #[test]
-    fn prepared_conflict_rename_rejects_replacement_source() {
+    #[tokio::test]
+    async fn prepared_conflict_rename_rejects_replacement_source() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let source = root.join("Alice").join("Blue");
@@ -698,8 +580,10 @@ mod tests {
         fs::rename(&source, &parked).unwrap();
         create_terminal_mod(&source);
 
-        let error = apply_folder_conflict_rename_plan(&WatcherState::new().suppressor, &plan)
-            .expect_err("replacement source must be rejected");
+        let error =
+            apply_folder_conflict_rename_plan_with_retry(&WatcherState::new().suppressor, &plan)
+                .await
+                .expect_err("replacement source must be rejected");
         assert!(error.to_string().contains("changed"));
         assert!(source.exists());
         assert!(parked.exists());
@@ -707,8 +591,8 @@ mod tests {
         assert!(!root.join("Alice").join("Blue One").exists());
     }
 
-    #[test]
-    fn conflict_rollback_rejects_replacement_target() {
+    #[tokio::test]
+    async fn conflict_rollback_rejects_replacement_target() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let source = root.join("Alice").join("Blue");
@@ -733,13 +617,16 @@ mod tests {
         )
         .unwrap();
         let watcher = WatcherState::new();
-        apply_folder_conflict_rename_plan(&watcher.suppressor, &plan).unwrap();
+        apply_folder_conflict_rename_plan_with_retry(&watcher.suppressor, &plan)
+            .await
+            .unwrap();
         let target = root.join("Alice").join("Blue One");
         let parked = root.join("parked");
         fs::rename(&target, &parked).unwrap();
         create_terminal_mod(&target);
 
-        let error = rollback_folder_conflict_rename_plan(&watcher.suppressor, &plan)
+        let error = rollback_folder_conflict_rename_plan_with_retry(&watcher.suppressor, &plan)
+            .await
             .expect_err("replacement target must be rejected");
         assert!(error.to_string().contains("changed"));
         assert!(target.exists());
@@ -747,8 +634,8 @@ mod tests {
         assert!(!source.exists());
     }
 
-    #[test]
-    fn prepared_conflict_rename_rejects_late_destination() {
+    #[tokio::test]
+    async fn prepared_conflict_rename_rejects_late_destination() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let source = root.join("Alice").join("Blue");
@@ -775,16 +662,18 @@ mod tests {
         let late_target = root.join("Alice").join("Blue One");
         create_terminal_mod(&late_target);
 
-        let error = apply_folder_conflict_rename_plan(&WatcherState::new().suppressor, &plan)
-            .expect_err("late destination must be preserved");
+        let error =
+            apply_folder_conflict_rename_plan_with_retry(&WatcherState::new().suppressor, &plan)
+                .await
+                .expect_err("late destination must be preserved");
         assert!(error.to_string().contains("not free"));
         assert!(source.exists());
         assert!(other.exists());
         assert!(late_target.join("mod.ini").exists());
     }
 
-    #[test]
-    fn batch_rename_preserves_prefix_and_returns_exact_rewrites() {
+    #[tokio::test]
+    async fn batch_rename_preserves_prefix_and_returns_exact_rewrites() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let enabled = root.join("Alice").join("Blue");
@@ -795,7 +684,7 @@ mod tests {
         let watcher = WatcherState::new();
         let group = conflict_group(root);
 
-        let rewrites = apply_folder_conflict_renames(
+        let rewrites = apply_folder_conflict_renames_for_test(
             root,
             "game",
             &watcher.suppressor,
@@ -811,6 +700,7 @@ mod tests {
                 },
             ],
         )
+        .await
         .unwrap();
 
         assert_eq!(rewrites.len(), 2);
@@ -827,8 +717,8 @@ mod tests {
         assert!(root.join("Alice").join("DISABLED Blue Two").is_dir());
     }
 
-    #[test]
-    fn batch_rename_rejects_windows_reserved_names_without_writes() {
+    #[tokio::test]
+    async fn batch_rename_rejects_windows_reserved_names_without_writes() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let enabled = root.join("Alice").join("Blue");
@@ -838,7 +728,7 @@ mod tests {
         let watcher = WatcherState::new();
         let group = conflict_group(root);
 
-        let error = apply_folder_conflict_renames(
+        let error = apply_folder_conflict_renames_for_test(
             root,
             "game",
             &watcher.suppressor,
@@ -854,6 +744,7 @@ mod tests {
                 },
             ],
         )
+        .await
         .unwrap_err();
 
         assert!(error.to_string().contains("reserved"));
@@ -861,8 +752,8 @@ mod tests {
         assert!(disabled.is_dir());
     }
 
-    #[test]
-    fn batch_rename_rejects_disabled_prefix_in_base_name_without_writes() {
+    #[tokio::test]
+    async fn batch_rename_rejects_disabled_prefix_in_base_name_without_writes() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let enabled = root.join("Alice").join("Blue");
@@ -872,7 +763,7 @@ mod tests {
         let watcher = WatcherState::new();
         let group = conflict_group(root);
 
-        let error = apply_folder_conflict_renames(
+        let error = apply_folder_conflict_renames_for_test(
             root,
             "game",
             &watcher.suppressor,
@@ -888,6 +779,7 @@ mod tests {
                 },
             ],
         )
+        .await
         .unwrap_err();
 
         assert!(error.to_string().contains("DISABLED prefix"));
@@ -895,8 +787,8 @@ mod tests {
         assert!(disabled.is_dir());
     }
 
-    #[test]
-    fn batch_rename_rejects_unchanged_normalized_identity_conflict() {
+    #[tokio::test]
+    async fn batch_rename_rejects_unchanged_normalized_identity_conflict() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let enabled = root.join("Alice").join("Blue");
@@ -906,7 +798,7 @@ mod tests {
         let watcher = WatcherState::new();
         let group = conflict_group(root);
 
-        let error = apply_folder_conflict_renames(
+        let error = apply_folder_conflict_renames_for_test(
             root,
             "game",
             &watcher.suppressor,
@@ -922,6 +814,7 @@ mod tests {
                 },
             ],
         )
+        .await
         .unwrap_err();
 
         assert!(error.to_string().contains("identity conflicts"));

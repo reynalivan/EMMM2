@@ -350,6 +350,7 @@ async fn benchmark_projection_phases_isolated() {
                 change_summary: &mut summary,
                 protected_object_keys: &HashSet::new(),
                 protected_mod_keys: &HashSet::new(),
+                metadata_observations: None,
                 on_progress: None,
             },
         )

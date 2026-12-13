@@ -23,7 +23,9 @@ pub async fn list_mod_ini_files(
     folder_path: String,
 ) -> Result<Vec<IniFileEntry>, AppError> {
     let mod_root = validate_path(&config, &game_id, &folder_path)?;
-    list_mod_ini_files_inner(&mod_root)
+    tokio::task::spawn_blocking(move || list_mod_ini_files_inner(&mod_root))
+        .await
+        .map_err(|error| AppError::Io(error.to_string()))?
 }
 
 #[specta::specta]
@@ -35,7 +37,9 @@ pub async fn read_mod_ini(
     file_name: String,
 ) -> Result<IniDocument, AppError> {
     let mod_root = validate_path(&config, &game_id, &folder_path)?;
-    read_mod_ini_inner(&mod_root, &file_name)
+    tokio::task::spawn_blocking(move || read_mod_ini_inner(&mod_root, &file_name))
+        .await
+        .map_err(|error| AppError::Io(error.to_string()))?
 }
 
 #[specta::specta]
@@ -116,7 +120,11 @@ pub async fn list_mod_preview_images_with_visibility(
     folder_path: String,
 ) -> Result<Vec<ModPreviewImage>, AppError> {
     let mod_root = validate_path(&config, &game_id, &folder_path)?;
-    crate::modules::library::application::mods::preview_ops::list_mod_preview_images_with_visibility_inner(&mod_root)
+    tokio::task::spawn_blocking(move || {
+        crate::modules::library::application::mods::preview_ops::list_mod_preview_images_with_visibility_inner(&mod_root)
+    })
+    .await
+    .map_err(|error| AppError::Io(error.to_string()))?
 }
 
 #[specta::specta]
@@ -145,12 +153,17 @@ pub async fn set_mod_preview_image_hidden(
     crate::modules::reconciliation::application::disk_reconcile::emit::ensure_initial_recovery_allows_mutation(&app, &game_id)?;
     folder_proof.validate(&config)?;
     image_proof.validate(&image)?;
+    let canonical_image = image.to_string_lossy().into_owned();
     let guard = watcher.suppressor.suppress_paths([mod_root.as_ref()]);
-    crate::modules::library::application::mods::preview_ops::set_mod_preview_image_hidden_inner(
-        &mod_root,
-        &image.to_string_lossy(),
-        hidden,
-    )?;
+    tokio::task::spawn_blocking(move || {
+        crate::modules::library::application::mods::preview_ops::set_mod_preview_image_hidden_inner(
+            &mod_root,
+            &canonical_image,
+            hidden,
+        )
+    })
+    .await
+    .map_err(|error| AppError::Io(error.to_string()))??;
     drop(guard);
     drop(lock);
     Ok(())
@@ -188,7 +201,11 @@ pub async fn save_mod_preview_image(
     crate::modules::reconciliation::application::disk_reconcile::emit::ensure_initial_recovery_allows_mutation(&app, &game_id)?;
     folder_proof.validate(&config)?;
     let guard = watcher.suppressor.suppress_paths([mod_root.as_ref()]);
-    let saved = save_mod_preview_image_inner(&mod_root, &object_name, &image_data)?;
+    let saved = tokio::task::spawn_blocking(move || {
+        save_mod_preview_image_inner(&mod_root, &object_name, &image_data)
+    })
+    .await
+    .map_err(|error| AppError::Io(error.to_string()))??;
     drop(lock);
     drop(guard);
     Ok(saved)
@@ -225,11 +242,18 @@ pub async fn remove_mod_preview_image(
     crate::modules::reconciliation::application::disk_reconcile::emit::ensure_initial_recovery_allows_mutation(&app, &game_id)?;
     folder_proof.validate(&config)?;
     image_proof.validate(&image)?;
+    let canonical_image = image.to_string_lossy().into_owned();
     let guard = watcher.suppressor.suppress_paths([mod_root.as_ref()]);
-    remove_mod_preview_image_inner(&mod_root, &image_path)?;
-    crate::platform::images::thumbnail_cache::ThumbnailCache::invalidate_folder(
-        &mod_root.to_string_lossy(),
-    );
+    let mod_root_for_cache = mod_root.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), AppError> {
+        remove_mod_preview_image_inner(&mod_root, &canonical_image)?;
+        crate::platform::images::thumbnail_cache::ThumbnailCache::invalidate_folder(
+            &mod_root_for_cache.to_string_lossy(),
+        );
+        Ok(())
+    })
+    .await
+    .map_err(|error| AppError::Io(error.to_string()))??;
     drop(lock);
     drop(guard);
     Ok(())
@@ -263,10 +287,15 @@ pub async fn clear_mod_preview_images(
     crate::modules::reconciliation::application::disk_reconcile::emit::ensure_initial_recovery_allows_mutation(&app, &game_id)?;
     folder_proof.validate(&config)?;
     let guard = watcher.suppressor.suppress_paths([mod_root.as_ref()]);
-    let removed = clear_mod_preview_images_inner(&mod_root)?;
-    crate::platform::images::thumbnail_cache::ThumbnailCache::invalidate_folder(
-        &mod_root.to_string_lossy(),
-    );
+    let removed = tokio::task::spawn_blocking(move || -> Result<Vec<String>, AppError> {
+        let removed = clear_mod_preview_images_inner(&mod_root)?;
+        crate::platform::images::thumbnail_cache::ThumbnailCache::invalidate_folder(
+            &mod_root.to_string_lossy(),
+        );
+        Ok(removed)
+    })
+    .await
+    .map_err(|error| AppError::Io(error.to_string()))??;
     drop(lock);
     drop(guard);
     Ok(removed)

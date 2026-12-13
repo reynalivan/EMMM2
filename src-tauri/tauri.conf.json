@@ -16,7 +16,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "withGlobalTauri": true,
+    "withGlobalTauri": false,
     "windows": [
       {
         "label": "main",
@@ -35,7 +35,7 @@
         "style-src-elem": "'self' 'unsafe-inline'",
         "style-src-attr": "'unsafe-inline'",
         "connect-src": "'self' ipc: http://ipc.localhost https:",
-        "img-src": "'self' asset: http://asset.localhost blob: data: http: https:",
+        "img-src": "'self' asset: http://asset.localhost blob: data: https:",
         "font-src": "'self' asset: http://asset.localhost data:",
         "media-src": "'self' asset: http://asset.localhost blob:",
         "object-src": "'none'",

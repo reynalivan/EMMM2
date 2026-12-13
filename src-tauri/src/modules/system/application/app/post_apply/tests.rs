@@ -1829,6 +1829,7 @@ fn manifest_requires_the_entrypoint_to_reference_its_generation() {
         keyviewer_enabled: false,
         status_text: Some("fixture".to_string()),
         game_type: crate::modules::games::domain::models::GameType::Gimi,
+        text_namespace: None,
     };
     let entrypoint = emmm_data.join("KeyViewer.ini");
     std::fs::write(
@@ -2779,4 +2780,49 @@ fn target_requires_an_active_callback_for_its_resource_slot() {
 
     assert!(target_is_supported_by_runtime(&position_target, &preflight));
     assert!(!target_is_supported_by_runtime(&texture_target, &preflight));
+}
+
+#[test]
+fn recover_duplicate_migration_rejects_traversal_and_non_keyviewer_entries() {
+    let temp = TempDir::new().unwrap();
+    let emmm_data = temp.path().join("emmm_data");
+    let mods = temp.path().join("Mods");
+    let entrypoint = mods.join("EMMMKeyViewer").join("KeyViewer.ini");
+    std::fs::create_dir_all(&emmm_data).unwrap();
+    std::fs::create_dir_all(entrypoint.parent().unwrap()).unwrap();
+    std::fs::write(&entrypoint, "; entrypoint").unwrap();
+
+    let outside = temp.path().join("outside").join("KeyViewer.ini");
+    let outside_backup = temp
+        .path()
+        .join("outside")
+        .join("KeyViewer.ini.emmm-backup");
+    std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+    std::fs::write(&outside_backup, "backup").unwrap();
+
+    let traversal_backup = mods
+        .join("..")
+        .join("outside")
+        .join("KeyViewer.ini.emmm-backup");
+    let wrong_name = mods.join("SomeMod").join("mod.ini");
+    let wrong_backup = mods.join("SomeMod").join("mod.ini.emmm-backup");
+
+    for entry in [
+        MigrationJournalEntry {
+            original: outside.clone(),
+            backup: outside_backup,
+        },
+        MigrationJournalEntry {
+            original: outside,
+            backup: traversal_backup,
+        },
+        MigrationJournalEntry {
+            original: wrong_name,
+            backup: wrong_backup,
+        },
+    ] {
+        let journal = serde_json::to_string(&[entry]).unwrap();
+        std::fs::write(duplicate_migration_journal_path(&emmm_data), journal).unwrap();
+        assert!(recover_duplicate_migration(&emmm_data, &entrypoint).is_err());
+    }
 }

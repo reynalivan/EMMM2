@@ -43,6 +43,71 @@ pub async fn set_mod_category(
     Ok(())
 }
 
+fn is_network_or_device_path(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+
+    path.components().any(|component| {
+        matches!(
+            component,
+            Component::Prefix(prefix)
+                if matches!(
+                    prefix.kind(),
+                    Prefix::UNC(..) | Prefix::VerbatimUNC(..) | Prefix::DeviceNS(..)
+                )
+        )
+    })
+}
+
+fn validate_thumbnail_source_path(source_path: &str) -> Result<std::path::PathBuf, AppError> {
+    let source_path_obj = Path::new(source_path);
+    if is_network_or_device_path(source_path_obj) {
+        return Err(AppError::Validation(
+            "Network and device paths are not permitted for thumbnail imports".into(),
+        ));
+    }
+    if !source_path_obj.is_absolute() {
+        return Err(AppError::Validation(
+            "Thumbnail source path must be an absolute local file path".into(),
+        ));
+    }
+
+    let allowed_ext = source_path_obj
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp"
+            )
+        });
+    if !allowed_ext {
+        return Err(AppError::Validation(
+            "Thumbnail source must be a supported image file (png, jpg, jpeg, webp, gif, bmp)"
+                .into(),
+        ));
+    }
+
+    let canonical = source_path_obj.canonicalize().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            AppError::NotFound(format!("Source file does not exist: {source_path}"))
+        } else {
+            AppError::Io(error.to_string())
+        }
+    })?;
+    if is_network_or_device_path(&canonical) {
+        return Err(AppError::Validation(
+            "Network and device paths are not permitted for thumbnail imports".into(),
+        ));
+    }
+    if !canonical.is_file() {
+        return Err(AppError::NotFound(format!(
+            "Source file does not exist: {source_path}"
+        )));
+    }
+
+    Ok(canonical)
+}
+
 /// Update the thumbnail for a mod folder.
 /// Normalizes the source image into the reserved thumbnail file in the mod folder.
 /// This never reuses the source file name, which could collide with a mod asset.
@@ -50,33 +115,21 @@ pub fn update_mod_thumbnail(
     target_dir: &ValidatedPath,
     source_path: &str,
 ) -> Result<String, AppError> {
-    let source_path_obj = Path::new(source_path);
-    if !source_path_obj.exists() || !source_path_obj.is_file() {
-        return Err(AppError::NotFound(format!(
-            "Source file does not exist: {source_path}"
-        )));
-    }
+    let source_path_obj = validate_thumbnail_source_path(source_path)?;
 
-    crate::modules::library::application::mods::preview_ops::ensure_image_file_size(
-        source_path_obj,
-    )?;
-    let source_bytes = std::fs::read(source_path_obj)?;
+    let source_bytes =
+        crate::modules::library::application::mods::preview_ops::read_bounded_image_bytes(
+            &source_path_obj,
+        )?;
     let normalized =
         crate::modules::library::application::mods::preview_ops::normalize_thumbnail_png(
             &source_bytes,
         )?;
-    let new_thumbnail_path = target_dir.join("preview_custom.png");
-
-    crate::platform::fs::atomic_file::atomic_write(&new_thumbnail_path, &normalized)?;
-
-    // Invalidate cache for this mod's thumbnail
-    ThumbnailCache::invalidate(&new_thumbnail_path);
-    ThumbnailCache::invalidate_folder(&target_dir.to_string_lossy());
-    crate::platform::images::preview_visibility::set_hidden(
-        target_dir,
-        std::slice::from_ref(&new_thumbnail_path),
-        false,
-    )?;
+    let new_thumbnail_path =
+        crate::modules::library::application::mods::preview_image::write_custom_thumbnail(
+            target_dir,
+            &normalized,
+        )?;
 
     Ok(new_thumbnail_path.to_string_lossy().to_string())
 }
@@ -642,7 +695,9 @@ pub async fn get_active_mod_conflicts(
         crate::modules::library::adapters::sqlite::mods::get_enabled_mods_paths(pool, game_id)
             .await?;
 
-    Ok(conflicts_for_enabled_paths(Path::new(&mods_path), &rows))
+    tokio::task::spawn_blocking(move || conflicts_for_enabled_paths(Path::new(&mods_path), &rows))
+        .await
+        .map_err(|error| AppError::Io(error.to_string()))
 }
 
 /// Conflict detection over an enabled-mod path list the caller already has.
@@ -661,25 +716,14 @@ pub fn conflicts_for_enabled_paths(
     mods_root: &Path,
     enabled_paths: &[crate::modules::system::domain::mod_path::ModFolderPath],
 ) -> Vec<crate::modules::workspace::application::scanner::conflict::ConflictInfo> {
-    let mut ini_files: Vec<(std::path::PathBuf, std::path::PathBuf)> = Vec::new();
-    let mut mod_roots = Vec::new();
-    for stored in enabled_paths {
-        let path = stored.resolve(mods_root);
-        if !path.exists() {
-            continue;
-        }
-        mod_roots.push(path.clone());
-        let discovered =
-            crate::modules::workspace::application::scanner::conflict::discover_runtime_ini_files(
-                &path,
-            );
-        for ini in discovered {
-            ini_files.push((path.clone(), ini));
-        }
-    }
+    let mod_roots: Vec<std::path::PathBuf> = enabled_paths
+        .iter()
+        .map(|stored| stored.resolve(mods_root))
+        .filter(|path| path.exists())
+        .collect();
 
-    crate::modules::workspace::application::scanner::conflict::detect_conflicts_with_roots(
-        &ini_files, &mod_roots,
+    crate::modules::workspace::application::scanner::conflict::hash_scan::detect_runtime_conflicts(
+        &mod_roots,
     )
 }
 

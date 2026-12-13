@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use rayon::slice::ParallelSliceMut;
 use serde::{Deserialize, Serialize};
 
 use crate::modules::catalog::adapters::sqlite::object::get_runtime_descriptors_for_folder_path_keys;
@@ -22,7 +21,7 @@ use crate::modules::workspace::domain::workspace::{
 use crate::shared::errors::AppError;
 use crate::shared::path_key::{canonical_name_key, folder_path_key, path_file_name_lossy};
 
-use super::builder::build_mod_folder_from_path;
+use super::builder::build_mod_folder_from_path_with_identity;
 use super::grid::{resolve_listing_target, ResolvedListingTarget};
 use super::scan::find_disabled_ancestor;
 
@@ -203,11 +202,12 @@ pub async fn list_workspace_explorer_page(
         .await??
     } else {
         let current_key = folder_path_key(&resolved.target.to_string_lossy(), Some(&mods_path));
+        let build_scope = physical_path_key(&resolved.target);
+        let build_lease = register_listing_build(&build_scope)?;
         let index_started_at = std::time::Instant::now();
         let index = load_paged_listing_index(pool, &input.query.game_id, &current_key).await?;
         index_ms = index_started_at.elapsed().as_millis();
-        let build_scope = physical_path_key(&resolved.target);
-        let build_lease = register_listing_build(&build_scope)?;
+        ensure_build_token_active(Some(&build_lease.token))?;
         let _build_permit = LISTING_BUILD_PERMITS
             .get_or_init(|| tokio::sync::Semaphore::new(2))
             .acquire()
@@ -415,7 +415,8 @@ async fn load_paged_listing_index(
         .fetch_all(pool)
         .await?
     } else {
-        let descendants = format!("{}/%", escape_like(current_key));
+        let (lower_bound, upper_bound) =
+            crate::shared::path_key::descendant_path_key_bounds(current_key);
         sqlx::query_as::<_, ChildListingRow>(
             r#"
             WITH scoped AS (
@@ -426,7 +427,7 @@ async fn load_paged_listing_index(
                     COALESCE(safety_source, 'unknown') AS safety_source,
                     substr(folder_path_key, length(?) + 2) AS relative_key
                 FROM mods
-                WHERE game_id = ? AND folder_path_key LIKE ? ESCAPE '\'
+                WHERE game_id = ? AND folder_path_key >= ? AND folder_path_key < ?
             ), child_rows AS (
                 SELECT
                     folder_path_key,
@@ -453,7 +454,8 @@ async fn load_paged_listing_index(
         )
         .bind(current_key)
         .bind(game_id)
-        .bind(descendants)
+        .bind(lower_bound)
+        .bind(upper_bound)
         .bind(current_key)
         .fetch_all(pool)
         .await?
@@ -479,11 +481,11 @@ async fn load_paged_listing_index(
     })
 }
 
-fn escape_like(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_")
+fn ensure_build_token_active(build_token: Option<&AtomicBool>) -> Result<(), AppError> {
+    if build_token.is_some_and(|token| !token.load(AtomicOrdering::Acquire)) {
+        return Err(AppError::ExplorerSnapshotExpired);
+    }
+    Ok(())
 }
 
 fn build_first_workspace_explorer_page(
@@ -507,19 +509,18 @@ fn build_first_workspace_explorer_page(
             Ok(())
         },
     )?;
-    if build_token
-        .as_deref()
-        .is_some_and(|token| !token.load(AtomicOrdering::Acquire))
-    {
-        return Err(AppError::ExplorerSnapshotExpired);
-    }
+    ensure_build_token_active(build_token.as_deref())?;
     candidates.par_sort_unstable_by(|left, right| compare_candidates(left, right, &input.query));
-    if build_token
-        .as_deref()
-        .is_some_and(|token| !token.load(AtomicOrdering::Acquire))
-    {
-        return Err(AppError::ExplorerSnapshotExpired);
-    }
+    ensure_build_token_active(build_token.as_deref())?;
+    use rayon::prelude::*;
+    candidates.par_iter_mut().try_for_each(|candidate| {
+        ensure_build_token_active(build_token.as_deref())?;
+        candidate.filesystem_identity =
+            crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(
+                &candidate.path,
+            );
+        Ok::<(), AppError>(())
+    })?;
     let estimated_bytes = estimate_listing_candidates_bytes(&candidates);
     let snapshot = Arc::new(ListingSnapshot {
         query_fingerprint: query_fingerprint.clone(),
@@ -535,6 +536,7 @@ fn build_first_workspace_explorer_page(
         snapshot_id,
         snapshot,
         0,
+        false,
     )
 }
 
@@ -553,6 +555,7 @@ fn build_cached_workspace_explorer_page(
         cursor.snapshot_id,
         snapshot,
         cursor.offset,
+        true,
     )
 }
 
@@ -563,6 +566,7 @@ fn build_workspace_explorer_page_from_snapshot(
     snapshot_id: String,
     snapshot: Arc<ListingSnapshot>,
     offset: usize,
+    verify_identity: bool,
 ) -> Result<PageBuild, AppError> {
     if offset > snapshot.candidates.len() {
         return Err(AppError::ExplorerSnapshotExpired);
@@ -585,25 +589,35 @@ fn build_workspace_explorer_page_from_snapshot(
     } else {
         None
     };
-    let mut folders = Vec::with_capacity(end.saturating_sub(offset));
-    for candidate in &snapshot.candidates[offset..end] {
-        let identity_matches = candidate.filesystem_identity.as_deref().is_some_and(|expected| {
-            crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(
+    use rayon::prelude::*;
+    let sub_path = input.query.explorer_sub_path.as_deref();
+    let folders: Vec<ModFolder> = snapshot.candidates[offset..end]
+        .par_iter()
+        .map(|candidate| {
+            let current_identity = if verify_identity {
+                let current_identity =
+                    crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(
+                        &candidate.path,
+                    );
+                if let Some(expected) = candidate.filesystem_identity.as_deref() {
+                    if current_identity.as_deref() != Some(expected) {
+                        return Err(AppError::ExplorerSnapshotExpired);
+                    }
+                }
+                current_identity
+            } else {
+                candidate.filesystem_identity.clone()
+            };
+            let mut folder = build_mod_folder_from_path_with_identity(
                 &candidate.path,
+                sub_path,
+                current_identity,
             )
-            .as_deref()
-                == Some(expected)
-        });
-        if !identity_matches {
-            return Err(AppError::ExplorerSnapshotExpired);
-        }
-        let mut folder =
-            build_mod_folder_from_path(&candidate.path, input.query.explorer_sub_path.as_deref())
-                .ok_or(AppError::ExplorerSnapshotExpired)?;
-        apply_child_state(&mut folder, candidate.state.clone());
-        folder.filesystem_identity = candidate.filesystem_identity.clone();
-        folders.push(folder);
-    }
+            .ok_or(AppError::ExplorerSnapshotExpired)?;
+            apply_child_state(&mut folder, candidate.state.clone());
+            Ok(folder)
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
 
     let mut ancestor_disabled_by = input
         .query
@@ -637,6 +651,25 @@ fn store_listing_snapshot(snapshot: Arc<ListingSnapshot>) -> Result<String, AppE
     let mut cache = cache.lock().map_err(|_| {
         AppError::Internal("Explorer listing snapshot cache was poisoned".to_string())
     })?;
+    let duplicate_ids = cache
+        .entries
+        .iter()
+        .filter(|(_, entry)| {
+            entry.snapshot.target_key == snapshot.target_key
+                && entry.snapshot.query_fingerprint == snapshot.query_fingerprint
+        })
+        .map(|(id, _)| id.clone())
+        .collect::<Vec<_>>();
+    for duplicate_id in duplicate_ids {
+        if let Some(removed) = cache.entries.remove(&duplicate_id) {
+            cache.total_candidates = cache
+                .total_candidates
+                .saturating_sub(removed.snapshot.candidates.len());
+            cache.total_estimated_bytes = cache
+                .total_estimated_bytes
+                .saturating_sub(removed.snapshot.estimated_bytes);
+        }
+    }
     let mut evicted_snapshots = 0_usize;
     while !cache.entries.is_empty()
         && (cache.entries.len() >= MAX_LISTING_SNAPSHOTS
@@ -679,6 +712,36 @@ fn store_listing_snapshot(snapshot: Arc<ListingSnapshot>) -> Result<String, AppE
         evicted_snapshots,
     );
     Ok(snapshot_id)
+}
+
+pub fn invalidate_listing_snapshots_for_root(mods_root: &Path) {
+    let Some(cache) = LISTING_SNAPSHOT_CACHE.get() else {
+        return;
+    };
+    let Ok(mut cache) = cache.lock() else {
+        return;
+    };
+    let root_key = physical_path_key(mods_root);
+    let root_prefix = format!("{root_key}/");
+    let stale_ids = cache
+        .entries
+        .iter()
+        .filter(|(_, entry)| {
+            entry.snapshot.target_key == root_key
+                || entry.snapshot.target_key.starts_with(&root_prefix)
+        })
+        .map(|(id, _)| id.clone())
+        .collect::<Vec<_>>();
+    for stale_id in stale_ids {
+        if let Some(removed) = cache.entries.remove(&stale_id) {
+            cache.total_candidates = cache
+                .total_candidates
+                .saturating_sub(removed.snapshot.candidates.len());
+            cache.total_estimated_bytes = cache
+                .total_estimated_bytes
+                .saturating_sub(removed.snapshot.estimated_bytes);
+        }
+    }
 }
 
 fn register_listing_build(scope: &str) -> Result<ListingBuildLease, AppError> {
@@ -851,6 +914,11 @@ fn push_snapshot_candidate(
     let identity = candidate
         .filesystem_identity
         .clone()
+        .or_else(|| {
+            crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(
+                &candidate.path,
+            )
+        })
         .ok_or(AppError::ExplorerSnapshotExpired)?;
     selected.push(path.clone());
     expected_identities.push((path, identity));
@@ -863,7 +931,8 @@ fn push_snapshot_candidate(
 pub fn validate_workspace_explorer_selection_identities(
     expected_identities: &[(String, String)],
 ) -> Result<(), AppError> {
-    let unchanged = expected_identities.iter().all(|(path, expected)| {
+    use rayon::prelude::*;
+    let unchanged = expected_identities.par_iter().all(|(path, expected)| {
         crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(
             Path::new(path),
         )
@@ -977,7 +1046,15 @@ fn visit_matching_candidates(
             continue;
         }
 
-        let metadata = entry.metadata().ok();
+        let needs_metadata = matches!(
+            query.sort_field,
+            WorkspaceExplorerSortField::ModifiedAt | WorkspaceExplorerSortField::SizeBytes
+        );
+        let metadata = if needs_metadata {
+            entry.metadata().ok()
+        } else {
+            None
+        };
         let modified_at = metadata
             .as_ref()
             .and_then(|value| value.modified().ok())
@@ -986,7 +1063,7 @@ fn visit_matching_candidates(
             .unwrap_or(0);
         let size_bytes = metadata.map(|value| value.len()).unwrap_or(0);
         visit(ListingCandidate {
-            filesystem_identity: crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&path),
+            filesystem_identity: None,
             sort_key: CandidateSortKey {
                 is_favorite: state.is_favorite,
                 is_container: !state.is_terminal,
@@ -1084,6 +1161,7 @@ fn selection_limit_error() -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rayon::slice::ParallelSliceMut;
 
     fn query(sort_field: WorkspaceExplorerSortField) -> WorkspaceExplorerQuery {
         WorkspaceExplorerQuery {

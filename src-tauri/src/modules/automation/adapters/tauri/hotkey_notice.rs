@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::{Emitter, Manager};
 
@@ -33,6 +33,7 @@ enum NativeHideOutcome {
 struct NativeWindowLifecycle {
     creation_token: String,
     ready: bool,
+    ready_deadline: Instant,
 }
 
 #[derive(Default)]
@@ -109,6 +110,12 @@ impl HotkeyNoticeController {
             let mut state = lock(&self.state);
             let previous = state.shown_id.clone();
             state.current = Some(notice.clone());
+            if let Some(lifecycle) = state.native_window.as_mut() {
+                if !lifecycle.ready {
+                    lifecycle.ready_deadline =
+                        Instant::now() + Duration::from_millis(HOTKEY_NOTICE_LIFETIME_MS);
+                }
+            }
             previous
         };
         if let Some(id) = previous_shown {
@@ -167,6 +174,7 @@ impl HotkeyNoticeController {
         lock(&self.state).native_window = Some(NativeWindowLifecycle {
             creation_token: creation_token.clone(),
             ready: false,
+            ready_deadline: Instant::now() + Duration::from_millis(HOTKEY_NOTICE_LIFETIME_MS),
         });
         creation_token
     }
@@ -192,11 +200,17 @@ impl HotkeyNoticeController {
         should_clear
     }
 
-    fn native_window_is_unready(&self, creation_token: &str) -> bool {
+    fn unready_window_deadline(&self, creation_token: &str) -> Option<Instant> {
         lock(&self.state)
             .native_window
             .as_ref()
-            .is_some_and(|lifecycle| lifecycle.creation_token == creation_token && !lifecycle.ready)
+            .filter(|lifecycle| lifecycle.creation_token == creation_token && !lifecycle.ready)
+            .map(|lifecycle| lifecycle.ready_deadline)
+    }
+
+    #[cfg(test)]
+    fn native_window_is_unready(&self, creation_token: &str) -> bool {
+        self.unready_window_deadline(creation_token).is_some()
     }
 
     fn update_runtime(
@@ -422,7 +436,17 @@ fn start_unready_window_retirement(
             let Some(controller) = app.try_state::<HotkeyNoticeController>() else {
                 return;
             };
-            if !controller.native_window_is_unready(&creation_token) {
+            let Some(deadline) = controller.unready_window_deadline(&creation_token) else {
+                return;
+            };
+            let now = Instant::now();
+            if deadline > now {
+                start_unready_window_retirement(
+                    app.clone(),
+                    creation_token,
+                    0,
+                    deadline.saturating_duration_since(now),
+                );
                 return;
             }
             let Some(window) = app.get_webview_window(NOTICE_WINDOW_LABEL) else {
@@ -533,16 +557,22 @@ fn start_visibility_timer(timer_app: tauri::AppHandle, timer_id: String) {
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_millis(100)).await;
-            let keep_showing = timer_app
-                .try_state::<HotkeyNoticeController>()
-                .zip(timer_app.try_state::<ConfigService>())
-                .is_some_and(|(controller, config)| {
-                    let settings = config.get_settings();
-                    controller.current_valid(&settings).is_some_and(|current| {
-                        current.id == timer_id
-                            && native_notice_geometry(&settings, &current).is_some()
+            let app_for_probe = timer_app.clone();
+            let id_for_probe = timer_id.clone();
+            let keep_showing = tokio::task::spawn_blocking(move || {
+                app_for_probe
+                    .try_state::<HotkeyNoticeController>()
+                    .zip(app_for_probe.try_state::<ConfigService>())
+                    .is_some_and(|(controller, config)| {
+                        let settings = config.get_settings();
+                        controller.current_valid(&settings).is_some_and(|current| {
+                            current.id == id_for_probe
+                                && native_notice_geometry(&settings, &current).is_some()
+                        })
                     })
-                });
+            })
+            .await
+            .unwrap_or(false);
             if !keep_showing {
                 hide_window_if_token(timer_app.clone(), timer_id.clone());
                 break;

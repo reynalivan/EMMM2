@@ -172,6 +172,10 @@ fn validate_css_value(value: &str) -> Result<(), AppError> {
     if lowercase.contains("url(")
         || lowercase.contains("@import")
         || lowercase.contains("expression(")
+        || lowercase.contains("image-set(")
+        || lowercase.contains("cross-fade(")
+        || lowercase.contains("src(")
+        || value.contains('\\')
     {
         return Err(validation_error(
             "Theme config values cannot load external resources or execute expressions",
@@ -246,11 +250,43 @@ fn validate_theme_background(background: &ThemeBackground) -> Result<(), AppErro
     )?;
 
     match background.kind {
-        ThemeBackgroundKind::Solid | ThemeBackgroundKind::Gradient => {
+        ThemeBackgroundKind::Solid => {
             validate_css_value(&background.value)?;
+        }
+        ThemeBackgroundKind::Gradient => {
+            validate_css_value(&background.value)?;
+            let trimmed = background.value.trim().to_ascii_lowercase();
+            let allowed_gradient = [
+                "linear-gradient(",
+                "radial-gradient(",
+                "conic-gradient(",
+                "repeating-linear-gradient(",
+                "repeating-radial-gradient(",
+                "repeating-conic-gradient(",
+            ]
+            .iter()
+            .any(|prefix| trimmed.starts_with(prefix));
+            if !allowed_gradient {
+                return Err(validation_error(
+                    "Gradient background must use a CSS gradient function",
+                ));
+            }
         }
         ThemeBackgroundKind::Image => {
             let path = Path::new(&background.value);
+            let is_network_or_device = |candidate: &Path| {
+                use std::path::{Component, Prefix};
+                candidate.components().any(|component| {
+                    matches!(
+                        component,
+                        Component::Prefix(prefix)
+                            if matches!(
+                                prefix.kind(),
+                                Prefix::UNC(..) | Prefix::VerbatimUNC(..) | Prefix::DeviceNS(..)
+                            )
+                    )
+                })
+            };
             let extension = path
                 .extension()
                 .and_then(|extension| extension.to_str())
@@ -264,9 +300,14 @@ fn validate_theme_background(background: &ThemeBackground) -> Result<(), AppErro
                     character.is_control()
                         || matches!(character, '"' | '\'' | ';' | '{' | '}' | '<' | '>')
                 })
+                || is_network_or_device(path)
                 || !path.is_absolute()
-                || !path.is_file()
                 || !supported_image
+                || !path.is_file()
+                || path
+                    .canonicalize()
+                    .map(|canonical| is_network_or_device(&canonical))
+                    .unwrap_or(true)
             {
                 return Err(validation_error(
                     "Theme image background must be an existing absolute PNG, JPEG, WebP, AVIF, or GIF file",
@@ -424,34 +465,42 @@ fn list_theme_metadata_from_dir(themes_dir: &Path) -> Result<Vec<ThemeMetadata>,
 #[specta::specta]
 pub async fn list_custom_themes(app_handle: AppHandle) -> Result<Vec<ThemeMetadata>, AppError> {
     let themes_dir = get_themes_dir(&app_handle)?;
-    list_theme_metadata_from_dir(&themes_dir)
+    tokio::task::spawn_blocking(move || list_theme_metadata_from_dir(&themes_dir))
+        .await
+        .map_err(|error| AppError::Io(error.to_string()))?
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn load_custom_theme(app_handle: AppHandle, id: String) -> Result<CustomTheme, AppError> {
     let themes_dir = get_themes_dir(&app_handle)?;
-    load_theme_from_dir(&themes_dir, &id)
+    tokio::task::spawn_blocking(move || load_theme_from_dir(&themes_dir, &id))
+        .await
+        .map_err(|error| AppError::Io(error.to_string()))?
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn import_custom_theme(app_handle: AppHandle) -> Result<Option<CustomTheme>, AppError> {
-    let selected = app_handle
-        .dialog()
-        .file()
-        .add_filter("JSON Theme", &["json"])
-        .blocking_pick_file();
-    let Some(selected) = selected else {
-        return Ok(None);
-    };
-    let path = selected.into_path().map_err(|_| {
-        validation_error("Selected theme is not available as a local filesystem path")
-    })?;
-    let theme = read_theme_file(&path)?;
     let themes_dir = get_themes_dir(&app_handle)?;
-    save_theme_to_dir(&themes_dir, &theme)?;
-    Ok(Some(theme))
+    tokio::task::spawn_blocking(move || {
+        let selected = app_handle
+            .dialog()
+            .file()
+            .add_filter("JSON Theme", &["json"])
+            .blocking_pick_file();
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        let path = selected.into_path().map_err(|_| {
+            validation_error("Selected theme is not available as a local filesystem path")
+        })?;
+        let theme = read_theme_file(&path)?;
+        save_theme_to_dir(&themes_dir, &theme)?;
+        Ok(Some(theme))
+    })
+    .await
+    .map_err(|error| AppError::Io(error.to_string()))?
 }
 
 fn custom_theme_template() -> CustomTheme {
@@ -517,29 +566,33 @@ fn custom_theme_template() -> CustomTheme {
 pub async fn export_custom_theme_template(
     app_handle: AppHandle,
 ) -> Result<Option<String>, AppError> {
-    let content = serialize_theme(&custom_theme_template())?;
-    let selected = app_handle
-        .dialog()
-        .file()
-        .add_filter("JSON Theme", &["json"])
-        .set_file_name("custom-theme-template.json")
-        .blocking_save_file();
-    let Some(selected) = selected else {
-        return Ok(None);
-    };
-    let path = selected.into_path().map_err(|_| {
-        validation_error("Selected export destination is not a local filesystem path")
-    })?;
-    atomic_write(&path, &content)?;
-    if let Err(error) = crate::platform::process::reveal_in_file_manager(&path) {
-        log::warn!("Theme template was saved but could not be revealed: {error}");
-    }
-    Ok(Some(
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("custom-theme-template.json")
-            .to_string(),
-    ))
+    tokio::task::spawn_blocking(move || {
+        let content = serialize_theme(&custom_theme_template())?;
+        let selected = app_handle
+            .dialog()
+            .file()
+            .add_filter("JSON Theme", &["json"])
+            .set_file_name("custom-theme-template.json")
+            .blocking_save_file();
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        let path = selected.into_path().map_err(|_| {
+            validation_error("Selected export destination is not a local filesystem path")
+        })?;
+        atomic_write(&path, &content)?;
+        if let Err(error) = crate::platform::process::reveal_in_file_manager(&path) {
+            log::warn!("Theme template was saved but could not be revealed: {error}");
+        }
+        Ok(Some(
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("custom-theme-template.json")
+                .to_string(),
+        ))
+    })
+    .await
+    .map_err(|error| AppError::Io(error.to_string()))?
 }
 
 #[cfg(test)]
@@ -919,6 +972,22 @@ mod tests {
             ..LiquidThemeConfig::default()
         };
 
+        let mut unsafe_gradient = valid_theme();
+        unsafe_gradient.config.background = ThemeBackground {
+            kind: ThemeBackgroundKind::Gradient,
+            value: "image-set(\"https://tracker.test/bg.png\" 1x)".to_string(),
+            dim_opacity: 0.2,
+        };
+        assert!(validate_theme(&unsafe_gradient).is_err());
+
+        let mut non_gradient = valid_theme();
+        non_gradient.config.background = ThemeBackground {
+            kind: ThemeBackgroundKind::Gradient,
+            value: "rgb(255, 0, 0)".to_string(),
+            dim_opacity: 0.2,
+        };
+        assert!(validate_theme(&non_gradient).is_err());
+
         save_theme_to_dir(themes_dir.path(), &theme).expect("save theme with liquid config");
         let loaded = load_theme_from_dir(themes_dir.path(), &theme.id).expect("load saved theme");
         let serialized = serialize_theme(&loaded).expect("serialize loaded theme");
@@ -926,5 +995,22 @@ mod tests {
         assert!(std::str::from_utf8(&serialized)
             .expect("valid UTF-8 JSON")
             .contains("\"liquid\""));
+    }
+
+    #[test]
+    fn rejects_unc_and_device_image_backgrounds_without_statting() {
+        for value in [
+            r"\\attacker\share\bg.png",
+            r"\\?\UNC\attacker\share\bg.png",
+            r"\\.\COM1",
+        ] {
+            let mut theme = valid_theme();
+            theme.config.background = ThemeBackground {
+                kind: ThemeBackgroundKind::Image,
+                value: value.to_string(),
+                dim_opacity: 0.2,
+            };
+            assert!(validate_theme(&theme).is_err(), "expected {value} to fail");
+        }
     }
 }

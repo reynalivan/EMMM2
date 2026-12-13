@@ -323,34 +323,76 @@ pub async fn commit_durable_batch_db(
     game_id: &str,
     db: &SqlitePool,
 ) -> Result<(), AppError> {
+    let mut resolved_ignore_pairs = Vec::new();
+    for action in &batch.actions {
+        if let DurableResolutionAction::Ignore(request) = action {
+            let folder_a_id = fetch_mod_id(db, game_id, &request.folder_a)
+                .await
+                .map_err(|error| AppError::Db(error.to_string()))?;
+            let folder_b_id = fetch_mod_id(db, game_id, &request.folder_b)
+                .await
+                .map_err(|error| AppError::Db(error.to_string()))?;
+            if folder_a_id == folder_b_id {
+                return Err(AppError::Validation(
+                    "Whitelist pair must reference two different folders".to_string(),
+                ));
+            }
+            resolved_ignore_pairs.push((folder_a_id, folder_b_id));
+        }
+    }
+
     let mut pending_ignores_by_group =
         count_pending_ignores(batch.actions.iter().filter_map(|action| match action {
             DurableResolutionAction::Ignore(request) => Some(request),
             DurableResolutionAction::Quarantine { .. }
             | DurableResolutionAction::Hardlink { .. } => None,
         }));
+    let mut tx = db
+        .begin()
+        .await
+        .map_err(|error| AppError::Db(error.to_string()))?;
+    let mut ignore_iter = resolved_ignore_pairs.into_iter();
     for action in &batch.actions {
         match action {
             DurableResolutionAction::Quarantine { request, .. }
             | DurableResolutionAction::Hardlink { request, .. } => {
-                set_group_status(db, &request.group_id, "resolved")
+                set_group_status(&mut *tx, &request.group_id, "resolved")
                     .await
                     .map_err(|error| AppError::Db(error.to_string()))?;
             }
             DurableResolutionAction::Ignore(request) => {
-                persist_whitelist_pair(db, game_id, &request.folder_a, &request.folder_b)
-                    .await
-                    .map_err(|error| AppError::Db(error.to_string()))?;
-                mark_group_ignored_after_last_pair(
-                    db,
-                    &request.group_id,
-                    &mut pending_ignores_by_group,
+                let (folder_a_id, folder_b_id) = ignore_iter.next().ok_or_else(|| {
+                    AppError::Internal("Missing pre-resolved whitelist pair".to_string())
+                })?;
+                let (canonical_a, canonical_b) = canonicalize_pair(&folder_a_id, &folder_b_id);
+                crate::modules::duplicates::adapters::sqlite::dedup::insert_whitelist_pair(
+                    &mut *tx,
+                    game_id,
+                    canonical_a,
+                    canonical_b,
                 )
                 .await
                 .map_err(|error| AppError::Db(error.to_string()))?;
+                let remaining = pending_ignores_by_group
+                    .get_mut(&request.group_id)
+                    .ok_or_else(|| {
+                        AppError::Validation(format!(
+                            "Duplicate group is missing pending ignore count: {}",
+                            request.group_id
+                        ))
+                    })?;
+                *remaining = remaining.saturating_sub(1);
+                if *remaining == 0 {
+                    set_group_status(&mut *tx, &request.group_id, "ignored")
+                        .await
+                        .map_err(|error| AppError::Db(error.to_string()))?;
+                }
             }
         }
     }
+    tx.commit()
+        .await
+        .map_err(|error| AppError::Db(error.to_string()))?;
     Ok(())
 }
 
@@ -814,13 +856,13 @@ async fn fetch_mod_id(
 }
 
 async fn set_group_status(
-    db: &SqlitePool,
+    executor: impl sqlx::SqliteExecutor<'_>,
     group_id: &str,
     status: &str,
 ) -> Result<(), ScannerError> {
     let set_resolved_at = status == "resolved" || status == "ignored";
     let rows_affected = crate::modules::duplicates::adapters::sqlite::dedup::update_group_status(
-        db,
+        executor,
         group_id,
         status,
         set_resolved_at,

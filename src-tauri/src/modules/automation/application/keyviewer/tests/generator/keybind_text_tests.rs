@@ -13,9 +13,8 @@ fn keybind_text_preserves_key_and_negative_modifier_back_binding() {
 
     let text = generate_keybind_text("Arlecchino", &keybinds, "F7");
 
-    assert!(text.contains("Key: CTRL+["));
-    assert!(text.contains("Back: NO_CTRL+ALT+]"));
-    assert!(!text.contains("[KeyToggleBody]"));
+    assert!(text.contains("Key: CTRL+[ | Back: NO_CTRL+ALT+]"));
+    assert!(!text.contains("[Body]"));
     assert!(text.contains("[F7] Toggle Overlay"));
 }
 
@@ -25,14 +24,14 @@ fn keybind_text_shows_section_names_only_when_necessary() {
         mod_name: "Test".to_string(),
         keybinds: vec![
             make_keybinding("KeyToggleBody", Some("1"), None),
-            make_keybinding("KeyToggleHead", Some("2"), None),
+            make_keybinding("KeySwap_Head", Some("2"), None),
         ],
     }];
 
     let text = generate_keybind_text("Test", &keybinds, "F7");
 
-    assert!(text.contains("[KeyToggleBody]"));
-    assert!(text.contains("[KeyToggleHead]"));
+    assert!(text.contains("[Body] Key: 1"));
+    assert!(text.contains("[Head] Key: 2"));
 }
 
 #[test]
@@ -189,4 +188,21 @@ fn write_keybind_files_keeps_same_named_panels_with_their_own_sources() {
     assert!(std::fs::read_to_string(&files[1])
         .unwrap()
         .contains("Key: F2"));
+}
+
+#[test]
+fn keybind_text_labels_hold_bindings_and_keeps_bare_prefix_sections() {
+    let mut hold = make_keybinding("KeyToggle", Some("H"), Some("J"));
+    hold.binding_type = Some("hold".to_string());
+    let text = generate_keybind_text(
+        "Char",
+        &[SourceKeyBinding {
+            mod_name: "Mod".to_string(),
+            keybinds: vec![hold, make_keybinding("KeySwap_Cape", Some("K"), None)],
+        }],
+        "F7",
+    );
+
+    assert!(text.contains("[KeyToggle] Hold: H | Back: J"));
+    assert!(text.contains("[Cape] Key: K"));
 }

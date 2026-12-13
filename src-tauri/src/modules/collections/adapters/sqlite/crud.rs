@@ -235,6 +235,60 @@ pub struct MemberSafetySummary {
     pub is_fully_classified: bool,
 }
 
+pub async fn member_safety_summaries_for_game(
+    pool: &SqlitePool,
+    game_id: &str,
+) -> Result<std::collections::HashMap<String, MemberSafetySummary>, CollectionError> {
+    let rows = sqlx::query_as::<_, (String, i64, i64)>(
+        r#"SELECT
+              cm.collection_id,
+              MAX(
+                  CASE
+                      WHEN COALESCE(m_id.safety_source, m_key.safety_source, cm.safety_source, 'unknown') != ?
+                       AND COALESCE(m_id.is_safe, m_key.is_safe, cm.is_safe, 1) = 0
+                      THEN 1
+                      ELSE 0
+                  END
+              ) AS has_unsafe,
+              MIN(
+                  CASE
+                      WHEN COALESCE(m_id.safety_source, m_key.safety_source, cm.safety_source, 'unknown') != ?
+                      THEN 1
+                      ELSE 0
+                  END
+              ) AS all_classified
+            FROM collection_mods cm
+            JOIN collections c ON c.id = cm.collection_id
+            LEFT JOIN mods m_id
+              ON m_id.game_id = c.game_id
+             AND m_id.id = cm.mod_id
+            LEFT JOIN mods m_key
+              ON m_key.game_id = c.game_id
+             AND m_id.id IS NULL
+             AND m_key.folder_path_key = cm.mod_path_key
+            WHERE c.game_id = ?
+            GROUP BY cm.collection_id"#,
+    )
+    .bind(crate::shared::safety_constants::SAFETY_SOURCE_UNKNOWN)
+    .bind(crate::shared::safety_constants::SAFETY_SOURCE_UNKNOWN)
+    .bind(game_id)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(collection_id, has_unsafe, all_classified)| {
+            (
+                collection_id,
+                MemberSafetySummary {
+                    contains_unsafe: has_unsafe != 0,
+                    is_fully_classified: all_classified != 0,
+                },
+            )
+        })
+        .collect())
+}
+
 pub async fn member_safety_summary(
     pool: &SqlitePool,
     game_id: &str,

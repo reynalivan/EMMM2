@@ -33,10 +33,11 @@ pub(super) struct ModPassInput<'a> {
     pub(super) index: &'a DbIndex,
     pub(super) resolved_objects: &'a ResolvedObjects,
     pub(super) identity_transitions: &'a IdentityTransitionState,
+    pub(super) metadata_observations: Option<&'a [DiskModMetadata]>,
     pub(super) on_progress: Option<&'a (dyn Fn(DiskReconcilePhase, u64, Option<u64>) + Sync)>,
 }
 
-pub(super) async fn observe_metadata_batch(
+pub(crate) async fn observe_metadata_batch(
     disk_mods: &[DiskModEntry],
 ) -> Result<Vec<DiskModMetadata>, AppError> {
     let paths = disk_mods
@@ -74,6 +75,7 @@ pub(super) async fn apply_disk_mods(
         index,
         resolved_objects,
         identity_transitions,
+        metadata_observations,
         on_progress,
     } = input;
 
@@ -99,10 +101,18 @@ pub(super) async fn apply_disk_mods(
         .chunks(RECONCILE_INSERT_BATCH_SIZE)
         .enumerate()
     {
-        let metadata_started = std::time::Instant::now();
-        let observations = observe_metadata_batch(disk_mods).await?;
-        state.metadata_read_time += metadata_started.elapsed();
-        for (offset, (disk_mod, observation)) in disk_mods.iter().zip(&observations).enumerate() {
+        let start = batch_position * RECONCILE_INSERT_BATCH_SIZE;
+        let end = start + disk_mods.len();
+        let owned_observations;
+        let observations: &[DiskModMetadata] = if let Some(precomputed) = metadata_observations {
+            &precomputed[start..end]
+        } else {
+            let metadata_started = std::time::Instant::now();
+            owned_observations = observe_metadata_batch(disk_mods).await?;
+            state.metadata_read_time += metadata_started.elapsed();
+            &owned_observations
+        };
+        for (offset, (disk_mod, observation)) in disk_mods.iter().zip(observations).enumerate() {
             let position = batch_position * RECONCILE_INSERT_BATCH_SIZE + offset;
             let runtime_key = runtime_logical_path_key(&disk_mod.folder_path);
             let existing = index
@@ -177,6 +187,12 @@ pub(super) async fn apply_disk_mods(
                             &mut *conn,
                             game_id,
                             &existing_mod.id,
+                        )
+                        .await?;
+                        crate::modules::library::adapters::sqlite::mods::rewrite_dependent_mod_ids_tx(
+                            &mut *conn,
+                            &existing_mod.id,
+                            &new_id,
                         )
                         .await?;
                     }

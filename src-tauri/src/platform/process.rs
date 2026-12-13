@@ -3,10 +3,20 @@ use std::path::Path;
 use crate::shared::errors::AppError;
 
 #[cfg(target_os = "windows")]
-fn wide_null(value: &std::ffi::OsStr) -> Vec<u16> {
+fn wide_null(value: &std::ffi::OsStr) -> Result<Vec<u16>, AppError> {
     use std::os::windows::ffi::OsStrExt;
 
-    value.encode_wide().chain(std::iter::once(0)).collect()
+    let mut units = Vec::new();
+    for unit in value.encode_wide() {
+        if unit == 0 {
+            return Err(AppError::Validation(
+                "Windows process argument contains an interior NUL character".to_string(),
+            ));
+        }
+        units.push(unit);
+    }
+    units.push(0);
+    Ok(units)
 }
 
 #[cfg(target_os = "windows")]
@@ -19,11 +29,17 @@ fn shell_execute(
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-    let verb = wide_null(std::ffi::OsStr::new(verb));
-    let path_wide = wide_null(path.as_os_str());
-    let parameters_wide = parameters.map(|value| wide_null(std::ffi::OsStr::new(value)));
-    let working_directory_wide =
-        working_directory.map(|directory| wide_null(directory.as_os_str()));
+    let normalized_path = strip_windows_verbatim_prefix(path);
+    let normalized_dir = working_directory.map(strip_windows_verbatim_prefix);
+    let verb = wide_null(std::ffi::OsStr::new(verb))?;
+    let path_wide = wide_null(normalized_path.as_os_str())?;
+    let parameters_wide = parameters
+        .map(|value| wide_null(std::ffi::OsStr::new(value)))
+        .transpose()?;
+    let working_directory_wide = normalized_dir
+        .as_deref()
+        .map(|directory| wide_null(directory.as_os_str()))
+        .transpose()?;
     let parameters_ptr = parameters_wide
         .as_ref()
         .map_or(std::ptr::null(), |value| value.as_ptr());
@@ -67,7 +83,7 @@ fn quote_windows_arguments<T: AsRef<str>>(arguments: &[T]) -> String {
 }
 
 fn quote_windows_argument(argument: &str) -> String {
-    if !argument.is_empty() && !argument.contains([' ', '\t', '"']) {
+    if !argument.is_empty() && !argument.contains([' ', '\t', '"', '\r', '\n', '\x0b', '\x0c']) {
         return argument.to_string();
     }
 
@@ -150,14 +166,33 @@ pub fn open_path(path: &Path) -> Result<(), AppError> {
     }
 }
 
+pub(crate) fn strip_windows_verbatim_prefix(path: &Path) -> std::path::PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        return std::path::PathBuf::from(format!(r"\\{unc}"));
+    }
+    if let Some(local) = raw.strip_prefix(r"\\?\") {
+        return std::path::PathBuf::from(local);
+    }
+    path.to_path_buf()
+}
+
 pub fn reveal_in_file_manager(path: &Path) -> Result<(), AppError> {
     #[cfg(target_os = "windows")]
     {
-        let mut command = std::process::Command::new("explorer");
-        if path.is_file() {
-            command.arg("/select,");
+        let explorer = std::env::var_os("SystemRoot")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"))
+            .join("explorer.exe");
+        let normalized = strip_windows_verbatim_prefix(path);
+        let mut command = std::process::Command::new(explorer);
+        if normalized.is_file() {
+            let mut select_arg = std::ffi::OsString::from("/select,");
+            select_arg.push(normalized.as_os_str());
+            command.arg(select_arg);
+        } else {
+            command.arg(&normalized);
         }
-        command.arg(path);
         command.spawn().map(|_| ()).map_err(|error| {
             AppError::Io(format!("Failed to reveal '{}': {error}", path.display()))
         })
@@ -174,6 +209,33 @@ pub fn reveal_in_file_manager(path: &Path) -> Result<(), AppError> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_windows_verbatim_prefix_normalizes_drive_and_unc_paths() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\E:\Mods\Char")),
+            Path::new(r"E:\Mods\Char")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\server\share\Mods")),
+            Path::new(r"\\server\share\Mods")
+        );
+    }
+
+    #[test]
+    fn quote_windows_argument_quotes_control_whitespace() {
+        assert_eq!(quote_windows_argument("plain"), "plain");
+        assert_eq!(quote_windows_argument("a\nb"), "\"a\nb\"");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn wide_null_rejects_interior_nul() {
+        assert!(wide_null(std::ffi::OsStr::new("bad\0arg")).is_err());
+        assert!(wide_null(std::ffi::OsStr::new("good")).is_ok());
+    }
+
     #[test]
     fn quote_windows_arguments_preserves_xxmi_launch_arguments() {
         let args = ["--nogui", "--xxmi", "GIMI"];

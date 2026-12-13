@@ -9,8 +9,10 @@ use tauri::ipc::Channel;
 use super::destination::{check_disk_space, effective_archive_limits, ARCHIVE_DISK_RESERVE_BYTES};
 use super::extractors::{extract_to_dir_with_budget, unpack_nested_archives};
 use super::is_cancelled;
-use super::security::{ArchiveLimits, ExtractionBudget};
-use super::types::{ExtractionEvent, StagedArchive};
+use super::security::{
+    reject_multi_volume_archive, validate_archive_signature, ArchiveLimits, ExtractionBudget,
+};
+use super::types::{ArchiveFormat, ExtractionEvent, StagedArchive};
 
 #[derive(Clone)]
 pub struct StagingExtractOptions {
@@ -50,15 +52,26 @@ pub fn extract_archive_to_staging_with_limits(
     options: StagingExtractOptions,
     limits: ArchiveLimits,
 ) -> Result<StagedArchive, AppError> {
-    let analysis = super::analyze::analyze_archive_with_limits(
-        archive_path,
-        limits,
-        options.cancel_token.clone(),
-    )?;
-    let required_space = analysis
-        .uncompressed_size
-        .checked_add(ARCHIVE_DISK_RESERVE_BYTES)
-        .ok_or_else(|| AppError::Validation("Archive staging size overflow".to_string()))?;
+    reject_multi_volume_archive(archive_path)?;
+    let format = ArchiveFormat::detect(archive_path).ok_or_else(|| {
+        AppError::Validation(format!(
+            "Unsupported archive format: {}",
+            archive_path.display()
+        ))
+    })?;
+    validate_archive_signature(archive_path, format)?;
+
+    let file_size_bytes = fs::metadata(archive_path)?.len();
+    let required_space = if format == ArchiveFormat::Zip {
+        let cd = super::zip_metadata::read_zip_central_directory(archive_path, limits.max_entries)?;
+        cd.total_uncompressed_size
+            .checked_add(ARCHIVE_DISK_RESERVE_BYTES)
+            .ok_or_else(|| AppError::Validation("Archive staging size overflow".to_string()))?
+    } else {
+        file_size_bytes
+            .checked_add(ARCHIVE_DISK_RESERVE_BYTES)
+            .ok_or_else(|| AppError::Validation("Archive staging size overflow".to_string()))?
+    };
     check_disk_space(staging_dir, required_space)?;
     if staging_dir.exists() {
         return Err(AppError::Validation(format!(
@@ -73,12 +86,12 @@ pub fn extract_archive_to_staging_with_limits(
     fs::create_dir_all(staging_dir)?;
     let mut guard = TempDirGuard::new(staging_dir.to_path_buf());
     let effective_limits = effective_archive_limits(staging_dir, limits)?;
-    let mut budget = ExtractionBudget::new(effective_limits, analysis.file_size_bytes);
+    let mut budget = ExtractionBudget::new(effective_limits, file_size_bytes);
     let mut extracted = extract_to_dir_with_budget(
         archive_path,
         guard.path(),
         options.password.as_deref(),
-        analysis.format,
+        format,
         options.cancel_token.clone(),
         options.on_progress.as_ref(),
         &mut budget,

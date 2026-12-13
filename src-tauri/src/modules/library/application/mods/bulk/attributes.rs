@@ -163,58 +163,73 @@ pub async fn resolve_safety_targets(
     let mods_root = crate::modules::games::adapters::sqlite::game::get_mod_path(pool, game_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Game not found or has no mods_path".to_string()))?;
-    let root = Path::new(&mods_root).canonicalize()?;
     let stored_paths =
         crate::modules::library::adapters::sqlite::mods::get_folder_paths_for_game(pool, game_id)
             .await?;
-    let candidates = stored_paths
-        .into_iter()
-        .filter_map(|stored_path| {
-            let stored = Path::new(&stored_path);
-            let absolute = if stored.is_absolute() {
-                stored.to_path_buf()
-            } else {
-                root.join(stored)
-            };
-            absolute
-                .canonicalize()
-                .ok()
-                .map(|disk_path| (stored_path, disk_path))
-        })
-        .collect::<Vec<_>>();
 
-    let mut seen = HashSet::new();
-    let mut targets = Vec::new();
-    let mut failures = Vec::new();
-    for selected in selected_paths {
-        let mut matched = false;
-        for (stored_path, disk_path) in &candidates {
-            if !disk_path.starts_with(selected.as_ref()) {
-                continue;
+    let root_str = mods_root.clone();
+    let selected_owned: Vec<(String, String)> = selected_paths
+        .iter()
+        .map(|s| {
+            let s_str = s.to_string_lossy().to_string();
+            let key = crate::shared::path_key::folder_path_key(&s_str, Some(&root_str));
+            (s.original().to_string(), key)
+        })
+        .collect();
+
+    tokio::task::spawn_blocking(move || {
+        let root = Path::new(&mods_root)
+            .canonicalize()
+            .unwrap_or_else(|_| PathBuf::from(&mods_root));
+        let root_display = root.to_string_lossy().to_string();
+        let candidates: Vec<(String, String, String)> = stored_paths
+            .into_iter()
+            .map(|stored_path| {
+                let stored = Path::new(&stored_path);
+                let disk_path = if stored.is_absolute() {
+                    stored.to_path_buf()
+                } else {
+                    root.join(stored)
+                };
+                let disk_str = disk_path.to_string_lossy().to_string();
+                let key =
+                    crate::shared::path_key::folder_path_key(&stored_path, Some(&root_display));
+                (stored_path, disk_str, key)
+            })
+            .collect();
+
+        let mut seen = HashSet::new();
+        let mut targets = Vec::new();
+        let mut failures = Vec::new();
+        for (original, selected_key) in &selected_owned {
+            let mut matched = false;
+            let prefix = format!("{selected_key}/");
+            for (stored_path, disk_path, mod_key) in &candidates {
+                if mod_key != selected_key && !mod_key.starts_with(&prefix) {
+                    continue;
+                }
+                matched = true;
+                if seen.insert(mod_key.clone()) {
+                    targets.push(SafetyTarget {
+                        disk_path: disk_path.clone(),
+                        stored_path: stored_path.clone(),
+                    });
+                }
             }
-            matched = true;
-            let disk_path_string = disk_path.to_string_lossy().to_string();
-            if seen.insert(crate::shared::path_key::folder_path_key(
-                &disk_path_string,
-                None,
-            )) {
-                targets.push(SafetyTarget {
-                    disk_path: disk_path_string,
-                    stored_path: stored_path.clone(),
+            if !matched {
+                failures.push(BulkActionError {
+                    path: original.clone(),
+                    error: AppError::NotFound(
+                        "No indexed mod exists at or below this folder".to_string(),
+                    ),
                 });
             }
         }
-        if !matched {
-            failures.push(BulkActionError {
-                path: selected.original().to_string(),
-                error: AppError::NotFound(
-                    "No indexed mod exists at or below this folder".to_string(),
-                ),
-            });
-        }
-    }
 
-    Ok(ResolvedSafetyTargets { targets, failures })
+        Ok(ResolvedSafetyTargets { targets, failures })
+    })
+    .await
+    .map_err(|error| AppError::Io(error.to_string()))?
 }
 
 pub async fn bulk_set_safety(

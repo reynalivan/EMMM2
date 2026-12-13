@@ -5,6 +5,15 @@ pub(crate) fn has_hidden_path_component(path: &Path) -> bool {
         .any(|component| component.as_os_str().to_string_lossy().starts_with('.'))
 }
 
+pub(crate) fn rebase_path(mut path: PathBuf, rewrites: &[(PathBuf, PathBuf)]) -> PathBuf {
+    for (old_path, new_path) in rewrites {
+        if let Ok(suffix) = path.strip_prefix(old_path) {
+            path = new_path.join(suffix);
+        }
+    }
+    path
+}
+
 /// Align Windows namespaces lexically while preserving native filesystem names.
 /// Historical rename sources may no longer exist, so they cannot be canonicalized.
 pub(crate) fn physical_namespace_path(path: &Path) -> std::io::Result<PathBuf> {
@@ -135,6 +144,33 @@ pub(crate) fn path_starts_with_key(path: &str, prefix: &str, mods_path: Option<&
     strip_path_prefix_preserve_display(path, prefix, mods_path).is_some()
 }
 
+pub(crate) fn is_same_parent_toggle_rename_in_root(
+    normalized_mods_root: &Path,
+    old_path: &Path,
+    new_path: &Path,
+) -> bool {
+    let (Ok(old), Ok(new)) = (
+        physical_namespace_path(old_path),
+        physical_namespace_path(new_path),
+    ) else {
+        return false;
+    };
+    old.starts_with(normalized_mods_root)
+        && new.starts_with(normalized_mods_root)
+        && old.parent() == new.parent()
+        && folder_path_key(
+            &old.strip_prefix(normalized_mods_root)
+                .unwrap_or(&old)
+                .to_string_lossy(),
+            None,
+        ) == folder_path_key(
+            &new.strip_prefix(normalized_mods_root)
+                .unwrap_or(&new)
+                .to_string_lossy(),
+            None,
+        )
+}
+
 pub(crate) fn strip_path_prefix_preserve_display(
     path: &str,
     prefix: &str,
@@ -181,6 +217,12 @@ pub fn relative_to_root(path: &str, mods_root: &Path) -> String {
         .strip_prefix(mods_root)
         .map(|relative| relative.to_string_lossy().to_string())
         .unwrap_or_else(|_| path.to_string())
+}
+
+/// Exclusive upper and inclusive lower bounds for an index-friendly B-tree
+/// prefix range (`folder_path_key >= lower AND folder_path_key < upper`).
+pub fn descendant_path_key_bounds(key: &str) -> (String, String) {
+    (format!("{key}/"), format!("{key}0"))
 }
 
 #[cfg(test)]

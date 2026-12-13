@@ -14,8 +14,9 @@ pub use owners::{
     load_listing_enrichment,
 };
 pub use paged::{
-    list_workspace_explorer_page, load_workspace_explorer_context,
-    resolve_workspace_explorer_selection, validate_workspace_explorer_selection_identities,
+    invalidate_listing_snapshots_for_root, list_workspace_explorer_page,
+    load_workspace_explorer_context, resolve_workspace_explorer_selection,
+    validate_workspace_explorer_selection_identities,
 };
 pub use scan::{find_disabled_ancestor, scan_fs_folders, scan_fs_folders_shallow};
 

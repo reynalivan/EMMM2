@@ -208,6 +208,7 @@ pub(crate) fn command_allowed_during_audit(command: &str) -> bool {
             | "get_workspace_explorer_page"
             | "get_workspace_preview"
             | "get_keyviewer_runtime_diagnostics"
+            | "get_keyviewer_preview"
             | "get_logs"
             | "exit_app"
     )

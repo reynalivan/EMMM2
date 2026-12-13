@@ -280,7 +280,14 @@ pub async fn stage_import_batch_sources_with_options(
     }) {
         let outcome: Result<(), AppError> = async {
             check_staging_cancelled(options.cancel_token.as_deref())?;
-            cleanup_item_staging(staging_root, batch_id, &item.id)?;
+            let cleanup_root = staging_root.to_path_buf();
+            let cleanup_batch_id = batch_id.to_string();
+            let cleanup_item_id = item.id.clone();
+            tokio::task::spawn_blocking(move || {
+                cleanup_item_staging(&cleanup_root, &cleanup_batch_id, &cleanup_item_id)
+            })
+            .await
+            .map_err(|error| AppError::Io(format!("Staging cleanup task failed: {error}")))??;
             if item.status == ImportItemStatus::Failed
                 && !import_batch::reset_failed_item_for_staging(db, &item.id).await?
             {
@@ -508,7 +515,18 @@ async fn stage_archive_item(
     let unreadable_ini_files = staged.unreadable_ini_files;
     let mut roots = staged.mod_roots;
     roots.sort();
-    let records = group_mod_roots(&extract_dir, &roots, cancellation.as_deref())?
+    let extract_for_roots = extract_dir.clone();
+    let cancellation_for_roots = cancellation.clone();
+    let grouped_roots = tokio::task::spawn_blocking(move || {
+        group_mod_roots(
+            &extract_for_roots,
+            &roots,
+            cancellation_for_roots.as_deref(),
+        )
+    })
+    .await
+    .map_err(|error| AppError::Io(format!("Root grouping task failed: {error}")))??;
+    let records = grouped_roots
         .into_iter()
         .map(|group| {
             let planned_name = if group.is_bundle || group.root == extract_dir {

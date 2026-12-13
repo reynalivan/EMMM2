@@ -125,7 +125,17 @@ pub fn save_preview_image(
         )));
     }
 
-    let image = image::load_from_memory(image_data)?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8_192);
+    limits.max_image_height = Some(8_192);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    let mut reader = image::ImageReader::new(Cursor::new(image_data))
+        .with_guessed_format()
+        .map_err(|error| AppError::Validation(format!("Invalid preview image data: {error}")))?;
+    reader.limits(limits);
+    let image = reader
+        .decode()
+        .map_err(|error| AppError::Validation(format!("Invalid preview image data: {error}")))?;
 
     let resized = if image.width() > MAX_WIDTH || image.height() > MAX_HEIGHT {
         image.resize(MAX_WIDTH, MAX_HEIGHT, FilterType::Lanczos3)
@@ -142,7 +152,24 @@ pub fn save_preview_image(
     crate::platform::fs::atomic_file::atomic_write(&target_path, &encoded)?;
 
     ThumbnailCache::invalidate(&target_path);
-    ThumbnailCache::invalidate_folder(&mod_root.to_string_lossy());
+    Ok(target_path)
+}
+
+/// Writes a normalized PNG as `preview_custom.png`, ensuring old L2 cache files
+/// are cleared before replacement and folder visibility/cache are refreshed.
+pub fn write_custom_thumbnail(folder_dir: &Path, normalized_png: &[u8]) -> Result<PathBuf, AppError> {
+    let target_path = folder_dir.join("preview_custom.png");
+    // Invalidate BEFORE atomic_write so the old file's NTFS File ID is
+    // still resolvable to remove its L2 .webp without leaving orphans.
+    ThumbnailCache::invalidate(&target_path);
+    crate::platform::fs::atomic_file::atomic_write(&target_path, normalized_png)?;
+
+    crate::platform::images::preview_visibility::set_hidden(
+        folder_dir,
+        std::slice::from_ref(&target_path),
+        false,
+    )?;
+    ThumbnailCache::invalidate_folder(&folder_dir.to_string_lossy());
     Ok(target_path)
 }
 

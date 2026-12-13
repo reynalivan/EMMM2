@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
-const VISIBILITY_FILE: &str = ".emmm-preview-visibility.json";
+pub const VISIBILITY_FILE: &str = ".emmm-preview-visibility.json";
 const MAX_VISIBILITY_BYTES: u64 = 1024 * 1024;
 
 #[derive(Default, Deserialize, Serialize)]
@@ -82,7 +82,9 @@ pub(crate) fn apply_visibility(
     let mut seen = BTreeSet::new();
     let mut entries = Vec::new();
     for path in discovered {
-        let key = image_key(&canonical_root, &path)?;
+        let Ok(key) = image_key_with_canonical_root(&canonical_root, &path) else {
+            continue;
+        };
         if seen.insert(key.clone()) {
             entries.push(PreviewVisibilityEntry {
                 path,
@@ -103,7 +105,11 @@ fn relative_key(path: &Path) -> String {
 }
 
 pub(crate) fn image_key(root: &Path, image: &Path) -> Result<String, AppError> {
-    let root = root.canonicalize()?;
+    let canonical_root = root.canonicalize()?;
+    image_key_with_canonical_root(&canonical_root, image)
+}
+
+fn image_key_with_canonical_root(canonical_root: &Path, image: &Path) -> Result<String, AppError> {
     let image = image.canonicalize()?;
     if !image.is_file() {
         return Err(AppError::Validation(
@@ -123,7 +129,7 @@ pub(crate) fn image_key(root: &Path, image: &Path) -> Result<String, AppError> {
             "Preview visibility requires an image file".to_string(),
         ));
     }
-    let relative = image.strip_prefix(&root).map_err(|_| {
+    let relative = image.strip_prefix(canonical_root).map_err(|_| {
         AppError::Security("Preview image escapes the selected mod folder".to_string())
     })?;
     Ok(relative_key(relative))
@@ -188,6 +194,22 @@ mod tests {
         std::fs::write(&outside, b"asset").unwrap();
         assert!(set_hidden(&root, &[outside], true).is_err());
         assert!(!root.join(VISIBILITY_FILE).exists());
+    }
+
+    #[test]
+    fn apply_visibility_skips_escaping_or_missing_entries_without_dropping_valid_ones() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Mod");
+        std::fs::create_dir(&root).unwrap();
+        let valid = root.join("preview.png");
+        let outside = temp.path().join("outside.png");
+        let missing = root.join("missing.png");
+        std::fs::write(&valid, b"valid").unwrap();
+        std::fs::write(&outside, b"outside").unwrap();
+
+        let entries = apply_visibility(&root, vec![outside, missing, valid.clone()]).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, valid);
     }
 
     #[cfg(windows)]

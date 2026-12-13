@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashMap;
 use std::time::Instant;
 
 const MODS: usize = 2_048;

@@ -6,9 +6,7 @@
 //! identity, and a matching source before an atomic replacement.
 
 use std::{
-    collections::HashSet,
-    io::Cursor,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -25,9 +23,7 @@ const ZIP_ASSET_NAME: &str = "catalog-pack.zip";
 const SIGNATURE_ASSET_NAME: &str = "catalog-pack.sig";
 pub(crate) const MAX_RELEASE_METADATA_BYTES: usize = 1_024 * 1_024;
 pub(crate) const MAX_SIGNATURE_BYTES: usize = 1_024;
-pub(crate) const MAX_ARCHIVE_BYTES: usize = 75 * 1024 * 1024;
-const MAX_ARCHIVE_ENTRIES: usize = 10_000;
-const MAX_UNCOMPRESSED_BYTES: u64 = 150 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES: usize = 75 * 1024 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 const CATALOG_UPDATE_PUBLIC_KEY_HEX: &str =
     "a0b5daf572680311fbc5da1ba5d4de57295d3fb00d3ee57ddfb097b4b59039b6";
@@ -340,103 +336,7 @@ fn decode_hex<const N: usize>(value: &str, label: &str) -> Result<[u8; N], Scann
 }
 
 pub(crate) fn extract_archive(bytes: &[u8], destination: &Path) -> Result<(), ScannerError> {
-    let mut archive =
-        zip::ZipArchive::new(Cursor::new(bytes)).map_err(|error| ScannerError::Parse {
-            what: "catalog release archive".to_string(),
-            detail: error.to_string(),
-        })?;
-    if archive.len() > MAX_ARCHIVE_ENTRIES {
-        return Err(ScannerError::Validation(
-            "Catalog release archive contains too many entries".to_string(),
-        ));
-    }
-    let mut written = HashSet::new();
-    let mut total_uncompressed = 0_u64;
-    for index in 0..archive.len() {
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|error| ScannerError::Parse {
-                what: "catalog release archive".to_string(),
-                detail: error.to_string(),
-            })?;
-        if entry.is_symlink() {
-            return Err(ScannerError::Security(
-                "Catalog release archive contains a symbolic link".to_string(),
-            ));
-        }
-        let path = entry.enclosed_name().ok_or_else(|| {
-            ScannerError::Security("Catalog release archive contains an unsafe path".to_string())
-        })?;
-        if entry.is_dir() {
-            if !is_allowed_directory(&path) {
-                return Err(ScannerError::Validation(
-                    "Catalog release archive contains an unsupported directory".to_string(),
-                ));
-            }
-            std::fs::create_dir_all(destination.join(path))?;
-            continue;
-        }
-        if !is_allowed_file(&path) {
-            return Err(ScannerError::Validation(
-                "Catalog release archive contains an unsupported file".to_string(),
-            ));
-        }
-        total_uncompressed = total_uncompressed
-            .checked_add(entry.size())
-            .ok_or_else(|| {
-                ScannerError::Validation("Catalog release archive is too large".to_string())
-            })?;
-        if total_uncompressed > MAX_UNCOMPRESSED_BYTES {
-            return Err(ScannerError::Validation(
-                "Catalog release archive is too large".to_string(),
-            ));
-        }
-        if !written.insert(path.clone()) {
-            return Err(ScannerError::Validation(
-                "Catalog release archive contains duplicate files".to_string(),
-            ));
-        }
-        let target = destination.join(path);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut output = std::fs::File::create(target)?;
-        std::io::copy(&mut entry, &mut output)?;
-    }
-    Ok(())
-}
-
-fn is_allowed_directory(path: &Path) -> bool {
-    let components = path.components().collect::<Vec<_>>();
-    matches!(components.as_slice(), [Component::Normal(root)] if *root == "catalog" || *root == "assets")
-        || matches!(components.as_slice(), [Component::Normal(root), Component::Normal(_)] if *root == "assets")
-        || matches!(components.as_slice(), [Component::Normal(root), Component::Normal(_), Component::Normal(category)] if *root == "assets" && matches!(category.to_str(), Some("characters" | "weapons")))
-}
-
-fn is_allowed_file(path: &Path) -> bool {
-    let components = path.components().collect::<Vec<_>>();
-    if path == Path::new("manifest.json") {
-        return true;
-    }
-    match components.as_slice() {
-        [Component::Normal(root), Component::Normal(name)] if *root == "catalog" => {
-            name.to_str().is_some_and(|name| name.ends_with(".json"))
-        }
-        [Component::Normal(root), Component::Normal(_), Component::Normal(category), Component::Normal(name)]
-            if *root == "assets" && matches!(category.to_str(), Some("characters" | "weapons")) =>
-        {
-            name.to_str().is_some_and(|name| {
-                name.rsplit_once('.').is_some_and(|(stem, extension)| {
-                    !stem.is_empty()
-                        && matches!(
-                            extension.to_ascii_lowercase().as_str(),
-                            "png" | "jpg" | "webp" | "gif"
-                        )
-                })
-            })
-        }
-        _ => false,
-    }
+    super::catalog_import::extract_catalog_archive(bytes, destination, "Catalog release archive")
 }
 
 fn staging_root(app_data_dir: &Path) -> PathBuf {
@@ -450,9 +350,9 @@ pub(crate) fn replace_active_pack(app_data_dir: &Path, staging: &Path) -> Result
 
 #[cfg(test)]
 mod tests {
-    use super::super::catalog_import::GithubReleaseSource;
+    use super::super::catalog_import::{is_allowed_file, GithubReleaseSource};
     use super::{
-        decode_hex, installed_pack_and_source, is_allowed_file, validate_update_identity,
+        decode_hex, installed_pack_and_source, validate_update_identity,
         verify_signature_with_public_key,
     };
     use crate::modules::workspace::application::scanner::master_db::asset_pack::CatalogPack;

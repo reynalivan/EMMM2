@@ -122,9 +122,7 @@ pub(super) fn validate_entry_path(
     }
 
     let entry_name = if kind == EntryKind::Directory {
-        entry_name
-            .strip_suffix(['/', '\\'])
-            .ok_or_else(|| unsafe_path(entry_name))?
+        entry_name.strip_suffix(['/', '\\']).unwrap_or(entry_name)
     } else {
         entry_name
     };
@@ -208,8 +206,8 @@ pub(super) fn validate_archive_signature(
     let bytes_read = file.read(&mut header)?;
     let valid = match format {
         // ZIP accepts empty archives, data descriptors, and self-extracting
-        // payloads. `zip::ZipArchive` validates the central directory before
-        // any entry can be written.
+        // payloads. Central Directory preflight and `compress-tools` validate
+        // structure and entry paths before any file is written.
         ArchiveFormat::Zip => true,
         ArchiveFormat::SevenZ => {
             bytes_read >= 6 && header[..6] == [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]
@@ -346,10 +344,6 @@ impl ExtractionBudget {
         Ok(())
     }
 
-    pub(super) fn preflight(&self) -> Self {
-        Self::new(self.limits, self.archive_size)
-    }
-
     fn check_sizes(&self, file_bytes: u64, total_bytes: u64) -> Result<(), AppError> {
         if file_bytes > self.limits.max_single_file_bytes {
             return Err(AppError::Validation(
@@ -435,5 +429,15 @@ mod tests {
             registry.register(Path::new("Robin/Config.ini"), EntryKind::File),
             Err(AppError::Validation(_))
         ));
+    }
+
+    #[test]
+    fn validate_entry_path_accepts_directory_without_trailing_slash() {
+        let root = Path::new("staging");
+        let parsed = super::validate_entry_path(root, "Mod/Textures", EntryKind::Directory).unwrap();
+        assert_eq!(parsed, root.join("Mod").join("Textures"));
+
+        assert!(super::validate_entry_path(root, "/", EntryKind::Directory).is_err());
+        assert!(super::validate_entry_path(root, "Mod/../Escape", EntryKind::Directory).is_err());
     }
 }

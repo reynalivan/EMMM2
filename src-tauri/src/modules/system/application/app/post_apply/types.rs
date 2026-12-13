@@ -159,6 +159,28 @@ pub struct KeyViewerRuntimeDiagnostics {
     pub cleanup_automatic_disabled: bool,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type, PartialEq, Eq)]
+pub struct KeyViewerPreviewPanelDto {
+    pub object_name: String,
+    pub object_type: String,
+    pub confidence: String,
+    pub sentinel_tier: String,
+    pub sentinel_count: u32,
+    pub source_mods: Vec<String>,
+    pub rendered_text: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type, PartialEq, Eq)]
+pub struct KeyViewerPreviewDto {
+    pub text_namespace: String,
+    pub renderer_available: bool,
+    pub callback_slots: Vec<String>,
+    pub reload_binding: Option<String>,
+    pub diagnostics: Vec<String>,
+    pub panels: Vec<KeyViewerPreviewPanelDto>,
+    pub unmatched_enabled_mods: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct RuntimeSyncSnapshot {
     pub(super) last_sync_unix_ms: i64,

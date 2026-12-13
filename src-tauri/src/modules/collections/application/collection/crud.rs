@@ -37,10 +37,18 @@ pub async fn list_collections(
     let active_id = collection::runtime::get(pool, game_id)
         .await?
         .and_then(|state| state.active_collection_id);
+    let mut safety_by_collection =
+        collection::member_safety_summaries_for_game(pool, game_id).await?;
 
     let mut summaries = Vec::with_capacity(named_collections.len());
     for mut current in named_collections {
-        let safety = collection::member_safety_summary(pool, &current.game_id, &current.id).await?;
+        let safety =
+            safety_by_collection
+                .remove(&current.id)
+                .unwrap_or(collection::MemberSafetySummary {
+                    contains_unsafe: false,
+                    is_fully_classified: true,
+                });
         current.is_safe = !safety.contains_unsafe;
         let mut summary = collection::to_summary(&current, active_id.as_deref());
         summary.is_safety_classified = safety.is_fully_classified;

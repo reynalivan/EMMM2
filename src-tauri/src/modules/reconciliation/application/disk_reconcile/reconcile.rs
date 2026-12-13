@@ -467,28 +467,52 @@ pub async fn reconcile_disk_projection(
         }
 
         folder_conflicts = detect_folder_name_conflicts_from_census(game_id, &census);
-        let mut protected_object_keys = folder_conflicts
-            .iter()
-            .flat_map(|group| group.candidates.iter())
-            .filter_map(|candidate| {
-                projection
-                    .objects
-                    .iter()
-                    .find(|entry| entry.absolute_path.to_string_lossy() == candidate.path)
-                    .map(|entry| entry.folder_path_key.clone())
-            })
-            .collect::<std::collections::HashSet<_>>();
-        let mut protected_mod_keys = folder_conflicts
-            .iter()
-            .flat_map(|group| group.candidates.iter())
-            .filter_map(|candidate| {
-                projection
-                    .mods
-                    .iter()
-                    .find(|entry| entry.absolute_path.to_string_lossy() == candidate.path)
-                    .map(|entry| entry.folder_path_key.clone())
-            })
-            .collect::<std::collections::HashSet<_>>();
+        let (mut protected_object_keys, mut protected_mod_keys) = if folder_conflicts.is_empty() {
+            (
+                std::collections::HashSet::new(),
+                std::collections::HashSet::new(),
+            )
+        } else {
+            let object_keys_by_path = projection
+                .objects
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.absolute_path.to_string_lossy().into_owned(),
+                        entry.folder_path_key.as_str(),
+                    )
+                })
+                .collect::<HashMap<_, _>>();
+            let mod_keys_by_path = projection
+                .mods
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.absolute_path.to_string_lossy().into_owned(),
+                        entry.folder_path_key.as_str(),
+                    )
+                })
+                .collect::<HashMap<_, _>>();
+            let protected_objects = folder_conflicts
+                .iter()
+                .flat_map(|group| group.candidates.iter())
+                .filter_map(|candidate| {
+                    object_keys_by_path
+                        .get(candidate.path.as_str())
+                        .map(|key| (*key).to_string())
+                })
+                .collect::<std::collections::HashSet<_>>();
+            let protected_mods = folder_conflicts
+                .iter()
+                .flat_map(|group| group.candidates.iter())
+                .filter_map(|candidate| {
+                    mod_keys_by_path
+                        .get(candidate.path.as_str())
+                        .map(|key| (*key).to_string())
+                })
+                .collect::<std::collections::HashSet<_>>();
+            (protected_objects, protected_mods)
+        };
         let mut mod_key_counts = HashMap::<&str, usize>::with_capacity(projection.mods.len());
         for disk_mod in &projection.mods {
             *mod_key_counts.entry(&disk_mod.folder_path_key).or_default() += 1;
@@ -537,6 +561,8 @@ pub async fn reconcile_disk_projection(
         // Pruning remains scoped below, but identity transitions (including
         // cross-root swaps) must be able to see every physical folder.
         let projection = &projection;
+        // Read mod metadata (`info.json`) off the SQLite writer lock before `BEGIN IMMEDIATE`.
+        let precomputed_metadata = super::projection_writer::observe_metadata_batch(&projection.mods).await?;
         let mut tx = begin_projection_write_transaction(pool).await?;
 
         if !effective_watcher_events.is_empty() {
@@ -573,6 +599,7 @@ pub async fn reconcile_disk_projection(
                 change_summary: &mut change_summary,
                 protected_object_keys: &protected_object_keys,
                 protected_mod_keys: &protected_mod_keys,
+                metadata_observations: Some(&precomputed_metadata),
                 on_progress: Some(&report_projection_progress),
             },
         )
@@ -593,6 +620,14 @@ pub async fn reconcile_disk_projection(
         let read_model_time = read_model_started.elapsed();
         let commit_started = std::time::Instant::now();
         tx.commit().await?;
+        if write_outcome.objects_changed
+            || write_outcome.folders_changed
+            || !path_updates.is_empty()
+        {
+            crate::modules::workspace::application::explorer::listing::invalidate_listing_snapshots_for_root(
+                mods_path,
+            );
+        }
         if write_outcome.objects_removed {
             crate::modules::workspace::application::scanner::master_db::committed_object_removal();
         }

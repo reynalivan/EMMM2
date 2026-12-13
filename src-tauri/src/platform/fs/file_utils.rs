@@ -578,12 +578,7 @@ fn move_directory_across_volumes(
         .prefix(".emmm_move_")
         .tempdir_in(target_parent)
         .map_err(TrackedMoveError::unchanged)?;
-    let options = fs_extra::dir::CopyOptions::new()
-        .copy_inside(true)
-        .content_only(true);
-
-    if let Err(copy_error) = fs_extra::dir::copy(from, staging.path(), &options) {
-        let copy_error = io::Error::other(copy_error.to_string());
+    if let Err(copy_error) = copy_directory_without_reparse_points(from, staging.path()) {
         return match staging.close() {
             Ok(()) => Err(TrackedMoveError::unchanged(copy_error)),
             Err(cleanup_error) => Err(TrackedMoveError::unchanged(io::Error::other(format!(
@@ -597,6 +592,69 @@ fn move_directory_across_volumes(
     publish(staging.path()).map_err(TrackedMoveError::unchanged)?;
     let _published_staging_path = staging.keep();
     retire_source_or_remove_published_target(from, to, source_proof, &target_proof, owned_source)
+}
+
+fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn copy_directory_without_reparse_points(source_root: &Path, dest_root: &Path) -> io::Result<()> {
+    let root_meta = fs::symlink_metadata(source_root)?;
+    if is_reparse_or_symlink(&root_meta) || !root_meta.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "Cross-volume directory move rejected reparse or non-directory root: {}",
+                source_root.display()
+            ),
+        ));
+    }
+
+    let mut stack = vec![(source_root.to_path_buf(), dest_root.to_path_buf())];
+    while let Some((src_dir, dst_dir)) = stack.pop() {
+        for entry in fs::read_dir(&src_dir)? {
+            let entry = entry?;
+            let src_path = entry.path();
+            let dst_path = dst_dir.join(entry.file_name());
+            let meta = fs::symlink_metadata(&src_path)?;
+            if is_reparse_or_symlink(&meta) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "Cross-volume directory move rejected symlink or junction: {}",
+                        src_path.display()
+                    ),
+                ));
+            }
+            if meta.is_dir() {
+                fs::create_dir(&dst_path)?;
+                stack.push((src_path, dst_path));
+            } else if meta.is_file() {
+                fs::copy(&src_path, &dst_path)?;
+            } else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "Cross-volume directory move rejected special file: {}",
+                        src_path.display()
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn move_file_across_volumes(
@@ -1120,5 +1178,37 @@ mod tests {
 
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "archive");
         assert!(!source.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn directory_fallback_rejects_symlinks_without_following_targets() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let outside = root.path().join("outside");
+        let target_parent = root.path().join("Mods");
+        let target = target_parent.join("Char");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(&target_parent).unwrap();
+        std::fs::write(outside.join("secret.txt"), "secret").unwrap();
+
+        let link_path = source.join("linked");
+        if std::os::windows::fs::symlink_dir(&outside, &link_path).is_err() {
+            // Skip gracefully on unprivileged Windows hosts without Developer Mode.
+            return;
+        }
+        let source_proof = super::FilesystemIdentityProof::capture(&source).unwrap();
+        let err = move_directory_across_volumes(
+            &source,
+            &target,
+            &target_parent,
+            &source_proof,
+            &|staging| super::super::rename::rename_no_replace(staging, &target),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err.into_io_error().kind(), std::io::ErrorKind::InvalidInput);
+        assert!(!target.exists());
     }
 }

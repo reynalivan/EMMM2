@@ -4,6 +4,28 @@ use std::path::Path;
 use tempfile::TempDir;
 
 #[test]
+fn even_length_non_utf8_ini_falls_back_to_lossy_utf8_instead_of_utf16_mojibake() {
+    let mut bytes = b"; comment ".to_vec();
+    bytes.push(0xE9); // single Latin-1 byte; total length is even
+    bytes.extend_from_slice(b"\n[TextureOverrideTest]\nhash = d94c8962\n");
+    if !bytes.len().is_multiple_of(2) {
+        bytes.push(b' ');
+    }
+    let decoded = decode_ini_bytes(&bytes);
+    assert!(decoded.contains("hash = d94c8962"));
+}
+
+#[test]
+fn utf16_le_with_bom_decodes_cleanly() {
+    let mut bytes = vec![0xFF, 0xFE];
+    for ch in "[TextureOverrideTest]\nhash = d94c8962\n".encode_utf16() {
+        bytes.extend_from_slice(&ch.to_le_bytes());
+    }
+    let decoded = decode_ini_bytes(&bytes);
+    assert!(decoded.contains("hash = d94c8962"));
+}
+
+#[test]
 fn test_extract_plain_hash() {
     let text = "hash = d94c8962";
     let hashes = extract_hashes_from_ini_text(text);

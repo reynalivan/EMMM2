@@ -140,6 +140,7 @@ pub struct TerminalDescriptor {
 pub struct ReconcileObjectRow {
     pub id: String,
     pub name: String,
+    pub object_type: String,
     pub folder_path: String,
     pub folder_path_key: String,
     pub status: crate::modules::games::domain::models::ItemStatus,

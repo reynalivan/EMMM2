@@ -380,7 +380,8 @@ async fn non_authoritative_empty_snapshot_cannot_delete_persisted_game_children(
     // memory has no authoritative games, while SQLite still has valid rows.
     let service = ConfigService {
         pool: pool.clone(),
-        settings: Mutex::new(AppSettings::default()),
+        settings: std::sync::RwLock::new(AppSettings::default()),
+        write_lock: Mutex::new(()),
         settings_authoritative: AtomicBool::new(false),
     };
     assert!(service.set_auto_close_launcher(true).is_err());
@@ -539,4 +540,16 @@ async fn late_reset_delete_failure_rolls_back_database_and_preserves_memory() {
     assert_eq!(game_count, 1);
     assert_eq!(object_count, 1);
     assert_eq!(stored_theme, "light");
+}
+
+#[test]
+fn validate_game_mod_path_rejects_roots_unc_and_app_data() {
+    use super::super::validate_game_mod_path;
+    let app_data = PathBuf::from("C:\\Users\\test\\AppData\\Roaming\\EMMM");
+    assert!(validate_game_mod_path(Path::new(""), Some(&app_data)).is_err());
+    assert!(validate_game_mod_path(Path::new("relative\\Mods"), Some(&app_data)).is_err());
+    assert!(validate_game_mod_path(Path::new("C:\\"), Some(&app_data)).is_err());
+    assert!(validate_game_mod_path(Path::new("\\\\server\\share\\Mods"), Some(&app_data)).is_err());
+    assert!(validate_game_mod_path(&app_data.join("mods"), Some(&app_data)).is_err());
+    assert!(validate_game_mod_path(Path::new("D:\\Games\\Genshin\\Mods"), Some(&app_data)).is_ok());
 }

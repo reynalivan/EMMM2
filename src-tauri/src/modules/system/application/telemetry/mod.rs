@@ -4,14 +4,14 @@
 //! and Tauri commands deliberately live outside this module.
 
 mod consent;
+mod crash_marker;
 pub use consent::ConsentChange;
+pub use crash_marker::{CrashMarker, PreviousSession};
 
 use chrono::{DateTime, Duration as ChronoDuration, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{Row, SqlitePool};
-use std::fs;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
@@ -29,109 +29,91 @@ pub enum TelemetryError {
     CrashMarkerSerialization,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TelemetryOperation {
-    Onboarding,
-    OnboardingPreparation,
-    OnboardingClassification,
-    OnboardingApply,
-    OnboardingRecheck,
-    Classification,
-    ClassificationReview,
-    AutoMatch,
-    Watcher,
-    Reconcile,
-    Toggle,
-    BulkAction,
-    Import,
-    Extract,
-    CollectionApply,
-    Restore,
-    Launch,
-    Error,
+macro_rules! str_enum {
+    (
+        $(#[$meta:meta])*
+        $vis:vis enum $name:ident {
+            $($variant:ident => $label:expr),+ $(,)?
+        }
+        with_from_label($default:ident)
+    ) => {
+        str_enum! {
+            $(#[$meta])*
+            $vis enum $name {
+                $($variant => $label),+
+            }
+        }
+        impl $name {
+            pub fn from_label(value: &str) -> Self {
+                match value {
+                    $($label => Self::$variant,)+
+                    _ => Self::$default,
+                }
+            }
+        }
+    };
+    (
+        $(#[$meta:meta])*
+        $vis:vis enum $name:ident {
+            $($variant:ident => $label:expr),+ $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        $vis enum $name {
+            $($variant),+
+        }
+        impl $name {
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $label),+
+                }
+            }
+        }
+    };
 }
 
-impl TelemetryOperation {
-    pub fn from_label(value: &str) -> Self {
-        match value {
-            "onboarding" => Self::Onboarding,
-            "onboarding_preparation" => Self::OnboardingPreparation,
-            "onboarding_classification" => Self::OnboardingClassification,
-            "onboarding_apply" => Self::OnboardingApply,
-            "onboarding_recheck" => Self::OnboardingRecheck,
-            "classification" => Self::Classification,
-            "classification_review" => Self::ClassificationReview,
-            "auto_match" => Self::AutoMatch,
-            "watcher" => Self::Watcher,
-            "reconcile" => Self::Reconcile,
-            "toggle" => Self::Toggle,
-            "bulk_action" => Self::BulkAction,
-            "import" => Self::Import,
-            "extract" => Self::Extract,
-            "collection_apply" => Self::CollectionApply,
-            "restore" => Self::Restore,
-            "launch" => Self::Launch,
-            _ => Self::Error,
-        }
+str_enum! {
+    #[derive(Serialize, Deserialize)]
+    pub enum TelemetryOperation {
+        Onboarding => "onboarding",
+        OnboardingPreparation => "onboarding_preparation",
+        OnboardingClassification => "onboarding_classification",
+        OnboardingApply => "onboarding_apply",
+        OnboardingRecheck => "onboarding_recheck",
+        Classification => "classification",
+        ClassificationReview => "classification_review",
+        AutoMatch => "auto_match",
+        Watcher => "watcher",
+        Reconcile => "reconcile",
+        Toggle => "toggle",
+        BulkAction => "bulk_action",
+        Import => "import",
+        Extract => "extract",
+        CollectionApply => "collection_apply",
+        Restore => "restore",
+        Launch => "launch",
+        Error => "error",
     }
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Onboarding => "onboarding",
-            Self::OnboardingPreparation => "onboarding_preparation",
-            Self::OnboardingClassification => "onboarding_classification",
-            Self::OnboardingApply => "onboarding_apply",
-            Self::OnboardingRecheck => "onboarding_recheck",
-            Self::Classification => "classification",
-            Self::ClassificationReview => "classification_review",
-            Self::AutoMatch => "auto_match",
-            Self::Watcher => "watcher",
-            Self::Reconcile => "reconcile",
-            Self::Toggle => "toggle",
-            Self::BulkAction => "bulk_action",
-            Self::Import => "import",
-            Self::Extract => "extract",
-            Self::CollectionApply => "collection_apply",
-            Self::Restore => "restore",
-            Self::Launch => "launch",
-            Self::Error => "error",
-        }
-    }
+    with_from_label(Error)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TelemetryOutcome {
-    Started,
-    Success,
-    Partial,
-    Failed,
-    AutoAccepted,
-    NeedsReview,
-    Matched,
-    Unmatched,
-    Accepted,
-    Rejected,
-    Cancelled,
-    Triggered,
-    Overflow,
-}
-
-impl TelemetryOutcome {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Started => "started",
-            Self::Success => "success",
-            Self::Partial => "partial",
-            Self::Failed => "failed",
-            Self::AutoAccepted => "auto_accepted",
-            Self::NeedsReview => "needs_review",
-            Self::Matched => "matched",
-            Self::Unmatched => "unmatched",
-            Self::Accepted => "accepted",
-            Self::Rejected => "rejected",
-            Self::Cancelled => "cancelled",
-            Self::Triggered => "triggered",
-            Self::Overflow => "overflow",
-        }
+str_enum! {
+    #[derive(Serialize, Deserialize)]
+    pub enum TelemetryOutcome {
+        Started => "started",
+        Success => "success",
+        Partial => "partial",
+        Failed => "failed",
+        AutoAccepted => "auto_accepted",
+        NeedsReview => "needs_review",
+        Matched => "matched",
+        Unmatched => "unmatched",
+        Accepted => "accepted",
+        Rejected => "rejected",
+        Cancelled => "cancelled",
+        Triggered => "triggered",
+        Overflow => "overflow",
     }
 }
 
@@ -420,20 +402,11 @@ pub enum FingerprintDisposition {
     SuppressedWithoutConsent,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CrashSource {
-    RustPanic,
-    PreviousSession,
-    Webview,
-}
-
-impl CrashSource {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::RustPanic => "rust_panic",
-            Self::PreviousSession => "previous_session",
-            Self::Webview => "webview",
-        }
+str_enum! {
+    pub enum CrashSource {
+        RustPanic => "rust_panic",
+        PreviousSession => "previous_session",
+        Webview => "webview",
     }
 }
 
@@ -451,28 +424,18 @@ pub struct TelemetryExportState {
     pub last_status: ExportStatus,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExportStatus {
-    Never,
-    Success,
-    Failed,
+str_enum! {
+    pub enum ExportStatus {
+        Never => "never",
+        Success => "success",
+        Failed => "failed",
+    }
+    with_from_label(Never)
 }
 
 impl ExportStatus {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Never => "never",
-            Self::Success => "success",
-            Self::Failed => "failed",
-        }
-    }
-
     fn parse(value: &str) -> Self {
-        match value {
-            "success" => Self::Success,
-            "failed" => Self::Failed,
-            _ => Self::Never,
-        }
+        Self::from_label(value)
     }
 }
 
@@ -1040,49 +1003,17 @@ fn pending_crash_from_row(
 }
 
 fn telemetry_operation_from_str(value: &str) -> TelemetryOperation {
-    match value {
-        "onboarding" => TelemetryOperation::Onboarding,
-        "onboarding_preparation" => TelemetryOperation::OnboardingPreparation,
-        "onboarding_classification" => TelemetryOperation::OnboardingClassification,
-        "onboarding_apply" => TelemetryOperation::OnboardingApply,
-        "onboarding_recheck" => TelemetryOperation::OnboardingRecheck,
-        "classification" => TelemetryOperation::Classification,
-        "classification_review" => TelemetryOperation::ClassificationReview,
-        "auto_match" => TelemetryOperation::AutoMatch,
-        "watcher" => TelemetryOperation::Watcher,
-        "reconcile" => TelemetryOperation::Reconcile,
-        "toggle" => TelemetryOperation::Toggle,
-        "bulk_action" => TelemetryOperation::BulkAction,
-        "import" => TelemetryOperation::Import,
-        "extract" => TelemetryOperation::Extract,
-        "collection_apply" => TelemetryOperation::CollectionApply,
-        "restore" => TelemetryOperation::Restore,
-        "launch" => TelemetryOperation::Launch,
-        _ => TelemetryOperation::Error,
-    }
+    TelemetryOperation::from_label(value)
 }
 
 fn telemetry_error_code_from_str(value: &str) -> TelemetryErrorCode {
     match value {
         "none" => TelemetryErrorCode::None,
-        "validation" => TelemetryErrorCode::Validation,
-        "io" => TelemetryErrorCode::Io,
-        "database" => TelemetryErrorCode::Database,
-        "network" => TelemetryErrorCode::Network,
-        "conflict" => TelemetryErrorCode::Conflict,
-        "timeout" => TelemetryErrorCode::Timeout,
-        "cancelled" => TelemetryErrorCode::Cancelled,
-        "panic" => TelemetryErrorCode::Panic,
-        "invariant" => TelemetryErrorCode::Invariant,
-        "permission" => TelemetryErrorCode::Permission,
-        "not_found" => TelemetryErrorCode::NotFound,
-        "unsupported" => TelemetryErrorCode::Unsupported,
-        "external" => TelemetryErrorCode::External,
-        _ => TelemetryErrorCode::Unknown,
+        _ => TelemetryErrorCode::from_label(value),
     }
 }
 
-fn normalize_release(value: &str) -> String {
+pub(super) fn normalize_release(value: &str) -> String {
     let value = value.trim();
     if value.is_empty()
         || value.len() > 64
@@ -1103,414 +1034,12 @@ fn utc_day(value: DateTime<Utc>) -> String {
     value.format("%Y-%m-%d").to_string()
 }
 
-fn utc_timestamp(value: DateTime<Utc>) -> String {
+pub(super) fn utc_timestamp(value: DateTime<Utc>) -> String {
     value.to_rfc3339_opts(SecondsFormat::Secs, true)
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct SessionMarkerPayload {
-    release: String,
-    started_at_utc: String,
-    panic_fingerprint: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PreviousSession {
-    pub release: String,
-    pub panic_fingerprint: Option<String>,
-}
-
-/// A small file marker used by startup/shutdown and the panic hook. It contains
-/// no raw panic message or paths and does not perform any network I/O.
-#[derive(Debug, Clone)]
-pub struct CrashMarker {
-    path: PathBuf,
-}
-
-impl CrashMarker {
-    pub fn new(path: PathBuf) -> Self {
-        Self { path }
-    }
-
-    pub fn begin_session(
-        &self,
-        release: &str,
-        started_at: DateTime<Utc>,
-    ) -> Result<(), TelemetryError> {
-        self.write(SessionMarkerPayload {
-            release: normalize_release(release),
-            started_at_utc: utc_timestamp(started_at),
-            panic_fingerprint: None,
-        })
-    }
-
-    pub fn record_panic(&self, fingerprint: &ErrorFingerprint) -> Result<(), TelemetryError> {
-        self.write(SessionMarkerPayload {
-            release: fingerprint.release.clone(),
-            started_at_utc: utc_timestamp(Utc::now()),
-            panic_fingerprint: Some(fingerprint.digest.clone()),
-        })
-    }
-
-    pub fn take_previous_session(&self) -> Result<Option<PreviousSession>, TelemetryError> {
-        if !self.path.exists() {
-            return Ok(None);
-        }
-
-        let bytes = fs::read(&self.path)?;
-        let previous = match serde_json::from_slice::<SessionMarkerPayload>(&bytes) {
-            Ok(payload) => PreviousSession {
-                release: normalize_release(&payload.release),
-                panic_fingerprint: payload.panic_fingerprint.filter(|value| is_digest(value)),
-            },
-            Err(_) => PreviousSession {
-                release: "unknown".to_string(),
-                panic_fingerprint: None,
-            },
-        };
-        self.clear()?;
-        Ok(Some(previous))
-    }
-
-    pub fn clear(&self) -> Result<(), TelemetryError> {
-        match fs::remove_file(&self.path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    fn write(&self, payload: SessionMarkerPayload) -> Result<(), TelemetryError> {
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let serialized =
-            serde_json::to_vec(&payload).map_err(|_| TelemetryError::CrashMarkerSerialization)?;
-        fs::write(&self.path, serialized)?;
-        Ok(())
-    }
-}
-
-fn is_digest(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 #[cfg(test)]
 mod consent_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use chrono::TimeZone;
-    use tempfile::TempDir;
-
-    async fn store() -> TelemetryStore {
-        let context = crate::test_utils::init_test_db().await;
-        TelemetryStore::new(context.pool, true)
-    }
-
-    fn at(year: i32, month: u32, day: u32, hour: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(year, month, day, hour, 0, 0)
-            .single()
-            .expect("valid fixture time")
-    }
-
-    #[test]
-    fn fingerprint_hashes_stack_frame_without_retaining_it() {
-        let frame = "C:\\Users\\alice\\Games\\mods\\broken.rs:42";
-        let first = ErrorFingerprint::from_stack_frame(
-            "1.2.3",
-            TelemetryOperation::Reconcile,
-            TelemetryErrorCode::Io,
-            Some(frame),
-        );
-        let second = ErrorFingerprint::from_stack_frame(
-            "1.2.3",
-            TelemetryOperation::Reconcile,
-            TelemetryErrorCode::Io,
-            Some(frame),
-        );
-
-        assert_eq!(first.digest, second.digest);
-        assert_eq!(first.digest.len(), 64);
-        assert!(!first.digest.contains("alice"));
-        assert_eq!(normalize_release("path/should-not-be-a-release"), "unknown");
-    }
-
-    #[test]
-    fn maps_nested_app_errors_to_actionable_codes() {
-        use crate::shared::errors::{
-            AppError, BrowserError, CollectionError, MetadataError, ScannerError,
-        };
-
-        let cases = [
-            (
-                AppError::Collection(CollectionError::Db("db".to_string())),
-                TelemetryErrorCode::Database,
-            ),
-            (
-                AppError::Metadata(MetadataError::Security("path".to_string())),
-                TelemetryErrorCode::Permission,
-            ),
-            (
-                AppError::Browser(BrowserError::Io("disk".to_string())),
-                TelemetryErrorCode::Io,
-            ),
-            (
-                AppError::Scanner(ScannerError::Network("offline".to_string())),
-                TelemetryErrorCode::Network,
-            ),
-        ];
-
-        for (error, expected) in cases {
-            assert_eq!(TelemetryErrorCode::from_app_error(&error), expected);
-        }
-    }
-
-    #[test]
-    fn onboarding_phase_operation_labels_round_trip_without_payload_fields() {
-        for operation in [
-            TelemetryOperation::OnboardingPreparation,
-            TelemetryOperation::OnboardingClassification,
-            TelemetryOperation::OnboardingApply,
-            TelemetryOperation::OnboardingRecheck,
-        ] {
-            let label = operation.as_str();
-            assert_eq!(TelemetryOperation::from_label(label), operation);
-            assert_eq!(telemetry_operation_from_str(label), operation);
-        }
-    }
-
-    #[tokio::test]
-    async fn persists_only_the_fingerprint_not_the_stack_frame() {
-        let context = crate::test_utils::init_test_db().await;
-        let pool = context.pool;
-        let store = TelemetryStore::new(pool.clone(), true);
-        let raw_frame = "C:\\Users\\alice\\Games\\mods\\private-folder\\broken.rs:42";
-        let fingerprint = ErrorFingerprint::from_stack_frame(
-            "1.0.0",
-            TelemetryOperation::Error,
-            TelemetryErrorCode::Panic,
-            Some(raw_frame),
-        );
-
-        store
-            .record_fingerprint(fingerprint, at(2026, 9, 13, 10))
-            .await
-            .expect("record fingerprint");
-        let stored: String = sqlx::query_scalar("SELECT fingerprint FROM error_fingerprints")
-            .fetch_one(&pool)
-            .await
-            .expect("read persisted fingerprint");
-
-        assert_eq!(stored.len(), 64);
-        assert!(!stored.contains("alice"));
-        assert!(!stored.contains("private-folder"));
-    }
-
-    #[tokio::test]
-    async fn aggregates_low_cardinality_rollups_by_utc_day() {
-        let store = store().await;
-        let event = TelemetryEvent::new(
-            TelemetryOperation::Reconcile,
-            TelemetryOutcome::Success,
-            TelemetryErrorCode::None,
-        )
-        .with_duration(Duration::from_millis(125));
-        store
-            .record_rollup("1.0.0", event, at(2026, 9, 13, 23))
-            .await
-            .expect("record first rollup");
-        store
-            .record_rollup("1.0.0", event, at(2026, 9, 13, 23))
-            .await
-            .expect("record second rollup");
-
-        let rollups = store.list_rollups().await.expect("read rollups");
-        assert_eq!(rollups.len(), 1);
-        assert_eq!(rollups[0].day_utc, "2026-09-13");
-        assert_eq!(rollups[0].count, 2);
-        assert_eq!(rollups[0].duration_ms_total, 250);
-        assert_eq!(rollups[0].duration_sample_count, 2);
-
-        let pending = store
-            .list_pending_rollups()
-            .await
-            .expect("read pending rollups");
-        assert_eq!(pending, rollups);
-        store
-            .mark_rollups_exported(&pending)
-            .await
-            .expect("acknowledge exported delta");
-        assert!(store
-            .list_pending_rollups()
-            .await
-            .expect("read acknowledged rollups")
-            .is_empty());
-
-        store
-            .record_rollup("1.0.0", event, at(2026, 9, 13, 23))
-            .await
-            .expect("record a post-export event");
-        let pending = store.list_pending_rollups().await.expect("read new delta");
-        assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].count, 1);
-        assert_eq!(pending[0].duration_ms_total, 125);
-    }
-
-    #[tokio::test]
-    async fn deduplicates_fingerprints_and_enforces_release_cap() {
-        let store = store().await;
-        let now = at(2026, 9, 13, 10);
-        let repeated = ErrorFingerprint::from_stack_frame(
-            "1.0.0",
-            TelemetryOperation::Error,
-            TelemetryErrorCode::Panic,
-            Some("first"),
-        );
-        assert!(matches!(
-            store
-                .record_fingerprint(repeated.clone(), now)
-                .await
-                .unwrap(),
-            FingerprintDisposition::New(_)
-        ));
-        let repeated_result = store.record_fingerprint(repeated, now).await.unwrap();
-        assert!(matches!(
-            repeated_result,
-            FingerprintDisposition::Existing(FingerprintRecord {
-                occurrence_count: 2,
-                ..
-            })
-        ));
-
-        for value in 0..99 {
-            let fingerprint = ErrorFingerprint::from_stack_frame(
-                "1.0.0",
-                TelemetryOperation::Error,
-                TelemetryErrorCode::Unknown,
-                Some(&format!("frame-{value}")),
-            );
-            assert!(matches!(
-                store.record_fingerprint(fingerprint, now).await.unwrap(),
-                FingerprintDisposition::New(_)
-            ));
-        }
-
-        let overflow = ErrorFingerprint::from_stack_frame(
-            "1.0.0",
-            TelemetryOperation::Error,
-            TelemetryErrorCode::Unknown,
-            Some("overflow"),
-        );
-        assert!(matches!(
-            store.record_fingerprint(overflow, now).await.unwrap(),
-            FingerprintDisposition::SuppressedAtCapacity
-        ));
-    }
-
-    #[tokio::test]
-    async fn retains_one_pending_crash_and_purges_expired_data() {
-        let store = store().await;
-        let old = at(2026, 9, 1, 0);
-        let now = at(2026, 9, 13, 0);
-        let first = ErrorFingerprint::from_stack_frame(
-            "1.0.0",
-            TelemetryOperation::Error,
-            TelemetryErrorCode::Panic,
-            Some("first"),
-        );
-        store
-            .record_rollup(
-                "1.0.0",
-                TelemetryEvent::new(
-                    TelemetryOperation::Error,
-                    TelemetryOutcome::Failed,
-                    TelemetryErrorCode::Panic,
-                ),
-                old,
-            )
-            .await
-            .unwrap();
-        store.record_fingerprint(first.clone(), old).await.unwrap();
-        store
-            .save_pending_crash(PendingCrashReport {
-                fingerprint: first,
-                source: CrashSource::RustPanic,
-                created_at_utc: utc_timestamp(old),
-            })
-            .await
-            .unwrap();
-
-        let replacement = ErrorFingerprint::from_stack_frame(
-            "1.0.0",
-            TelemetryOperation::Error,
-            TelemetryErrorCode::Unknown,
-            Some("replacement"),
-        );
-        store
-            .save_pending_crash(PendingCrashReport {
-                fingerprint: replacement.clone(),
-                source: CrashSource::Webview,
-                created_at_utc: utc_timestamp(now),
-            })
-            .await
-            .unwrap();
-        assert_eq!(
-            store
-                .pending_crash()
-                .await
-                .unwrap()
-                .unwrap()
-                .fingerprint
-                .digest,
-            replacement.digest
-        );
-
-        let cleanup = store.cleanup_expired(now).await.unwrap();
-        assert_eq!(cleanup.rollups, 1);
-        assert_eq!(cleanup.fingerprints, 1);
-        assert_eq!(cleanup.pending_crash_reports, 0);
-    }
-
-    #[tokio::test]
-    async fn schedules_daily_export_from_last_attempt() {
-        let store = store().await;
-        let now = at(2026, 9, 13, 10);
-        assert!(store.should_attempt_scheduled_export(now).await.unwrap());
-        store
-            .record_export_attempt(now, ExportStatus::Failed)
-            .await
-            .unwrap();
-        assert!(!store
-            .should_attempt_scheduled_export(now + ChronoDuration::hours(23))
-            .await
-            .unwrap());
-        assert!(store
-            .should_attempt_scheduled_export(now + ChronoDuration::hours(24))
-            .await
-            .unwrap());
-    }
-
-    #[test]
-    fn crash_marker_detects_unclosed_session_and_clears_normal_exit() {
-        let directory = TempDir::new().expect("create temp directory");
-        let marker = CrashMarker::new(directory.path().join("session-marker.json"));
-        marker
-            .begin_session("1.0.0", at(2026, 9, 13, 10))
-            .expect("begin session");
-        assert_eq!(
-            marker.take_previous_session().unwrap(),
-            Some(PreviousSession {
-                release: "1.0.0".to_string(),
-                panic_fingerprint: None,
-            })
-        );
-
-        marker
-            .begin_session("1.0.0", at(2026, 9, 13, 11))
-            .expect("begin session");
-        marker.clear().expect("normal exit clears marker");
-        assert_eq!(marker.take_previous_session().unwrap(), None);
-    }
-}
+mod tests;

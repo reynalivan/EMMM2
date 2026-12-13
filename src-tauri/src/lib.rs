@@ -80,11 +80,8 @@ macro_rules! emmm_collect_commands {
             crate::modules::library::adapters::tauri::conflict_cmds::list_ignored_object_conflicts,
             crate::modules::library::adapters::tauri::mod_core_cmds::rename_mod_folder,
             crate::modules::library::adapters::tauri::mod_bulk_cmds::bulk_toggle_mods,
-            crate::modules::library::adapters::tauri::mod_bulk_cmds::bulk_delete_mods,
-            crate::modules::library::adapters::tauri::mod_bulk_cmds::bulk_update_info,
             crate::modules::library::adapters::tauri::mod_bulk_cmds::bulk_set_mod_safety,
             crate::modules::library::adapters::tauri::mod_bulk_cmds::bulk_toggle_favorite,
-            crate::modules::library::adapters::tauri::mod_bulk_cmds::bulk_pin_mods,
             crate::modules::library::adapters::tauri::mod_bulk_cmds::bulk_cancel,
             crate::modules::library::adapters::tauri::mod_meta_cmds::toggle_mod_safe,
             crate::modules::library::adapters::tauri::mod_meta_cmds::suggest_random_mods,
@@ -144,6 +141,7 @@ macro_rules! emmm_collect_commands {
             modules::ingestion::adapters::tauri::tauri::preview_relocation_batch,
             crate::modules::settings::adapters::tauri::settings_cmds::get_settings,
             crate::modules::settings::adapters::tauri::settings_cmds::get_keyviewer_runtime_diagnostics,
+            crate::modules::settings::adapters::tauri::settings_cmds::get_keyviewer_preview,
             crate::modules::settings::adapters::tauri::settings_cmds::save_settings,
             crate::modules::settings::adapters::tauri::settings_cmds::set_ai_api_key,
             crate::modules::settings::adapters::tauri::settings_cmds::delete_ai_api_key,
@@ -301,7 +299,7 @@ pub fn run() {
         .manage(crate::modules::ingestion::application::import_batch::target_manifest_index::TargetManifestIndexState::new())
         .manage(crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState::new())
         .manage(crate::modules::reconciliation::application::disk_reconcile::onboarding_session::OnboardingIndexingSessionStore::new())
-        .manage(crate::modules::browser::application::browser::browser_service::BrowserAdblockState::default())
+        .manage(crate::modules::browser::api::BrowserAdblockState::default())
         .manage(crate::modules::workspace::application::scanner::master_db::CatalogUpdateState::default())
         .manage(crate::modules::workspace::application::scanner::master_db::CatalogImportState::default())
         .manage(crate::modules::catalog::application::objects::identity_suggestions::IdentitySuggestionState::default())

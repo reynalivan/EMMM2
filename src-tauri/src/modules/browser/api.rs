@@ -1,3 +1,5 @@
+pub use super::adapters::sqlite::browser::fail_interrupted_downloads;
+pub use super::application::browser::browser_service::BrowserAdblockState;
 pub use super::application::*;
 
 #[cfg(debug_assertions)]

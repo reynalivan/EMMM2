@@ -65,6 +65,7 @@ pub(super) async fn prune_missing_mods(
     scope: &PruneScope<'_>,
     state: &mut ProjectionWriteState<'_>,
 ) -> Result<(), AppError> {
+    let mut candidates = Vec::new();
     for db_mod in &index.mods {
         let Some(db_root_key) = root_key_for_folder_path(&db_mod.folder_path) else {
             continue;
@@ -78,8 +79,29 @@ pub(super) async fn prune_missing_mods(
         {
             continue;
         }
+        candidates.push(db_mod);
+    }
 
-        if mods_path.join(&db_mod.folder_path).exists() {
+    if candidates.is_empty() {
+        return Ok(());
+    }
+
+    let check_paths = candidates
+        .iter()
+        .map(|db_mod| mods_path.join(&db_mod.folder_path))
+        .collect::<Vec<_>>();
+    let exists_flags = tokio::task::spawn_blocking(move || {
+        check_paths
+            .into_iter()
+            .map(|path| path.exists())
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("Disk Reconcile prune worker failed: {error}")))?;
+
+    let mut missing_ids = Vec::new();
+    for (db_mod, exists) in candidates.into_iter().zip(exists_flags) {
+        if exists {
             continue;
         }
 
@@ -91,10 +113,17 @@ pub(super) async fn prune_missing_mods(
         .await?;
         state.collection_reference_impact.merge(impact);
 
-        crate::modules::library::adapters::sqlite::mods::delete_mod_tx(&mut *conn, &db_mod.id)
-            .await?;
+        missing_ids.push(db_mod.id.clone());
         state.folders_changed = true;
         state.change_summary.record_mod_removed(&db_mod.actual_name);
+    }
+
+    if !missing_ids.is_empty() {
+        crate::modules::library::adapters::sqlite::mods::delete_mods_by_ids_tx(
+            &mut *conn,
+            &missing_ids,
+        )
+        .await?;
     }
 
     Ok(())

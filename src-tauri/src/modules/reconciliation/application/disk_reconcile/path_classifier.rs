@@ -14,14 +14,18 @@ fn top_level_root_from_path(path: &Path, mods_path: &Path) -> Option<String> {
 }
 
 pub fn is_thumbnail_path(path: &Path) -> bool {
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(crate::platform::images::preview_visibility::VISIBILITY_FILE))
+    {
+        return true;
+    }
     let Some(ext) = path.extension().and_then(|value| value.to_str()) else {
         return false;
     };
-
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "png" | "jpg" | "jpeg" | "webp"
-    )
+    let lower = ext.to_ascii_lowercase();
+    crate::platform::images::IMAGE_EXTENSIONS.contains(&lower.as_str())
 }
 
 pub fn is_runtime_relevant_file(path: &Path) -> bool {
@@ -137,9 +141,19 @@ mod tests {
                 "E:/Mods/Alice/Blue/thumb.png".to_string(),
                 "E:/Mods/Alice/Blue/mod.ini".to_string(),
                 "E:/Mods/Bob/Red/poster.webp".to_string(),
+                "E:/Mods/Charlie/Green/anim.gif".to_string(),
+                "E:/Mods/Delta/Yellow/.emmm-preview-visibility.json".to_string(),
             ],
         );
 
-        assert_eq!(roots, vec!["Alice".to_string(), "Bob".to_string()]);
+        assert_eq!(
+            roots,
+            vec![
+                "Alice".to_string(),
+                "Bob".to_string(),
+                "Charlie".to_string(),
+                "Delta".to_string(),
+            ]
+        );
     }
 }

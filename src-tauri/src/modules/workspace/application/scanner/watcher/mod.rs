@@ -35,7 +35,7 @@ pub(crate) use event_filter::{should_keep_event_path, should_keep_structural_eve
 use event_filter::{DirectoryFact, EventPolicy, WatcherCoverage};
 pub use events::{ModWatchEvent, WatchEventPayload};
 pub(crate) use registration::register_watcher_candidate;
-pub(crate) use suppressor::ExpectedRenameEcho;
+pub(crate) use suppressor::{ExpectedRenameEcho, TrustedWatcherMutationEvidence};
 pub use suppressor::{PathSuppressionGuard, SuppressionGuard, WatcherSession, WatcherSuppressor};
 
 /// One debounce window: long enough to stitch a Windows From/To rename pair

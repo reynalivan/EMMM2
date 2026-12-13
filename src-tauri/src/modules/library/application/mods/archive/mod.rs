@@ -11,7 +11,7 @@ mod progress;
 mod security;
 mod staging;
 mod types;
-mod zip_reader;
+mod zip_metadata;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

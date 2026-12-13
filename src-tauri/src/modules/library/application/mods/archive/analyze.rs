@@ -5,7 +5,6 @@ use super::security::{
     OutputPathRegistry,
 };
 use super::types::{ArchiveAnalysis, ArchiveEntryInfo, ArchiveFormat};
-use super::zip_reader::analyze_zip;
 use crate::shared::errors::AppError;
 use compress_tools::{ArchiveContents, ArchiveIteratorBuilder};
 use std::collections::HashSet;
@@ -34,20 +33,36 @@ pub fn analyze_archive_with_limits(
     })?;
     validate_archive_signature(archive_path, format)?;
 
-    if format == ArchiveFormat::Zip {
-        return analyze_zip(archive_path, limits, cancel_token);
-    }
+    let zip_cd = if format == ArchiveFormat::Zip {
+        Some(super::zip_metadata::read_zip_central_directory(
+            archive_path,
+            limits.max_entries,
+        )?)
+    } else {
+        None
+    };
 
     let file_size_bytes = fs::metadata(archive_path)?.len();
     let file = fs::File::open(archive_path)?;
-    let mut iterator = ArchiveIteratorBuilder::new(file)
-        .mtree_format(false)
-        .build()
-        .map_err(|error| map_archive_error(error, false))?;
+    let mut builder = ArchiveIteratorBuilder::new(file).mtree_format(false);
+    if format == ArchiveFormat::Zip {
+        builder = builder.decoder(|bytes| Ok(String::from_utf8_lossy(bytes).into_owned()));
+    }
+    let mut iterator = match builder.build() {
+        Ok(iterator) => iterator,
+        Err(error) => {
+            let mapped = map_archive_error(error, false);
+            if is_password_error(&mapped) {
+                return Ok(encrypted_analysis(format, file_size_bytes));
+            }
+            return Err(mapped);
+        }
+    };
     let mut summary = ArchiveSummary::new(format, file_size_bytes);
     let mut budget = ExtractionBudget::new(limits, file_size_bytes);
     let mut current: Option<PendingEntry> = None;
     let mut output_paths = OutputPathRegistry::default();
+    let mut entry_idx = 0_usize;
 
     for content in iterator.by_ref() {
         if is_cancelled(&cancel_token) {
@@ -60,14 +75,35 @@ pub fn analyze_archive_with_limits(
                         "Archive started an entry before ending the previous entry".to_string(),
                     ));
                 }
-                let kind = validate_entry_type(stat.st_mode.into(), stat.st_nlink.max(0) as u64)?;
+                let (name, effective_mode, announced_size) = if let Some(cd) = zip_cd.as_ref() {
+                    let cd_entry = cd
+                        .entries
+                        .get(entry_idx)
+                        .ok_or_else(|| AppError::Validation("ZIP archive is corrupt".to_string()))?;
+                    entry_idx += 1;
+                    let raw_mode = stat.st_mode as u32;
+                    let mode = if (raw_mode & 0o170000) == 0 {
+                        if cd_entry.is_dir_name {
+                            0o040755
+                        } else {
+                            0o100644
+                        }
+                    } else {
+                        raw_mode
+                    };
+                    let size = (stat.st_size.max(0) as u64).max(cd_entry.uncompressed_size);
+                    (cd_entry.name.clone(), mode, size)
+                } else {
+                    (name, stat.st_mode.into(), stat.st_size.max(0) as u64)
+                };
+                let kind = validate_entry_type(effective_mode, stat.st_nlink.max(0) as u64)?;
                 let relative_path = validate_entry_path(Path::new(""), &name, kind)?;
                 output_paths.register(&relative_path, kind)?;
-                budget.start_entry(stat.st_size.max(0) as u64)?;
+                budget.start_entry(announced_size)?;
                 current = Some(PendingEntry {
                     name,
                     is_dir: kind == EntryKind::Directory,
-                    announced_size: stat.st_size.max(0) as u64,
+                    announced_size,
                     actual_size: 0,
                 });
             }
@@ -99,13 +135,25 @@ pub fn analyze_archive_with_limits(
             }
         }
     }
-    iterator
-        .close()
-        .map_err(|error| map_archive_error(error, false))?;
+    if let Err(error) = iterator.close() {
+        let mapped = map_archive_error(error, false);
+        if is_password_error(&mapped) {
+            return Ok(encrypted_analysis(format, file_size_bytes));
+        }
+        return Err(mapped);
+    }
     if current.is_some() {
         return Err(AppError::Io(
             "Archive ended before the current entry completed".to_string(),
         ));
+    }
+    if let Some(cd) = zip_cd.as_ref() {
+        if entry_idx != cd.entries.len() {
+            return Err(AppError::Validation("ZIP archive is corrupt".to_string()));
+        }
+        if cd.has_encrypted_entries {
+            return Ok(encrypted_analysis(format, file_size_bytes));
+        }
     }
     Ok(summary.finish())
 }

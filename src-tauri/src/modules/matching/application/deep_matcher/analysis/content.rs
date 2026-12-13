@@ -136,21 +136,35 @@ fn decode_ini_bytes(bytes: &[u8]) -> String {
         return text.to_string();
     }
 
-    // Try UTF-16 LE
-    if bytes.len().is_multiple_of(2) {
-        let mut utf16_bytes = bytes.to_vec();
-        // Check for UTF-16 LE BOM
-        if bytes.starts_with(&[0xFF, 0xFE]) {
-            utf16_bytes = bytes[2..].to_vec();
-        }
-
-        if let Ok(text) = decode_utf16_le(&utf16_bytes) {
+    // Try UTF-16 LE only when BOM-prefixed or exhibiting a UTF-16 LE NUL-byte pattern.
+    if is_likely_utf16_le(bytes) {
+        let utf16_bytes = if bytes.starts_with(&[0xFF, 0xFE]) {
+            &bytes[2..]
+        } else {
+            bytes
+        };
+        if let Ok(text) = decode_utf16_le(utf16_bytes) {
             return text;
         }
     }
 
     // Fall back to lossy UTF-8
     String::from_utf8_lossy(bytes).to_string()
+}
+
+fn is_likely_utf16_le(bytes: &[u8]) -> bool {
+    if !bytes.len().is_multiple_of(2) || bytes.len() < 2 {
+        return false;
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        return true;
+    }
+    let sample_pairs = (bytes.len() / 2).min(32);
+    if sample_pairs < 2 {
+        return false;
+    }
+    let odd_nuls = (0..sample_pairs).filter(|&i| bytes[i * 2 + 1] == 0).count();
+    odd_nuls * 2 >= sample_pairs
 }
 
 /// Decode UTF-16 LE bytes to String.

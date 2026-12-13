@@ -1,5 +1,5 @@
 pub(crate) mod adapters;
-pub(crate) mod application;
+mod application;
 pub(crate) mod domain;
 
 pub mod api;

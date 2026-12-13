@@ -11,15 +11,14 @@ use crate::shared::errors::CollectionError;
 const MOD_MEMBERS_QUERY: &str = r#"SELECT cm.collection_id, cm.mod_id, cm.mod_path, cm.mod_path_key,
     COALESCE(cm.object_id, cm.object_ref_key) AS effective_object_id,
     cm.preview_path, cm.node_type, cm.warnings_json,
-    CASE WHEN m.id IS NULL THEN cm.is_safe ELSE m.is_safe END AS is_safe,
-    CASE WHEN m.id IS NULL THEN cm.safety_source ELSE m.safety_source END AS safety_source,
-    m.actual_name AS display_name
+    COALESCE(m_id.is_safe, m_key.is_safe, cm.is_safe) AS is_safe,
+    COALESCE(m_id.safety_source, m_key.safety_source, cm.safety_source) AS safety_source,
+    COALESCE(m_id.actual_name, m_key.actual_name) AS display_name
     FROM collection_mods cm JOIN collections c ON c.id = cm.collection_id
-    LEFT JOIN mods m ON m.game_id = c.game_id AND (m.id = cm.mod_id OR (
-        m.folder_path_key = cm.mod_path_key AND NOT EXISTS (
-            SELECT 1 FROM mods owned WHERE owned.id = cm.mod_id AND owned.game_id = c.game_id
-        )
-    ))
+    LEFT JOIN mods m_id ON m_id.game_id = c.game_id AND m_id.id = cm.mod_id
+    LEFT JOIN mods m_key ON m_key.game_id = c.game_id
+        AND m_id.id IS NULL
+        AND m_key.folder_path_key = cm.mod_path_key
     WHERE cm.collection_id = ?"#;
 
 fn optional_string_column(
@@ -197,5 +196,29 @@ mod tests {
             error,
             CollectionError::Db(message) if message.contains("Invalid warnings JSON")
         ));
+    }
+
+    #[tokio::test]
+    async fn mod_members_query_uses_indexed_joins_without_table_scan() {
+        let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+        let rows: Vec<(i64, i64, i64, String)> =
+            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {MOD_MEMBERS_QUERY}"))
+                .bind("col-1")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+
+        let plan = rows
+            .into_iter()
+            .map(|(_, _, _, detail)| detail)
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert!(
+            !plan.contains("SCAN m_id") && !plan.contains("SCAN m_key"),
+            "MOD_MEMBERS_QUERY must use indexed lookups for mods joins, got:\n{plan}"
+        );
     }
 }

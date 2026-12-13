@@ -42,14 +42,21 @@ pub(super) fn build_groups(
         .collect();
     exact_components.sort_unstable_by_key(|members| members[0]);
 
+    let mut exact_pairs_by_root: HashMap<usize, Vec<&ScoredPair>> = HashMap::new();
+    for pair in pairs {
+        if pair.2 == 100 {
+            exact_pairs_by_root
+                .entry(roots[pair.0])
+                .or_default()
+                .push(pair);
+        }
+    }
+
     let mut group_specs: Vec<(Vec<usize>, Vec<&ScoredPair>)> = exact_components
         .into_iter()
         .map(|members| {
             let root = roots[members[0]];
-            let component_pairs = pairs
-                .iter()
-                .filter(|pair| pair.2 == 100 && roots[pair.0] == root)
-                .collect();
+            let component_pairs = exact_pairs_by_root.remove(&root).unwrap_or_default();
             (members, component_pairs)
         })
         .collect();

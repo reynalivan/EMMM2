@@ -7,6 +7,8 @@ use crate::modules::workspace::application::scanner::watcher::ModWatchEvent;
 pub struct WatcherRenameHints {
     pub object_renames: Vec<(String, String)>,
     pub mod_renames: Vec<(String, String)>,
+    pub explicit_object_renames: BTreeSet<(String, String)>,
+    pub explicit_mod_renames: BTreeSet<(String, String)>,
 }
 
 fn relative_path(path: &str, mods_path: &Path) -> Option<String> {
@@ -51,16 +53,18 @@ pub fn collect_changed_paths(events: &[ModWatchEvent]) -> Vec<String> {
 pub fn collect_rename_hints(mods_path: &Path, events: &[ModWatchEvent]) -> WatcherRenameHints {
     let mut object_renames = BTreeSet::new();
     let mut mod_renames = BTreeSet::new();
+    let mut explicit_object_renames = BTreeSet::new();
+    let mut explicit_mod_renames = BTreeSet::new();
 
     for event in events {
-        let (from, to) = match event {
-            ModWatchEvent::Renamed { from, to }
-            | ModWatchEvent::RenameResolution {
+        let (from, to, is_explicit) = match event {
+            ModWatchEvent::Renamed { from, to } => (from, to, false),
+            ModWatchEvent::RenameResolution {
                 from: Some(from),
                 to: Some(to),
                 apply_as_rename: true,
                 ..
-            } => (from, to),
+            } => (from, to, true),
             ModWatchEvent::Created(_)
             | ModWatchEvent::Removed(_)
             | ModWatchEvent::Modified(_)
@@ -79,11 +83,17 @@ pub fn collect_rename_hints(mods_path: &Path, events: &[ModWatchEvent]) -> Watch
         let to_depth = component_count(&relative_to);
 
         if from_depth == 1 && to_depth == 1 {
+            if is_explicit {
+                explicit_object_renames.insert((relative_from.clone(), relative_to.clone()));
+            }
             object_renames.insert((relative_from, relative_to));
             continue;
         }
 
         if from_depth >= 2 && to_depth >= 2 {
+            if is_explicit {
+                explicit_mod_renames.insert((relative_from.clone(), relative_to.clone()));
+            }
             mod_renames.insert((relative_from, relative_to));
         }
     }
@@ -91,6 +101,8 @@ pub fn collect_rename_hints(mods_path: &Path, events: &[ModWatchEvent]) -> Watch
     WatcherRenameHints {
         object_renames: object_renames.into_iter().collect(),
         mod_renames: mod_renames.into_iter().collect(),
+        explicit_object_renames,
+        explicit_mod_renames,
     }
 }
 

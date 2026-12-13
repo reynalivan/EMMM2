@@ -133,10 +133,22 @@ async fn apply_mod_rename_hints(
                     .to_string_lossy()
                     .to_string()
             };
-            let target_identity = crate::platform::fs::file_utils::filesystem_identity(
-                &request.mods_path.join(&new_relative),
-            );
-            if row.filesystem_identity.is_none() || row.filesystem_identity != target_identity {
+            let is_explicit = request
+                .hints
+                .explicit_mod_renames
+                .iter()
+                .chain(request.hints.explicit_object_renames.iter())
+                .any(|(exp_from, exp_to)| exp_from == hint_from && exp_to == hint_to);
+            let target_abs = request.mods_path.join(&new_relative);
+            let target_identity =
+                crate::platform::fs::file_utils::filesystem_identity(&target_abs);
+            if is_explicit {
+                if !target_abs.exists() {
+                    continue;
+                }
+            } else if row.filesystem_identity.is_none()
+                || row.filesystem_identity != target_identity
+            {
                 continue;
             }
             let old_id = row.id.clone();
@@ -186,6 +198,17 @@ async fn apply_mod_rename_hints(
                 existing_manual_safe,
             );
             let new_id = generate_stable_id(request.game_id, &new_relative);
+            if old_id != new_id
+                && (rows_by_path.values().any(|existing| existing.id == new_id)
+                    || sqlx::query_scalar::<_, i64>("SELECT 1 FROM mods WHERE id = ? LIMIT 1")
+                        .bind(&new_id)
+                        .fetch_optional(&mut *conn)
+                        .await?
+                        .is_some())
+            {
+                // Defer swaps/collisions to projection_writer so in-place PK updates never collide.
+                continue;
+            }
 
             crate::modules::library::adapters::sqlite::mods::defer_foreign_keys_tx(&mut *conn)
                 .await?;
@@ -202,6 +225,21 @@ async fn apply_mod_rename_hints(
                 Some(request.mods_root),
             )
             .await?;
+            if old_id != new_id {
+                crate::modules::library::adapters::sqlite::mods::rewrite_dependent_mod_ids_tx(
+                    &mut *conn, &old_id, &new_id,
+                )
+                .await?;
+            }
+            if is_explicit {
+                if let Some(ref identity) = target_identity {
+                    sqlx::query("UPDATE mods SET filesystem_identity = ? WHERE id = ?")
+                        .bind(identity)
+                        .bind(&new_id)
+                        .execute(&mut *conn)
+                        .await?;
+                }
+            }
 
             crate::modules::library::adapters::sqlite::mods::update_mod_object_id_and_type_tx(
                 &mut *conn,
@@ -283,10 +321,16 @@ async fn apply_object_rename_hints(
         else {
             continue;
         };
-        let identity = crate::platform::fs::file_utils::filesystem_identity(
-            &Path::new(mods_root).join(new_folder),
-        );
-        if row.filesystem_identity.is_none() || row.filesystem_identity != identity {
+        let is_explicit = hints
+            .explicit_object_renames
+            .contains(&(old_folder.clone(), new_folder.clone()));
+        let target_abs = Path::new(mods_root).join(new_folder);
+        let identity = crate::platform::fs::file_utils::filesystem_identity(&target_abs);
+        if is_explicit {
+            if !target_abs.exists() {
+                continue;
+            }
+        } else if row.filesystem_identity.is_none() || row.filesystem_identity != identity {
             continue;
         }
         let next_status = ItemStatus::from_is_disabled(is_disabled_folder(new_folder));
@@ -297,6 +341,15 @@ async fn apply_object_rename_hints(
             next_status,
         )
         .await?;
+        if is_explicit {
+            if let Some(ref next_identity) = identity {
+                sqlx::query("UPDATE objects SET filesystem_identity = ? WHERE id = ?")
+                    .bind(next_identity)
+                    .bind(&row.id)
+                    .execute(&mut *conn)
+                    .await?;
+            }
+        }
 
         let impact =
             crate::modules::collections::application::collection::handle_object_renamed_tx(
@@ -351,38 +404,30 @@ pub(crate) async fn apply_watcher_rename_hints(
     )
     .await?;
     let mut uncovered_hints = hints.clone();
-    uncovered_hints.mod_renames = hints.object_renames.clone();
-    uncovered_hints.mod_renames.extend(
-        hints
-            .mod_renames
-            .iter()
-            .filter_map(|(mod_from, mod_to)| {
-                for (object_from, object_to) in &hints.object_renames {
-                    let Some(from_suffix) = exact_suffix(mod_from, object_from) else {
-                        continue;
-                    };
-                    let Some(to_suffix) = exact_suffix(mod_to, object_to) else {
-                        continue;
-                    };
-                    if !from_suffix.as_os_str().is_empty() {
-                        if crate::shared::path_key::exact_location_key_for_path(&from_suffix)
-                            == crate::shared::path_key::exact_location_key_for_path(&to_suffix)
-                        {
-                            return None;
-                        }
-                        return Some((
-                            Path::new(object_to)
-                                .join(from_suffix)
-                                .to_string_lossy()
-                                .to_string(),
-                            mod_to.clone(),
-                        ));
-                    }
+    uncovered_hints.mod_renames = hints
+        .mod_renames
+        .iter()
+        .filter_map(|(mod_from, mod_to)| {
+            for (object_from, object_to) in &hints.object_renames {
+                let Some(from_suffix) = exact_suffix(mod_from, object_from) else {
+                    continue;
+                };
+                let Some(to_suffix) = exact_suffix(mod_to, object_to) else {
+                    continue;
+                };
+                if !from_suffix.as_os_str().is_empty()
+                    && crate::shared::path_key::exact_location_key_for_path(&from_suffix)
+                        == crate::shared::path_key::exact_location_key_for_path(&to_suffix)
+                {
+                    return None;
                 }
-                Some((mod_from.clone(), mod_to.clone()))
-            })
-            .collect::<Vec<_>>(),
-    );
+            }
+            Some((mod_from.clone(), mod_to.clone()))
+        })
+        .collect::<Vec<_>>();
+    uncovered_hints
+        .mod_renames
+        .extend(hints.object_renames.clone());
     apply_mod_rename_hints(
         &mut *request.conn,
         ModRenameHintsRequest {

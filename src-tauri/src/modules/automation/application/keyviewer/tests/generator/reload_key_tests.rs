@@ -111,3 +111,28 @@ fn resolves_an_existing_instance_config_before_mods_parent() {
         Some(package_root.join("d3dx.ini"))
     );
 }
+
+#[test]
+fn discovers_vk_prefixed_modifiers_and_multi_line_keyboard_plus_gamepad_bindings() {
+    let dir = TempDir::new().unwrap();
+    let d3dx = dir.path().join("d3dx.ini");
+    std::fs::write(
+        &d3dx,
+        "[Hunting]\nreload_config = VK_CONTROL VK_F10\nreload_config = XB_BACK\n",
+    )
+    .unwrap();
+
+    let config = discover_reload_key(&d3dx).unwrap();
+    assert_eq!(config.reload_config_key, "Ctrl+F10");
+
+    let shift_d3dx = dir.path().join("shift.ini");
+    std::fs::write(
+        &shift_d3dx,
+        "[Hunting]\nreload_config = VK_LSHIFT + VK_F10\n",
+    )
+    .unwrap();
+    assert_eq!(
+        discover_reload_key(&shift_d3dx).unwrap().reload_config_key,
+        "Shift+F10"
+    );
+}

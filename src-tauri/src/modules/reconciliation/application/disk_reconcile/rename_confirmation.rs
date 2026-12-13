@@ -632,14 +632,26 @@ pub(crate) async fn detect_rename_confirmations(
         (objects, mods)
     };
     drop(conn);
-    let (filtered_projection, filtered_objects, filtered_mods) =
-        without_watcher_rename_evidence(mods_path, projection, &objects, &mods, watcher_events);
-    let mut detection = detect_rename_confirmations_with_protection_from_rows(
-        game_id,
-        &filtered_projection,
-        &filtered_objects,
-        &filtered_mods,
-    );
+    let has_rename_events = watcher_events
+        .iter()
+        .any(|event| matches!(event, ModWatchEvent::Renamed { .. }));
+    let mut detection = if has_rename_events {
+        let (filtered_projection, filtered_objects, filtered_mods) =
+            without_watcher_rename_evidence(mods_path, projection, &objects, &mods, watcher_events);
+        detect_rename_confirmations_with_protection_from_rows(
+            game_id,
+            &filtered_projection,
+            &filtered_objects,
+            &filtered_mods,
+        )
+    } else {
+        detect_rename_confirmations_with_protection_from_rows(
+            game_id,
+            projection,
+            &objects,
+            &mods,
+        )
+    };
     if validate_explicit_resolutions(&detection.groups, mods_path, watcher_events)? {
         detection.groups.clear();
         detection.protected_object_keys.clear();
@@ -796,6 +808,7 @@ mod tests {
         ReconcileObjectRow {
             id: format!("object-{path}"),
             name: path.to_string(),
+            object_type: "Other".to_string(),
             folder_path: path.to_string(),
             folder_path_key: crate::shared::path_key::folder_path_key(path, None),
             status: ItemStatus::Enabled,

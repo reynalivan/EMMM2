@@ -123,9 +123,10 @@ impl PreparedBulkToggle {
     /// only changes the spelling that will exist when the batch executes.
     pub fn rebase_paths(&mut self, rewrites: &[(PathBuf, PathBuf)]) {
         for item in &mut self.items {
-            item.input_path = rebase_path(PathBuf::from(&item.input_path), rewrites)
-                .to_string_lossy()
-                .into_owned();
+            item.input_path =
+                crate::shared::path_key::rebase_path(PathBuf::from(&item.input_path), rewrites)
+                    .to_string_lossy()
+                    .into_owned();
             if let PreparedToggleState::Ready { plan, .. } = &mut item.state {
                 plan.rebase_paths(rewrites);
             }
@@ -166,20 +167,12 @@ impl PreparedBulkToggle {
     }
 }
 
-fn rebase_path(mut path: PathBuf, rewrites: &[(PathBuf, PathBuf)]) -> PathBuf {
-    for (old_path, new_path) in rewrites {
-        if let Ok(suffix) = path.strip_prefix(old_path) {
-            path = new_path.join(suffix);
-        }
-    }
-    path
-}
-
 pub struct BulkToggleExecution {
     pub result: BulkResult,
     pub applied_sequences: Vec<u32>,
 }
 
+#[derive(Clone, Copy)]
 enum BulkToggleProgress {
     Emit { cancellable: bool },
     Silent,
@@ -228,29 +221,8 @@ fn sibling_indexes_for_paths(paths: &[PathBuf]) -> HashMap<PathBuf, Option<Sibli
     indexes
 }
 
-/// Bulk toggle mods on disk. The DB converges via the trailing scoped
-/// reconcile — the single writer of status/path columns.
-///
-/// Paths in `paths` are absolute and already validated by the command layer.
-pub async fn bulk_toggle(
-    app: &AppHandle,
-    state: &WatcherState,
-    paths: Vec<String>,
-    enable: bool,
-    cancel: &AtomicBool,
-    operation_id: &str,
-) -> Result<BulkResult, crate::shared::errors::AppError> {
-    let prepared_paths = paths.iter().map(PathBuf::from).collect::<Vec<_>>();
-    let prepared = prepare_bulk_toggle(&prepared_paths, enable);
-    Ok(
-        execute_prepared_bulk_toggle(app, state, &prepared, cancel, operation_id, true)
-            .await
-            .result,
-    )
-}
-
-pub async fn execute_prepared_bulk_toggle(
-    app: &AppHandle,
+pub(crate) async fn execute_prepared_bulk_toggle_maybe_app(
+    app: Option<&AppHandle>,
     state: &WatcherState,
     prepared: &PreparedBulkToggle,
     cancel: &AtomicBool,
@@ -258,13 +230,18 @@ pub async fn execute_prepared_bulk_toggle(
     cancellable: bool,
 ) -> BulkToggleExecution {
     let mut retry_budget = crate::platform::fs::retry::RetryBudget::default();
+    let progress = if app.is_some() {
+        BulkToggleProgress::Emit { cancellable }
+    } else {
+        BulkToggleProgress::Silent
+    };
     execute_prepared_bulk_toggle_with_progress(
         app,
         state,
         prepared,
         cancel,
         operation_id,
-        BulkToggleProgress::Emit { cancellable },
+        progress,
         &mut retry_budget,
     )
     .await
@@ -279,7 +256,7 @@ pub(crate) async fn execute_prepared_bulk_toggle_silent(
     retry_budget: &mut crate::platform::fs::retry::RetryBudget,
 ) -> BulkToggleExecution {
     execute_prepared_bulk_toggle_with_progress(
-        app,
+        Some(app),
         state,
         prepared,
         cancel,
@@ -291,7 +268,7 @@ pub(crate) async fn execute_prepared_bulk_toggle_silent(
 }
 
 async fn execute_prepared_bulk_toggle_with_progress(
-    app: &AppHandle,
+    app: Option<&AppHandle>,
     state: &WatcherState,
     prepared: &PreparedBulkToggle,
     cancel: &AtomicBool,
@@ -311,7 +288,7 @@ async fn execute_prepared_bulk_toggle_with_progress(
         "common:bulk_progress.disabling"
     };
 
-    if let BulkToggleProgress::Emit { cancellable } = progress {
+    if let (Some(app), BulkToggleProgress::Emit { cancellable }) = (app, progress) {
         let _ = app.emit(
             "bulk-progress",
             BulkProgressPayload {
@@ -342,7 +319,7 @@ async fn execute_prepared_bulk_toggle_with_progress(
             break;
         }
 
-        if let BulkToggleProgress::Emit { cancellable } = progress {
+        if let (Some(app), BulkToggleProgress::Emit { cancellable }) = (app, progress) {
             if i % progress_interval == 0 || i == total - 1 {
                 let _ = app.emit(
                     "bulk-progress",
@@ -385,7 +362,7 @@ async fn execute_prepared_bulk_toggle_with_progress(
         processed_count += 1;
     }
 
-    if let BulkToggleProgress::Emit { cancellable } = progress {
+    if let (Some(app), BulkToggleProgress::Emit { cancellable }) = (app, progress) {
         let _ = app.emit(
             "bulk-progress",
             BulkProgressPayload {

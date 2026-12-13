@@ -184,3 +184,46 @@ impl PreparedFolderCreate {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prepared_folder_create_rejects_mismatched_parents_and_handles_promote_and_rollback() {
+        let root = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            PreparedFolderCreate::new(root.path().join(".stage"), other.path().join("Target")),
+            Err(AppError::Validation(_))
+        ));
+
+        let stage = root.path().join(".stage-1");
+        let target = root.path().join("Target");
+        let plan = PreparedFolderCreate::new(stage.clone(), target.clone()).unwrap();
+        plan.prepare().unwrap();
+        plan.promote().unwrap();
+        assert!(target.is_dir());
+        assert!(!stage.exists());
+        assert_eq!(plan.pin_target().unwrap().len(), 1);
+
+        // Rollback removes empty target cleanly and stays idempotent.
+        plan.rollback().unwrap();
+        assert!(!target.exists());
+        plan.rollback().unwrap();
+    }
+
+    #[test]
+    fn prepared_folder_create_rejects_replaced_target_on_pin_target() {
+        let root = tempfile::tempdir().unwrap();
+        let stage = root.path().join(".stage-2");
+        let target = root.path().join("Target");
+        let plan = PreparedFolderCreate::new(stage.clone(), target.clone()).unwrap();
+        plan.prepare().unwrap();
+        plan.promote().unwrap();
+
+        std::fs::remove_dir(&target).unwrap();
+        std::fs::create_dir(&target).unwrap();
+        assert!(matches!(plan.pin_target(), Err(AppError::Security(_))));
+    }
+}

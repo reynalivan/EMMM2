@@ -38,14 +38,16 @@ pub(super) struct ExpectedKeyViewerResources<'a> {
     pub(super) keyviewer_enabled: bool,
     pub(super) status_text: Option<String>,
     pub(super) game_type: GameType,
+    pub(super) text_namespace: Option<&'a str>,
 }
 
 impl ExpectedKeyViewerResources<'_> {
     pub(super) fn entrypoint_text(&self, generation_id: &str) -> Result<String, AppError> {
-        generator::generate_keyviewer_ini_for_resources_with_options(
+        generator::generate_keyviewer_ini_for_namespace_with_options(
             self.panels,
             self.toggle_key,
             self.game_type,
+            self.text_namespace,
             &format!("{KEYVIEWER_RESOURCE_ROOT}/{generation_id}"),
             self.keyviewer_enabled,
             self.status_text.is_some(),
@@ -185,6 +187,7 @@ mod tests {
             keyviewer_enabled: true,
             status_text: None,
             game_type: GameType::Gimi,
+            text_namespace: None,
         };
         let fingerprint = "a".repeat(64);
         let generation_id = format!("g{fingerprint}");

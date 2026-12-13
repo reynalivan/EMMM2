@@ -78,10 +78,25 @@ pub async fn check_app_update(app: AppHandle) -> Result<Option<AppUpdateInfo>, A
     }))
 }
 
+fn verify_expected_update_version(
+    expected_version: Option<&str>,
+    actual_version: &str,
+) -> Result<(), AppError> {
+    if let Some(expected) = expected_version.map(str::trim).filter(|v| !v.is_empty()) {
+        if expected != actual_version {
+            return Err(AppError::Validation(format!(
+                "Update version changed from {expected} to {actual_version}. Please review the latest release notes before installing."
+            )));
+        }
+    }
+    Ok(())
+}
+
 #[specta::specta]
 #[tauri::command]
 pub async fn install_app_update(
     app: AppHandle,
+    expected_version: Option<String>,
     on_progress: Channel<AppUpdateProgress>,
 ) -> Result<(), AppError> {
     let _install_guard = AppUpdateInstallGuard::acquire(&APP_UPDATE_INSTALL_IN_PROGRESS)?;
@@ -93,6 +108,7 @@ pub async fn install_app_update(
         .await
         .map_err(|error| app_update_error("check", error))?
         .ok_or_else(|| AppError::NotFound("No application update is available".to_string()))?;
+    verify_expected_update_version(expected_version.as_deref(), &update.version)?;
 
     let download_channel = on_progress.clone();
     let finished_channel = on_progress;

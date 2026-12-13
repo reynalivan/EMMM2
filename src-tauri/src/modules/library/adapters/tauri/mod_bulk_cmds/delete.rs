@@ -1,41 +1,5 @@
 use super::*;
 
-#[specta::specta]
-#[tauri::command]
-#[allow(clippy::too_many_arguments)] // Tauri command boundary keeps the existing IPC payload stable.
-pub async fn bulk_delete_mods(
-    app: AppHandle,
-    config: State<'_, ConfigService>,
-    pool: tauri::State<'_, sqlx::SqlitePool>,
-    state: tauri::State<'_, WatcherState>,
-    disk_reconcile: State<'_, crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState>,
-    op_lock: State<'_, MutationCoordinator>,
-    game_id: String,
-    paths: Vec<String>,
-    operation_id: String,
-    recovery_ids: Option<Vec<String>>,
-) -> Result<bulk::BulkResult, AppError> {
-    let cancel_state = app.state::<BulkCancelState>();
-    let expected_identities = recovery_ids
-        .as_deref()
-        .map(|ids| crate::modules::system::api::file_lock_retry_identities(ids, &paths))
-        .transpose()?;
-    bulk_delete_mods_impl(
-        app.clone(),
-        config,
-        pool,
-        state,
-        disk_reconcile,
-        op_lock,
-        cancel_state,
-        game_id,
-        paths,
-        operation_id,
-        expected_identities,
-    )
-    .await
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn bulk_delete_mods_from_snapshot(
     app: AppHandle,

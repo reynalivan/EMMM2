@@ -14,7 +14,7 @@ pub struct RuntimeModMetadata {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(super) struct DiskModMetadata {
+pub(crate) struct DiskModMetadata {
     pub(super) actual_name: Option<String>,
     info_is_safe: Option<bool>,
 }

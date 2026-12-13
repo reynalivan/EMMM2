@@ -112,8 +112,15 @@ pub async fn get_logs(
     let log_dir = app.path().app_log_dir()?;
     let log_path = log_dir.join("emmm.log");
 
-    let lines = limit.or(count).unwrap_or(200);
-    crate::modules::system::application::app::log_service::read_last_n_lines(&log_path, lines)
+    let lines = limit
+        .or(count)
+        .unwrap_or(200)
+        .min(crate::modules::system::application::app::log_service::MAX_LOG_LINES);
+    tokio::task::spawn_blocking(move || {
+        crate::modules::system::application::app::log_service::read_last_n_lines(&log_path, lines)
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("Log read task failed: {error}")))?
 }
 
 /// Open the logs directory in the OS file explorer.
@@ -146,6 +153,7 @@ pub async fn reset_database(
         .await
         .map_err(|_| AppError::Db("Could not clear queued diagnostics during reset".to_string()))?;
     config.reset_database(&app_data_dir)?;
+    crate::modules::system::api::sync_asset_protocol_scope(&app);
     change.commit(false);
     credentials.delete_ai_api_key()?;
     config.set_ai_key_status(false);
