@@ -67,22 +67,22 @@ async fn finalize_runtime_effects(request: RuntimeEffectsRequest<'_>) -> DiskRec
             .state
             .stage_runtime_effects(request.game_id, current_effects);
         Some(
-            crate::modules::system::application::app::runtime_effects::settle_committed_runtime_effects(
+            crate::modules::system::api::app::runtime_effects::settle_committed_runtime_effects(
                 request.context.state,
-                crate::modules::system::application::app::runtime_effects::RuntimeSideEffects {
+                crate::modules::system::api::app::runtime_effects::RuntimeSideEffects {
                     pool: request.context.pool,
                     config: request.context.config,
                     game_id: request.game_id,
                     collections_dirty: pending_effects.collections_dirty,
                     overlay_refresh: pending_effects.overlay_refresh,
                     overlay_cause: match request.reason {
-                        DiskReconcileReason::StartupBoot => crate::modules::system::application::app::post_apply::OverlaySyncCause::Startup,
-                        DiskReconcileReason::OnboardingCompleted => crate::modules::system::application::app::post_apply::OverlaySyncCause::FirstIndex,
-                        DiskReconcileReason::ManualRepair => crate::modules::system::application::app::post_apply::OverlaySyncCause::Recovery,
-                        DiskReconcileReason::GameSwitched => crate::modules::system::application::app::post_apply::OverlaySyncCause::GameActivated,
-                        DiskReconcileReason::WatcherBatch => crate::modules::system::application::app::post_apply::OverlaySyncCause::EffectiveIniChanged,
-                        DiskReconcileReason::InternalMutation => crate::modules::system::application::app::post_apply::OverlaySyncCause::EffectiveModsChanged,
-                        DiskReconcileReason::ModsViewEntered | DiskReconcileReason::WindowRefocused => crate::modules::system::application::app::post_apply::OverlaySyncCause::Recovery,
+                        DiskReconcileReason::StartupBoot => crate::modules::system::api::app::post_apply::OverlaySyncCause::Startup,
+                        DiskReconcileReason::OnboardingCompleted => crate::modules::system::api::app::post_apply::OverlaySyncCause::FirstIndex,
+                        DiskReconcileReason::ManualRepair => crate::modules::system::api::app::post_apply::OverlaySyncCause::Recovery,
+                        DiskReconcileReason::GameSwitched => crate::modules::system::api::app::post_apply::OverlaySyncCause::GameActivated,
+                        DiskReconcileReason::WatcherBatch => crate::modules::system::api::app::post_apply::OverlaySyncCause::EffectiveIniChanged,
+                        DiskReconcileReason::InternalMutation => crate::modules::system::api::app::post_apply::OverlaySyncCause::EffectiveModsChanged,
+                        DiskReconcileReason::ModsViewEntered | DiskReconcileReason::WindowRefocused => crate::modules::system::api::app::post_apply::OverlaySyncCause::Recovery,
                     },
                     overlay_roots: matches!(request.reason, DiskReconcileReason::WatcherBatch)
                         .then_some(request.outcome.changed_roots.as_slice()),

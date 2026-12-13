@@ -89,6 +89,7 @@ pub(super) async fn apply_disk_mods(
     .collect::<HashSet<_>>();
 
     let mut pending = Vec::with_capacity(RECONCILE_INSERT_BATCH_SIZE);
+    let mut pending_rebinds: Vec<(String, String, String, String)> = Vec::new();
     let total = projection.mods.len() as u64;
     if let Some(report) = on_progress {
         report(DiskReconcilePhase::Projecting, 0, Some(total));
@@ -150,6 +151,7 @@ pub(super) async fn apply_disk_mods(
             let referenced = referenced_path_keys.contains(&disk_mod.folder_path_key)
                 || referenced_path_keys.contains(&runtime_key);
 
+            let mut existing_needs_rebind = false;
             if let Some(existing_mod) = existing {
                 let persisted_mod = persisted.unwrap_or(existing_mod);
                 let existing_safety_source = persisted_mod
@@ -242,6 +244,8 @@ pub(super) async fn apply_disk_mods(
                 state
                     .seen_mod_keys
                     .insert(existing_mod.folder_path_key.clone());
+                existing_needs_rebind =
+                    referenced && (path_changed || object_changed || id_changed);
             } else {
                 pending.push(ReconcileModInsert {
                     id: new_id.clone(),
@@ -258,16 +262,30 @@ pub(super) async fn apply_disk_mods(
                     safety_source: metadata.safety_source,
                     filesystem_identity: disk_mod.filesystem_identity.as_deref(),
                 });
+                if referenced {
+                    pending_rebinds.push((
+                        disk_mod.folder_path_key.clone(),
+                        runtime_key.clone(),
+                        new_id.clone(),
+                        object_id.clone(),
+                    ));
+                }
                 // Referenced mods must exist before rebinding collection foreign keys.
-                if pending.len() == RECONCILE_INSERT_BATCH_SIZE || referenced {
+                if pending.len() == RECONCILE_INSERT_BATCH_SIZE {
                     insert_reconcile_mods_tx(&mut *conn, game_id, &pending).await?;
                     pending.clear();
+                    for (path_key, r_key, mod_id, obj_id) in pending_rebinds.drain(..) {
+                        crate::modules::collections::adapters::sqlite::rebind_mod_references(
+                            &mut *conn, game_id, &path_key, &r_key, &mod_id, &obj_id,
+                        )
+                        .await?;
+                    }
                 }
                 state.folders_changed = true;
                 state.change_summary.record_mod_added(&metadata.actual_name);
             }
 
-            if referenced {
+            if existing_needs_rebind {
                 crate::modules::collections::adapters::sqlite::rebind_mod_references(
                     &mut *conn,
                     game_id,
@@ -300,6 +318,12 @@ pub(super) async fn apply_disk_mods(
         }
     }
     insert_reconcile_mods_tx(&mut *conn, game_id, &pending).await?;
+    for (path_key, r_key, mod_id, obj_id) in pending_rebinds.drain(..) {
+        crate::modules::collections::adapters::sqlite::rebind_mod_references(
+            &mut *conn, game_id, &path_key, &r_key, &mod_id, &obj_id,
+        )
+        .await?;
+    }
     if let Some(report) = on_progress {
         report(DiskReconcilePhase::Projecting, total, Some(total));
     }

@@ -10,7 +10,7 @@ pub(crate) use super::adapters::tauri::toggle_projection::{
 };
 pub(crate) use super::application::disk_reconcile::orchestrator::ActivationAuthority;
 pub use super::application::*;
-pub use crate::modules::system::application::app::post_apply::{
+pub use crate::modules::system::api::app::post_apply::{
     RuntimeModChange, RuntimeModOutcome, RuntimeSyncRequest,
 };
 

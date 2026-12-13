@@ -402,7 +402,7 @@ async fn committed_object_mutation_stages_runtime_effects_when_finalization_fail
     )
     .await?;
 
-    let settlement = crate::modules::system::application::app::runtime_effects::settle_committed_runtime_effects_with(
+    let settlement = crate::modules::system::api::app::runtime_effects::settle_committed_runtime_effects_with(
         &state,
         &game_id,
         crate::modules::reconciliation::application::disk_reconcile::types::PendingRuntimeEffects {

@@ -551,15 +551,15 @@ pub async fn set_mod_category(
     metadata::set_mod_category(&pool, &game_id, &folder, &category).await?;
     drop(operation_guard);
     drop(game_guard);
-    let runtime_effects = crate::modules::system::application::app::runtime_effects::settle_committed_runtime_effects(
+    let runtime_effects = crate::modules::system::api::app::runtime_effects::settle_committed_runtime_effects(
         disk_reconcile_state.inner(),
-        crate::modules::system::application::app::runtime_effects::RuntimeSideEffects {
+        crate::modules::system::api::app::runtime_effects::RuntimeSideEffects {
             pool: &pool,
             config: &config,
             game_id: &game_id,
             collections_dirty: false,
             overlay_refresh: true,
-            overlay_cause: crate::modules::system::application::app::post_apply::OverlaySyncCause::EffectiveModsChanged,
+            overlay_cause: crate::modules::system::api::app::post_apply::OverlaySyncCause::EffectiveModsChanged,
             overlay_roots: None,
         },
     )
@@ -612,15 +612,15 @@ pub async fn set_object_mods_category(
     drop(operation_guard);
     drop(game_guard);
 
-    let runtime_effects = crate::modules::system::application::app::runtime_effects::settle_committed_runtime_effects(
+    let runtime_effects = crate::modules::system::api::app::runtime_effects::settle_committed_runtime_effects(
         disk_reconcile_state.inner(),
-        crate::modules::system::application::app::runtime_effects::RuntimeSideEffects {
+        crate::modules::system::api::app::runtime_effects::RuntimeSideEffects {
             pool: pool.inner(),
             config: &config,
             game_id: &game_id,
             collections_dirty: true,
             overlay_refresh: true,
-            overlay_cause: crate::modules::system::application::app::post_apply::OverlaySyncCause::EffectiveModsChanged,
+            overlay_cause: crate::modules::system::api::app::post_apply::OverlaySyncCause::EffectiveModsChanged,
             overlay_roots: None,
         },
     )

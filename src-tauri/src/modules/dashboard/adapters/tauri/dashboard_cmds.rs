@@ -1,6 +1,4 @@
-use crate::modules::system::application::app::dashboard::{
-    self, ActiveKeyBinding, DashboardPayload,
-};
+use crate::modules::dashboard::application::dashboard::{self, ActiveKeyBinding, DashboardPayload};
 use crate::shared::errors::AppError;
 use tauri::State;
 
@@ -10,8 +8,9 @@ use tauri::State;
 #[tauri::command]
 pub async fn get_dashboard_stats(
     pool: State<'_, sqlx::SqlitePool>,
+    game_id: Option<String>,
 ) -> Result<DashboardPayload, AppError> {
-    dashboard::get_dashboard_payload(pool.inner()).await
+    dashboard::get_dashboard_payload(pool.inner(), game_id.as_deref()).await
 }
 
 /// Scan all enabled mods for a game and return their keybindings.

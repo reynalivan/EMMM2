@@ -67,6 +67,17 @@ pub struct ResolutionProgress {
 pub struct DurableResolutionBatch {
     actions: Vec<DurableResolutionAction>,
     steps: Vec<crate::modules::mutation::journal::PlannedStep>,
+    source_epoch: Option<String>,
+}
+
+#[derive(Default)]
+pub struct AppliedDurableSteps {
+    steps: Vec<AppliedStepRef>,
+}
+
+enum AppliedStepRef {
+    Quarantine(usize),
+    Hardlink(usize, usize),
 }
 
 enum DurableResolutionAction {
@@ -89,12 +100,56 @@ impl DurableResolutionBatch {
         game_id: &str,
     ) -> Option<crate::modules::mutation::journal::OperationPlan> {
         (!self.steps.is_empty()).then(|| {
-            crate::modules::mutation::journal::OperationPlan::new(
+            let plan = crate::modules::mutation::journal::OperationPlan::new(
                 "duplicate-resolution",
                 game_id,
                 self.steps.clone(),
-            )
+            );
+            match &self.source_epoch {
+                Some(epoch) => plan.with_source_epoch(epoch.clone()),
+                None => plan,
+            }
         })
+    }
+
+    pub fn rollback_applied(
+        &self,
+        applied: &AppliedDurableSteps,
+        lease: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease,
+        watcher_suppressor: &Arc<WatcherSuppressor>,
+    ) -> Result<(), AppError> {
+        let _suppression_guard = SuppressionGuard::new(watcher_suppressor);
+        for step in applied.steps.iter().rev() {
+            match step {
+                AppliedStepRef::Quarantine(action_idx) => {
+                    if let Some(DurableResolutionAction::Quarantine {
+                        source,
+                        quarantine,
+                        sequence,
+                        ..
+                    }) = self.actions.get(*action_idx)
+                    {
+                        if quarantine.exists() {
+                            crate::platform::fs::rename::rename_no_replace(quarantine, source)?;
+                        }
+                        lease.mark_step_rolled_back(*sequence)?;
+                    }
+                }
+                AppliedStepRef::Hardlink(action_idx, rep_idx) => {
+                    if let Some(DurableResolutionAction::Hardlink { replacements, .. }) =
+                        self.actions.get(*action_idx)
+                    {
+                        if let Some(replacement) = replacements.get(*rep_idx) {
+                            replacement
+                                .rollback()
+                                .map_err(|error| AppError::Io(error.to_string()))?;
+                            lease.mark_step_rolled_back(replacement.sequence)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn requests(&self) -> Vec<ResolutionRequest> {
@@ -194,15 +249,25 @@ pub async fn prepare_durable_batch(
             ResolutionAction::Ignore => actions.push(DurableResolutionAction::Ignore(request)),
         }
     }
-    Ok(DurableResolutionBatch { actions, steps })
+    let source_epoch =
+        match crate::modules::games::adapters::sqlite::game::get_mod_path(db, game_id).await {
+            Ok(Some(mods_root)) => {
+                crate::platform::fs::file_utils::filesystem_identity(Path::new(&mods_root))
+            }
+            _ => None,
+        };
+    Ok(DurableResolutionBatch {
+        actions,
+        steps,
+        source_epoch,
+    })
 }
 
-pub async fn resolve_durable_batch<F>(
+pub fn resolve_durable_batch<F>(
     batch: &DurableResolutionBatch,
-    game_id: &str,
-    db: &SqlitePool,
     lease: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease,
     watcher_suppressor: &Arc<WatcherSuppressor>,
+    applied: &mut AppliedDurableSteps,
     mut on_progress: F,
 ) -> Result<ResolutionSummary, AppError>
 where
@@ -210,12 +275,6 @@ where
 {
     let _suppression_guard = SuppressionGuard::new(watcher_suppressor);
     let total = batch.actions.len();
-    let mut pending_ignores_by_group =
-        count_pending_ignores(batch.actions.iter().filter_map(|action| match action {
-            DurableResolutionAction::Ignore(request) => Some(request),
-            DurableResolutionAction::Quarantine { .. }
-            | DurableResolutionAction::Hardlink { .. } => None,
-        }));
     for (index, action) in batch.actions.iter().enumerate() {
         let request = match action {
             DurableResolutionAction::Quarantine { request, .. }
@@ -237,22 +296,48 @@ where
             } => {
                 std::fs::rename(source, quarantine)?;
                 lease.mark_step_applied(*sequence)?;
-                set_group_status(db, &request.group_id, "resolved")
-                    .await
-                    .map_err(|error| AppError::Db(error.to_string()))?;
+                applied.steps.push(AppliedStepRef::Quarantine(index));
             }
             DurableResolutionAction::Hardlink { replacements, .. } => {
-                for replacement in replacements {
+                for (rep_idx, replacement) in replacements.iter().enumerate() {
                     replacement
                         .execute()
                         .map_err(|error| AppError::Io(error.to_string()))?;
                     lease.mark_step_applied(replacement.sequence)?;
+                    applied.steps.push(AppliedStepRef::Hardlink(index, rep_idx));
                 }
+            }
+            DurableResolutionAction::Ignore(_) => {}
+        }
+    }
+    Ok(ResolutionSummary {
+        total,
+        successful: total,
+        failed: 0,
+        errors: Vec::new(),
+    })
+}
+
+pub async fn commit_durable_batch_db(
+    batch: &DurableResolutionBatch,
+    game_id: &str,
+    db: &SqlitePool,
+) -> Result<(), AppError> {
+    let mut pending_ignores_by_group =
+        count_pending_ignores(batch.actions.iter().filter_map(|action| match action {
+            DurableResolutionAction::Ignore(request) => Some(request),
+            DurableResolutionAction::Quarantine { .. }
+            | DurableResolutionAction::Hardlink { .. } => None,
+        }));
+    for action in &batch.actions {
+        match action {
+            DurableResolutionAction::Quarantine { request, .. }
+            | DurableResolutionAction::Hardlink { request, .. } => {
                 set_group_status(db, &request.group_id, "resolved")
                     .await
                     .map_err(|error| AppError::Db(error.to_string()))?;
             }
-            DurableResolutionAction::Ignore(_) => {
+            DurableResolutionAction::Ignore(request) => {
                 persist_whitelist_pair(db, game_id, &request.folder_a, &request.folder_b)
                     .await
                     .map_err(|error| AppError::Db(error.to_string()))?;
@@ -266,12 +351,7 @@ where
             }
         }
     }
-    Ok(ResolutionSummary {
-        total,
-        successful: total,
-        failed: 0,
-        errors: Vec::new(),
-    })
+    Ok(())
 }
 
 pub async fn resolve_batch<F>(
@@ -343,8 +423,7 @@ where
                     .fold(message.to_string(), |message, path| {
                         message.replace(path.as_str(), "<mod-folder>")
                     })
-                    .replace('\n', " ")
-                    .replace('\r', " ");
+                    .replace(['\n', '\r'], " ");
                 log::error!(
                     "Duplicate resolution group failed game_id={} group_id={} action={:?} error={}",
                     game_id,

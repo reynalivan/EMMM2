@@ -136,11 +136,8 @@ pub async fn get_settings(state: State<'_, ConfigService>) -> Result<AppSettings
 pub fn get_keyviewer_runtime_diagnostics(
     game_id: String,
     state: State<'_, ConfigService>,
-) -> Result<
-    crate::modules::system::application::app::post_apply::KeyViewerRuntimeDiagnostics,
-    AppError,
-> {
-    crate::modules::system::application::app::post_apply::keyviewer_runtime_diagnostics(
+) -> Result<crate::modules::system::api::app::post_apply::KeyViewerRuntimeDiagnostics, AppError> {
+    crate::modules::system::api::app::post_apply::keyviewer_runtime_diagnostics(
         &state.get_settings(),
         &game_id,
     )
@@ -168,6 +165,7 @@ pub async fn save_settings(
     }
     validate_mods_roots_unchanged(&previous, &settings)?;
     let saved = state.save_settings(settings)?;
+    crate::modules::system::api::sync_asset_protocol_scope(&app);
     let active_game_id = saved.active_game_id.as_deref();
     let previous_active = previous
         .active_game()
@@ -747,7 +745,7 @@ pub async fn run_maintenance(
 ) -> Result<u64, AppError> {
     use tauri::Manager;
     let app_data_dir = app.path().app_data_dir()?;
-    crate::modules::system::application::app::maintenance_service::run_maintenance_counts(
+    crate::modules::system::api::app::maintenance_service::run_maintenance_counts(
         pool.inner(),
         &app_data_dir,
     )

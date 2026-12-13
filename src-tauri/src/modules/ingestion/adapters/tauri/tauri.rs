@@ -921,15 +921,15 @@ async fn settle_classification_runtime_effects(
         log::warn!("Classification completed but DiskReconcileState is unavailable");
         return;
     };
-    let settlement = crate::modules::system::application::app::runtime_effects::settle_committed_runtime_effects(
+    let settlement = crate::modules::system::api::app::runtime_effects::settle_committed_runtime_effects(
         state.inner(),
-        crate::modules::system::application::app::runtime_effects::RuntimeSideEffects {
+        crate::modules::system::api::app::runtime_effects::RuntimeSideEffects {
             pool,
             config: config.inner(),
             game_id,
             collections_dirty: true,
             overlay_refresh: true,
-            overlay_cause: crate::modules::system::application::app::post_apply::OverlaySyncCause::EffectiveModsChanged,
+            overlay_cause: crate::modules::system::api::app::post_apply::OverlaySyncCause::EffectiveModsChanged,
             overlay_roots: None,
         },
     )

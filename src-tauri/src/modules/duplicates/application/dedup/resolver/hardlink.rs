@@ -34,6 +34,17 @@ impl PreparedHardlinkReplacement {
         crate::platform::fs::recycle_bin::move_path_to_recycle_bin(&self.backup)
             .map_err(|error| ScannerError::Io(error.to_string()))
     }
+
+    pub fn rollback(&self) -> Result<(), ScannerError> {
+        if !self.backup.exists() {
+            return Ok(());
+        }
+        if self.target.exists() {
+            fs::remove_file(&self.target).map_err(|error| ScannerError::Io(error.to_string()))?;
+        }
+        crate::platform::fs::rename::rename_no_replace(&self.backup, &self.target)
+            .map_err(|error| ScannerError::Io(error.to_string()))
+    }
 }
 
 pub(super) fn prepare_hardlinks(

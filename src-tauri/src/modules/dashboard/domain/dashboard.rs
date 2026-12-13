@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 
-/// Global overview statistics for the dashboard tiles.
+/// Overview statistics scoped to the selected game.
 #[derive(Debug, Clone, Serialize, serde::Deserialize, specta::Type)]
 pub struct DashboardStats {
     #[specta(type = f64)]
@@ -16,9 +16,22 @@ pub struct DashboardStats {
     #[specta(type = f64)]
     pub disabled_mods: i64,
     #[specta(type = f64)]
+    pub favorite_mods: i64,
+    #[specta(type = f64)]
     pub total_games: i64,
     #[specta(type = f64)]
     pub total_collections: i64,
+    #[specta(type = f64)]
+    pub pinned_objects: i64,
+}
+
+/// A named object's mod count for the selected game.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, specta::Type)]
+pub struct ObjectModCount {
+    pub object_name: String,
+    pub thumbnail_path: Option<String>,
+    #[specta(type = f64)]
+    pub count: i64,
 }
 
 /// A single slice of the category distribution pie chart.

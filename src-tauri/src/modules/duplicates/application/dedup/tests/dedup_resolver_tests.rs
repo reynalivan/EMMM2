@@ -1024,3 +1024,95 @@ async fn test_nc_9_2_01_file_locked_graceful_skip() {
         summary.failed
     );
 }
+
+#[tokio::test]
+async fn durable_batch_executes_and_rolls_back_applied_steps_without_leaking_artifacts() {
+    let context = setup_context().await;
+    let game_id = "game-1";
+    let (folder_a, folder_b) = seed_pair(&context, game_id).await;
+    seed_dedup_group(&context, game_id, "durable-group-1", &folder_a, &folder_b).await;
+
+    let batch = super::prepare_durable_batch(
+        vec![ResolutionRequest {
+            group_id: "durable-group-1".to_string(),
+            action: ResolutionAction::KeepA,
+            folder_a: folder_a.clone(),
+            folder_b: folder_b.clone(),
+        }],
+        game_id,
+        &context.pool,
+    )
+    .await
+    .unwrap();
+
+    let plan = batch.operation_plan(game_id).unwrap();
+    assert!(plan.source_epoch.is_some());
+
+    let journal = Arc::new(
+        crate::modules::mutation::journal::OperationJournal::open(
+            context.mods_root.join("journal.json"),
+            16,
+        )
+        .unwrap(),
+    );
+    let coordinator = crate::modules::mutation::coordinator::MutationCoordinator::with_lock(
+        OperationLock::new(),
+        journal,
+    );
+    let disk_reconcile = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState::default();
+    let game_lock = disk_reconcile.game_lock(game_id);
+    let game_guard = game_lock.clone().lock_owned().await;
+    let op_guard = coordinator.acquire_operation(plan).await.unwrap();
+    let lease = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease::from_durable_guard(
+        game_guard,
+        op_guard,
+    );
+    let suppressor = Arc::new(WatcherSuppressor::new(false));
+    let mut applied = super::AppliedDurableSteps::default();
+
+    let summary =
+        super::resolve_durable_batch(&batch, &lease, &suppressor, &mut applied, |_| {}).unwrap();
+    assert_eq!(summary.successful, 1);
+    assert!(!Path::new(&folder_b).exists());
+
+    // Simulate unapplied reconcile -> rollback must restore folder_b and keep DB unresolved.
+    lease.begin_rollback().unwrap();
+    batch
+        .rollback_applied(&applied, &lease, &suppressor)
+        .unwrap();
+    lease.finish_rollback().unwrap();
+
+    assert!(Path::new(&folder_b).exists());
+    let status: String =
+        sqlx::query_scalar("SELECT resolution_status FROM dedup_groups WHERE id = ?")
+            .bind("durable-group-1")
+            .fetch_one(&context.pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "pending");
+
+    // Happy path commit after reconcile:
+    let mut applied_ok = super::AppliedDurableSteps::default();
+    let plan_ok = batch.operation_plan(game_id).unwrap();
+    let game_guard_ok = game_lock.clone().lock_owned().await;
+    let op_guard_ok = coordinator.acquire_operation(plan_ok).await.unwrap();
+    let lease_ok = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease::from_durable_guard(
+        game_guard_ok,
+        op_guard_ok,
+    );
+    super::resolve_durable_batch(&batch, &lease_ok, &suppressor, &mut applied_ok, |_| {}).unwrap();
+    super::commit_durable_batch_db(&batch, game_id, &context.pool)
+        .await
+        .unwrap();
+    lease_ok.mark_db_committed().unwrap();
+    lease_ok.commit().unwrap();
+    batch.finalize();
+
+    let final_status: String =
+        sqlx::query_scalar("SELECT resolution_status FROM dedup_groups WHERE id = ?")
+            .bind("durable-group-1")
+            .fetch_one(&context.pool)
+            .await
+            .unwrap();
+    assert_eq!(final_status, "resolved");
+}

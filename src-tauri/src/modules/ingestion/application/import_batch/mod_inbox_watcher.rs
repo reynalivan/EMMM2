@@ -106,3 +106,15 @@ pub fn stop(state: &ModInboxWatcherState, game_id: &str, root_path: &str) {
         *active = None;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_ignores_mismatched_game_or_root() {
+        let state = ModInboxWatcherState::new();
+        stop(&state, "game-1", "C:/Inbox");
+        assert!(lock(&state.active).is_none());
+    }
+}

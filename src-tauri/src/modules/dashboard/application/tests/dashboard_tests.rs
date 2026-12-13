@@ -1,7 +1,7 @@
-use crate::modules::games::domain::models::{GameType, ItemStatus};
-use crate::modules::system::application::app::dashboard::{
+use crate::modules::dashboard::application::dashboard::{
     get_active_keybindings_service, get_dashboard_payload,
 };
+use crate::modules::games::domain::models::{GameType, ItemStatus};
 use std::fs;
 use tempfile::TempDir;
 
@@ -13,7 +13,7 @@ async fn setup_test_db() -> sqlx::SqlitePool {
 async fn test_get_dashboard_payload_empty() {
     let pool = setup_test_db().await;
 
-    let payload = get_dashboard_payload(&pool)
+    let payload = get_dashboard_payload(&pool, None)
         .await
         .expect("Failed to get dashboard payload");
 
@@ -22,8 +22,8 @@ async fn test_get_dashboard_payload_empty() {
     assert_eq!(payload.stats.total_collections, 0);
     assert_eq!(payload.duplicate_waste_bytes, 0);
     assert!(payload.category_distribution.is_empty());
-    assert!(payload.game_distribution.is_empty());
     assert!(payload.recent_mods.is_empty());
+    assert!(payload.object_mod_counts.is_empty());
 }
 
 #[tokio::test]
@@ -87,7 +87,7 @@ async fn test_get_dashboard_payload_populated() {
     .await
     .unwrap();
 
-    let payload = get_dashboard_payload(&pool)
+    let payload = get_dashboard_payload(&pool, Some("g1"))
         .await
         .expect("Failed to get payload");
 
@@ -99,10 +99,6 @@ async fn test_get_dashboard_payload_populated() {
     assert_eq!(payload.category_distribution.len(), 1);
     assert_eq!(&payload.category_distribution[0].category, "Character");
     assert_eq!(payload.category_distribution[0].count, 1);
-
-    assert_eq!(payload.game_distribution.len(), 1);
-    assert_eq!(payload.game_distribution[0].game_name, "Game 1");
-    assert_eq!(payload.game_distribution[0].count, 1);
 
     assert_eq!(payload.recent_mods.len(), 1);
     assert_eq!(payload.recent_mods[0].name, "Mod 1");
@@ -182,7 +178,7 @@ async fn test_get_active_keybindings_service_with_ini() {
     assert_eq!(bindings[0].back.as_deref(), Some("shift"));
     assert!(matches!(
         bindings[0].control_kind,
-        crate::modules::system::application::app::dashboard::ActiveKeyControlKind::KeyBinding
+        crate::modules::dashboard::application::dashboard::ActiveKeyControlKind::KeyBinding
     ));
     assert_eq!(bindings[0].value_summary, None);
 }
@@ -232,7 +228,7 @@ async fn active_keybindings_include_cycle_toggle_summary() {
     assert_eq!(bindings.len(), 1);
     assert!(matches!(
         bindings[0].control_kind,
-        crate::modules::system::application::app::dashboard::ActiveKeyControlKind::KeyToggle
+        crate::modules::dashboard::application::dashboard::ActiveKeyControlKind::KeyToggle
     ));
     assert_eq!(bindings[0].value_summary.as_deref(), Some("0, 1, 2"));
 }

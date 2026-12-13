@@ -126,13 +126,19 @@ pub async fn delete_mod(
                 return Err(AppError::Io(combined));
             }
             mutation_lease.mark_step_rolled_back(0)?;
-            crate::modules::reconciliation::application::disk_reconcile::emit::run_full_internal_disk_reconcile_under_lease(
+            if let Err(rb_reconcile_error) = crate::modules::reconciliation::application::disk_reconcile::emit::run_full_internal_disk_reconcile_under_lease(
                 &app,
                 pool.inner(),
                 &game_id,
                 &mutation_lease,
             )
-            .await?;
+            .await
+            .and_then(crate::modules::reconciliation::application::disk_reconcile::emit::require_applied_reconcile)
+            {
+                let combined = format!("{error}; delete rollback reconcile failed: {rb_reconcile_error}");
+                mutation_lease.fail(combined.clone())?;
+                return Err(AppError::Io(combined));
+            }
             mutation_lease.finish_rollback()?;
             return Err(error);
         }

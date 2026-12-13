@@ -46,6 +46,36 @@ pub(super) async fn database_is_corrupt(database_path: &Path) -> bool {
     )
 }
 
+/// Grant `asset://` protocol access to app data (thumbnails, themes, cache)
+/// and every configured game's mod directory, replacing the static `**` wildcard.
+pub fn sync_asset_protocol_scope(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let scope = app.asset_protocol_scope();
+    if let Ok(app_data_dir) = app.path().app_data_dir() {
+        if let Err(error) = scope.allow_directory(&app_data_dir, true) {
+            log::warn!("asset_protocol_scope: could not allow app_data_dir: {error}");
+        }
+    }
+    if let Some(config) =
+        app.try_state::<crate::modules::settings::application::config::ConfigService>()
+    {
+        let mod_roots: Vec<std::path::PathBuf> = config.with_settings(|settings| {
+            settings
+                .games
+                .iter()
+                .map(|game| game.mod_path.clone())
+                .collect()
+        });
+        for root in mod_roots {
+            if !root.as_os_str().is_empty() {
+                if let Err(error) = scope.allow_directory(&root, true) {
+                    log::warn!("asset_protocol_scope: could not allow game mod root: {error}");
+                }
+            }
+        }
+    }
+}
+
 /// Determine whether the app has games configured.
 /// Returns `HasConfig` when at least one game row exists; `FreshInstall` otherwise.
 pub async fn check_config_status(pool: &sqlx::SqlitePool) -> Result<ConfigStatus, AppError> {

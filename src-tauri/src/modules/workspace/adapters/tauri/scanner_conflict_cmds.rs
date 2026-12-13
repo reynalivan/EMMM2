@@ -24,7 +24,11 @@ pub async fn detect_conflicts_cmd(ini_paths: Vec<String>) -> Result<Vec<Conflict
             (root, pb)
         })
         .collect();
-    Ok(crate::modules::workspace::application::scanner::conflict::detect_conflicts(&paths))
+    tokio::task::spawn_blocking(move || {
+        crate::modules::workspace::application::scanner::conflict::detect_conflicts(&paths)
+    })
+    .await
+    .map_err(|error| AppError::Io(error.to_string()))
 }
 
 /// Detect conflicts by scanning the entire mods folder for INI files.
@@ -38,7 +42,12 @@ pub async fn detect_conflicts_in_folder_cmd(
     config: tauri::State<'_, crate::modules::settings::application::config::ConfigService>,
 ) -> Result<Vec<ConflictInfo>, AppError> {
     let path = crate::platform::fs::guard::validate_dir_in_configured_roots(&config, &mods_path)?;
-    Ok(crate::modules::workspace::application::scanner::conflict::detect::detect_conflicts_in_folder_service(&path)?)
+    let conflicts = tokio::task::spawn_blocking(move || {
+        crate::modules::workspace::application::scanner::conflict::detect::detect_conflicts_in_folder_service(&path)
+    })
+    .await
+    .map_err(|error| AppError::Io(error.to_string()))??;
+    Ok(conflicts)
 }
 
 #[cfg(test)]

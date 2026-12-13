@@ -441,3 +441,44 @@ async fn download_listing_is_isolated_by_game() {
     assert_eq!(list_downloads(&db, "game-1").await.unwrap().len(), 1);
     assert_eq!(list_downloads(&db, "game-2").await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn rename_and_open_reject_blocked_executable_extensions() {
+    let db = init_test_db().await.pool;
+    let dir = tempfile::tempdir().unwrap();
+    let zip_path = dir.path().join("safe.zip");
+    std::fs::write(&zip_path, b"zip").unwrap();
+    let zip_id = create_download(
+        &db,
+        "game-1",
+        None,
+        "safe.zip",
+        "https://x/safe.zip",
+        &zip_path.to_string_lossy(),
+    )
+    .await
+    .unwrap();
+    update_status(&db, &zip_id, "finished", Some(3), Some(3), None, None)
+        .await
+        .unwrap();
+
+    assert!(rename_download(&db, &zip_id, "payload.exe").await.is_err());
+
+    let exe_path = dir.path().join("payload.exe");
+    std::fs::write(&exe_path, b"mz").unwrap();
+    let exe_id = create_download(
+        &db,
+        "game-1",
+        None,
+        "payload.exe",
+        "https://x/payload.exe",
+        &exe_path.to_string_lossy(),
+    )
+    .await
+    .unwrap();
+    update_status(&db, &exe_id, "finished", Some(2), Some(2), None, None)
+        .await
+        .unwrap();
+
+    assert!(open_download_file(&db, &exe_id).await.is_err());
+}

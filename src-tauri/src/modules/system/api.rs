@@ -1,3 +1,4 @@
+pub use super::application::app::app_service::sync_asset_protocol_scope;
 pub use super::application::file_lock::{
     bind_file_lock_scope, file_lock_retry_identities, rebind_file_lock_error,
     register_file_lock_with_identity, validate_file_lock_recovery,

@@ -19,7 +19,7 @@ use crate::modules::reconciliation::application::disk_reconcile::orchestrator::{
 use crate::modules::reconciliation::application::disk_reconcile::types::{
     PendingRuntimeEffects, RuntimeSyncPhase, RuntimeSyncReloadStatus, RuntimeSyncStatus,
 };
-use crate::modules::system::application::app::post_apply::{
+use crate::modules::system::api::app::post_apply::{
     OverlaySyncCause, RuntimeModChange, RuntimeModOutcome, RuntimeReloadOutcome,
     RuntimeSyncRequest, RuntimeSyncResult,
 };
@@ -338,7 +338,8 @@ fn enqueue_runtime_sync_inner_with_reply(
             overlay_refresh: true,
         },
     );
-    let publication_revision = crate::modules::system::application::app::post_apply::reserve_overlay_sync_revision_for_cause(
+    let publication_revision =
+        crate::modules::system::api::app::post_apply::reserve_overlay_sync_revision_for_cause(
             game_id,
             request,
             cause.overlay_cause(),
@@ -447,7 +448,7 @@ async fn run_worker(
         );
         let config = app.state::<crate::modules::settings::application::config::ConfigService>();
         let outcome = match job.publication_revision {
-            Some(revision) => crate::modules::system::application::app::post_apply::request_overlay_sync_with_retry_for_game_at_revision(
+            Some(revision) => crate::modules::system::api::app::post_apply::request_overlay_sync_with_retry_for_game_at_revision(
                 &pool,
                 config.inner(),
                 &game_id,
@@ -701,7 +702,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn revision_only_supersession_cannot_acknowledge_or_report_success() {
-        use crate::modules::system::application::app::post_apply;
+        use crate::modules::system::api::app::post_apply;
         let _epoch = crate::modules::reconciliation::application::disk_reconcile::orchestrator::activation_epoch_test_guard_async().await;
         let state = DiskReconcileState::new();
         let game = format!("revision-only-{}", uuid::Uuid::new_v4());

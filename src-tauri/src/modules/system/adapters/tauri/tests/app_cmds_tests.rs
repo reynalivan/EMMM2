@@ -130,3 +130,15 @@ async fn native_error_with_default_off_consent_is_discarded() {
     .await;
     assert!(telemetry.list_rollups().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn configured_path_check_rejects_unc_and_missing_paths() {
+    let pool = setup_pool().await;
+    let config = ConfigService::new_for_test_async(pool).await;
+    assert!(!is_unc_path("C:\\Mods\\GIMI"));
+    assert!(is_unc_path("\\\\attacker\\share\\probe"));
+    assert!(!check_configured_path_exists_with_config(
+        ConfiguredPathTarget::ModViewerExecutable,
+        &config
+    ));
+}

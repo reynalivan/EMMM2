@@ -67,7 +67,7 @@ commands.allow = [
     "control_file_lock_process",
     "dismiss_file_lock_recovery",
 "check_app_update",
-    "check_path_exists_cmd",
+    "check_configured_path_exists_cmd",
     "clear_mod_preview_images",
     "clear_old_thumbnails",
     "commit_import_batch",

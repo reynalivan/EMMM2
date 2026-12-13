@@ -243,10 +243,12 @@ async fn test_stats_accuracy() {
     )
     .await;
 
-    let stats = dashboard::fetch_global_stats(&pool).await.unwrap();
-    assert_eq!(stats.total_mods, 5);
-    assert_eq!(stats.enabled_mods, 3);
-    assert_eq!(stats.disabled_mods, 2);
+    let stats = dashboard::fetch_game_stats(&pool, Some("g1"))
+        .await
+        .unwrap();
+    assert_eq!(stats.total_mods, 3);
+    assert_eq!(stats.enabled_mods, 2);
+    assert_eq!(stats.disabled_mods, 1);
     assert_eq!(stats.total_games, 2);
 }
 
@@ -281,7 +283,9 @@ async fn test_dashboard_includes_all_safety_classifications() {
     )
     .await;
 
-    let stats = dashboard::fetch_global_stats(&pool).await.unwrap();
+    let stats = dashboard::fetch_game_stats(&pool, Some("g1"))
+        .await
+        .unwrap();
     assert_eq!(stats.total_mods, 2);
     assert_eq!(stats.enabled_mods, 2);
 }
@@ -292,7 +296,7 @@ async fn test_dashboard_includes_all_safety_classifications() {
 async fn test_zero_data_empty_db() {
     let pool = setup_pool().await;
 
-    let stats = dashboard::fetch_global_stats(&pool).await.unwrap();
+    let stats = dashboard::fetch_game_stats(&pool, None).await.unwrap();
     assert_eq!(stats.total_mods, 0);
     assert_eq!(stats.enabled_mods, 0);
     assert_eq!(stats.disabled_mods, 0);
@@ -319,17 +323,32 @@ async fn duplicate_waste_uses_optimizer_report_and_current_root() {
     sqlx::query("INSERT INTO dedup_group_members (id, group_id, folder_id, signals_json, is_primary) VALUES ('member', 'group', 'm1', '{}', 0)")
         .execute(&pool).await.unwrap();
 
-    assert_eq!(dashboard::fetch_duplicate_waste(&pool).await.unwrap(), 3000);
+    assert_eq!(
+        dashboard::fetch_duplicate_waste(&pool, Some("g1"))
+            .await
+            .unwrap(),
+        3000
+    );
     sqlx::query("UPDATE mods SET size_bytes = 999999 WHERE id = 'm1'")
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(dashboard::fetch_duplicate_waste(&pool).await.unwrap(), 3000);
+    assert_eq!(
+        dashboard::fetch_duplicate_waste(&pool, Some("g1"))
+            .await
+            .unwrap(),
+        3000
+    );
     sqlx::query("UPDATE dedup_groups SET resolution_status = 'resolved' WHERE id = 'group'")
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(dashboard::fetch_duplicate_waste(&pool).await.unwrap(), 0);
+    assert_eq!(
+        dashboard::fetch_duplicate_waste(&pool, Some("g1"))
+            .await
+            .unwrap(),
+        0
+    );
     sqlx::query("UPDATE dedup_groups SET resolution_status = 'pending' WHERE id = 'group'")
         .execute(&pool)
         .await
@@ -338,7 +357,12 @@ async fn duplicate_waste_uses_optimizer_report_and_current_root() {
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(dashboard::fetch_duplicate_waste(&pool).await.unwrap(), 0);
+    assert_eq!(
+        dashboard::fetch_duplicate_waste(&pool, Some("g1"))
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]
@@ -356,7 +380,12 @@ async fn duplicate_waste_ignores_legacy_unbound_reports() {
         .execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO dedup_group_members (id, group_id, folder_id, signals_json, is_primary) VALUES ('member', 'legacy-group', 'm1', '{}', 0)")
         .execute(&pool).await.unwrap();
-    assert_eq!(dashboard::fetch_duplicate_waste(&pool).await.unwrap(), 0);
+    assert_eq!(
+        dashboard::fetch_duplicate_waste(&pool, Some("g1"))
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]
@@ -394,12 +423,22 @@ async fn duplicate_waste_drops_deleted_indexed_members_from_persisted_report() {
     )
     .await
     .unwrap();
-    assert_eq!(dashboard::fetch_duplicate_waste(&pool).await.unwrap(), 500);
+    assert_eq!(
+        dashboard::fetch_duplicate_waste(&pool, Some("g1"))
+            .await
+            .unwrap(),
+        500
+    );
     sqlx::query("DELETE FROM mods WHERE id = 'duplicate'")
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(dashboard::fetch_duplicate_waste(&pool).await.unwrap(), 0);
+    assert_eq!(
+        dashboard::fetch_duplicate_waste(&pool, Some("g1"))
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]
@@ -450,7 +489,9 @@ async fn test_category_distribution() {
     )
     .await;
 
-    let dist = dashboard::fetch_category_distribution(&pool).await.unwrap();
+    let dist = dashboard::fetch_category_distribution(&pool, Some("g1"))
+        .await
+        .unwrap();
     assert_eq!(
         dist.len(),
         3,
@@ -530,7 +571,9 @@ async fn test_recent_mods_limit() {
         .await;
     }
 
-    let recents = dashboard::fetch_recent_mods(&pool, 5).await.unwrap();
+    let recents = dashboard::fetch_recent_mods(&pool, Some("g1"), 5)
+        .await
+        .unwrap();
     assert_eq!(recents.len(), 5, "Should return at most 5 recent mods");
     assert!(recents.iter().all(|recent| recent.game_id == "g1"));
     assert!(recents
@@ -550,7 +593,9 @@ async fn test_recent_mods_resolve_relative_folder_paths() {
         .await
         .unwrap();
 
-    let recents = dashboard::fetch_recent_mods(&pool, 5).await.unwrap();
+    let recents = dashboard::fetch_recent_mods(&pool, Some("g1"), 5)
+        .await
+        .unwrap();
 
     assert_eq!(
         recents[0].folder_path,

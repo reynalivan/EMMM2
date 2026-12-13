@@ -91,7 +91,7 @@ impl ConfigService {
         })?;
         let pool = self.pool.clone();
         Self::run_async(async {
-            crate::modules::system::application::app::app_service::reset_database_service(
+            crate::modules::system::api::app::app_service::reset_database_service(
                 &pool,
                 app_data_dir,
                 Some(next_revision),

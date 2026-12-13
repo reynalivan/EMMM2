@@ -255,6 +255,12 @@ pub async fn rename_download(
 ) -> Result<(), BrowserError> {
     ensure_download_released(download_id)?;
     let filename = validate_download_filename(requested_filename)?;
+    if crate::shared::payload_security::blocked_mod_payload_extension(Path::new(filename)).is_some()
+    {
+        return Err(BrowserError::Download(
+            "Executable and script files are not allowed".into(),
+        ));
+    }
     let old_path = verified_download_file_path(db, download_id)
         .await?
         .map(PathBuf::from)
@@ -312,6 +318,11 @@ pub async fn rename_download(
 /// Open a downloaded file with the Windows file association.
 pub async fn open_download_file(db: &SqlitePool, download_id: &str) -> Result<(), BrowserError> {
     let path = existing_download_path(db, download_id).await?;
+    if crate::shared::payload_security::blocked_mod_payload_extension(&path).is_some() {
+        return Err(BrowserError::Download(
+            "Executable and script files cannot be opened directly".into(),
+        ));
+    }
     crate::platform::process::open_path(&path).map_err(|error| BrowserError::Io(error.to_string()))
 }
 

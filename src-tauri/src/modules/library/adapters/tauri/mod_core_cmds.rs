@@ -178,7 +178,11 @@ pub async fn create_mod_folder(
         Err(error) => error,
     };
     mutation_lease.begin_rollback()?;
-    prepared.rollback()?;
+    if let Err(rollback_error) = prepared.rollback() {
+        let combined = format!("{reconcile_error}; folder rollback failed: {rollback_error}");
+        mutation_lease.fail(combined.clone())?;
+        return Err(AppError::Io(combined));
+    }
     mutation_lease.mark_step_rolled_back(0)?;
     if let Err(rollback_reconcile_error) = crate::modules::reconciliation::application::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
         &app,
@@ -189,6 +193,7 @@ pub async fn create_mod_folder(
         &mutation_lease,
     )
     .await
+    .and_then(crate::modules::reconciliation::application::disk_reconcile::emit::require_applied_reconcile)
     {
         let combined = format!(
             "{reconcile_error}; folder rollback reconcile failed: {rollback_reconcile_error}"
@@ -501,22 +506,61 @@ pub async fn rename_mod_folder(
         };
     mutation_lease.mark_step_applied(0)?;
 
-    let reconcile =
-        crate::modules::reconciliation::application::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
-            &app,
-            pool.inner(),
-            &game_id,
-            vec![result.old_path.clone(), result.new_path.clone()],
-            Vec::new(),
-            &mutation_lease,
-        )
-        .await?;
-    if !reconcile.status.applied() {
-        return Err(AppError::Io(format!(
-            "Rename reconcile requires attention: {:?}",
-            reconcile.status
-        )));
-    }
+    let reconcile = match crate::modules::reconciliation::application::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
+        &app,
+        pool.inner(),
+        &game_id,
+        vec![result.old_path.clone(), result.new_path.clone()],
+        Vec::new(),
+        &mutation_lease,
+    )
+    .await
+    .and_then(crate::modules::reconciliation::application::disk_reconcile::emit::require_applied_reconcile)
+    {
+        Ok(reconcile) => reconcile,
+        Err(reconcile_error) => {
+            mutation_lease.begin_rollback()?;
+            let rollback_result = {
+                let _suppression =
+                    crate::modules::workspace::application::scanner::watcher::SuppressionGuard::new(
+                        &state.suppressor,
+                    );
+                let new_path = std::path::Path::new(&result.new_path);
+                let old_path = std::path::Path::new(&result.old_path);
+                if new_path.exists() {
+                    crate::platform::fs::rename::rename_no_replace(new_path, old_path)
+                } else {
+                    Ok(())
+                }
+            };
+            if let Err(rollback_error) = rollback_result {
+                let combined =
+                    format!("{reconcile_error}; rename rollback failed: {rollback_error}");
+                mutation_lease.fail(combined.clone())?;
+                return Err(AppError::Io(combined));
+            }
+            mutation_lease.mark_step_rolled_back(0)?;
+            if let Err(rb_reconcile_error) = crate::modules::reconciliation::application::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
+                &app,
+                pool.inner(),
+                &game_id,
+                vec![result.old_path.clone(), result.new_path.clone()],
+                Vec::new(),
+                &mutation_lease,
+            )
+            .await
+            .and_then(crate::modules::reconciliation::application::disk_reconcile::emit::require_applied_reconcile)
+            {
+                let combined = format!(
+                    "{reconcile_error}; rename rollback reconcile failed: {rb_reconcile_error}"
+                );
+                mutation_lease.fail(combined.clone())?;
+                return Err(AppError::Io(combined));
+            }
+            mutation_lease.finish_rollback()?;
+            return Err(reconcile_error);
+        }
+    };
     result.sync_warning = crate::modules::reconciliation::application::disk_reconcile::emit::settle_committed_reconcile(Ok(reconcile.clone())).sync_warning;
     result
         .collection_impact

@@ -169,26 +169,41 @@ pub(super) async fn apply_disk_objects(
             )
             .await?
         };
-        crate::modules::catalog::adapters::sqlite::object::update_object_runtime_state_by_id(
-            &mut *conn,
-            &object_id,
-            &disk_object.folder_path,
-            expected_status,
-        )
-        .await?;
-        crate::modules::catalog::adapters::sqlite::object::set_filesystem_identity_tx(
-            &mut *conn,
-            &object_id,
-            disk_object.filesystem_identity.as_deref(),
-        )
-        .await?;
-        crate::modules::collections::adapters::sqlite::rebind_object_references(
-            &mut *conn,
-            game_id,
-            &disk_object.folder_path_key,
-            &object_id,
-        )
-        .await?;
+        let state_changed = existing.is_none_or(|row| {
+            row.folder_path != disk_object.folder_path || row.status != expected_status
+        });
+        let identity_changed =
+            existing.is_none_or(|row| row.filesystem_identity != disk_object.filesystem_identity);
+        let ref_changed = existing.is_none_or(|row| {
+            row.id != object_id || row.folder_path_key != disk_object.folder_path_key
+        });
+
+        if state_changed {
+            crate::modules::catalog::adapters::sqlite::object::update_object_runtime_state_by_id(
+                &mut *conn,
+                &object_id,
+                &disk_object.folder_path,
+                expected_status,
+            )
+            .await?;
+        }
+        if identity_changed {
+            crate::modules::catalog::adapters::sqlite::object::set_filesystem_identity_tx(
+                &mut *conn,
+                &object_id,
+                disk_object.filesystem_identity.as_deref(),
+            )
+            .await?;
+        }
+        if ref_changed {
+            crate::modules::collections::adapters::sqlite::rebind_object_references(
+                &mut *conn,
+                game_id,
+                &disk_object.folder_path_key,
+                &object_id,
+            )
+            .await?;
+        }
         if new_objects_count > 0 {
             state.objects_changed = true;
             state.change_summary.record_object_added(&disk_object.name);
@@ -197,9 +212,6 @@ pub(super) async fn apply_disk_objects(
         state.touched_object_ids.insert(object_id.clone());
 
         let existing_by_id = index.object_by_id(&object_id);
-        // The index is a snapshot from before this pass. Read the persisted
-        // category after identity resolution so child mods inherit a
-        // MasterDB recategorization in the same reconcile run.
         let object_type: String =
             sqlx::query_scalar("SELECT object_type FROM objects WHERE id = ?")
                 .bind(&object_id)

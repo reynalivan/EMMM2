@@ -9,7 +9,7 @@ use crate::modules::reconciliation::application::disk_reconcile::orchestrator::I
 use crate::modules::reconciliation::application::disk_reconcile::types::{
     DiskReconcileReason, DiskReconcileStatus,
 };
-use crate::modules::system::application::app::post_apply::RuntimeSyncRequest;
+use crate::modules::system::api::app::post_apply::RuntimeSyncRequest;
 
 #[derive(Default)]
 struct OnboardingSnapshotTelemetryState {
@@ -343,6 +343,7 @@ pub async fn apply_game_mods_directory(
     .await?;
     drop(operation_guard);
     drop(game_guard);
+    crate::modules::system::api::sync_asset_protocol_scope(&app);
     let selected_game_id = config.get_settings().active_game_id;
     let runtime_config_path = result.game.instance_path.join("d3dx.ini");
     let app_for_watcher = &app;
@@ -1410,7 +1411,7 @@ mod tests {
         DiskReconcileReason, DiskReconcileResult, DiskReconcileScanScope, DiskReconcileStatus,
         OnboardingIndexingBackgroundPhase,
     };
-    use crate::modules::system::application::app::post_apply::RuntimeSyncRequest;
+    use crate::modules::system::api::app::post_apply::RuntimeSyncRequest;
     use std::path::Path;
 
     #[test]

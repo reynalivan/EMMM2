@@ -7,25 +7,42 @@ use tauri::{AppHandle, Manager};
 
 /// Illegal Windows filename characters to strip.
 const ILLEGAL_CHARS: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
+/// Windows reserved device stems (case-insensitive).
+const WINDOWS_RESERVED_STEMS: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
 /// Maximum safe filename length (chars, excluding extension).
 const MAX_FILENAME_LEN: usize = 120;
 
 /// Sanitize a raw filename from a download URL so it is safe to store on Windows.
 ///
 /// Rules:
-/// - Strip illegal Windows chars (`< > : " / \ | ? *`).
-/// - Trim leading/trailing whitespace.
+/// - Strip illegal Windows chars (`< > : " / \ | ? *`) and control characters.
+/// - Trim leading/trailing whitespace and trailing dots.
+/// - Reject `.` / `..` and prefix Windows reserved device stems.
 /// - Clamp total length to 120 chars (preserving extension).
 pub fn sanitize_filename(raw: &str) -> String {
-    let cleaned: String = raw.chars().filter(|c| !ILLEGAL_CHARS.contains(c)).collect();
-    let cleaned = cleaned.trim().to_string();
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && !ILLEGAL_CHARS.contains(c))
+        .collect();
+    let mut cleaned = cleaned.trim().trim_end_matches(['.', ' ']).to_string();
+
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        return format!("download_{}", Utc::now().timestamp());
+    }
+
+    let stem_before_dot = cleaned.split('.').next().unwrap_or(&cleaned);
+    if WINDOWS_RESERVED_STEMS
+        .iter()
+        .any(|reserved| reserved.eq_ignore_ascii_case(stem_before_dot))
+    {
+        cleaned = format!("_{cleaned}");
+    }
 
     if cleaned.chars().count() <= MAX_FILENAME_LEN {
-        return if cleaned.is_empty() {
-            format!("download_{}", Utc::now().timestamp())
-        } else {
-            cleaned
-        };
+        return cleaned;
     }
 
     // Preserve extension if present. Truncation counts chars, never bytes —
@@ -249,5 +266,16 @@ mod tests {
             second.file_name().and_then(|name| name.to_str()),
             Some("mod_(2).zip")
         );
+    }
+
+    #[test]
+    fn test_sanitize_filename_strips_trailing_dots_control_and_reserved_names() {
+        assert_eq!(sanitize_filename("payload.exe."), "payload.exe");
+        assert_eq!(sanitize_filename("payload.bat... "), "payload.bat");
+        assert_eq!(sanitize_filename("bad\x00name\r\n.zip"), "badname.zip");
+        assert!(sanitize_filename("..").starts_with("download_"));
+        assert!(sanitize_filename(".").starts_with("download_"));
+        assert_eq!(sanitize_filename("CON.zip"), "_CON.zip");
+        assert_eq!(sanitize_filename("nul"), "_nul");
     }
 }

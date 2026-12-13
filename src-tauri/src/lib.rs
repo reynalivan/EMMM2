@@ -36,7 +36,7 @@ macro_rules! emmm_collect_commands {
             crate::modules::system::adapters::tauri::app_cmds::get_logs,
             crate::modules::system::adapters::tauri::app_cmds::open_log_folder,
             crate::modules::system::adapters::tauri::app_cmds::reset_database,
-            crate::modules::system::adapters::tauri::app_cmds::check_path_exists_cmd,
+            crate::modules::system::adapters::tauri::app_cmds::check_configured_path_exists_cmd,
             crate::modules::games::adapters::tauri::game_cmds::auto_detect_games,
             crate::modules::games::adapters::tauri::executable_cmds::discover_game_executables,
             crate::modules::games::adapters::tauri::executable_cmds::validate_game_executable,
@@ -374,6 +374,7 @@ pub fn run() {
             config_service.set_ai_key_status(has_ai_api_key);
             app.manage(credential_store);
             app.manage(config_service);
+            crate::modules::system::api::sync_asset_protocol_scope(app_handle);
             let recovery_app = app_handle.clone();
             crate::modules::system::api::file_lock::initialize_file_lock_contexts(move || {
                 recovery_app.state::<crate::modules::settings::api::config::ConfigService>().with_settings(|settings| {

@@ -99,22 +99,38 @@ pub fn detect_conflicts_with_roots(
 /// Scan each enabled mod root once for both runtime INIs and ShaderFixes
 /// replacements. The combined walk keeps conflict sources in lockstep while
 /// avoiding a second recursive traversal of the same root.
+type ConflictGroupMap = HashMap<(ConflictKind, String, Option<String>), Vec<HashEntry>>;
+
 pub(crate) fn detect_runtime_conflicts(mod_roots: &[PathBuf]) -> Vec<ConflictInfo> {
+    use rayon::prelude::*;
+
+    let mut scanned_roots = HashSet::new();
+    let unique_roots: Vec<&PathBuf> = mod_roots
+        .iter()
+        .filter(|mod_root| scanned_roots.insert(*mod_root))
+        .collect();
+
+    let per_root: Vec<ConflictGroupMap> = unique_roots
+        .par_iter()
+        .map(|mod_root| {
+            let mut local = HashMap::new();
+            for entry in runtime_entries(mod_root).filter(|entry| entry.file_type().is_file()) {
+                if is_runtime_ini(&entry) {
+                    add_entries(&mut local, parse_ini_hashes(entry.path(), mod_root));
+                }
+                if let Some(replacement) = replacement_entry(entry.path(), mod_root) {
+                    add_entry(&mut local, replacement);
+                }
+            }
+            local
+        })
+        .collect();
+
     let mut groups: HashMap<(ConflictKind, String, Option<String>), Vec<HashEntry>> =
         HashMap::new();
-    let mut scanned_roots = HashSet::new();
-
-    for mod_root in mod_roots {
-        if !scanned_roots.insert(mod_root) {
-            continue;
-        }
-        for entry in runtime_entries(mod_root).filter(|entry| entry.file_type().is_file()) {
-            if is_runtime_ini(&entry) {
-                add_entries(&mut groups, parse_ini_hashes(entry.path(), mod_root));
-            }
-            if let Some(replacement) = replacement_entry(entry.path(), mod_root) {
-                add_entry(&mut groups, replacement);
-            }
+    for local in per_root {
+        for (key, entries) in local {
+            groups.entry(key).or_default().extend(entries);
         }
     }
 

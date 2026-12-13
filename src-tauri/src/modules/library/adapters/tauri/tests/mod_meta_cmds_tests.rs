@@ -593,7 +593,7 @@ async fn committed_metadata_mutation_stages_runtime_effects_when_finalization_fa
         .await
         .expect("metadata mutation commits before runtime effects");
 
-    let settlement = crate::modules::system::application::app::runtime_effects::settle_committed_runtime_effects_with(
+    let settlement = crate::modules::system::api::app::runtime_effects::settle_committed_runtime_effects_with(
         &state,
         "g_object_mods",
         crate::modules::reconciliation::application::disk_reconcile::types::PendingRuntimeEffects {

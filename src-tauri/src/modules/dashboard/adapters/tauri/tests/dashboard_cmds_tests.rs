@@ -1,5 +1,5 @@
+use crate::modules::dashboard::application::dashboard;
 use crate::modules::games::adapters::sqlite::game::{upsert_game, GameRow};
-use crate::modules::system::application::app::dashboard;
 use crate::test_utils;
 
 #[tokio::test]
@@ -8,7 +8,7 @@ async fn test_dashboard_cmds_delegation() {
     let pool = &test_db.pool;
 
     // Simulate what the command does
-    let payload = dashboard::get_dashboard_payload(pool).await.unwrap();
+    let payload = dashboard::get_dashboard_payload(pool, None).await.unwrap();
 
     // Asserts
     assert_eq!(payload.stats.total_games, 0);
@@ -35,7 +35,7 @@ async fn test_dashboard_cmds_delegation() {
     .await
     .unwrap();
 
-    let payload2 = dashboard::get_dashboard_payload(pool).await.unwrap();
+    let payload2 = dashboard::get_dashboard_payload(pool, None).await.unwrap();
     assert_eq!(payload2.stats.total_games, 1);
 }
 

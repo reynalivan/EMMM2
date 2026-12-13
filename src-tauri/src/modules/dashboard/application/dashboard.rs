@@ -67,13 +67,15 @@ fn harvest_active_keybindings_for_mods(
     mods_root: &std::path::Path,
     rows: Vec<(String, ModFolderPath, Option<String>, Option<String>)>,
 ) -> Result<Vec<ActiveKeyBinding>, AppError> {
-    let mut bindings = Vec::new();
-    for (mod_name, folder_path, object_type, matched_alias_name) in rows {
-        let folder_path = folder_path.resolve(mods_root);
-        let Ok(keybinds) = harvest_active_keybindings(&folder_path) else {
-            continue;
-        };
-        bindings.extend(
+    use rayon::prelude::*;
+
+    let bindings = rows
+        .into_par_iter()
+        .flat_map(|(mod_name, folder_path, object_type, matched_alias_name)| {
+            let folder_path = folder_path.resolve(mods_root);
+            let Ok(keybinds) = harvest_active_keybindings(&folder_path) else {
+                return Vec::new();
+            };
             keybinds
                 .into_iter()
                 .filter(|binding| {
@@ -89,9 +91,10 @@ fn harvest_active_keybindings_for_mods(
                     back: binding.key_binding.back,
                     control_kind: binding.control_kind,
                     value_summary: binding.value_summary,
-                }),
-        );
-    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
     Ok(bindings)
 }
 
@@ -205,28 +208,31 @@ pub struct DashboardPayload {
     #[specta(type = f64)]
     pub duplicate_waste_bytes: i64,
     pub category_distribution: Vec<crate::modules::dashboard::domain::dashboard::CategorySlice>,
-    pub game_distribution: Vec<crate::modules::dashboard::domain::dashboard::GameSlice>,
     pub recent_mods: Vec<crate::modules::dashboard::domain::dashboard::RecentMod>,
+    pub object_mod_counts: Vec<crate::modules::dashboard::domain::dashboard::ObjectModCount>,
 }
 
 /// Fetch all dashboard data in a single service call.
-pub async fn get_dashboard_payload(pool: &sqlx::SqlitePool) -> Result<DashboardPayload, AppError> {
-    let stats = dashboard::fetch_global_stats(pool).await?;
+pub async fn get_dashboard_payload(
+    pool: &sqlx::SqlitePool,
+    game_id: Option<&str>,
+) -> Result<DashboardPayload, AppError> {
+    let stats = dashboard::fetch_game_stats(pool, game_id).await?;
 
     // Independent reads. Serially they cost four extra round trips; WAL
     // readers do not block each other, so the pool can serve them at once.
-    let (duplicate_waste_bytes, category_distribution, game_distribution, recent_mods) = tokio::try_join!(
-        async { dashboard::fetch_duplicate_waste(pool).await },
-        async { dashboard::fetch_category_distribution(pool).await },
-        async { dashboard::fetch_game_distribution(pool).await },
-        async { dashboard::fetch_recent_mods(pool, 5).await },
+    let (duplicate_waste_bytes, category_distribution, recent_mods, object_mod_counts) = tokio::try_join!(
+        async { dashboard::fetch_duplicate_waste(pool, game_id).await },
+        async { dashboard::fetch_category_distribution(pool, game_id).await },
+        async { dashboard::fetch_recent_mods(pool, game_id, 20).await },
+        async { dashboard::fetch_object_mod_counts(pool, game_id).await },
     )?;
 
     Ok(DashboardPayload {
         stats,
         duplicate_waste_bytes,
         category_distribution,
-        game_distribution,
         recent_mods,
+        object_mod_counts,
     })
 }

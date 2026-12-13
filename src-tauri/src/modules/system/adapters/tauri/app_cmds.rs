@@ -1,6 +1,8 @@
 use crate::modules::games::domain::models::ConfigStatus;
+use crate::modules::settings::api::config::ConfigService;
 use crate::shared::errors::AppError;
 use serde::Serialize;
+use tauri::State;
 
 #[derive(Serialize, specta::Type)]
 pub struct PendingCrashReportSummary {
@@ -150,12 +152,52 @@ pub async fn reset_database(
     Ok(())
 }
 
-/// Check if a given absolute path exists on the disk.
-/// Bypasses restrictive Tauri v2 plugin-fs scopes.
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConfiguredPathTarget {
+    ModViewerExecutable,
+    GameModsRoot { game_id: String },
+}
+
+fn is_unc_path(path: &str) -> bool {
+    path.starts_with("\\\\") || path.starts_with("//")
+}
+
+/// Check if a configured path (mod viewer executable or game mods root) exists on disk.
+/// Resolves the target from `ConfigService` server-side instead of exposing an arbitrary path oracle.
 #[specta::specta]
 #[tauri::command]
-pub fn check_path_exists_cmd(path: String) -> bool {
-    std::path::Path::new(&path).exists()
+pub fn check_configured_path_exists_cmd(
+    target: ConfiguredPathTarget,
+    config: State<'_, ConfigService>,
+) -> bool {
+    check_configured_path_exists_with_config(target, config.inner())
+}
+
+pub(crate) fn check_configured_path_exists_with_config(
+    target: ConfiguredPathTarget,
+    config: &ConfigService,
+) -> bool {
+    let resolved = config.with_settings(|settings| match target {
+        ConfiguredPathTarget::ModViewerExecutable => settings
+            .external_tools
+            .mod_viewer_executable
+            .as_deref()
+            .map(std::path::PathBuf::from),
+        ConfiguredPathTarget::GameModsRoot { game_id } => settings
+            .games
+            .iter()
+            .find(|game| game.id == game_id)
+            .map(|game| game.mod_path.clone()),
+    });
+    match resolved {
+        Some(path) => {
+            let text = path.to_string_lossy();
+            let trimmed = text.trim();
+            !trimmed.is_empty() && !is_unc_path(trimmed) && std::path::Path::new(trimmed).exists()
+        }
+        None => false,
+    }
 }
 
 #[cfg(test)]

@@ -1,5 +1,4 @@
 pub mod app_service;
-pub mod dashboard;
 mod keyviewer_publication;
 pub mod log_service;
 pub mod maintenance_service;

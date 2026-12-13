@@ -361,24 +361,108 @@ pub async fn dup_resolve_batch(
             game_guard,
             operation_guard,
         )?;
-        let result = crate::modules::duplicates::application::dedup::resolver::resolve_durable_batch(
+        let mut applied_steps =
+            crate::modules::duplicates::application::dedup::resolver::AppliedDurableSteps::default();
+        let fs_outcome = crate::modules::duplicates::application::dedup::resolver::resolve_durable_batch(
             &prepared,
-            &game_id,
-            db.inner(),
             &mutation_lease,
             &watcher_state.suppressor,
+            &mut applied_steps,
             |progress: ResolutionProgress| {
                 let _ = app.emit("dup-resolve-progress", &progress);
             },
-        )
-        .await?;
-        emit::run_full_internal_disk_reconcile_under_lease(
-            &app,
-            db.inner(),
-            &game_id,
-            &mutation_lease,
-        )
-        .await?;
+        );
+        let result = match fs_outcome {
+            Ok(summary) => {
+                let reconcile_outcome =
+                    emit::run_full_internal_disk_reconcile_under_lease(
+                        &app,
+                        db.inner(),
+                        &game_id,
+                        &mutation_lease,
+                    )
+                    .await
+                    .and_then(emit::require_applied_reconcile);
+                match reconcile_outcome {
+                    Ok(_) => summary,
+                    Err(error) => {
+                        mutation_lease.begin_rollback()?;
+                        if let Err(rollback_error) = prepared.rollback_applied(
+                            &applied_steps,
+                            &mutation_lease,
+                            &watcher_state.suppressor,
+                        ) {
+                            let combined = format!(
+                                "{error}; duplicate resolution rollback failed: {rollback_error}"
+                            );
+                            mutation_lease.fail(combined.clone())?;
+                            return Err(AppError::Io(combined));
+                        }
+                        if let Err(rb_reconcile_err) =
+                            emit::run_full_internal_disk_reconcile_under_lease(
+                                &app,
+                                db.inner(),
+                                &game_id,
+                                &mutation_lease,
+                            )
+                            .await
+                            .and_then(emit::require_applied_reconcile)
+                        {
+                            let combined = format!(
+                                "{error}; duplicate rollback reconcile failed: {rb_reconcile_err}"
+                            );
+                            mutation_lease.fail(combined.clone())?;
+                            return Err(AppError::Io(combined));
+                        }
+                        mutation_lease.finish_rollback()?;
+                        return Err(error);
+                    }
+                }
+            }
+            Err(error) => {
+                mutation_lease.begin_rollback()?;
+                if let Err(rollback_error) = prepared.rollback_applied(
+                    &applied_steps,
+                    &mutation_lease,
+                    &watcher_state.suppressor,
+                ) {
+                    let combined = format!(
+                        "{error}; duplicate resolution rollback failed: {rollback_error}"
+                    );
+                    mutation_lease.fail(combined.clone())?;
+                    return Err(AppError::Io(combined));
+                }
+                if let Err(rb_reconcile_err) =
+                    emit::run_full_internal_disk_reconcile_under_lease(
+                        &app,
+                        db.inner(),
+                        &game_id,
+                        &mutation_lease,
+                    )
+                    .await
+                    .and_then(emit::require_applied_reconcile)
+                {
+                    let combined = format!(
+                        "{error}; duplicate rollback reconcile failed: {rb_reconcile_err}"
+                    );
+                    mutation_lease.fail(combined.clone())?;
+                    return Err(AppError::Io(combined));
+                }
+                mutation_lease.finish_rollback()?;
+                return Err(error);
+            }
+        };
+        if let Err(db_error) =
+            crate::modules::duplicates::application::dedup::resolver::commit_durable_batch_db(
+                &prepared,
+                &game_id,
+                db.inner(),
+            )
+            .await
+        {
+            mutation_lease.fail(db_error.to_string())?;
+            return Err(db_error);
+        }
         mutation_lease.mark_db_committed()?;
         mutation_lease.commit()?;
         prepared.finalize();
@@ -392,8 +476,7 @@ pub async fn dup_resolve_batch(
             .fold(error.to_string(), |message, path| {
                 message.replace(path, "<mod-folder>")
             })
-            .replace('\n', " ")
-            .replace('\r', " ");
+            .replace(['\n', '\r'], " ");
         log::error!(
             "Duplicate resolution batch failed game_id={} request_count={} error={}",
             log_game_id,

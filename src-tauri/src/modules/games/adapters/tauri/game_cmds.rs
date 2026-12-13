@@ -161,6 +161,7 @@ pub async fn add_game_manual_inner(
 #[specta::specta]
 #[tauri::command]
 pub async fn save_onboarding_games(
+    app: tauri::AppHandle,
     state: tauri::State<'_, ConfigService>,
     telemetry: tauri::State<'_, crate::modules::system::application::telemetry::TelemetryStore>,
     games: Vec<GameConfig>,
@@ -182,6 +183,9 @@ pub async fn save_onboarding_games(
             .await;
     }
     let result = save_onboarding_games_inner(&state, games).await;
+    if result.is_ok() {
+        crate::modules::system::api::sync_asset_protocol_scope(&app);
+    }
     if diagnostics_enabled && result.is_ok() {
         let event = crate::modules::system::application::telemetry::TelemetryEvent::new(
             crate::modules::system::application::telemetry::TelemetryOperation::Onboarding,

@@ -17,7 +17,6 @@
     "core:webview:allow-webview-position",
     "core:webview:allow-webview-size",
     "core:webview:allow-set-webview-zoom",
-    "core:webview:allow-internal-toggle-devtools",
     "updater:default"
   ]
 }
