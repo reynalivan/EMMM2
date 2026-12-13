@@ -9,6 +9,7 @@ export function CrashRecoveryDialog() {
   const { t } = useTranslation('common');
   const [report, setReport] = useState<PendingCrashReportSummary | null>(null);
   const [deliveryUnavailable, setDeliveryUnavailable] = useState(false);
+  const [isDiscarding, setIsDiscarding] = useState(false);
 
   useEffect(() => {
     void commands
@@ -17,13 +18,22 @@ export function CrashRecoveryDialog() {
       .catch(() => undefined);
   }, []);
 
-  const discard = () => {
-    void commands.discardPendingCrashReport();
-    setReport(null);
+  const discard = async () => {
+    if (isDiscarding) return;
+    setIsDiscarding(true);
+    try {
+      await commands.discardPendingCrashReport();
+      setReport(null);
+    } catch (error) {
+      console.warn('Failed to discard pending crash report:', error);
+      setDeliveryUnavailable(true);
+    } finally {
+      setIsDiscarding(false);
+    }
   };
 
   const send = () => {
-    if (!report) return;
+    if (!report || isDiscarding) return;
     const diagnostic: FrontendDiagnostic = {
       operation: 'app_bootstrap',
       errorCode: report.error_code,
@@ -33,7 +43,7 @@ export function CrashRecoveryDialog() {
       setDeliveryUnavailable(true);
       return;
     }
-    discard();
+    void discard();
   };
 
   if (!report) return null;

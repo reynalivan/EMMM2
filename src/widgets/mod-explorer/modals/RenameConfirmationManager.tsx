@@ -24,10 +24,20 @@ type Decision = {
   currentPath: string;
 };
 
-function initialDecision(group: RenameConfirmationGroup): Decision {
+function initialDecision(
+  group: RenameConfirmationGroup,
+  usedPreviousPaths?: Set<string>,
+): Decision {
+  const unusedPrevious =
+    usedPreviousPaths &&
+    group.previous_paths.find((path) => !usedPreviousPaths.has(path.toLowerCase()));
+  const previousPath = unusedPrevious ?? group.previous_paths[0] ?? '';
+  if (usedPreviousPaths && previousPath) {
+    usedPreviousPaths.add(previousPath.toLowerCase());
+  }
   return {
     action: '',
-    previousPath: group.previous_paths[0] ?? '',
+    previousPath,
     currentPath: group.current_paths[0] ?? '',
   };
 }
@@ -67,11 +77,21 @@ export default function RenameConfirmationManager() {
       closeWorkspaceDialog('renameConfirmations');
       return;
     }
-    setDecisions((current) =>
-      Object.fromEntries(
-        groups.map((group) => [group.group_id, current[group.group_id] ?? initialDecision(group)]),
-      ),
-    );
+    setDecisions((current) => {
+      const usedPreviousPaths = new Set<string>();
+      for (const group of groups) {
+        const existing = current[group.group_id];
+        if (existing?.previousPath) {
+          usedPreviousPaths.add(existing.previousPath.toLowerCase());
+        }
+      }
+      return Object.fromEntries(
+        groups.map((group) => [
+          group.group_id,
+          current[group.group_id] ?? initialDecision(group, usedPreviousPaths),
+        ]),
+      );
+    });
     if (!groups.some((group) => group.group_id === selectedId)) {
       setSelectedId(groups[0].group_id);
     }
@@ -81,13 +101,28 @@ export default function RenameConfirmationManager() {
     () => groups.filter((group) => Boolean(decisions[group.group_id]?.action)).length,
     [decisions, groups],
   );
+  const hasDuplicatePreviousPath = useMemo(() => {
+    const seen = new Set<string>();
+    for (const group of groups) {
+      const decision = decisions[group.group_id];
+      if (decision?.action !== 'Rename' || !decision.previousPath) continue;
+      const key = decision.previousPath.toLowerCase();
+      if (seen.has(key)) return true;
+      seen.add(key);
+    }
+    return false;
+  }, [decisions, groups]);
   const allValid =
     groups.length > 0 &&
+    !hasDuplicatePreviousPath &&
     groups.every((group) => {
       const decision = decisions[group.group_id];
       return (
         decision?.action === 'Separate' ||
-        (decision?.action === 'Rename' && decision.previousPath && decision.currentPath)
+        (decision?.action === 'Rename' &&
+          !group.candidates_truncated &&
+          Boolean(decision.previousPath) &&
+          Boolean(decision.currentPath))
       );
     });
 
@@ -203,11 +238,21 @@ export default function RenameConfirmationManager() {
                 <legend className="mb-2 font-semibold text-base-content">
                   {t('rename_confirmation.choose_action')}
                 </legend>
-                <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-base-content/10 p-3 has-[:checked]:border-info has-[:checked]:bg-info/5">
+                {selected.candidates_truncated && (
+                  <div className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning-content">
+                    {t('rename_confirmation.candidates_truncated_notice')}
+                  </div>
+                )}
+                <label
+                  className={`flex items-start gap-3 rounded-lg border border-base-content/10 p-3 has-[:checked]:border-info has-[:checked]:bg-info/5 ${
+                    selected.candidates_truncated ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
+                  }`}
+                >
                   <input
                     type="radio"
                     className="radio radio-info radio-sm mt-0.5"
                     name={`action-${selected.group_id}`}
+                    disabled={selected.candidates_truncated}
                     checked={decision.action === 'Rename'}
                     onChange={() => updateDecision(selected.group_id, { action: 'Rename' })}
                   />
@@ -301,7 +346,11 @@ export default function RenameConfirmationManager() {
 
         <footer className="flex items-center justify-between gap-3 border-t border-base-content/10 p-4">
           <span className="text-xs text-base-content/50">
-            {allValid ? t('rename_confirmation.ready') : t('rename_confirmation.review_all')}
+            {hasDuplicatePreviousPath
+              ? t('rename_confirmation.duplicate_previous_path')
+              : allValid
+                ? t('rename_confirmation.ready')
+                : t('rename_confirmation.review_all')}
           </span>
           <button
             className="btn btn-info btn-sm"

@@ -48,7 +48,7 @@ export default function BrowserTab() {
   const { t } = useTranslation(['settings', 'common']);
   const queryClient = useQueryClient();
   const activeGameId = useAppStore((state) => state.activeGameId);
-  const { addToast } = useToastStore();
+  const addToast = useToastStore((state) => state.addToast);
   const [homepageDraft, setHomepageDraft] = useState<HomepageDraft | null>(null);
   const [retentionDaysDraft, setRetentionDaysDraft] = useState('');
 

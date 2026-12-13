@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ModFolder } from '@/entities/game-object';
 import type { WorkspaceExplorerSelectionModel } from '@/entities/workspace';
@@ -108,6 +108,15 @@ export function useFolderGridSelection({
     }
   }, [anchorId, selection, setAnchorId, sortedFolders, visiblePathKeys]);
 
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+  const sortedFoldersRef = useRef(sortedFolders);
+  sortedFoldersRef.current = sortedFolders;
+  const selectedModPathRef = useRef(selectedModPath);
+  selectedModPathRef.current = selectedModPath;
+  const getRangeRef = useRef(getRange);
+  getRangeRef.current = getRange;
+
   const handleActivateItem = useCallback(
     (path: string) => {
       const conflictGroupId = conflictGroupsByPath.get(path);
@@ -115,29 +124,21 @@ export function useFolderGridSelection({
         openFolderConflictManagerDialog(conflictGroupId);
         return;
       }
-      const selectionEffect = createSelectionEffect(selection);
+      const selectionEffect = createSelectionEffect(selectionRef.current);
       if (!selectMod(path, isMobile ? 'details' : undefined, selectionEffect)) {
         return;
       }
 
+      const activeSelectedModPath = selectedModPathRef.current;
       if (
-        selectedModPath &&
-        normalizeWorkspacePath(selectedModPath) === normalizeWorkspacePath(path)
+        activeSelectedModPath &&
+        normalizeWorkspacePath(activeSelectedModPath) === normalizeWorkspacePath(path)
       ) {
         void publishQueryInvalidations(queryClient, [workspaceKeys.previews], 'active');
       }
       setAnchorId(path);
     },
-    [
-      conflictGroupsByPath,
-      createSelectionEffect,
-      isMobile,
-      queryClient,
-      selection,
-      selectMod,
-      selectedModPath,
-      setAnchorId,
-    ],
+    [conflictGroupsByPath, createSelectionEffect, isMobile, queryClient, selectMod, setAnchorId],
   );
 
   const handleToggleSelection = useCallback(
@@ -147,18 +148,24 @@ export function useFolderGridSelection({
         openFolderConflictManagerDialog(conflictGroupId);
         return;
       }
+      const currentSelection = selectionRef.current;
       if (isShift) {
-        const range = getRange(path)?.filter((rangePath) => !conflictGroupsByPath.has(rangePath));
+        const range = getRangeRef
+          .current(path)
+          ?.filter((rangePath) => !conflictGroupsByPath.has(rangePath));
         if (range) {
           let nextSelection: WorkspaceExplorerSelectionModel;
-          if (selection.mode === 'all_matching') {
-            const excludedPaths = new Set(selection.excludedPaths);
+          if (currentSelection.mode === 'all_matching') {
+            const excludedPaths = new Set(currentSelection.excludedPaths);
             for (const rangePath of range) {
               excludedPaths.delete(rangePath);
             }
-            nextSelection = { ...selection, excludedPaths };
+            nextSelection = { ...currentSelection, excludedPaths };
           } else {
-            nextSelection = { mode: 'explicit', paths: new Set([...selection.paths, ...range]) };
+            nextSelection = {
+              mode: 'explicit',
+              paths: new Set([...currentSelection.paths, ...range]),
+            };
           }
           if (
             !selectMod(path, isMobile ? 'details' : undefined, createSelectionEffect(nextSelection))
@@ -172,8 +179,8 @@ export function useFolderGridSelection({
       let nextSelectedModPath: string | null = path;
       let nextSelectionSize = 1;
       let nextSelection: WorkspaceExplorerSelectionModel;
-      if (selection.mode === 'explicit') {
-        const nextPaths = new Set(multi ? selection.paths : []);
+      if (currentSelection.mode === 'explicit') {
+        const nextPaths = new Set(multi ? currentSelection.paths : []);
         if (nextPaths.has(path)) {
           nextPaths.delete(path);
         } else {
@@ -184,20 +191,22 @@ export function useFolderGridSelection({
         nextSelectedModPath = nextPathEntries[nextPathEntries.length - 1] ?? null;
         nextSelection = { mode: 'explicit', paths: nextPaths };
       } else if (multi) {
-        const wasSelected = isWorkspaceExplorerPathSelected(selection, path);
-        nextSelectionSize = workspaceExplorerSelectionCount(selection) + (wasSelected ? -1 : 1);
-        const excludedPaths = new Set(selection.excludedPaths);
+        const wasSelected = isWorkspaceExplorerPathSelected(currentSelection, path);
+        nextSelectionSize =
+          workspaceExplorerSelectionCount(currentSelection) + (wasSelected ? -1 : 1);
+        const excludedPaths = new Set(currentSelection.excludedPaths);
         if (wasSelected) {
           excludedPaths.add(path);
         } else {
           excludedPaths.delete(path);
         }
-        nextSelection = { ...selection, excludedPaths };
+        nextSelection = { ...currentSelection, excludedPaths };
         if (wasSelected) {
           nextSelectedModPath =
-            sortedFolders.find(
+            sortedFoldersRef.current.find(
               (folder) =>
-                folder.path !== path && isWorkspaceExplorerPathSelected(selection, folder.path),
+                folder.path !== path &&
+                isWorkspaceExplorerPathSelected(currentSelection, folder.path),
             )?.path ?? null;
         }
       } else {
@@ -215,16 +224,7 @@ export function useFolderGridSelection({
       }
       setAnchorId(path);
     },
-    [
-      conflictGroupsByPath,
-      createSelectionEffect,
-      getRange,
-      isMobile,
-      selectMod,
-      selection,
-      setAnchorId,
-      sortedFolders,
-    ],
+    [conflictGroupsByPath, createSelectionEffect, isMobile, selectMod, setAnchorId],
   );
 
   const { focusedId, handleKeyDown } = useFolderNavigation({

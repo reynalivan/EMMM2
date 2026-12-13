@@ -26,6 +26,7 @@ export function EditObjectTabManual({
     watch,
     formState: { errors },
   } = form;
+  const objectTypeField = register('object_type');
   const hasCustomSkin = watch('has_custom_skin');
 
   // Enabled/disabled is a folder rename owned by the workspace switch toggle,
@@ -68,7 +69,11 @@ export function EditObjectTabManual({
         </label>
         <select
           className={`select select-bordered w-full ${errors.object_type ? 'select-error' : ''}`}
-          {...register('object_type')}
+          {...objectTypeField}
+          onChange={(event) => {
+            void objectTypeField.onChange(event);
+            setValue('metadata', {});
+          }}
         >
           <option value="">{t('create_modal.select_category')}</option>
           {gameSchema?.categories.map((cat) => (

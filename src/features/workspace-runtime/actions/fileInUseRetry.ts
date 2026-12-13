@@ -85,7 +85,7 @@ export async function runWithFileLockRecovery<TData>(
   }
 }
 
-export function isFileLockRetryInProgress(variables: unknown): boolean {
+function isFileLockRetryInProgress(variables: unknown): boolean {
   return activeRetries.has(variables);
 }
 

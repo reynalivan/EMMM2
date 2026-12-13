@@ -5,7 +5,7 @@ import { publishRuntimeDescriptor } from '@/shared/lib/queryRefresh';
 import { buildRuntimeMutationDescriptor } from '../optimistic/descriptorBuilders';
 import type { RuntimeRefreshEvent } from '@/shared/lib/runtimeEffects';
 
-export function hasCollectionReferenceImpact(
+function hasCollectionReferenceImpact(
   impact: CollectionReferenceImpact | null | undefined,
 ): boolean {
   if (!impact) {

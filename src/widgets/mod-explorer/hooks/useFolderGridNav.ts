@@ -5,7 +5,10 @@
  */
 
 import { useCallback } from 'react';
-import { useWorkspaceRuntime } from '@/features/workspace-runtime';
+import {
+  focusWorkspaceObject,
+  navigateWorkspaceExplorer,
+} from '@/features/workspace-runtime';
 
 interface FolderGridNavOptions {
   currentPath: string[];
@@ -18,15 +21,13 @@ export function useFolderGridNav({
   explorerSubPath,
   selectedObjectFolderPath,
 }: FolderGridNavOptions) {
-  const runtime = useWorkspaceRuntime();
-
   const handleNavigate = useCallback(
     (folderName: string) => {
       const newPath = [...currentPath, folderName];
       const newSubPath = explorerSubPath ? `${explorerSubPath}/${folderName}` : folderName;
-      runtime.navigateExplorer(newPath, newSubPath);
+      navigateWorkspaceExplorer(newPath, newSubPath);
     },
-    [currentPath, explorerSubPath, runtime],
+    [currentPath, explorerSubPath],
   );
 
   const handleBreadcrumbClick = useCallback(
@@ -39,7 +40,7 @@ export function useFolderGridNav({
 
       if (selectedObjectFolderPath) {
         if (index <= 0) {
-          runtime.focusObject(selectedObjectFolderPath);
+          focusWorkspaceObject(selectedObjectFolderPath);
           return;
         }
         const nestedSegments = newPath.slice(1);
@@ -47,31 +48,31 @@ export function useFolderGridNav({
           nestedSegments.length > 0
             ? `${selectedObjectFolderPath}/${nestedSegments.join('/')}`
             : selectedObjectFolderPath;
-        runtime.navigateExplorer(newPath, nextSubPath);
+        navigateWorkspaceExplorer(newPath, nextSubPath);
         return;
       }
 
       if (!explorerSubPath) {
-        runtime.navigateExplorer(newPath, undefined);
+        navigateWorkspaceExplorer(newPath, undefined);
         return;
       }
 
       const subSegments = explorerSubPath.split('/');
       const keepCount = index + 1;
       const truncated = subSegments.slice(0, keepCount);
-      runtime.navigateExplorer(newPath, truncated.length > 0 ? truncated.join('/') : undefined);
+      navigateWorkspaceExplorer(newPath, truncated.length > 0 ? truncated.join('/') : undefined);
     },
-    [currentPath, explorerSubPath, runtime, selectedObjectFolderPath],
+    [currentPath, explorerSubPath, selectedObjectFolderPath],
   );
 
   const handleGoHome = useCallback(() => {
     if (selectedObjectFolderPath) {
-      runtime.focusObject(selectedObjectFolderPath);
+      focusWorkspaceObject(selectedObjectFolderPath);
       return;
     }
 
-    runtime.navigateExplorer([], undefined);
-  }, [runtime, selectedObjectFolderPath]);
+    navigateWorkspaceExplorer([], undefined);
+  }, [selectedObjectFolderPath]);
 
   return {
     handleNavigate,

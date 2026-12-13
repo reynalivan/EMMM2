@@ -19,6 +19,7 @@ interface FolderCardContextMenuProps {
   onToggleSafe?: () => void;
   onSyncWithDb?: () => void;
   hasFolderNameConflict?: boolean;
+  mutationsDisabled?: boolean;
 }
 
 export default function FolderCardContextMenu({
@@ -33,6 +34,7 @@ export default function FolderCardContextMenu({
   onToggleSafe,
   onSyncWithDb,
   hasFolderNameConflict = false,
+  mutationsDisabled = false,
 }: FolderCardContextMenuProps) {
   const contextActions = useModContextMenuActions(folder);
   const items = useModContextMenuItems({
@@ -47,8 +49,8 @@ export default function FolderCardContextMenu({
     onNavigateModPack: onNavigate,
     onSyncWithDb,
     onOpenExplorer: hasFolderNameConflict ? undefined : contextActions.openExplorer,
-    onPasteThumbnail: contextActions.pasteThumbnailFromClipboard,
-    onImportThumbnail: contextActions.importThumbnail,
+    onPasteThumbnail: mutationsDisabled ? undefined : contextActions.pasteThumbnailFromClipboard,
+    onImportThumbnail: mutationsDisabled ? undefined : contextActions.importThumbnail,
   });
 
   return (

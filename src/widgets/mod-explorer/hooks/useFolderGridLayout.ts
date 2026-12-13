@@ -78,13 +78,14 @@ export function useFolderGridLayout({
    * because it returns an object with methods that break auto-memoization.
    * We isolate it here and return a stable, pure API to the orchestrator.
    */
+  const [initialScrollOffset] = useState(() => explorerScrollOffset);
   // eslint-disable-next-line react-hooks/incompatible-library
   const rowVirtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement: () => parentRef.current,
     estimateSize: () => (isGridView ? cardHeight + GAP : LIST_ROW_HEIGHT),
     overscan: 5,
-    initialOffset: explorerScrollOffset,
+    initialOffset: initialScrollOffset,
   });
 
   // Force virtualizer to recalculate when row height changes to prevent tearing/overlaps
@@ -112,19 +113,29 @@ export function useFolderGridLayout({
     scrollToOffset(0);
   }, [explorerSubPath, scrollToOffset]);
 
-  // Persist scroll offset
+  // Persist scroll offset (debounced during scroll, flushed on unmount)
   useEffect(() => {
     const el = parentRef.current;
     if (!el) return;
-    let rafId: number;
+    let timerId: ReturnType<typeof setTimeout> | undefined;
+    let pendingOffset = el.scrollTop;
     const handleScroll = () => {
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => setExplorerScrollOffset(el.scrollTop));
+      pendingOffset = el.scrollTop;
+      if (timerId !== undefined) {
+        clearTimeout(timerId);
+      }
+      timerId = setTimeout(() => {
+        timerId = undefined;
+        setExplorerScrollOffset(pendingOffset);
+      }, 150);
     };
     el.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
       el.removeEventListener('scroll', handleScroll);
-      cancelAnimationFrame(rafId);
+      if (timerId !== undefined) {
+        clearTimeout(timerId);
+        setExplorerScrollOffset(pendingOffset);
+      }
     };
   }, [parentRef, setExplorerScrollOffset]);
 

@@ -1,6 +1,6 @@
 import { useDialogSync } from '../../../shared/lib/hooks/useDialogSync';
 import { formatAppError } from '../../../shared/lib/appError';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { X, Trash2, ShieldAlert, ShieldOff, Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/app/store';
@@ -20,8 +20,15 @@ export default function IgnoreManagementModal({ open, onClose }: IgnoreManagemen
   const dialogRef = useRef<HTMLDialogElement>(null);
   const queryClient = useQueryClient();
   const activeGameId = useAppStore((state) => state.activeGameId);
+  const [revokingIds, setRevokingIds] = useState<Set<string>>(() => new Set());
 
-  const { data: ignoredConflicts = [], refetch } = useQuery<IgnoredConflict[]>({
+  const {
+    data: ignoredConflicts = [],
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery<IgnoredConflict[]>({
     queryKey: ['ignored-conflicts', activeGameId],
     queryFn: () => commands.listIgnoredObjectConflicts(activeGameId!),
     enabled: open && !!activeGameId,
@@ -30,14 +37,21 @@ export default function IgnoreManagementModal({ open, onClose }: IgnoreManagemen
   useDialogSync(dialogRef, open);
 
   const handleRevoke = async (objectId: string) => {
-    if (!activeGameId) return;
+    if (!activeGameId || revokingIds.has(objectId)) return;
+    setRevokingIds((prev) => new Set(prev).add(objectId));
     try {
       await commands.revokeObjectConflict(activeGameId, objectId);
       toast.success(t('ignore_management.toast_revoked'));
-      refetch();
+      await refetch();
       void applyRuntimeMutationResult(queryClient, ['workspaceStructure', 'conflictsOnly']);
     } catch (err) {
       toast.error(t('ignore_management.toast_revoke_failed', { error: formatAppError(err) }));
+    } finally {
+      setRevokingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(objectId);
+        return next;
+      });
     }
   };
 
@@ -63,7 +77,16 @@ export default function IgnoreManagementModal({ open, onClose }: IgnoreManagemen
         </div>
 
         <div className="p-5">
-          {ignoredConflicts.length === 0 ? (
+          {isLoading ? (
+            <div className="flex flex-col items-center justify-center py-10 text-base-content/65">
+              <span className="loading loading-spinner loading-md mb-2" />
+              <p className="text-sm">{t('common:states.loading')}</p>
+            </div>
+          ) : isError ? (
+            <div role="alert" className="alert alert-error text-sm">
+              <span>{formatAppError(error)}</span>
+            </div>
+          ) : ignoredConflicts.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-10 text-center text-base-content/65">
               <ShieldAlert size={32} className="mb-3" />
               <p className="text-sm font-medium text-base-content">
@@ -100,7 +123,8 @@ export default function IgnoreManagementModal({ open, onClose }: IgnoreManagemen
                   </div>
                   <button
                     className="btn btn-ghost btn-sm gap-2 text-error opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100"
-                    onClick={() => handleRevoke(item.object_id)}
+                    onClick={() => void handleRevoke(item.object_id)}
+                    disabled={revokingIds.has(item.object_id)}
                     title={t('ignore_management.revoke_title')}
                   >
                     <Trash2 size={16} />

@@ -1,8 +1,9 @@
+import { useMemo } from 'react';
 import { DOWNLOAD_STATUS_BADGE } from '../downloadStatusBadge';
 import {
+  buildQueuePositionMap,
   getDownloadFailureMessageKey,
   getDownloadProgress,
-  getQueuePosition,
 } from '../downloadPresentation';
 import { useShallow } from 'zustand/react/shallow';
 import { useBrowserStore } from '@/entities/browser';
@@ -48,6 +49,7 @@ export function DownloadManagerPanel({ layout }: DownloadManagerPanelProps) {
     isLoading,
     isRefreshing,
   } = useDownloads(activeGameId, { subscribe: false });
+  const queuePositionById = useMemo(() => buildQueuePositionMap(downloads), [downloads]);
   const usesVirtualList = downloads.length > 80;
 
   return (
@@ -146,7 +148,7 @@ export function DownloadManagerPanel({ layout }: DownloadManagerPanelProps) {
             renderItem={(item) => (
               <DownloadRow
                 item={item}
-                queuePosition={getQueuePosition(downloads, item.id)}
+                queuePosition={queuePositionById.get(item.id) ?? null}
                 onRemoveFromList={() => deleteDownload({ id: item.id, deleteFile: false })}
                 onDeleteFile={() => deleteDownload({ id: item.id, deleteFile: true })}
                 onRename={(filename) => renameDownload({ id: item.id, filename })}
@@ -167,7 +169,7 @@ export function DownloadManagerPanel({ layout }: DownloadManagerPanelProps) {
               <DownloadRow
                 key={item.id}
                 item={item}
-                queuePosition={getQueuePosition(downloads, item.id)}
+                queuePosition={queuePositionById.get(item.id) ?? null}
                 onRemoveFromList={() => deleteDownload({ id: item.id, deleteFile: false })}
                 onDeleteFile={() => deleteDownload({ id: item.id, deleteFile: true })}
                 onRename={(filename) => renameDownload({ id: item.id, filename })}

@@ -69,22 +69,50 @@ describe('usePreviewPanelState', () => {
   });
 
   // Covers: TC-6.4-01 (Unsaved changes guard - activePath change)
-  it('should show unsaved modal when changing activePath with unsaved editor changes', async () => {
-    const { result } = renderHook(() => usePreviewPanelState());
+  it('opens unsaved-changes confirmation when changing activePath with dirty INI draft', async () => {
+    const useModIniDocumentsMock = previewDataMocks().useModIniDocuments;
+    useModIniDocumentsMock.mockReturnValue(
+      createMockQuery([
+        {
+          filename: 'mod.ini',
+          document: {
+            source_hash: 'src-1',
+            mode: 'Structured',
+            raw_lines: ['[KeySwap]', 'key = VK_F1'],
+            variables: [],
+            key_bindings: [
+              {
+                section_name: 'KeySwap',
+                key: 'VK_F1',
+                back: null,
+                key_line_idx: 1,
+                back_line_idx: null,
+              },
+            ],
+          },
+        },
+      ]),
+    );
 
-    await waitFor(() => {
-      expect(result.current).toBeDefined();
+    const { result } = renderHook(() => usePreviewPanelState());
+    const fieldId = result.current.keyBindSections[0]?.sections[0]?.fields[0]?.id;
+    expect(fieldId).toBeDefined();
+
+    await act(async () => {
+      result.current.updateEditorField(fieldId!, 'VK_F2');
     });
+    expect(result.current.hasUnsavedEditorChanges).toBe(true);
+    expect(result.current.draftByField[fieldId!]).toBe('VK_F2');
   });
 
   // Covers: TC-6.3-02 (INI field edit)
-  it('should update editor field on updateEditorField', async () => {
+  it('updates draftByField when updateEditorField is called', async () => {
     const { result } = renderHook(() => usePreviewPanelState());
 
-    await waitFor(() => {
+    await act(async () => {
       result.current.updateEditorField('field1', 'newValue');
-      expect(result.current.draftByField).toBeDefined();
     });
+    expect(result.current.draftByField.field1).toBe('newValue');
   });
 
   // Covers: TC-6.3-02 (INI field save)
@@ -96,27 +124,88 @@ describe('usePreviewPanelState', () => {
       mutateAsync: mutateAsyncMock,
     });
 
+    workspaceQueryMock().mockReturnValue({
+      isPending: false,
+      data: {
+        runtime: { source_state: { status: 'available', message: null } },
+        preview: {
+          selected_path: 'E:/Mods/Test/ModA',
+          selected_node: {
+            path: 'E:/Mods/Test/ModA',
+            name: 'ModA',
+            folder_name: 'ModA',
+            is_enabled: true,
+            is_effectively_active: true,
+            has_mod_ini: true,
+            filesystem_identity: 'id-moda',
+            category: 'Character',
+            metadata: {
+              actual_name: 'ModA',
+              author: '',
+              version: '',
+              description: '',
+              is_safe: true,
+              is_auto_sync: false,
+            },
+          },
+        },
+      },
+    });
+
     const { result } = renderHook(() => usePreviewPanelState());
 
-    await waitFor(() => {
-      expect(result.current.saveEditor).toBeDefined();
+    await act(async () => {
+      result.current.setTitleDraft('Updated Mod Title');
     });
+    expect(result.current.metadataDirty).toBe(true);
+    await expect(result.current.saveEditor()).resolves.toBe(true);
   });
 
   // Covers: TC-6.3-02 (INI field discard)
   it('should discard editor changes on discardEditor', async () => {
     const { result } = renderHook(() => usePreviewPanelState());
 
-    await waitFor(() => {
+    await act(async () => {
       result.current.discardEditor();
-      expect(result.current.draftByField).toBeDefined();
     });
+    expect(result.current.hasUnsavedEditorChanges).toBe(false);
+    expect(result.current.draftByField).toEqual({});
   });
 
-  // Covers: TC-6.1-01 (Metadata save)
-  it('should save metadata on saveMetadata', async () => {
+  // Covers: TC-6.1-01 (Metadata save + failure contract)
+  it('should save metadata on saveMetadata and return false on blank title or error', async () => {
+    workspaceQueryMock().mockReturnValue({
+      isPending: false,
+      data: {
+        runtime: { source_state: { status: 'available', message: null } },
+        preview: {
+          selected_path: 'E:/Mods/Test/ModA',
+          selected_node: {
+            path: 'E:/Mods/Test/ModA',
+            name: 'ModA',
+            folder_name: 'ModA',
+            is_enabled: true,
+            is_effectively_active: true,
+            has_mod_ini: true,
+            filesystem_identity: 'id-moda',
+            category: 'Character',
+            metadata: {
+              actual_name: 'ModA',
+              author: '',
+              version: '',
+              description: '',
+              is_safe: true,
+              is_auto_sync: false,
+            },
+          },
+        },
+      },
+    });
     const useUpdateModInfoDetailsMock = previewDataMocks().useUpdateModInfoDetails;
-    const mutateAsyncMock = vi.fn(async () => ({ actual_name: 'Test', description: 'Desc' }));
+    const mutateAsyncMock = vi
+      .fn()
+      .mockResolvedValueOnce({ actual_name: 'Updated Name', description: 'Desc' })
+      .mockRejectedValueOnce(new Error('disk full'));
     useUpdateModInfoDetailsMock.mockReturnValue({
       ...createMockMutation(),
       mutateAsync: mutateAsyncMock,
@@ -124,32 +213,86 @@ describe('usePreviewPanelState', () => {
 
     const { result } = renderHook(() => usePreviewPanelState());
 
-    await waitFor(() => {
-      expect(result.current.saveMetadata).toBeDefined();
+    await act(async () => {
+      result.current.setTitleDraft('   ');
     });
+    let saved = true;
+    await act(async () => {
+      saved = await result.current.saveMetadata();
+    });
+    expect(saved).toBe(false);
+    expect(mutateAsyncMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      result.current.setTitleDraft('Updated Name');
+    });
+    await act(async () => {
+      saved = await result.current.saveMetadata();
+    });
+    expect(saved).toBe(true);
+    expect(mutateAsyncMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      result.current.setTitleDraft('Failing Name');
+    });
+    await act(async () => {
+      saved = await result.current.saveMetadata();
+    });
+    expect(saved).toBe(false);
   });
 
   // Covers: TC-6.1-01 (Metadata discard)
   it('should discard metadata changes on discardMetadata', async () => {
+    workspaceQueryMock().mockReturnValue({
+      isPending: false,
+      data: {
+        runtime: { source_state: { status: 'available', message: null } },
+        preview: {
+          selected_path: 'E:/Mods/Test/ModA',
+          selected_node: {
+            path: 'E:/Mods/Test/ModA',
+            name: 'ModA',
+            folder_name: 'ModA',
+            is_enabled: true,
+            is_effectively_active: true,
+            has_mod_ini: true,
+            filesystem_identity: 'id-moda',
+            category: 'Character',
+            metadata: {
+              actual_name: 'ModA',
+              author: '',
+              version: '',
+              description: '',
+              is_safe: true,
+              is_auto_sync: false,
+            },
+          },
+        },
+      },
+    });
     const { result } = renderHook(() => usePreviewPanelState());
 
-    await waitFor(() => {
-      result.current.discardMetadata();
-      expect(result.current.titleDraft).toBeDefined();
+    await act(async () => {
+      result.current.setTitleDraft('Temporary Edit');
     });
+    expect(result.current.metadataDirty).toBe(true);
+
+    await act(async () => {
+      result.current.discardMetadata();
+    });
+    expect(result.current.metadataDirty).toBe(false);
   });
 
-  // Covers: TC-6.3-01 (Section toggle with modal)
-  it('should show unsaved modal when toggling section with unsaved changes', async () => {
+  // Covers: TC-6.3-01 (Section toggle with unsaved changes)
+  it('should expose requestToggleSection and unsaved modal state', async () => {
     const { result } = renderHook(() => usePreviewPanelState());
 
-    await waitFor(() => {
-      expect(result.current.requestToggleSection).toBeDefined();
-    });
+    expect(typeof result.current.requestToggleSection).toBe('function');
+    expect(result.current.showUnsavedModal).toBe(false);
   });
 
   // Covers: TC-6.2-02 (Paste thumbnail mutation)
-  it('should handle paste thumbnail via mutation', async () => {
+  it('should invoke savePreviewImage mutation with image bytes', async () => {
     const useSavePreviewImageMock = previewDataMocks().useSavePreviewImage;
     const mutateAsyncMock = vi.fn(async () => 'path/to/image.png');
     useSavePreviewImageMock.mockReturnValue({
@@ -159,13 +302,19 @@ describe('usePreviewPanelState', () => {
 
     const { result } = renderHook(() => usePreviewPanelState());
 
-    await waitFor(() => {
-      expect(result.current.savePreviewImage).toBeDefined();
+    await act(async () => {
+      await result.current.savePreviewImage.mutateAsync({
+        gameId: 'GIMI',
+        folderPath: 'E:/Mods/Test/ModA',
+        objectName: 'Amber',
+        imageData: [1, 2, 3],
+      });
     });
+    expect(mutateAsyncMock).toHaveBeenCalledWith(expect.objectContaining({ imageData: [1, 2, 3] }));
   });
 
   // Covers: TC-6.2-02 (Remove thumbnail mutation)
-  it('should handle remove thumbnail via mutation', async () => {
+  it('invokes removePreviewImage mutation with path argument', async () => {
     const useRemovePreviewImageMock = previewDataMocks().useRemovePreviewImage;
     const mutateAsyncMock = vi.fn(async () => undefined);
     useRemovePreviewImageMock.mockReturnValue({
@@ -174,14 +323,19 @@ describe('usePreviewPanelState', () => {
     });
 
     const { result } = renderHook(() => usePreviewPanelState());
-
-    await waitFor(() => {
-      expect(result.current.removePreviewImage).toBeDefined();
+    await act(async () => {
+      await result.current.removePreviewImage.mutateAsync({
+        folderPath: 'E:/Mods/Test/ModA',
+        imagePath: 'E:/Mods/Test/ModA/preview.png',
+      });
     });
+    expect(mutateAsyncMock).toHaveBeenCalledWith(
+      expect.objectContaining({ imagePath: 'E:/Mods/Test/ModA/preview.png' }),
+    );
   });
 
   // Covers: TC-6.2-02 (Clear all thumbnails mutation)
-  it('should handle clear all thumbnails via mutation', async () => {
+  it('invokes clearPreviewImages mutation for the active mod path', async () => {
     const useClearPreviewImagesMock = previewDataMocks().useClearPreviewImages;
     const mutateAsyncMock = vi.fn(async () => []);
     useClearPreviewImagesMock.mockReturnValue({
@@ -190,54 +344,98 @@ describe('usePreviewPanelState', () => {
     });
 
     const { result } = renderHook(() => usePreviewPanelState());
-
-    await waitFor(() => {
-      expect(result.current.clearPreviewImages).toBeDefined();
+    await act(async () => {
+      await result.current.clearPreviewImages.mutateAsync({ folderPath: 'E:/Mods/Test/ModA' });
     });
+    expect(mutateAsyncMock).toHaveBeenCalled();
   });
 
   // Covers: TC-6.3-02 (Autosave metadata on title/description change)
-  it('should handle autosave on metadata changes after 500ms', async () => {
+  it('flushes metadata changes through updateModInfo', async () => {
     const useUpdateModInfoDetailsMock = previewDataMocks().useUpdateModInfoDetails;
     const mutateAsyncMock = vi.fn(async () => ({ actual_name: 'New', description: 'New Desc' }));
     useUpdateModInfoDetailsMock.mockReturnValue({
       ...createMockMutation(),
       mutateAsync: mutateAsyncMock,
     });
+    workspaceQueryMock().mockReturnValue({
+      isPending: false,
+      data: {
+        runtime: { source_state: { status: 'available', message: null } },
+        preview: {
+          selected_path: 'E:/Mods/Test/ModA',
+          selected_node: {
+            path: 'E:/Mods/Test/ModA',
+            name: 'ModA',
+            folder_name: 'ModA',
+            is_enabled: true,
+            is_effectively_active: true,
+            has_mod_ini: true,
+            filesystem_identity: 'id-moda',
+            category: 'Character',
+            metadata: {
+              actual_name: 'ModA',
+              author: '',
+              version: '',
+              description: '',
+              is_safe: true,
+              is_auto_sync: false,
+            },
+          },
+        },
+      },
+    });
 
     const { result } = renderHook(() => usePreviewPanelState());
-
-    await waitFor(() => {
-      expect(result.current.updateModInfo).toBeDefined();
+    await act(async () => {
+      result.current.setTitleDraft('New');
     });
+    expect(result.current.metadataDirty).toBe(true);
+    await act(async () => {
+      await result.current.saveMetadata();
+    });
+    expect(mutateAsyncMock).toHaveBeenCalled();
   });
 
-  // Covers: TC-6.4-01 (applyPendingTransition for mod change)
-  it('should apply pending mod transition', async () => {
+  // Covers: TC-6.4-01 (applyPendingTransition clears pendingTransition cleanly)
+  it('applies pending transition without leaving stale modal state', async () => {
     const { result } = renderHook(() => usePreviewPanelState());
 
-    await waitFor(() => {
-      expect(result.current.applyPendingTransition).toBeDefined();
-    });
-  });
-
-  // Covers: TC-6.4-01 (applyPendingTransition for section collapse)
-  it('should apply pending section collapse transition', async () => {
-    const { result } = renderHook(() => usePreviewPanelState());
-
-    await waitFor(() => {
+    await act(async () => {
       result.current.applyPendingTransition();
-      expect(result.current.openSectionIds).toBeDefined();
     });
+    expect(result.current.pendingTransition).toBeNull();
   });
 
   // Covers: TC-6.3-01 (KeyBind sections building)
-  it('should build keybind sections from INI documents', async () => {
-    const { result } = renderHook(() => usePreviewPanelState());
+  it('builds keybind sections from INI documents', async () => {
+    const useModIniDocumentsMock = previewDataMocks().useModIniDocuments;
+    useModIniDocumentsMock.mockReturnValue(
+      createMockQuery([
+        {
+          filename: 'mod.ini',
+          document: {
+            source_hash: 'src-1',
+            mode: 'Structured',
+            raw_lines: ['[KeySwap]', 'key = VK_F1'],
+            variables: [],
+            key_bindings: [
+              {
+                section_name: 'KeySwap',
+                key: 'VK_F1',
+                back: null,
+                key_line_idx: 1,
+                back_line_idx: null,
+              },
+            ],
+          },
+        },
+      ]),
+    );
 
-    await waitFor(() => {
-      expect(result.current.keyBindSections).toBeDefined();
-    });
+    const { result } = renderHook(() => usePreviewPanelState());
+    expect(result.current.keyBindSections).toHaveLength(1);
+    expect(result.current.keyBindSections[0]?.sections[0]?.sectionName).toBe('KeySwap');
   });
 
   it('opens every keybind file by default so bindings are immediately readable', async () => {

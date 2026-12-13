@@ -133,7 +133,7 @@ export function useSharedObjectActions(options: SharedObjectActionsOptions) {
         buildRuntimeMutationDescriptor('objectRows'),
         'active',
       );
-      toast.success(t('create_modal.success_message', { name }));
+      toast.success(t('toasts.delete_success', { name }));
     } catch (error) {
       dispatch({ type: 'closeDelete' });
       if (extractFileInUsePayload(error)) return;
@@ -159,7 +159,7 @@ export function useSharedObjectActions(options: SharedObjectActionsOptions) {
         buildRuntimeMutationDescriptor('objectRows'),
         'active',
       );
-      toast.success(t('create_modal.success_message', { name }));
+      toast.success(t('toasts.delete_success', { name }));
     } catch (error) {
       if (extractFileInUsePayload(error)) return;
       console.error('Failed to force delete object:', error);
@@ -199,6 +199,7 @@ export function useSharedObjectActions(options: SharedObjectActionsOptions) {
         );
       } catch (error) {
         console.error('Failed to pin object:', error);
+        toast.error(t('create_modal.error_message', { error: describeObjectMutationError(error) }));
       }
     },
     [options.objects, queryClient, t],
@@ -221,9 +222,10 @@ export function useSharedObjectActions(options: SharedObjectActionsOptions) {
         });
       } catch (error) {
         console.error('Failed to move category:', error);
+        toast.error(t('create_modal.error_message', { error: describeObjectMutationError(error) }));
       }
     },
-    [activeGame, queryClient, updateObject],
+    [activeGame, queryClient, t, updateObject],
   );
 
   const toggleObjectMods = useCallback(

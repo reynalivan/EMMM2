@@ -9,10 +9,7 @@ import type { WorkspaceExplorerPage, WorkspaceExplorerQuery } from '@/entities/w
 import { workspaceKeys, normalizeWorkspacePath } from '@/features/workspace-runtime/@x/mod-runtime';
 import { commands } from '../../../shared/api/tauri/bindings';
 import { toast, useToastStore } from '@/shared/ui/toast';
-import {
-  cancelRuntimeDescriptorQueries,
-  publishRuntimeDescriptor,
-} from '@/shared/lib/queryRefresh';
+import { publishRuntimeDescriptor } from '@/shared/lib/queryRefresh';
 import { applyRuntimeEffects } from '@/features/workspace-runtime/@x/mod-runtime';
 import {
   buildRuntimeMutationDescriptor,
@@ -23,7 +20,11 @@ import {
   openBulkFileLockErrorDialog,
   openBulkFileInUseRetryDialog,
 } from '@/features/workspace-runtime/@x/mod-runtime';
-import { nextWorkspaceIntentRevision } from '@/features/workspace-runtime/@x/mod-runtime';
+import {
+  ensureWorkspaceProjectionListener,
+  nextWorkspaceIntentRevision,
+  scheduleWorkspaceSwitchRefresh,
+} from '@/features/workspace-runtime/@x/mod-runtime';
 import {
   collectionReferenceImpactRefreshEvents,
   notifyCollectionReferenceImpact,
@@ -100,13 +101,14 @@ export function useBulkToggle() {
   const mutation = useMutation({
     // Bulk toggle is an explicit runtime switch path.
     // Global runtime refresh comes from one final publish, not per-item ad-hoc invalidation.
-    mutationFn: (params: {
+    mutationFn: async (params: {
       gameId: string;
       paths: string[];
       enable: boolean;
       recoveryIds?: string[];
-    }) =>
-      commands.bulkToggleMods(
+    }) => {
+      await ensureWorkspaceProjectionListener();
+      return commands.bulkToggleMods(
         params.gameId,
         params.paths,
         params.enable,
@@ -114,7 +116,8 @@ export function useBulkToggle() {
         nextWorkspaceIntentRevision(),
         null,
         params.recoveryIds ?? null,
-      ),
+      );
+    },
 
     onSuccess: (result, variables) => {
       const currentGame = isActiveGame(variables.gameId);
@@ -123,24 +126,24 @@ export function useBulkToggle() {
           'folderSwitch',
           collectionReferenceImpactRefreshEvents(result.collection_impact),
         );
-        const cancellation = cancelRuntimeDescriptorQueries(queryClient, descriptor);
-        // No thumbnail drop: a toggle keeps the folder's identity, and the
-        // cache is identity-keyed — dropping here would evict the entry the
-        // new path is about to reuse and force a regeneration per mod.
+        // No thumbnail drop: applyRuntimeEffects migrates cached thumbnails across
+        // path rewrites, avoiding pointless regeneration per mod.
         applyRuntimeEffects(
           queryClient,
           buildWorkspacePathRewritesDescriptor(result.path_rewrites, []),
         );
-        void cancellation
-          .then(() => {
-            if (!isActiveGame(variables.gameId)) {
-              return;
-            }
-            return publishRuntimeDescriptor(queryClient, descriptor, 'active');
-          })
-          .catch((error: unknown) => {
-            console.error('[BulkToggle] Background cache refresh failed:', error);
-          });
+        void scheduleWorkspaceSwitchRefresh(queryClient, {
+          gameId: variables.gameId,
+          sourceEpoch:
+            'source_epoch' in result && typeof result.source_epoch === 'string'
+              ? result.source_epoch
+              : undefined,
+          diskRevision: typeof result.disk_revision === 'number' ? result.disk_revision : null,
+          affectedPaths: result.success,
+          descriptor,
+        }).catch((error: unknown) => {
+          console.error('[BulkToggle] Background cache refresh failed:', error);
+        });
       }
 
       if (!currentGame) {

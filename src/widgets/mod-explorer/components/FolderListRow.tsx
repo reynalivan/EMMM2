@@ -3,7 +3,7 @@ import { Folder, File, Copy, AlertTriangle, Star } from 'lucide-react';
 import type { ModFolder } from '@/entities/game-object';
 import type { WorkspaceExplorerNode } from '@/entities/workspace';
 import BulkContextMenu from './BulkContextMenu';
-import { useModContextMenuActions, useModContextMenuItems } from '@/features/mod-runtime';
+import FolderCardContextMenu from './FolderCardContextMenu';
 
 import { ContextMenu } from '../../../shared/ui/components/ui/ContextMenu';
 import { formatWorkspaceReason } from '@/features/workspace-runtime';
@@ -77,7 +77,7 @@ function FolderListRowInner({
     typeChip,
     actionNode: actionItem,
     primaryWarningText,
-    switchPolicy,
+    displayedSwitchPolicy,
     thumbnailSrc,
     thumbLoading,
     setImgError,
@@ -90,6 +90,7 @@ function FolderListRowInner({
     isSelected,
     selectionSize,
     mutationsDisabled,
+    pendingDesiredEnabled,
     toggleSelection,
     onActivate,
     bulk: {
@@ -102,34 +103,8 @@ function FolderListRowInner({
       onBulkMoveToObject,
     },
   });
-  const displayedSwitchPolicy =
-    pendingDesiredEnabled === undefined
-      ? switchPolicy
-      : {
-          ...switchPolicy,
-          checked: pendingDesiredEnabled,
-          label: switchPolicy.blocked
-            ? switchPolicy.label
-            : t(pendingDesiredEnabled ? 'common:status.enabled' : 'common:status.disabled'),
-        };
   const inactiveReasonText = formatWorkspaceReason(t, item.inactive_reason);
   const isConflictGroup = Boolean(hasFolderNameConflict && item.conflict_group_id);
-  const contextActions = useModContextMenuActions(item);
-  const contextItems = useModContextMenuItems({
-    folder: actionItem,
-    onRename: () => !mutationsDisabled && onRename?.(item),
-    onDelete: () => !mutationsDisabled && onDelete?.(item),
-    onToggleEnabled: () => !switchDisabled && onToggleEnabled?.(item),
-    onToggleFavorite: () => !mutationsDisabled && onToggleFavorite?.(item),
-    onEnableOnlyThis:
-      onEnableOnlyThis && !switchDisabled ? () => onEnableOnlyThis(item) : undefined,
-    onOpenMoveDialog: mutationsDisabled ? undefined : onOpenMoveDialog,
-    onToggleSafe: mutationsDisabled ? undefined : () => onToggleSafe?.(item),
-    onSyncWithDb: onSyncWithDb && !mutationsDisabled ? () => onSyncWithDb(item) : undefined,
-    onOpenExplorer: hasFolderNameConflict ? undefined : contextActions.openExplorer,
-    onPasteThumbnail: mutationsDisabled ? undefined : contextActions.pasteThumbnailFromClipboard,
-    onImportThumbnail: mutationsDisabled ? undefined : contextActions.importThumbnail,
-  });
 
   const handleContextClick = (_: React.MouseEvent) => {
     if (item.display_mode === 'internal_assets') {
@@ -150,29 +125,21 @@ function FolderListRowInner({
         isBulkSelection ? (
           <BulkContextMenu {...bulkMenuProps} />
         ) : (
-          <>
-            {contextItems.map((contextItem) => {
-              if (contextItem.hidden) {
-                return null;
-              }
-
-              return (
-                <div key={contextItem.id}>
-                  {contextItem.separatorBefore ? <div className="divider my-0" /> : null}
-                  <button
-                    type="button"
-                    className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${
-                      contextItem.danger ? 'text-error hover:bg-error/10' : 'hover:bg-base-200'
-                    }`}
-                    onClick={contextItem.onClick}
-                  >
-                    <contextItem.icon size={14} className="opacity-70" />
-                    {contextItem.label}
-                  </button>
-                </div>
-              );
-            })}
-          </>
+          <FolderCardContextMenu
+            folder={actionItem}
+            onRename={() => !mutationsDisabled && onRename?.(item)}
+            onDelete={() => !mutationsDisabled && onDelete?.(item)}
+            onToggle={() => !switchDisabled && onToggleEnabled?.(item)}
+            onToggleFavorite={() => !mutationsDisabled && onToggleFavorite?.(item)}
+            onEnableOnlyThis={
+              onEnableOnlyThis && !switchDisabled ? () => onEnableOnlyThis(item) : undefined
+            }
+            onOpenMoveDialog={mutationsDisabled ? undefined : onOpenMoveDialog}
+            onToggleSafe={mutationsDisabled ? undefined : () => onToggleSafe?.(item)}
+            onSyncWithDb={onSyncWithDb && !mutationsDisabled ? () => onSyncWithDb(item) : undefined}
+            hasFolderNameConflict={hasFolderNameConflict}
+            mutationsDisabled={mutationsDisabled}
+          />
         )
       }
     >

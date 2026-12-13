@@ -19,19 +19,22 @@ interface VirtualizerOptions {
   schema: GameSchema | undefined;
   selectedObjectFolderPath: string | null;
   isMobile: boolean;
+  sortBy?: 'name' | 'date' | 'rarity';
 }
 
-function sortObjectRows(left: WorkspaceObjectNode, right: WorkspaceObjectNode): number {
-  if (left.is_pinned !== right.is_pinned) {
-    return left.is_pinned ? -1 : 1;
-  }
-
-  return left.name.localeCompare(right.name, undefined, { sensitivity: 'base' });
-}
-
-/** Sorted copy — the source arrays are query data and must not be mutated. */
-function sortedRows(rows: WorkspaceObjectNode[]): WorkspaceObjectNode[] {
-  return rows.slice().sort(sortObjectRows);
+function sortedRows(
+  rows: WorkspaceObjectNode[],
+  sortBy: 'name' | 'date' | 'rarity',
+): WorkspaceObjectNode[] {
+  return rows.slice().sort((left, right) => {
+    if (left.is_pinned !== right.is_pinned) {
+      return left.is_pinned ? -1 : 1;
+    }
+    if (sortBy === 'name') {
+      return left.name.localeCompare(right.name, undefined, { sensitivity: 'base' });
+    }
+    return 0;
+  });
 }
 
 export function useObjectListVirtualizer({
@@ -39,6 +42,7 @@ export function useObjectListVirtualizer({
   schema,
   selectedObjectFolderPath,
   isMobile,
+  sortBy = 'name',
 }: VirtualizerOptions) {
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
   const parentRef = useCallback((element: HTMLDivElement | null) => {
@@ -92,7 +96,7 @@ export function useObjectListVirtualizer({
         }
 
         for (const subCat of Object.keys(subGroups).sort()) {
-          const subObjects = sortedRows(subGroups[subCat]);
+          const subObjects = sortedRows(subGroups[subCat], sortBy);
           items.push({
             type: 'sub-header',
             label: subCat,
@@ -104,12 +108,12 @@ export function useObjectListVirtualizer({
           }
         }
 
-        const sortedNoSubCat = sortedRows(noSubCat);
+        const sortedNoSubCat = sortedRows(noSubCat, sortBy);
         for (const obj of sortedNoSubCat) {
           items.push({ type: 'row', obj });
         }
       } else {
-        const sortedCatObjects = sortedRows(catObjects);
+        const sortedCatObjects = sortedRows(catObjects, sortBy);
         for (const obj of sortedCatObjects) {
           items.push({ type: 'row', obj });
         }
@@ -130,14 +134,14 @@ export function useObjectListVirtualizer({
         category: { name: 'Uncategorized', icon: 'HelpCircle', color: 'warning' },
         count: uncategorized.length,
       });
-      const sortedUncategorized = sortedRows(uncategorized);
+      const sortedUncategorized = sortedRows(uncategorized, sortBy);
       for (const obj of sortedUncategorized) {
         items.push({ type: 'row', obj });
       }
     }
 
     return items;
-  }, [groupedObjects, schema]);
+  }, [groupedObjects, schema, sortBy]);
 
   // Virtualizer — updated row heights for polish
   const totalItems = flatObjectItems.length;
@@ -156,18 +160,42 @@ export function useObjectListVirtualizer({
     overscan: 10,
   });
 
-  // Sticky header logic
-  const [scrollTop, setScrollTop] = useState(0);
-  const [containerHeight, setContainerHeight] = useState(0);
+  // Find selected item's index
+  const selectedIndex = useMemo(() => {
+    if (!selectedObjectFolderPath) return -1;
+    return flatObjectItems.findIndex(
+      (item) => item.type === 'row' && item.obj.folder_path === selectedObjectFolderPath,
+    );
+  }, [selectedObjectFolderPath, flatObjectItems]);
+
+  // Sticky header logic — only update React state when the 3-state position actually changes
+  const [stickyPosition, setStickyPosition] = useState<'top' | 'bottom' | null>(null);
   const viewportAnimationFrame = useRef<number | null>(null);
 
   useEffect(() => {
     if (!scrollElement) return;
 
-    const updateViewport = () => {
-      setScrollTop(scrollElement.scrollTop);
-      setContainerHeight(scrollElement.clientHeight);
+    const updateStickyPosition = () => {
+      if (selectedIndex < 0) {
+        setStickyPosition((prev) => (prev === null ? prev : null));
+        return;
+      }
+
+      const itemMeasure = rowVirtualizer.measurementsCache[selectedIndex];
+      if (!itemMeasure) {
+        setStickyPosition((prev) => (prev === null ? prev : null));
+        return;
+      }
+
+      const viewTop = scrollElement.scrollTop;
+      const viewBottom = viewTop + scrollElement.clientHeight;
+      let next: 'top' | 'bottom' | null = null;
+      if (itemMeasure.end <= viewTop) next = 'top';
+      else if (itemMeasure.start >= viewBottom) next = 'bottom';
+
+      setStickyPosition((prev) => (prev === next ? prev : next));
     };
+
     const scheduleViewportUpdate = () => {
       if (viewportAnimationFrame.current !== null) {
         return;
@@ -175,10 +203,10 @@ export function useObjectListVirtualizer({
 
       viewportAnimationFrame.current = requestAnimationFrame(() => {
         viewportAnimationFrame.current = null;
-        updateViewport();
+        updateStickyPosition();
       });
     };
-    updateViewport();
+    updateStickyPosition();
 
     scrollElement.addEventListener('scroll', scheduleViewportUpdate, { passive: true });
     const ro = new ResizeObserver(scheduleViewportUpdate);
@@ -192,33 +220,7 @@ export function useObjectListVirtualizer({
         viewportAnimationFrame.current = null;
       }
     };
-  }, [scrollElement]);
-
-  // Find selected item's index
-  const selectedIndex = useMemo(() => {
-    if (!selectedObjectFolderPath) return -1;
-    return flatObjectItems.findIndex(
-      (item) => item.type === 'row' && item.obj.folder_path === selectedObjectFolderPath,
-    );
-  }, [selectedObjectFolderPath, flatObjectItems]);
-
-  // Compute sticky position
-  const stickyPosition = useMemo((): 'top' | 'bottom' | null => {
-    if (selectedIndex < 0) return null;
-
-    const allMeasurements = rowVirtualizer.measurementsCache;
-    const itemMeasure = allMeasurements[selectedIndex];
-    if (!itemMeasure) return null;
-
-    const itemTop = itemMeasure.start;
-    const itemBottom = itemMeasure.end;
-    const viewTop = scrollTop;
-    const viewBottom = scrollTop + containerHeight;
-
-    if (itemBottom <= viewTop) return 'top';
-    if (itemTop >= viewBottom) return 'bottom';
-    return null;
-  }, [selectedIndex, scrollTop, containerHeight, rowVirtualizer.measurementsCache]);
+  }, [scrollElement, selectedIndex, rowVirtualizer.measurementsCache]);
 
   const scrollToSelected = useCallback(() => {
     if (selectedIndex < 0) return;

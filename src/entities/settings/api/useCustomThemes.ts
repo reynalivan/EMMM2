@@ -3,7 +3,7 @@ import { commands, type CustomTheme, type ThemeMetadata } from '@/shared/api/tau
 import { publishQueryInvalidations } from '@/shared/lib/queryRefresh';
 import { getConfirmedCustomThemeIds, getCustomThemeId } from '@/shared/lib/themeOptions';
 
-export const customThemeKeys = {
+const customThemeKeys = {
   all: ['custom-themes'] as const,
   list: () => [...customThemeKeys.all, 'list'] as const,
   detail: (id: string) => [...customThemeKeys.all, 'detail', id] as const,

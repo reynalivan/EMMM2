@@ -16,6 +16,7 @@
     "view_list": "列表视图"
   },
   "banners": {
+    "disk_refreshing": "正在从磁盘刷新模组…",
     "disk_syncing": "正在与磁盘同步模组，暂时无法编辑。",
     "disk_sync_failed": "模组同步失败：{{error}}",
     "flat_mod_title": "活动模组目录",

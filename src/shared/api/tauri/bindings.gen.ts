@@ -659,22 +659,6 @@ async bulkToggleMods(gameId: string, paths: string[], enable: boolean, operation
     else return { status: "error", error: e  as any };
 }
 },
-async bulkDeleteMods(gameId: string, paths: string[], operationId: string, recoveryIds: string[] | null) : Promise<Result<BulkResult, AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("bulk_delete_mods", { gameId, paths, operationId, recoveryIds }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async bulkUpdateInfo(gameId: string, paths: string[], update: ModInfoUpdate) : Promise<Result<BulkResult, AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("bulk_update_info", { gameId, paths, update }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
 async bulkSetModSafety(gameId: string, paths: string[], safe: boolean) : Promise<Result<BulkResult, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("bulk_set_mod_safety", { gameId, paths, safe }) };
@@ -686,14 +670,6 @@ async bulkSetModSafety(gameId: string, paths: string[], safe: boolean) : Promise
 async bulkToggleFavorite(gameId: string, folderPaths: string[], favorite: boolean) : Promise<Result<BulkResult, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("bulk_toggle_favorite", { gameId, folderPaths, favorite }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async bulkPinMods(gameId: string, folderPaths: string[], pin: boolean) : Promise<Result<BulkResult, AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("bulk_pin_mods", { gameId, folderPaths, pin }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1178,6 +1154,14 @@ async getKeyviewerRuntimeDiagnostics(gameId: string) : Promise<Result<KeyViewerR
     else return { status: "error", error: e  as any };
 }
 },
+async getKeyviewerPreview(gameId: string) : Promise<Result<KeyViewerPreviewDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_keyviewer_preview", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async saveSettings(settings: AppSettings) : Promise<Result<SaveSettingsResult, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("save_settings", { settings }) };
@@ -1628,9 +1612,9 @@ async checkAppUpdate() : Promise<Result<AppUpdateInfo | null, AppError>> {
     else return { status: "error", error: e  as any };
 }
 },
-async installAppUpdate(onProgress: TAURI_CHANNEL<AppUpdateProgress>) : Promise<Result<null, AppError>> {
+async installAppUpdate(expectedVersion: string | null, onProgress: TAURI_CHANNEL<AppUpdateProgress>) : Promise<Result<null, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("install_app_update", { onProgress }) };
+    return { status: "ok", data: await TAURI_INVOKE("install_app_update", { expectedVersion, onProgress }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2585,6 +2569,8 @@ export type KeyViewerConfig = {
  * Whether KeyViewer generation is enabled.
  */
 enabled: boolean }
+export type KeyViewerPreviewDto = { text_namespace: string; renderer_available: boolean; callback_slots: string[]; reload_binding: string | null; diagnostics: string[]; panels: KeyViewerPreviewPanelDto[]; unmatched_enabled_mods: string[] }
+export type KeyViewerPreviewPanelDto = { object_name: string; object_type: string; confidence: string; sentinel_tier: string; sentinel_count: number; source_mods: string[]; rendered_text: string }
 export type KeyViewerRuntimeDiagnostics = { last_sync_unix_ms: number | null; publication: RuntimeSyncPublicationStatus | null; reload: RuntimeReloadStatus | null; reload_binding: string | null; cleanup_automatic_disabled: boolean }
 export type LastChangesSnapshot = { source: LastChangesSource; collection_id: string | null; base_collection_id: string | null; can_restore: boolean }
 export type LastChangesSource = "live" | "draft"

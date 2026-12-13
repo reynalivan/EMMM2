@@ -97,6 +97,7 @@ export default function ObjectList() {
 
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [autoSetupOpen, setAutoSetupOpen] = useState(false);
+  const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
   const [pendingPaths, setPendingPaths] = useState<string[] | null>(null);
 
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -186,7 +187,7 @@ export default function ObjectList() {
     objects,
     bulkSelect,
     setActivePane,
-    handleBulkDelete,
+    onRequestBulkDelete: () => setBulkDeleteConfirmOpen(true),
     handleDeleteObject,
   });
 
@@ -298,9 +299,17 @@ export default function ObjectList() {
       <ObjectListAuxiliaryModals
         objects={objects}
         bulkTagModal={bulkTagModal}
+        bulkDeleteConfirmOpen={bulkDeleteConfirmOpen}
         selectedIds={bulkSelect.selectedIds}
         onBulkAddTags={handleBulkAddTags}
         onBulkRemoveTags={handleBulkRemoveTags}
+        onConfirmBulkDelete={() => {
+          setBulkDeleteConfirmOpen(false);
+          void handleBulkDelete(bulkSelect.selectedIds)
+            .then(bulkSelect.clearSelection)
+            .catch(() => undefined);
+        }}
+        onCancelBulkDelete={() => setBulkDeleteConfirmOpen(false)}
         onCloseBulkTagModal={() => setBulkTagModal({ open: false, mode: 'add' })}
         onClearBulkSelection={bulkSelect.clearSelection}
       />

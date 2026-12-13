@@ -140,8 +140,8 @@ export function EditObjectTabAuto({
             )}
           </div>
 
-          {/* Smart Suggestions Cards (Hidden if Auto Sync is Active) */}
-          {suggestions.length > 0 && !watch('is_auto_sync') && (
+          {/* Smart Suggestions Cards (Hidden once a sync entry is selected) */}
+          {suggestions.length > 0 && !selectedSyncEntry && (
             <div className="flex flex-col gap-1 mt-1">
               <div className="flex items-center gap-1 text-xs font-bold opacity-60 px-1">
                 <Sparkles size={12} className="text-secondary" />

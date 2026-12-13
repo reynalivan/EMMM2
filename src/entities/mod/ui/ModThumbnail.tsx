@@ -15,7 +15,7 @@ export function ModThumbnail({
   thumbnailSrc,
   sizeClassName,
 }: ModThumbnailProps) {
-  const [imageFailed, setImageFailed] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const shouldResolve = !thumbnailSrc && !!folderPath;
   const thumbnail = useThumbnail(gameId, folderPath ?? '', shouldResolve);
   const src = thumbnailSrc ?? thumbnail.data;
@@ -28,13 +28,13 @@ export function ModThumbnail({
     >
       {isLoading ? (
         <span className="skeleton h-full w-full bg-base-300" />
-      ) : src && !imageFailed ? (
+      ) : src && failedSrc !== src ? (
         <img
           src={src}
           alt=""
           decoding="async"
           className="h-full w-full object-cover"
-          onError={() => setImageFailed(true)}
+          onError={() => setFailedSrc(src)}
         />
       ) : (
         <ImageOff className="h-1/2 w-1/2 text-base-content/25" />

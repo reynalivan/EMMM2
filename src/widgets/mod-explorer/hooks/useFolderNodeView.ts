@@ -24,6 +24,7 @@ interface UseFolderNodeViewOptions {
   isSelected: boolean;
   selectionSize: number;
   mutationsDisabled: boolean;
+  pendingDesiredEnabled?: boolean;
   toggleSelection: (id: string, multi: boolean, isShift?: boolean) => void;
   onActivate?: (path: string) => void;
   bulk: FolderNodeBulkHandlers;
@@ -41,6 +42,7 @@ export function useFolderNodeView({
   isSelected,
   selectionSize,
   mutationsDisabled,
+  pendingDesiredEnabled,
   toggleSelection,
   onActivate,
   bulk,
@@ -53,6 +55,19 @@ export function useFolderNodeView({
   );
   const primaryWarningText = formatWorkspaceWarning(t, node.primary_warning);
   const switchPolicy = useMemo(() => buildWorkspaceSwitchPolicy(t, node), [node, t]);
+  const displayedSwitchPolicy = useMemo(
+    () =>
+      pendingDesiredEnabled === undefined
+        ? switchPolicy
+        : {
+            ...switchPolicy,
+            checked: pendingDesiredEnabled,
+            label: switchPolicy.blocked
+              ? switchPolicy.label
+              : t(pendingDesiredEnabled ? 'common:status.enabled' : 'common:status.disabled'),
+          },
+    [pendingDesiredEnabled, switchPolicy, t],
+  );
 
   // Lazy thumbnail: resolved per-node via separate backend command
   const activeGameId = useAppStore((state) => state.activeGameId);
@@ -105,6 +120,7 @@ export function useFolderNodeView({
     actionNode,
     primaryWarningText,
     switchPolicy,
+    displayedSwitchPolicy,
     thumbnailSrc,
     thumbLoading,
     imgError,

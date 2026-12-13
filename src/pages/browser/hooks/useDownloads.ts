@@ -94,6 +94,7 @@ export function useDownloads(
         error_msg: errorMessage,
         file_path: filePath,
         filename,
+        game_id: eventGameId,
         can_resume: canResume,
         id,
         status,
@@ -102,7 +103,8 @@ export function useDownloads(
         progressByDownloadId.delete(id);
       }
 
-      if (download?.game_id && download.game_id !== gameId) return;
+      const resolvedGameId = eventGameId ?? download?.game_id;
+      if (resolvedGameId && resolvedGameId !== gameId) return;
 
       queryClient.setQueryData<BrowserDownloadItem[]>(downloadsQueryKey(gameId), (old) => {
         if (download) {
@@ -143,7 +145,11 @@ export function useDownloads(
 
       if (!onOpenDownloads) return;
 
-      const name = filename ?? download?.filename ?? t('downloads.feedback.this_file');
+      const cachedFilename = queryClient
+        .getQueryData?.<BrowserDownloadItem[]>(downloadsQueryKey(gameId))
+        ?.find((item) => item.id === id)?.filename;
+      const name =
+        filename ?? download?.filename ?? cachedFilename ?? t('downloads.feedback.this_file');
       const openDownloadsAction = {
         label: t('downloads.view_detail'),
         onClick: onOpenDownloads,

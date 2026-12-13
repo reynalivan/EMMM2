@@ -11,7 +11,7 @@ import { SettingsSection } from '../SettingsLayout';
 export default function MaintenanceTab() {
   const { t } = useTranslation(['settings', 'common', 'layout']);
   const { runMaintenance } = useSettings();
-  const { addToast } = useToastStore();
+  const addToast = useToastStore((state) => state.addToast);
   const [isProcessing, setIsProcessing] = useState(false);
   const resetModalRef = useRef<HTMLDialogElement>(null);
 

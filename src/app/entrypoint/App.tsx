@@ -5,12 +5,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { initLogger } from '@/shared/lib/logger';
 import { useAppStore } from '@/app/store';
 import { useActiveGame } from '@/entities/game';
-import { useSettings } from '@/entities/settings';
-import i18n from '@/shared/i18n/config';
+import { LiquidThemeProvider, useSettings } from '@/entities/settings';
+import i18n, { changeAppLanguage } from '@/shared/i18n/config';
 import { DynamicThemeInjector, useThemeRuntime } from '@/pages/settings';
 import type { PipelineTask } from '@/entities/task';
 import { CollectionContextControls, RecoveryDialog } from '@/pages/collections';
-import { WelcomeScreen } from '@/pages/onboarding';
 import { commands } from '@/shared/api/tauri/bindings';
 import { publishQueryScopes } from '@/shared/lib/queryRefresh';
 import { setFrontendTelemetryEnabled } from '@/shared/lib/telemetry';
@@ -49,6 +48,11 @@ const FolderGrid = lazy(() => import('@/widgets/mod-explorer/FolderGrid'));
 const PreviewPanel = lazy(() => import('@/widgets/mod-preview/PreviewPanel'));
 const ExplorerEmptyState = lazy(
   () => import('@/widgets/mod-explorer/components/ExplorerEmptyState'),
+);
+const WelcomeScreen = lazy(() =>
+  import('@/pages/onboarding').then(({ WelcomeScreen: Component }) => ({
+    default: Component,
+  })),
 );
 
 function WorkspaceContentFallback() {
@@ -92,41 +96,41 @@ function AppRouter() {
         if (tasks && (tasks as PipelineTask[]).length > 0) {
           setPendingTasks(tasks as PipelineTask[]);
           dismissSplash();
-        } else {
-          checkConfigStatus();
+          return;
         }
+        return checkConfigStatus();
       })
       .catch((e: unknown) => {
         console.error('Failed recovery check:', e);
-        checkConfigStatus(); // fallback
+        return checkConfigStatus(); // fallback
       })
       .finally(() => {
         setIsCheckingRecovery(false);
       });
 
-    function checkConfigStatus() {
+    function checkConfigStatus(): Promise<void> {
       // Check config status
-      commands
+      return commands
         .checkConfigStatus()
         .then((configStatus) => {
           if (configStatus !== 'HasConfig') {
             navigate('/welcome', { replace: true });
             dismissSplash();
-          } else {
-            useAppStore
-              .getState()
-              .initStore()
-              .then(() => {
-                navigate('/dashboard', { replace: true });
-              })
-              .catch((e) => {
-                console.error('Failed to init store:', e);
-                navigate('/dashboard', { replace: true });
-              })
-              .finally(() => {
-                dismissSplash();
-              });
+            return;
           }
+          return useAppStore
+            .getState()
+            .initStore()
+            .then(() => {
+              navigate('/dashboard', { replace: true });
+            })
+            .catch((e) => {
+              console.error('Failed to init store:', e);
+              navigate('/dashboard', { replace: true });
+            })
+            .finally(() => {
+              dismissSplash();
+            });
         })
         .catch(() => {
           // Fallback for frontend-only dev mode
@@ -169,32 +173,34 @@ function AppRouter() {
       <Route
         path="/welcome"
         element={
-          <WelcomeScreen
-            onComplete={async (games, startBackgroundIndexing) => {
-              if (games && games.length > 0) {
-                // The first game was reconciled on the onboarding screen.
-                // Activation must accept that disk proof before the dashboard
-                // exposes its switches; unrelated queries can hydrate later.
-                await useAppStore.getState().setActiveGameId(games[0].id, {
-                  deferWorkspacePrefetch: true,
-                  requireActivationStatusListener: true,
-                });
-                await waitForGameActivationReady(games[0].id);
-              }
-              await startBackgroundIndexing();
-              navigate('/dashboard', { replace: true });
+          <Suspense fallback={null}>
+            <WelcomeScreen
+              onComplete={async (games, startBackgroundIndexing) => {
+                if (games && games.length > 0) {
+                  // The first game was reconciled on the onboarding screen.
+                  // Activation must accept that disk proof before the dashboard
+                  // exposes its switches; unrelated queries can hydrate later.
+                  await useAppStore.getState().setActiveGameId(games[0].id, {
+                    deferWorkspacePrefetch: true,
+                    requireActivationStatusListener: true,
+                  });
+                  await waitForGameActivationReady(games[0].id);
+                }
+                await startBackgroundIndexing();
+                navigate('/dashboard', { replace: true });
 
-              // These are cache warmers, not navigation prerequisites. Calling
-              // initStore after the active ID is published also avoids a second
-              // set_active_game command for the newly indexed first game.
-              void Promise.all([
-                publishQueryScopes(queryClient, ['settings', 'dashboard']),
-                useAppStore.getState().initStore(),
-              ]).catch((error: unknown) => {
-                console.error('Failed to finish onboarding dashboard hydration', error);
-              });
-            }}
-          />
+                // These are cache warmers, not navigation prerequisites. Calling
+                // initStore after the active ID is published also avoids a second
+                // set_active_game command for the newly indexed first game.
+                void Promise.all([
+                  publishQueryScopes(queryClient, ['settings', 'dashboard']),
+                  useAppStore.getState().initStore(),
+                ]).catch((error: unknown) => {
+                  console.error('Failed to finish onboarding dashboard hydration', error);
+                });
+              }}
+            />
+          </Suspense>
         }
       />
       <Route path="/dashboard" element={<DashboardWorkspace />} />
@@ -305,7 +311,7 @@ export default function App() {
 
   useEffect(() => {
     if (settings?.language && i18n.language !== settings.language) {
-      i18n.changeLanguage(settings.language).catch(console.error);
+      changeAppLanguage(settings.language).catch(console.error);
     }
   }, [settings?.language]);
 
@@ -314,23 +320,25 @@ export default function App() {
   }, [settings?.diagnostics?.telemetry_enabled]);
 
   return (
-    <div className="flex flex-col h-screen bg-base-100 text-base-content overflow-hidden font-sans antialiased selection:bg-primary selection:text-primary-content">
-      <AppRouter />
-      <DynamicThemeInjector />
-      <ToastContainer />
-      {!isDemoMode && (
-        <>
-          <DownloadConfirmationHost />
-          <HotkeyNoticeHost />
-          <FolderConflictManager />
-          <RenameConfirmationManager />
-          <FileInUseDialog />
-          <WorkspaceSourceUnavailableDialog />
-          <WorkspaceParentEnableDialogHost />
-          <DiagnosticsErrorDialog />
-          <CrashRecoveryDialog />
-        </>
-      )}
-    </div>
+    <LiquidThemeProvider>
+      <div className="flex flex-col h-screen bg-base-100 text-base-content overflow-hidden font-sans antialiased selection:bg-primary selection:text-primary-content">
+        <AppRouter />
+        <DynamicThemeInjector />
+        <ToastContainer />
+        {!isDemoMode && (
+          <>
+            <DownloadConfirmationHost />
+            <HotkeyNoticeHost />
+            <FolderConflictManager />
+            <RenameConfirmationManager />
+            <FileInUseDialog />
+            <WorkspaceSourceUnavailableDialog />
+            <WorkspaceParentEnableDialogHost />
+            <DiagnosticsErrorDialog />
+            <CrashRecoveryDialog />
+          </>
+        )}
+      </div>
+    </LiquidThemeProvider>
   );
 }

@@ -37,8 +37,6 @@ export enum ObjectCategory {
   Other = 'Other',
 }
 
-export const OBJECT_CATEGORIES = Object.values(ObjectCategory);
-
 /**
  * Numeric on the wire (Rust `serde_repr`): the generated bindings type this as
  * plain `number`; this enum is the frontend-side domain vocabulary for it.

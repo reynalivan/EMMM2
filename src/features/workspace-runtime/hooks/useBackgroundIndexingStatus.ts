@@ -17,6 +17,13 @@ export interface BackgroundIndexingStatusState {
   refresh: () => Promise<void>;
 }
 
+const SNAPSHOT_PHASE_ORDER: Record<OnboardingIndexingSnapshotProgress['phase'], number> = {
+  Metadata: 0,
+  Classifying: 1,
+  Ready: 2,
+  Rechecking: 3,
+};
+
 function snapshotKey(sessionId: string, gameId: string): string {
   return JSON.stringify([sessionId, gameId]);
 }
@@ -84,12 +91,17 @@ export function useBackgroundIndexingStatus(): BackgroundIndexingStatusState {
           const key = snapshotKey(payload.session_id, payload.game_id);
           const previous = current.get(key);
           if (previous) {
-            if (previous.elapsed_ms > payload.elapsed_ms) return current;
-            if (
-              previous.elapsed_ms === payload.elapsed_ms &&
-              previous.completed_roots > payload.completed_roots
-            ) {
+            if (SNAPSHOT_PHASE_ORDER[payload.phase] < SNAPSHOT_PHASE_ORDER[previous.phase]) {
               return current;
+            }
+            if (payload.phase === previous.phase) {
+              if (previous.elapsed_ms > payload.elapsed_ms) return current;
+              if (
+                previous.elapsed_ms === payload.elapsed_ms &&
+                previous.completed_roots > payload.completed_roots
+              ) {
+                return current;
+              }
             }
           }
           const next = new Map(current);

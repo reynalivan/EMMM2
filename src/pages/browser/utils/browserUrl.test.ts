@@ -65,6 +65,12 @@ describe('tabDisplayLabel', () => {
   it('returns null when there is nothing to show', () => {
     expect(tabDisplayLabel({ id: 'a', url: '', title: '' })).toBeNull();
   });
+
+  it('falls back to the raw url string when tab.url is malformed', () => {
+    expect(tabDisplayLabel({ id: 'a', url: 'not a valid url', title: 'Loading...' })).toBe(
+      'not a valid url',
+    );
+  });
 });
 
 describe('browserAddressParts', () => {

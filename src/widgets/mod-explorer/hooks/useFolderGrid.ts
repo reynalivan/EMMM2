@@ -32,7 +32,6 @@ export function useFolderGrid(dropTargetRef: RefObject<HTMLDivElement | null>) {
     explorerSearchQuery,
     setExplorerSearch,
     explorerSubPath,
-    explorerScrollOffset,
     setExplorerScrollOffset,
     isPreviewOpen,
     togglePreview,
@@ -53,7 +52,6 @@ export function useFolderGrid(dropTargetRef: RefObject<HTMLDivElement | null>) {
       explorerSearchQuery: state.explorerSearchQuery,
       setExplorerSearch: state.setExplorerSearch,
       explorerSubPath: state.explorerSubPath,
-      explorerScrollOffset: state.explorerScrollOffset,
       setExplorerScrollOffset: state.setExplorerScrollOffset,
       isPreviewOpen: state.isPreviewOpen,
       togglePreview: state.togglePreview,
@@ -96,7 +94,7 @@ export function useFolderGrid(dropTargetRef: RefObject<HTMLDivElement | null>) {
     viewMode,
     currentPath,
     explorerSubPath,
-    explorerScrollOffset,
+    explorerScrollOffset: useAppStore.getState().explorerScrollOffset,
     setExplorerScrollOffset,
     sortField,
     sortOrder,
@@ -215,6 +213,15 @@ export function useFolderGrid(dropTargetRef: RefObject<HTMLDivElement | null>) {
     explorerSubPath,
   });
 
+  const isPathSelected = explorerSelection.isPathSelected;
+  const hasSelectedFolderConflict = useMemo(
+    () =>
+      sortedFolders.some(
+        (folder) => Boolean(folder.conflict_group_id) && isPathSelected(folder.path),
+      ),
+    [isPathSelected, sortedFolders],
+  );
+
   return {
     rawFolders,
     previousFolders,
@@ -270,11 +277,8 @@ export function useFolderGrid(dropTargetRef: RefObject<HTMLDivElement | null>) {
     gridSelection,
     explorerSelection: explorerSelection.selection,
     selectedCount: explorerSelection.selectedCount,
-    hasSelectedFolderConflict: sortedFolders.some(
-      (folder) =>
-        Boolean(folder.conflict_group_id) && explorerSelection.isPathSelected(folder.path),
-    ),
-    isPathSelected: explorerSelection.isPathSelected,
+    hasSelectedFolderConflict,
+    isPathSelected,
     selectAllMatching: explorerSelection.selectAllMatching,
     toggleGridSelection: handleToggleSelection,
     activateGridItem: handleActivateItem,

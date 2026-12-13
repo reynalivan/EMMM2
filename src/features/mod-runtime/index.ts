@@ -1,5 +1,4 @@
 export { default as MoveToObjectDialog } from './components/MoveToObjectDialog';
-export { default as MoveToObjectDialogPanels } from './components/MoveToObjectDialogPanels';
 export * from './actions/modContextMenuPolicy';
 export * from './actions/modViewerLaunchPolicy';
 export * from './actions/modViewerExternalReviewState';

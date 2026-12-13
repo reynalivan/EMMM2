@@ -3,7 +3,6 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useFolderGrid } from './useFolderGrid';
 import { useAppStore } from '@/app/store';
 import { createWrapper } from '../../../tests/testing/test-utils';
-import { ModFolder } from '@/entities/game-object';
 
 // Provide element dimensions for virtualization
 globalThis.ResizeObserver = class ResizeObserver {
@@ -17,7 +16,6 @@ vi.mock('@tauri-apps/api/event', () => ({
 }));
 
 vi.mock('./folderCache', () => ({
-  sortFolders: (f: ModFolder[]) => f,
   folderKeys: { all: [] },
 }));
 

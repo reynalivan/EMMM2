@@ -2,7 +2,11 @@ export * from '../actions/sharedRuntimeResultMapper';
 export * from '../actions/collectionReferenceImpact';
 export * from '../actions/fileInUseRetry';
 export * from '../actions/useWorkspaceSwitchActions';
-export { nextWorkspaceIntentRevision } from '../actions/workspaceSwitchOps';
+export {
+  nextWorkspaceIntentRevision,
+  scheduleWorkspaceSwitchRefresh,
+} from '../actions/workspaceSwitchOps';
+export { ensureWorkspaceProjectionListener } from '../actions/workspaceSwitchIntentHelpers';
 export { workspaceKeys } from '../hooks/useWorkspaceViewModel';
 export { normalizeWorkspacePath } from '../utils/pathRewrite';
 export * from '../optimistic/applyOptimisticEffects';

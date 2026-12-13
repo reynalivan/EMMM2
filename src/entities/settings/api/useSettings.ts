@@ -3,7 +3,7 @@ import { commands } from '@/shared/api/tauri/bindings';
 import type { AppSettings, AiConfig, HotkeyConfig, KeyViewerConfig } from '../model/settings';
 import { useToastStore } from '@/shared/ui/toast';
 import { normalizeThemeSetting, type ThemeSetting } from '@/shared/lib/themeOptions';
-import i18n from '@/shared/i18n/config';
+import { changeAppLanguage } from '@/shared/i18n/config';
 import { useTranslation } from 'react-i18next';
 import { publishQueryScopes } from '@/shared/lib/queryRefresh';
 import { settingsKeys, settingsQueryOptions, publishSettingsSnapshot } from './settingsQuery';
@@ -78,10 +78,12 @@ export function useSettings() {
 
   const aiConfigMutation = useMutation({
     mutationFn: async (newAiConfig: Partial<Pick<AiConfig, 'enabled' | 'base_url'>>) => {
-      if (!settingsQuery.data) throw new Error('Settings not loaded');
+      const currentSettings =
+        queryClient.getQueryData<AppSettings>(settingsKeys.all) ?? settingsQuery.data;
+      if (!currentSettings) throw new Error('Settings not loaded');
       const newSettings = {
-        ...settingsQuery.data,
-        ai: { ...settingsQuery.data.ai, ...newAiConfig },
+        ...currentSettings,
+        ai: { ...currentSettings.ai, ...newAiConfig },
       };
       return persistSettings(newSettings);
     },
@@ -114,10 +116,12 @@ export function useSettings() {
 
   const updateThemeMutation = useMutation({
     mutationFn: async (theme: ThemeSetting) => {
-      if (!settingsQuery.data) throw new Error('Settings not loaded');
+      const currentSettings =
+        queryClient.getQueryData<AppSettings>(settingsKeys.all) ?? settingsQuery.data;
+      if (!currentSettings) throw new Error('Settings not loaded');
 
       const newSettings = {
-        ...settingsQuery.data,
+        ...currentSettings,
         theme: normalizeThemeSetting(theme),
       };
 
@@ -201,13 +205,15 @@ export function useSettings() {
     saveHotkeyConfiguration,
     updateLanguage: useMutation({
       mutationFn: async (language: string) => {
-        if (!settingsQuery.data) throw new Error('Settings not loaded');
+        const currentSettings =
+          queryClient.getQueryData<AppSettings>(settingsKeys.all) ?? settingsQuery.data;
+        if (!currentSettings) throw new Error('Settings not loaded');
         const newSettings = {
-          ...settingsQuery.data,
+          ...currentSettings,
           language,
         };
         const savedSettings = await persistSettings(newSettings);
-        await i18n.changeLanguage(language);
+        await changeAppLanguage(language);
         return savedSettings;
       },
       onSuccess: async (savedSettings) => {

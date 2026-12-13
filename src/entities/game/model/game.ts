@@ -30,12 +30,3 @@ export const GAME_OPTIONS = [
   { value: 'ZZMI', label: 'ZZMI', badgeColor: 'badge-info' },
   { value: 'EFMI', label: 'EFMI', badgeColor: 'badge-warning' },
 ] as const;
-
-/** Lookup map: game_type → DaisyUI badge class. */
-export const GAME_TYPE_COLORS: Record<number, string> = {
-  [GameType.GIMI]: 'badge-primary',
-  [GameType.SRMI]: 'badge-secondary',
-  [GameType.WWMI]: 'badge-accent',
-  [GameType.ZZMI]: 'badge-info',
-  [GameType.EFMI]: 'badge-warning',
-};

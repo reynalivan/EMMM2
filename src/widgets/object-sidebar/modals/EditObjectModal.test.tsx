@@ -358,4 +358,52 @@ describe('EditObjectModal', () => {
 
     expect(onClose).toHaveBeenCalled();
   });
+
+  it('preserves metadata when reopening modal on an object from a different category', async () => {
+    const weaponObject: ObjectSummary = {
+      ...mockObject,
+      id: 'obj-weapon-1',
+      name: 'Wolf Gravestone',
+      folder_path: 'Wolf Gravestone',
+      object_type: 'Weapon',
+      metadata: '{"rarity":"5-Star"}',
+    };
+
+    const formRef: { current: ReturnType<typeof buildRealForm>['form'] | null } = { current: null };
+    let currentValues = DEFAULT_FORM_VALUES;
+    mockUseEditObjectForm.mockImplementation(() => {
+      const built = buildRealForm(false);
+      formRef.current = built.form;
+      if (built.form.getValues('name') !== currentValues.name) {
+        built.form.reset(currentValues);
+      }
+      return built;
+    });
+
+    const { rerender } = render(
+      <EditObjectModal open={true} object={mockObject} onClose={vi.fn()} />,
+      { wrapper: createWrapper },
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByText('Loading details...')).not.toBeInTheDocument();
+    });
+
+    rerender(<EditObjectModal open={false} object={mockObject} onClose={vi.fn()} />);
+
+    currentValues = {
+      ...DEFAULT_FORM_VALUES,
+      name: 'Wolf Gravestone',
+      object_type: 'Weapon',
+      metadata: { rarity: '5-Star' },
+    };
+
+    rerender(<EditObjectModal open={true} object={weaponObject} onClose={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('Wolf Gravestone')).toBeInTheDocument();
+    });
+
+    expect(formRef.current?.getValues('metadata')).toEqual({ rarity: '5-Star' });
+  });
 });

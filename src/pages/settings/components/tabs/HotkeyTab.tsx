@@ -9,6 +9,7 @@ import { commands } from '@/shared/api/tauri/bindings';
 import { useToastStore } from '@/shared/ui/toast';
 import { detectConflicts, type ReservedBinding } from '../../utils/hotkeyConflicts';
 import { SettingsRow, SettingsSection } from '../SettingsLayout';
+import { KeyViewerRuntimeSection } from './KeyViewerRuntimeSection';
 
 const DEFAULT_HOTKEYS: HotkeyConfig = {
   enabled: true,
@@ -75,18 +76,10 @@ function KeyBindingRow({ label, value, defaultValue, disabled, onChange }: KeyBi
   );
 }
 
-function formatRuntimeSyncTime(value: number | null | undefined): string | null {
-  if (value === null || value === undefined) return null;
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'medium',
-  }).format(new Date(value));
-}
-
 export default function HotkeyTab() {
   const { t } = useTranslation(['settings', 'common']);
   const { settings, saveHotkeyConfiguration } = useSettings();
-  const { addToast } = useToastStore();
+  const addToast = useToastStore((state) => state.addToast);
   const [isSaving, setIsSaving] = useState(false);
   const [draftHotkeys, setDraftHotkeys] = useState<ResolvedHotkeyConfig>(
     normalizeHotkeys(DEFAULT_HOTKEYS),
@@ -106,24 +99,6 @@ export default function HotkeyTab() {
   }, [settings]);
 
   if (!settings) return null;
-
-  const runtime = runtimeDiagnosticsQuery.data;
-  const publication = runtime?.publication
-    ? t(`settings:hotkeys.runtime.publication.${runtime.publication}`)
-    : runtimeDiagnosticsQuery.isError
-      ? t('settings:hotkeys.runtime.unavailable')
-      : runtimeDiagnosticsQuery.isLoading
-        ? t('settings:hotkeys.runtime.loading')
-        : t('settings:hotkeys.runtime.not_synced');
-  const reload = runtime?.reload
-    ? t(`settings:hotkeys.runtime.reload.${runtime.reload}`, {
-        binding: runtime.reload_binding ?? t('settings:hotkeys.runtime.binding_unavailable'),
-      })
-    : runtimeDiagnosticsQuery.isError
-      ? t('settings:hotkeys.runtime.unavailable')
-      : runtimeDiagnosticsQuery.isLoading
-        ? t('settings:hotkeys.runtime.loading')
-        : t('settings:hotkeys.runtime.not_attempted');
 
   const reserved: ReservedBinding[] = [
     { label: t('settings:hotkeys.reserved.package_toggle'), key: 'F6' },
@@ -308,63 +283,12 @@ export default function HotkeyTab() {
       </SettingsSection>
 
       {activeGameId && (
-        <SettingsSection
-          id="keyviewer-runtime-heading"
-          title={t('settings:hotkeys.runtime.title')}
-          description={t('settings:hotkeys.runtime.desc')}
-        >
-          <div aria-live="polite">
-            <SettingsRow
-              label={t('settings:hotkeys.runtime.last_sync')}
-              control={
-                <span className="text-sm text-base-content/70">
-                  {runtimeDiagnosticsQuery.isLoading
-                    ? t('settings:hotkeys.runtime.loading')
-                    : (formatRuntimeSyncTime(runtime?.last_sync_unix_ms) ??
-                      t('settings:hotkeys.runtime.not_synced'))}
-                </span>
-              }
-            />
-            <SettingsRow
-              label={t('settings:hotkeys.runtime.snapshot')}
-              control={<span className="text-sm text-base-content/70">{publication}</span>}
-            />
-            <SettingsRow
-              label={t('settings:hotkeys.runtime.reload_status')}
-              control={<span className="text-sm text-base-content/70">{reload}</span>}
-            />
-            <SettingsRow
-              label={t('settings:hotkeys.runtime.reload_binding')}
-              control={
-                <span className="font-mono text-sm text-base-content/70">
-                  {runtimeDiagnosticsQuery.isLoading
-                    ? t('settings:hotkeys.runtime.loading')
-                    : (runtime?.reload_binding ??
-                      t('settings:hotkeys.runtime.binding_unavailable'))}
-                </span>
-              }
-            />
-            <SettingsRow
-              label={t('settings:hotkeys.runtime.generation_cleanup')}
-              description={
-                runtime?.cleanup_automatic_disabled
-                  ? t('settings:hotkeys.runtime.cleanup_disabled_desc')
-                  : undefined
-              }
-              control={
-                <span className="text-sm text-base-content/70">
-                  {runtimeDiagnosticsQuery.isLoading
-                    ? t('settings:hotkeys.runtime.loading')
-                    : runtime?.cleanup_automatic_disabled
-                      ? t('settings:hotkeys.runtime.cleanup_disabled')
-                      : runtimeDiagnosticsQuery.isError
-                        ? t('settings:hotkeys.runtime.unavailable')
-                        : t('settings:hotkeys.runtime.cleanup_enabled')}
-                </span>
-              }
-            />
-          </div>
-        </SettingsSection>
+        <KeyViewerRuntimeSection
+          gameId={activeGameId}
+          runtime={runtimeDiagnosticsQuery.data}
+          isLoading={runtimeDiagnosticsQuery.isLoading}
+          isError={runtimeDiagnosticsQuery.isError}
+        />
       )}
 
       <div className="flex justify-end gap-3 pt-6">

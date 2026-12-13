@@ -1,6 +1,6 @@
 import { formatAppError } from '../../shared/lib/appError';
 import { AlertTriangle, Play, Shuffle } from 'lucide-react';
-import { useContext, useMemo, useState } from 'react';
+import { useContext, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { launchConfiguredGame, requiresGameExecutable, useActiveGame } from '@/entities/game';
 import { useActiveConflicts, useIgnoredActiveModConflictGroupKeys } from '@/features/mod-runtime';
@@ -20,6 +20,7 @@ export default function LaunchBar() {
   const setSettingsTab = useAppStore((state) => state.setSettingsTab);
   const showConflictAction = workspaceView === 'mods';
   const [isLaunching, setIsLaunching] = useState(false);
+  const launchingRef = useRef(false);
   const [randomizerOpen, setRandomizerOpen] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
   const moreMenuTarget = useContext(LaunchMenuTargetContext);
@@ -40,12 +41,13 @@ export default function LaunchBar() {
   const hasConflicts = (conflicts?.length ?? 0) > 0;
 
   const handleLaunch = async () => {
-    if (!activeGame) return;
+    if (launchingRef.current || !activeGame) return;
     if (requiresGameExecutable(activeGame)) {
       setSettingsTab('games');
       setWorkspaceView('settings');
       return;
     }
+    launchingRef.current = true;
     setIsLaunching(true);
 
     try {
@@ -53,6 +55,7 @@ export default function LaunchBar() {
     } catch (e) {
       toast.error(formatAppError(e));
     } finally {
+      launchingRef.current = false;
       setIsLaunching(false);
     }
   };

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import type { ModInfoUpdate } from '@/entities/game-object';
-import { detailsKeys, thumbnailKeys } from '@/entities/mod';
+import { detailsKeys, folderThumbnailInvalidationKeys } from '@/entities/mod';
 import { commands, sparse } from '../../../shared/api/tauri/bindings';
 import { useAppStore } from '@/app/store';
 import { publishQueryInvalidations, publishQueryScopes } from '@/shared/lib/queryRefresh';
@@ -145,10 +145,7 @@ export function useSavePreviewImage() {
         input.imageData,
       ),
     onSuccess: (_result, input) =>
-      invalidate([
-        detailsKeys.previewImages(input.folderPath),
-        thumbnailKeys.folder(input.folderPath, input.gameId),
-      ]),
+      invalidate([...folderThumbnailInvalidationKeys(input.folderPath, input.gameId)]),
   });
 }
 
@@ -159,10 +156,7 @@ export function useRemovePreviewImage() {
     mutationFn: (input: RemovePreviewImageInput) =>
       commands.removeModPreviewImage(gameId, input.folderPath, input.imagePath),
     onSuccess: (_result, input) =>
-      invalidate([
-        detailsKeys.previewImages(input.folderPath),
-        thumbnailKeys.folder(input.folderPath, gameId),
-      ]),
+      invalidate([...folderThumbnailInvalidationKeys(input.folderPath, gameId)]),
   });
 }
 
@@ -173,10 +167,7 @@ export function useClearPreviewImages() {
     mutationFn: (input: ClearPreviewImagesInput) =>
       commands.clearModPreviewImages(gameId, input.folderPath),
     onSuccess: (_result, input) =>
-      invalidate([
-        detailsKeys.previewImages(input.folderPath),
-        thumbnailKeys.folder(input.folderPath, gameId),
-      ]),
+      invalidate([...folderThumbnailInvalidationKeys(input.folderPath, gameId)]),
   });
 }
 
@@ -187,10 +178,7 @@ export function useRestorePreviewImage() {
     mutationFn: (input: RemovePreviewImageInput) =>
       commands.setModPreviewImageHidden(gameId, input.folderPath, input.imagePath, false),
     onSuccess: (_result, input) =>
-      invalidate([
-        detailsKeys.previewImages(input.folderPath),
-        thumbnailKeys.folder(input.folderPath, gameId),
-      ]),
+      invalidate([...folderThumbnailInvalidationKeys(input.folderPath, gameId)]),
   });
 }
 

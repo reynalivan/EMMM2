@@ -260,6 +260,7 @@
     "favorite_removed_one": "Unfavorited {{count}} object",
     "favorite_removed_other": "Unfavorited {{count}} objects",
     "pin_added_one": "Pinned {{count}} object",
+    "delete_success": "Deleted \"{{name}}\" successfully.",
     "pin_added_other": "Pinned {{count}} objects",
     "pin_removed_one": "Unpinned {{count}} object",
     "pin_removed_other": "Unpinned {{count}} objects",

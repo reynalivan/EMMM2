@@ -1,5 +1,5 @@
 import { useShallow } from 'zustand/react/shallow';
-import { useMemo, useEffect, useCallback, useRef } from 'react';
+import { useMemo, useEffect, useCallback, useRef, useState } from 'react';
 import { useAppStore } from '@/app/store';
 import { useGameSchema } from './useObjectQueries';
 import { useActiveGame } from '@/entities/game';
@@ -14,9 +14,11 @@ import {
   type ObjectMetaFilters,
 } from '@/entities/game-object';
 import type { WorkspaceObjectNode } from '@/entities/workspace';
-import { useWorkspaceViewModel } from '@/features/workspace-runtime';
-import { DEFAULT_SOURCE_UNAVAILABLE_MESSAGE } from '@/features/workspace-runtime';
-import { useWorkspaceRuntime } from '@/features/workspace-runtime';
+import {
+  DEFAULT_SOURCE_UNAVAILABLE_MESSAGE,
+  focusWorkspaceObject,
+  useWorkspaceViewModel,
+} from '@/features/workspace-runtime';
 const EMPTY_OBJECT_META_FILTERS: ObjectMetaFilters = {};
 const EMPTY_WORKSPACE_OBJECTS: WorkspaceObjectNode[] = [];
 
@@ -66,11 +68,22 @@ export function useObjectListLogic() {
       setObjectStatusFilter: state.setObjectStatusFilter,
     })),
   );
-  const { focusObject } = useWorkspaceRuntime();
   const activeFiltersState = objectMetaFilters ?? EMPTY_OBJECT_META_FILTERS;
   const activeSortBy = objectSortBy ?? 'name';
   const activeStatusFilter = objectStatusFilter ?? 'all';
   const filterScopeRef = useRef<string | null>(null);
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState(sidebarSearchQuery);
+
+  useEffect(() => {
+    if (sidebarSearchQuery === '') {
+      setDebouncedSearchQuery('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearchQuery(sidebarSearchQuery);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [sidebarSearchQuery]);
 
   const { data: schema } = useGameSchema();
 
@@ -140,14 +153,14 @@ export function useObjectListLogic() {
 
   // ponytail: substring filter; bring back a worker only if profiling shows lag on huge lists
   const objects = useMemo(() => {
-    const query = sidebarSearchQuery.trim().toLowerCase();
+    const query = debouncedSearchQuery.trim().toLowerCase();
     return allObjects.filter((object) => {
       if (query && !object.name.toLowerCase().includes(query)) {
         return false;
       }
       return true;
     });
-  }, [allObjects, sidebarSearchQuery]);
+  }, [allObjects, debouncedSearchQuery]);
 
   const isLoading = objectsLoading;
   const isError = objectsError;
@@ -165,6 +178,7 @@ export function useObjectListLogic() {
     schema,
     selectedObjectFolderPath,
     isMobile,
+    sortBy: activeSortBy,
   });
 
   // Create bulkSelect first as it's needed by handlers
@@ -203,9 +217,9 @@ export function useObjectListLogic() {
 
   const handleSelectObject = useCallback(
     (folderPath: string) => {
-      focusObject(folderPath);
+      focusWorkspaceObject(folderPath);
     },
-    [focusObject],
+    [],
   );
 
   // ── Namespaced Return Value ─────────────────────────────────────────

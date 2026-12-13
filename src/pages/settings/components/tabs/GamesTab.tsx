@@ -14,6 +14,7 @@ import { applyDiskReconcileResult } from '@/features/file-watcher';
 import ConfirmDialog from '@/shared/ui/components/ui/ConfirmDialog';
 import { SettingsSection } from '../SettingsLayout';
 import { formatWindowsPath } from '@/shared/lib/windowsPath';
+import { toast } from '@/shared/ui/toast';
 
 interface PendingSourceChange {
   game: GameConfig;
@@ -84,12 +85,15 @@ export default function GamesTab() {
     if (!settings) return;
     if (!pendingDeleteGameId) return;
     const newGames = settings.games.filter((game) => game.id !== pendingDeleteGameId);
-    await saveSettingsAsync({ ...settings, games: newGames });
-
-    if (activeGameId === pendingDeleteGameId) {
-      setActiveGameId(null);
+    try {
+      await saveSettingsAsync({ ...settings, games: newGames });
+      if (activeGameId === pendingDeleteGameId) {
+        await setActiveGameId(null);
+      }
+      setPendingDeleteGameId(null);
+    } catch (error) {
+      toast.error(formatAppError(error));
     }
-    setPendingDeleteGameId(null);
   };
 
   const applySourceChange = async (

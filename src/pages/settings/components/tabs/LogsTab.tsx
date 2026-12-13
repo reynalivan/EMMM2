@@ -25,7 +25,7 @@ function detectLevel(line: string): Exclude<LogLevel, 'ALL'> | null {
 
 export default function LogsTab() {
   const { t } = useTranslation(['settings', 'common']);
-  const { addToast } = useToastStore();
+  const addToast = useToastStore((state) => state.addToast);
   const [level, setLevel] = useState<LogLevel>('ALL');
 
   // Logs are read on demand, so they are never cached across mounts.

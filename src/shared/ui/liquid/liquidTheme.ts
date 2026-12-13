@@ -1,70 +1,18 @@
 import type { LiquidGlassConfig } from 'quick-liquid';
-import { useQuery } from '@tanstack/react-query';
-import { useSyncExternalStore } from 'react';
-import {
-  commands,
-  type AppSettings,
-  type CustomTheme,
-  type LiquidRoleConfig,
-  type ThemeMetadata,
-} from '@/shared/api/tauri/bindings';
+import { createContext, useContext, useMemo } from 'react';
+import type { CustomTheme, LiquidRoleConfig } from '@/shared/api/tauri/bindings';
 import { usePrefersReducedMotion } from '@/shared/lib/hooks/usePrefersReducedMotion';
-import {
-  getConfirmedCustomThemeIds,
-  getCustomThemeId,
-  normalizeThemeSetting,
-  resolveTheme,
-} from '@/shared/lib/themeOptions';
 
 export const LIQUID_ROLES = ['nav', 'control', 'indicator', 'overlay'] as const;
 
 export type LiquidRole = (typeof LIQUID_ROLES)[number];
 
-const SETTINGS_QUERY_KEY = ['settings'] as const;
-const CUSTOM_THEME_QUERY_KEY = (id: string) => ['custom-themes', 'detail', id] as const;
-const DARK_QUERY = '(prefers-color-scheme: dark)';
-
-function subscribeToColorScheme(onChange: () => void) {
-  const media = window.matchMedia(DARK_QUERY);
-  media.addEventListener('change', onChange);
-  return () => media.removeEventListener('change', onChange);
+export interface LiquidThemeContextValue {
+  theme: string;
+  customTheme?: CustomTheme;
 }
 
-function useLiquidResolvedTheme(): { theme: string; customThemeId: string | null } {
-  const settings = useQuery<AppSettings>({
-    queryKey: SETTINGS_QUERY_KEY,
-    queryFn: () => commands.getSettings(),
-    staleTime: Infinity,
-  });
-  const customThemes = useQuery<ThemeMetadata[]>({
-    queryKey: ['custom-themes', 'list'],
-    queryFn: () => commands.listCustomThemes(),
-    enabled: settings.data?.theme === 'dark',
-    staleTime: Infinity,
-  });
-  const customThemeIds = getConfirmedCustomThemeIds(customThemes);
-  const prefersDark = useSyncExternalStore(
-    subscribeToColorScheme,
-    () => window.matchMedia(DARK_QUERY).matches,
-  );
-  const theme = resolveTheme(
-    normalizeThemeSetting(settings.data?.theme, customThemeIds),
-    prefersDark,
-  );
-  return { theme, customThemeId: getCustomThemeId(theme, customThemeIds) };
-}
-
-function useLiquidCustomTheme(id: string | null) {
-  return useQuery<CustomTheme>({
-    queryKey: CUSTOM_THEME_QUERY_KEY(id ?? ''),
-    queryFn: () => {
-      if (!id) throw new Error('No custom theme selected');
-      return commands.loadCustomTheme(id);
-    },
-    enabled: Boolean(id),
-    staleTime: Infinity,
-  });
-}
+export const LiquidThemeContext = createContext<LiquidThemeContextValue | null>(null);
 
 const ROLE_CONFIG: Record<LiquidRole, Partial<LiquidGlassConfig>> = {
   nav: {
@@ -155,18 +103,35 @@ function rgbList(value: string): string | null {
   return channels.every((channel) => channel <= 255) ? channels.join(', ') : null;
 }
 
+const rgbProbeCache = new Map<string, string | null>();
+const MAX_RGB_CACHE_ENTRIES = 256;
+
 function computedRgb(value: string): string | null {
   if (typeof document === 'undefined') return null;
 
+  const themeKey = document.documentElement.getAttribute('data-theme') ?? '';
+  const cacheKey = `${themeKey}|${value}`;
+  if (rgbProbeCache.has(cacheKey)) {
+    return rgbProbeCache.get(cacheKey) ?? null;
+  }
+
   const probe = document.createElement('span');
   probe.style.color = value;
-  if (!probe.style.color) return null;
+  if (!probe.style.color) {
+    rgbProbeCache.set(cacheKey, null);
+    return null;
+  }
 
   document.body.appendChild(probe);
   const resolved = getComputedStyle(probe).color;
   probe.remove();
   const match = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(resolved);
-  return match ? `${match[1]}, ${match[2]}, ${match[3]}` : null;
+  const result = match ? `${match[1]}, ${match[2]}, ${match[3]}` : null;
+  if (rgbProbeCache.size >= MAX_RGB_CACHE_ENTRIES) {
+    rgbProbeCache.clear();
+  }
+  rgbProbeCache.set(cacheKey, result);
+  return result;
 }
 
 /** Converts theme CSS colours to the RGB triplet required by QuickLiquid. */
@@ -185,37 +150,43 @@ export function useLiquidThemeConfig(role: LiquidRole): {
   config: Partial<LiquidGlassConfig>;
   prefersReducedMotion: boolean;
 } {
-  const { theme, customThemeId } = useLiquidResolvedTheme();
-  const customTheme = useLiquidCustomTheme(customThemeId);
+  const contextValue = useContext(LiquidThemeContext);
+  const theme = contextValue?.theme ?? 'onyx';
+  const customTheme = contextValue?.customTheme;
   const prefersReducedMotion = usePrefersReducedMotion();
-  const overrides = customRoleConfig(customTheme.data, role);
 
-  const config: Partial<LiquidGlassConfig> = {
-    appearance: defaultAppearance(theme),
-    tint: 'transparent',
-    tintOpacity: 0,
-    lightAngle: -35,
-    hoverLighting: !prefersReducedMotion && role !== 'overlay',
-    cursorTracking: !prefersReducedMotion && role === 'nav',
-    dynamicLighting: !prefersReducedMotion && role === 'nav',
-    parallax: false,
-    ...ROLE_CONFIG[role],
-    ...toEngineConfig(overrides),
-  };
+  const config = useMemo(() => {
+    const overrides = customRoleConfig(customTheme, role);
 
-  if (prefersReducedMotion) {
-    config.cursorTracking = false;
-    config.dynamicLighting = false;
-    config.hoverLighting = false;
-    config.parallax = false;
-  }
+    const nextConfig: Partial<LiquidGlassConfig> = {
+      appearance: defaultAppearance(theme),
+      tint: 'transparent',
+      tintOpacity: 0,
+      lightAngle: -35,
+      hoverLighting: !prefersReducedMotion && role !== 'overlay',
+      cursorTracking: !prefersReducedMotion && role === 'nav',
+      dynamicLighting: !prefersReducedMotion && role === 'nav',
+      parallax: false,
+      ...ROLE_CONFIG[role],
+      ...toEngineConfig(overrides),
+    };
 
-  if (role === 'nav') {
-    config.borderRadius = 0;
-    config.cursorTracking = false;
-    config.dynamicLighting = false;
-    config.hoverLighting = false;
-  }
+    if (prefersReducedMotion) {
+      nextConfig.cursorTracking = false;
+      nextConfig.dynamicLighting = false;
+      nextConfig.hoverLighting = false;
+      nextConfig.parallax = false;
+    }
+
+    if (role === 'nav') {
+      nextConfig.borderRadius = 0;
+      nextConfig.cursorTracking = false;
+      nextConfig.dynamicLighting = false;
+      nextConfig.hoverLighting = false;
+    }
+
+    return nextConfig;
+  }, [customTheme, prefersReducedMotion, role, theme]);
 
   return { config, prefersReducedMotion };
 }

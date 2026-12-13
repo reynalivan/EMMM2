@@ -248,6 +248,30 @@ describe('GamesTab (TC-02)', () => {
     await waitFor(() => expect(mockSetActiveGameId).toHaveBeenCalledWith(null)); // Because g1 was active
   });
 
+  it('keeps the delete dialog open and does not clear active game when saveSettingsAsync fails', async () => {
+    mockSaveSettings.mockRejectedValueOnce(new Error('Revision mismatch'));
+    (useSettings as any).mockReturnValue({
+      settings: { games: [{ id: 'g1', name: 'GIMI' }] },
+      saveSettingsAsync: mockSaveSettings,
+    });
+    (useAppStore as any).mockImplementation(
+      (selector: (state: Record<string, unknown>) => unknown) =>
+        selector({
+          activeGameId: 'g1',
+          setActiveGameId: mockSetActiveGameId,
+          setWorkspaceView: vi.fn(),
+        }),
+    );
+
+    render(<GamesTab />);
+    fireEvent.click(screen.getByTitle('Remove Game'));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(mockSaveSettings).toHaveBeenCalled());
+    expect(mockSetActiveGameId).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeInTheDocument();
+  });
+
   it('routes an existing game path change through source recovery', async () => {
     (useSettings as any).mockReturnValue({
       settings: {

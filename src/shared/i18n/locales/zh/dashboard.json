@@ -143,6 +143,7 @@
       "key_toggle": "按键切换"
     },
     "no_bindings": "在已启用的模组中未找到按键绑定",
+    "group_count_one": "{{count}} 个映射",
     "search_label": "搜索活跃按键映射",
     "search_placeholder": "搜索模组文件夹、分类或别名",
     "filter_label": "按分类筛选",

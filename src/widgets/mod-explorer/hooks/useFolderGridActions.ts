@@ -6,7 +6,6 @@ import { commands } from '../../../shared/api/tauri/bindings';
 import { useActiveGame } from '@/entities/game';
 import { toast } from '@/shared/ui/toast';
 import { useSharedModActions } from '@/features/mod-runtime';
-import { useWorkspaceSwitchActions } from '@/features/workspace-runtime';
 import type { WorkspaceExplorerNode } from '@/entities/workspace';
 import type { ObjectSummary } from '@/entities/game-object';
 import { applyRuntimeMutationResult } from '@/features/workspace-runtime';
@@ -44,7 +43,7 @@ export function useFolderGridActions({
     onMoveSuccess: clearGridSelection,
     switchSurface: 'folder_grid',
   });
-  const switchActions = useWorkspaceSwitchActions();
+  const { switchActions } = actions;
   const activeGameId = activeGame?.id;
   const [createFolderTarget, setCreateFolderTarget] = useState<CreateFolderTarget | null>(null);
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
@@ -155,11 +154,12 @@ export function useFolderGridActions({
     void switchActions.setFolderPathEnabled(ancestorDisabledPath, true, ancestorDisabledIdentity);
   }, [ancestorDisabledPath, switchActions, ancestorDisabledIdentity]);
 
+  const { handleToggleEnabled } = actions;
   const handleToggleEnabledGuarded = useCallback(
     (folder: WorkspaceExplorerNode) => {
-      void actions.handleToggleEnabled(folder);
+      void handleToggleEnabled(folder);
     },
-    [actions],
+    [handleToggleEnabled],
   );
 
   return {

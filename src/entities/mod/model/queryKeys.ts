@@ -22,6 +22,10 @@ export const detailsKeys = {
   conflicts: (folderPath: string) => [...detailsKeys.all, 'conflicts', folderPath] as const,
 };
 
+export function folderThumbnailInvalidationKeys(folderPath: string, gameId?: string) {
+  return [thumbnailKeys.folder(folderPath, gameId), detailsKeys.previewImages(folderPath)] as const;
+}
+
 export const modHealthKeys = {
   all: ['mod-health'] as const,
   report: (gameId: string, folderPath: string) =>

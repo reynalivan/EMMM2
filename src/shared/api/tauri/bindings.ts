@@ -59,6 +59,8 @@ export type {
   ImportSourceKind,
   KeyBinding,
   KeyViewerRuntimeDiagnostics,
+  KeyViewerPreviewDto,
+  KeyViewerPreviewPanelDto,
   LiquidAppearance,
   LiquidMaterial,
   LiquidQuality,

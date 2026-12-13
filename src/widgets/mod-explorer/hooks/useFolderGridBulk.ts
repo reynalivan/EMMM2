@@ -2,27 +2,15 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useQueryClient } from '@tanstack/react-query';
 import { useActiveGame } from '@/entities/game';
 import { thumbnailKeys, type MoveStatus } from '@/entities/mod';
-import type { ModFolder } from '@/entities/game-object';
-import type { WorkspaceExplorerQuery, WorkspaceExplorerSelectionModel } from '@/entities/workspace';
 import {
   WORKSPACE_EXPLORER_BULK_SELECTION_LIMIT,
   toWorkspaceExplorerSelectionInput,
   workspaceExplorerSelectionCount,
 } from '@/entities/workspace';
-import type {
-  BulkResult,
-  WorkspaceExplorerBulkAction,
-  WorkspaceExplorerSelectionInput,
-} from '@/shared/api/tauri/bindings.gen';
+import type { BulkResult, WorkspaceExplorerBulkAction } from '@/shared/api/tauri/bindings.gen';
 import { commands, sparse } from '@/shared/api/tauri/bindings';
 import { formatAppError, isExplorerSnapshotExpired } from '@/shared/lib/appError';
-import {
-  formatBulkCancelledMessage,
-  formatBulkFailureMessage,
-  formatBulkSuccessMessage,
-} from '@/shared/lib/hooks/bulkToastMessages';
 import { toast } from '@/shared/ui/toast';
-import { useAppStore } from '@/app/store';
 import {
   admitWorkspaceIntentOverride,
   applyRuntimeEffects,
@@ -31,7 +19,6 @@ import {
   buildWorkspacePathRewritesDescriptor,
   clearFolderBulkPendingDesired,
   ensureWorkspaceProjectionListener,
-  normalizeWorkspacePath,
   nextWorkspaceIntentRevision,
   parseRenameConflict,
   publishCollectionReferenceImpact,
@@ -39,281 +26,41 @@ import {
   showWorkspaceRenameConflictDialog,
   scheduleWorkspaceSwitchRefresh,
   buildRuntimeMutationDescriptor,
-  rewriteWorkspacePathValue,
   workspaceKeys,
 } from '@/features/workspace-runtime';
 import { notifyCommittedMutationSyncWarning } from '@/shared/lib/committedMutationWarning';
 import { publishQueryInvalidations } from '@/shared/lib/queryRefresh';
 import { useTranslation } from 'react-i18next';
 
-interface FolderGridBulkOptions {
-  selection: WorkspaceExplorerSelectionModel;
-  explorerQuery: WorkspaceExplorerQuery | null;
-  listingRevision: string | null;
-  selectionStable?: boolean;
-  sortedFolders: ModFolder[];
-  clearGridSelection: () => void;
-  removeGridSelectionPaths: (paths: Iterable<string>) => void;
-  openMoveDialog: (folder: ModFolder) => void;
-}
+import {
+  buildToggleExecutionSnapshot,
+  committedMoveSourcePaths,
+  createBulkOperationId,
+  createCompletedToggleReceipt,
+  isActiveGame,
+  refreshInBackground,
+  sameToggleSelection,
+  shouldClearCompletedToggleReceipt,
+  showBulkResult,
+  type BulkExecutionSnapshot,
+  type BulkMoveSnapshot,
+  type CompletedToggleReceipt,
+  type FolderGridBulkOptions,
+  type ToggleExecutionSnapshot,
+} from './folderGridBulkHelpers';
 
-interface BulkExecutionSnapshot {
-  gameId: string;
-  selection: WorkspaceExplorerSelectionInput;
-  intentRevision?: number;
-}
+const NON_TOGGLE_REFRESH_KEYS = {
+  delete: ['workspaceStructure', 'workspaceRuntime', 'dashboardKeybindings'],
+  set_safety: 'safetyClassification',
+  move_to_object: 'workspaceStructure',
+} as const;
 
-type ToggleAction = Extract<WorkspaceExplorerBulkAction, { kind: 'toggle' }>;
-
-interface ToggleExecutionSnapshot {
-  action: ToggleAction;
-  execution: BulkExecutionSnapshot;
-  overlayPaths: string[];
-  selectionIdentity: WorkspaceExplorerSelectionModel;
-  listingRevision: string;
-  expectedIdentities: [string, string][];
-  useCommittedIdentities?: boolean;
-}
-
-interface CompletedToggleReceipt {
-  gameId: string;
-  queryKey: string;
-  listingRevision: string;
-  sourcePaths: string[];
-  identities: [string, string][];
-}
-
-function sameToggleSelection(
-  left: ToggleExecutionSnapshot,
-  right: ToggleExecutionSnapshot,
-): boolean {
-  if (left.execution.gameId !== right.execution.gameId) {
-    return false;
-  }
-  const a = left.execution.selection;
-  const b = right.execution.selection;
-  if (
-    JSON.stringify(a.query) !== JSON.stringify(b.query) ||
-    a.selection.mode !== b.selection.mode
-  ) {
-    return false;
-  }
-
-  if (
-    left.listingRevision === right.listingRevision &&
-    left.selectionIdentity === right.selectionIdentity
-  ) {
-    return true;
-  }
-
-  const aPaths = a.selection.mode === 'explicit' ? a.selection.paths : a.selection.excluded_paths;
-  const bPaths = b.selection.mode === 'explicit' ? b.selection.paths : b.selection.excluded_paths;
-  const rightPathSet = new Set(bPaths);
-  const pathsMatch =
-    aPaths.length === bPaths.length && aPaths.every((path) => rightPathSet.has(path));
-
-  if (left.listingRevision === right.listingRevision && pathsMatch) {
-    return true;
-  }
-
-  if (a.selection.mode !== 'explicit' || b.selection.mode !== 'explicit') {
-    return false;
-  }
-  const leftIdentities = selectedFilesystemIdentities(left);
-  const rightIdentities = selectedFilesystemIdentities(right);
-  return (
-    leftIdentities !== null &&
-    rightIdentities !== null &&
-    leftIdentities.length === rightIdentities.length &&
-    leftIdentities.every((identity, index) => identity === rightIdentities[index])
+function clearFolderDesiredForSnapshot(snapshot: ToggleExecutionSnapshot) {
+  clearFolderBulkPendingDesired(
+    snapshot.execution.gameId,
+    snapshot.overlayPaths,
+    snapshot.execution.intentRevision ?? 0,
   );
-}
-
-function selectedFilesystemIdentities(snapshot: ToggleExecutionSnapshot): string[] | null {
-  if (snapshot.execution.selection.selection.mode !== 'explicit') {
-    return null;
-  }
-
-  const selectedPaths = snapshot.execution.selection.selection.paths;
-  const identityByPath = new Map(snapshot.expectedIdentities);
-  const identities: string[] = [];
-  for (const path of selectedPaths) {
-    const identity = identityByPath.get(path);
-    if (identity === undefined) {
-      return null;
-    }
-    identities.push(identity);
-  }
-
-  return identities.sort();
-}
-
-function samePathSet(left: string[], right: string[]): boolean {
-  if (left.length !== right.length) {
-    return false;
-  }
-  const paths = new Set(left);
-  return paths.size === left.length && right.every((path) => paths.has(path));
-}
-
-function createCompletedToggleReceipt(
-  snapshot: ToggleExecutionSnapshot,
-  result: BulkResult,
-): CompletedToggleReceipt | null {
-  const selection = snapshot.execution.selection.selection;
-  const identities = result.expected_identities;
-  const sourcePaths = selection.mode === 'explicit' ? [...selection.paths] : [];
-  const rewrites = result.path_rewrites.map(({ old_path, new_path }) => ({
-    oldPath: old_path,
-    newPath: new_path,
-  }));
-  if (selection.mode !== 'explicit') {
-    return null;
-  }
-  if (result.path_rewrites.length === 0) {
-    return null;
-  }
-  if (result.cancelled || result.unprocessed_count !== 0) {
-    return null;
-  }
-  if (
-    result.processed_count !== selection.paths.length ||
-    result.success.length !== selection.paths.length ||
-    result.failures.length !== 0
-  ) {
-    return null;
-  }
-  if (!identities || identities.length !== selection.paths.length) {
-    return null;
-  }
-
-  const uniqueIdentityPaths = new Set<string>();
-  const identityValues = new Set<string>();
-  for (const [path, identity] of identities) {
-    if (!path || !identity || uniqueIdentityPaths.has(path) || identityValues.has(identity)) {
-      return null;
-    }
-    uniqueIdentityPaths.add(path);
-    identityValues.add(identity);
-  }
-
-  const sourceIdentityByPath = new Map(snapshot.expectedIdentities);
-  const identityCounts = new Map<string, number>();
-  for (const [, identity] of identities) {
-    identityCounts.set(identity, (identityCounts.get(identity) ?? 0) + 1);
-  }
-  const mappedIdentities: [string, string][] = [];
-  const mappedPaths = new Set<string>();
-  const sourceIdentityValues = new Set<string>();
-  for (const sourcePath of sourcePaths) {
-    const identity = sourceIdentityByPath.get(sourcePath);
-    const rewrittenPath = rewriteWorkspacePathValue(sourcePath, rewrites) ?? sourcePath;
-    if (
-      !identity ||
-      identityCounts.get(identity) !== 1 ||
-      sourceIdentityValues.has(identity) ||
-      mappedPaths.has(rewrittenPath)
-    ) {
-      return null;
-    }
-    sourceIdentityValues.add(identity);
-    mappedPaths.add(rewrittenPath);
-    mappedIdentities.push([rewrittenPath, identity]);
-  }
-
-  return {
-    gameId: snapshot.execution.gameId,
-    queryKey: JSON.stringify(snapshot.execution.selection.query),
-    listingRevision: snapshot.listingRevision,
-    sourcePaths: [...selection.paths],
-    identities: mappedIdentities,
-  };
-}
-
-interface BulkMoveSnapshot extends BulkExecutionSnapshot {
-  paths: string[];
-}
-
-function createBulkOperationId(kind: 'toggle' | 'delete'): string {
-  return `${kind}-${crypto.randomUUID()}`;
-}
-
-function isActiveGame(gameId: string): boolean {
-  return useAppStore.getState().activeGameId === gameId;
-}
-
-function normalizedPathKey(path: string): string {
-  return normalizeWorkspacePath(path).toLocaleLowerCase('en-US');
-}
-
-function committedMoveSourcePaths(sourcePaths: string[], result: BulkResult): string[] {
-  if (
-    result.cancelled ||
-    result.unprocessed_count > 0 ||
-    result.processed_count !== sourcePaths.length ||
-    result.success.length + result.failures.length !== sourcePaths.length
-  ) {
-    return [];
-  }
-
-  const failedPaths = new Set(result.failures.map((failure) => normalizedPathKey(failure.path)));
-  const committedPaths = sourcePaths.filter((path) => !failedPaths.has(normalizedPathKey(path)));
-  return committedPaths.length === result.success.length ? committedPaths : [];
-}
-
-function showBulkResult(action: WorkspaceExplorerBulkAction, result: BulkResult): void {
-  if (action.kind === 'move_to_object') {
-    return;
-  }
-
-  if (result.success.length > 0) {
-    const successAction =
-      action.kind === 'toggle'
-        ? action.enable
-          ? 'enabled'
-          : 'disabled'
-        : action.kind === 'delete'
-          ? 'deleted'
-          : action.kind === 'set_safety'
-            ? action.safe
-              ? 'marked_safe'
-              : 'marked_unsafe'
-            : action.kind === 'set_favorite'
-              ? action.favorite
-                ? 'favorited'
-                : 'unfavorited'
-              : action.kind === 'set_pin'
-                ? action.pin
-                  ? 'pinned'
-                  : 'unpinned'
-                : 'updated';
-    toast.success(formatBulkSuccessMessage(result.success, successAction));
-  }
-  const reportableFailures = result.failures.filter(
-    (failure) => action.kind !== 'toggle' || !parseRenameConflict(failure.error),
-  );
-  if (reportableFailures.length > 0) {
-    const failureAction =
-      action.kind === 'set_safety'
-        ? 'safety'
-        : action.kind === 'set_favorite'
-          ? 'favorite'
-          : action.kind === 'set_pin'
-            ? 'pin'
-            : action.kind === 'update_info'
-              ? 'update'
-              : action.kind;
-    toast.error(formatBulkFailureMessage(reportableFailures, failureAction));
-  }
-  if (result.cancelled) {
-    toast.info(formatBulkCancelledMessage(result));
-  }
-}
-
-function refreshInBackground(task: Promise<void>, label: string): void {
-  void task.catch((error: unknown) => {
-    console.error(`[FolderGridBulk] ${label} refresh failed:`, error);
-  });
 }
 
 export function useFolderGridBulk({
@@ -338,6 +85,11 @@ export function useFolderGridBulk({
   const runningToggle = useRef<ToggleExecutionSnapshot | null>(null);
   const pendingToggle = useRef<ToggleExecutionSnapshot | null>(null);
   const completedToggleReceipt = useRef<CompletedToggleReceipt | null>(null);
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+  const sortedFoldersRef = useRef(sortedFolders);
+  sortedFoldersRef.current = sortedFolders;
+  // Content-based key: a re-created but equal selection must not invalidate ownership.
   const selectionOwnershipKey = useMemo(
     () =>
       JSON.stringify([
@@ -364,38 +116,14 @@ export function useFolderGridBulk({
     if (!receipt) {
       return;
     }
-    const selectedPaths = selection.mode === 'explicit' ? [...selection.paths] : [];
-    const receiptPaths = receipt.identities.map(([path]) => path);
     if (
-      activeGameId !== receipt.gameId ||
-      !explorerQuery ||
-      receipt.queryKey !== JSON.stringify(explorerQuery) ||
-      selection.mode !== 'explicit'
-    ) {
-      completedToggleReceipt.current = null;
-      return;
-    }
-
-    const cachedByPath = new Map(
-      sortedFolders.flatMap((folder) =>
-        folder.filesystem_identity
-          ? [[folder.path, folder.filesystem_identity] as [string, string]]
-          : [],
-      ),
-    );
-    const identitiesByPath = new Map(receipt.identities);
-    const hasConflictingCachedIdentity = receiptPaths.some((path) => {
-      const cachedIdentity = cachedByPath.get(path);
-      return cachedIdentity !== undefined && cachedIdentity !== identitiesByPath.get(path);
-    });
-    const cachedPaths = new Set(sortedFolders.map((folder) => folder.path));
-    const listingCoversReceipt = receiptPaths.every((path) => cachedPaths.has(path));
-    const sourceSelectionMatches = samePathSet(selectedPaths, receipt.sourcePaths);
-    const rewrittenSelectionMatches = samePathSet(selectedPaths, receiptPaths);
-    if (
-      hasConflictingCachedIdentity ||
-      listingCoversReceipt ||
-      (!sourceSelectionMatches && !rewrittenSelectionMatches)
+      shouldClearCompletedToggleReceipt(
+        receipt,
+        activeGameId,
+        explorerQuery,
+        selection,
+        sortedFolders,
+      )
     ) {
       completedToggleReceipt.current = null;
     }
@@ -429,7 +157,11 @@ export function useFolderGridBulk({
         }
         snapshot = {
           gameId: activeGameId,
-          selection: toWorkspaceExplorerSelectionInput(selection, explorerQuery, listingRevision),
+          selection: toWorkspaceExplorerSelectionInput(
+            selectionRef.current,
+            explorerQuery,
+            listingRevision,
+          ),
         };
       }
       const execute = () =>
@@ -491,28 +223,16 @@ export function useFolderGridBulk({
           descriptor: buildRuntimeMutationDescriptor('folderSwitch'),
         });
         refreshInBackground(refresh.then(onToggleSettled), 'workspace');
-      } else if (action.kind === 'delete') {
-        refreshInBackground(
-          applyRuntimeMutationResult(queryClient, [
-            'workspaceStructure',
-            'workspaceRuntime',
-            'dashboardKeybindings',
-          ]),
-          'workspace',
-        );
-      } else if (action.kind === 'set_safety') {
-        refreshInBackground(
-          applyRuntimeMutationResult(queryClient, 'safetyClassification'),
-          'workspace',
-        );
-      } else if (action.kind === 'move_to_object') {
-        refreshInBackground(
-          applyRuntimeMutationResult(queryClient, 'workspaceStructure'),
-          'workspace',
-        );
       } else {
+        const refreshKey =
+          action.kind in NON_TOGGLE_REFRESH_KEYS
+            ? NON_TOGGLE_REFRESH_KEYS[action.kind as keyof typeof NON_TOGGLE_REFRESH_KEYS]
+            : 'folderMetadataPreview';
         refreshInBackground(
-          applyRuntimeMutationResult(queryClient, 'folderMetadataPreview'),
+          applyRuntimeMutationResult(
+            queryClient,
+            refreshKey as Parameters<typeof applyRuntimeMutationResult>[1],
+          ),
           'workspace',
         );
       }
@@ -534,7 +254,7 @@ export function useFolderGridBulk({
       }
       return result;
     },
-    [activeGameId, explorerQuery, listingRevision, queryClient, selection, selectionStable],
+    [activeGameId, explorerQuery, listingRevision, queryClient, selectionStable],
   );
 
   const runBulkAction = useCallback(
@@ -545,7 +265,9 @@ export function useFolderGridBulk({
       if (!selectionStable) {
         return;
       }
-      const selectionCount = workspaceExplorerSelectionCount(selection);
+      const currentSelection = selectionRef.current;
+      const currentSortedFolders = sortedFoldersRef.current;
+      const selectionCount = workspaceExplorerSelectionCount(currentSelection);
       if (selectionCount === 0) {
         return;
       }
@@ -563,7 +285,7 @@ export function useFolderGridBulk({
           const receipt = completedToggleReceipt.current;
           if (
             !receipt ||
-            selection.mode !== 'explicit' ||
+            currentSelection.mode !== 'explicit' ||
             receipt.gameId !== activeGameId ||
             receipt.queryKey !== JSON.stringify(explorerQuery)
           ) {
@@ -573,80 +295,24 @@ export function useFolderGridBulk({
           }
         }
         const intentRevision = nextWorkspaceIntentRevision();
-        const cachedIdentities = sortedFolders.flatMap((folder) =>
-          folder.filesystem_identity
-            ? [[folder.path, folder.filesystem_identity] as [string, string]]
-            : [],
-        );
-        let useCommittedIdentities = false;
-        let expectedIdentities = cachedIdentities;
-        let snapshotSelection: WorkspaceExplorerSelectionInput;
-        let snapshotListingRevision: string;
-        const receipt = completedToggleReceipt.current;
-        const selectedPaths = selection.mode === 'explicit' ? Array.from(selection.paths) : null;
-        const selectedPathSet = selectedPaths ? new Set(selectedPaths) : null;
-        if (
-          selectedPaths &&
-          selectedPathSet &&
-          receipt &&
-          activeGameId &&
-          explorerQuery &&
-          receipt.gameId === activeGameId &&
-          receipt.queryKey === JSON.stringify(explorerQuery) &&
-          receipt.identities.length === selectedPaths.length &&
-          receipt.identities.every(([path]) => selectedPathSet.has(path))
-        ) {
-          const identitiesByPath = new Map(receipt.identities);
-          const cachedByPath = new Map(cachedIdentities);
-          const cachedPaths = new Set(sortedFolders.map((folder) => folder.path));
-          const hasConflictingCachedIdentity = selectedPaths.some((path) => {
-            const cachedIdentity = cachedByPath.get(path);
-            return cachedIdentity !== undefined && cachedIdentity !== identitiesByPath.get(path);
-          });
-          const listingCoversSelection = selectedPaths.every((path) => cachedPaths.has(path));
-          if (hasConflictingCachedIdentity || listingCoversSelection) {
-            completedToggleReceipt.current = null;
-          } else {
-            useCommittedIdentities = true;
-            expectedIdentities = receipt.identities;
-          }
-        } else {
+        const built = buildToggleExecutionSnapshot({
+          action,
+          activeGameId,
+          explorerQuery,
+          listingRevision,
+          selection: currentSelection,
+          sortedFolders: currentSortedFolders,
+          receipt: completedToggleReceipt.current,
+          intentRevision,
+        });
+        if (built.clearReceipt) {
           completedToggleReceipt.current = null;
         }
-
-        if (useCommittedIdentities && receipt && explorerQuery && activeGameId && selectedPaths) {
-          snapshotSelection = {
-            query: explorerQuery,
-            listing_revision: receipt.listingRevision,
-            selection: { mode: 'explicit', paths: selectedPaths },
-          };
-          snapshotListingRevision = receipt.listingRevision;
-        } else if (activeGameId && explorerQuery && listingRevision) {
-          snapshotSelection = toWorkspaceExplorerSelectionInput(
-            selection,
-            explorerQuery,
-            listingRevision,
-          );
-          snapshotListingRevision = listingRevision;
-        } else {
+        if (!built.snapshot) {
           toast.error(t('common:errors.explorer_snapshot_expired'));
           return;
         }
-
-        toggleSnapshot = {
-          action,
-          execution: { gameId: activeGameId, selection: snapshotSelection, intentRevision },
-          overlayPaths:
-            selection.mode === 'explicit'
-              ? [...selection.paths]
-              : sortedFolders
-                  .map((folder) => folder.path)
-                  .filter((path) => !selection.excludedPaths.has(path)),
-          selectionIdentity: selection,
-          listingRevision: snapshotListingRevision,
-          expectedIdentities,
-          ...(useCommittedIdentities ? { useCommittedIdentities: true } : {}),
-        };
+        toggleSnapshot = built.snapshot;
         if (bulkMutationInFlight.current) {
           const running = runningToggle.current;
           if (!running || !sameToggleSelection(running, toggleSnapshot)) {
@@ -722,12 +388,7 @@ export function useFolderGridBulk({
                 current.action,
                 current.execution,
                 committedPaths ?? undefined,
-                () =>
-                  clearFolderBulkPendingDesired(
-                    current.execution.gameId,
-                    current.overlayPaths,
-                    current.execution.intentRevision ?? 0,
-                  ),
+                () => clearFolderDesiredForSnapshot(current),
                 committedIdentities,
               );
               committedIdentities = result.expected_identities ?? undefined;
@@ -739,22 +400,14 @@ export function useFolderGridBulk({
                 : null;
             } catch (error) {
               completedToggleReceipt.current = null;
-              clearFolderBulkPendingDesired(
-                current.execution.gameId,
-                current.overlayPaths,
-                current.execution.intentRevision ?? 0,
-              );
+              clearFolderDesiredForSnapshot(current);
               await handleError(error);
               committedPaths = null;
             }
             next = pendingToggle.current;
             pendingToggle.current = null;
             if (next && committedPaths === null) {
-              clearFolderBulkPendingDesired(
-                next.execution.gameId,
-                next.overlayPaths,
-                next.execution.intentRevision ?? 0,
-              );
+              clearFolderDesiredForSnapshot(next);
               toast.error(t('common:errors.explorer_snapshot_expired'));
               break;
             }
@@ -782,9 +435,7 @@ export function useFolderGridBulk({
       finishBulkMutation,
       listingRevision,
       queryClient,
-      selection,
       selectionStable,
-      sortedFolders,
       t,
     ],
   );

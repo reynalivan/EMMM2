@@ -23,6 +23,7 @@ export interface DownloadProgressEvent {
 // Runtime download status event
 export interface DownloadStatusEvent {
   id: string;
+  game_id?: string;
   status: DownloadStatus;
   /** Present on queue creation when the backend can provide the persisted row. */
   download?: BrowserDownloadItem;

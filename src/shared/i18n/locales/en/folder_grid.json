@@ -190,6 +190,8 @@
     "apply": "Apply all decisions",
     "resolved": "External folder changes reconciled.",
     "resolve_failed": "Failed to reconcile external folder changes: {{error}}",
+    "candidates_truncated_notice": "Too many candidate folders were detected in this group, so matching as a rename is disabled. Treat these as separate delete and add changes.",
+    "duplicate_previous_path": "Each Rename decision must select a different previous path.",
     "close": "Close"
   }
 }

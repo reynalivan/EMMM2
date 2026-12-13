@@ -35,7 +35,14 @@ export default function ConfirmDialog({
   useDialogSync(dialogRef, open);
 
   return (
-    <dialog ref={dialogRef} className="modal modal-bottom sm:modal-middle" onClose={onCancel}>
+    <dialog
+      ref={dialogRef}
+      className="modal modal-bottom sm:modal-middle"
+      onCancel={(event) => {
+        event.preventDefault();
+        onCancel();
+      }}
+    >
       <div className="modal-box max-w-sm border border-base-content/10 bg-base-100 shadow-none">
         {/* Icon + Title */}
         <div className="flex items-start gap-3">
@@ -54,10 +61,11 @@ export default function ConfirmDialog({
 
         {/* Actions */}
         <div className="modal-action mt-5 gap-2">
-          <button className="btn btn-sm btn-ghost" onClick={onCancel}>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onCancel}>
             {cancelLabel || t('actions.cancel')}
           </button>
           <button
+            type="button"
             className={`btn btn-sm ${danger ? 'btn-error' : 'btn-primary'}`}
             onClick={onConfirm}
           >
@@ -67,9 +75,11 @@ export default function ConfirmDialog({
       </div>
 
       {/* Backdrop closes on click */}
-      <form method="dialog" className="modal-backdrop">
-        <button onClick={onCancel}>{t('actions.close')}</button>
-      </form>
+      <div className="modal-backdrop">
+        <button type="button" onClick={onCancel}>
+          {t('actions.close')}
+        </button>
+      </div>
     </dialog>
   );
 }

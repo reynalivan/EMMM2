@@ -8,7 +8,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { commands, sparse } from '@/shared/api/tauri/bindings';
 import { useActiveGame } from '@/entities/game';
-import { detailsKeys, thumbnailKeys } from '@/entities/mod';
+import { folderThumbnailInvalidationKeys } from '@/entities/mod';
 import { publishRuntimeDescriptor } from '@/shared/lib/queryRefresh';
 import { applyRuntimeEffects } from '@/features/workspace-runtime/@x/mod-runtime';
 import {
@@ -21,7 +21,7 @@ import { useAppStore } from '@/app/store';
 import { applyRuntimePathInvalidationMutationResult } from '@/features/workspace-runtime/@x/mod-runtime';
 import { notifyCommittedMutationSyncWarning } from '@/shared/lib/committedMutationWarning';
 
-export const activeModConflictKeys = {
+const activeModConflictKeys = {
   all: ['conflicts'] as const,
   conflicts: (gameId: string | undefined) => [...activeModConflictKeys.all, gameId] as const,
   ignoredGroups: (gameId: string | undefined) =>
@@ -59,10 +59,7 @@ export function useUpdateModThumbnail() {
       commands.updateModThumbnail(params.gameId, params.folderPath, params.sourcePath),
     onSuccess: async (_data, variables) => {
       const descriptor = buildQueryInvalidationDescriptor(
-        [
-          thumbnailKeys.folder(variables.folderPath),
-          detailsKeys.previewImages(variables.folderPath),
-        ],
+        [...folderThumbnailInvalidationKeys(variables.folderPath)],
         [],
       );
       applyRuntimeEffects(queryClient, descriptor);
@@ -105,10 +102,7 @@ export function useDeleteModThumbnail() {
     },
     onSuccess: async (_data, variables) => {
       const descriptor = buildQueryInvalidationDescriptor(
-        [
-          thumbnailKeys.folder(variables.folderPath),
-          detailsKeys.previewImages(variables.folderPath),
-        ],
+        [...folderThumbnailInvalidationKeys(variables.folderPath)],
         [],
       );
       applyRuntimeEffects(queryClient, descriptor);
@@ -125,10 +119,7 @@ export function usePasteThumbnail() {
       commands.pasteThumbnail(params.gameId, params.folderPath, params.imageData),
     onSuccess: async (_data, variables) => {
       const descriptor = buildQueryInvalidationDescriptor(
-        [
-          thumbnailKeys.folder(variables.folderPath),
-          detailsKeys.previewImages(variables.folderPath),
-        ],
+        [...folderThumbnailInvalidationKeys(variables.folderPath)],
         [],
       );
       applyRuntimeEffects(queryClient, descriptor);

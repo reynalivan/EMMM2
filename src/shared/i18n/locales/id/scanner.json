@@ -258,6 +258,8 @@
     "load_ignored_failed": "Tidak dapat memuat grup konflik yang diabaikan: {{error}}",
     "retry_ignored": "Muat ulang",
     "empty_unresolved": "Tidak ada konflik dalam antrean.",
+    "empty_resolved": "Belum ada grup yang diselesaikan.",
+    "overlap_summary": "Ringkasan tumpang tindih",
     "empty_ignored": "Tidak ada grup konflik yang diabaikan.",
     "runtime_keys": "{{count}} kunci runtime",
     "mod_locations": "{{count}} lokasi mod",

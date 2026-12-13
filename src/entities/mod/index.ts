@@ -4,6 +4,11 @@ export type {
   ModViewerExternalChangeKind,
   ModViewerExternalReview,
 } from './model/modHealth';
-export { detailsKeys, modHealthKeys, thumbnailKeys } from './model/queryKeys';
+export {
+  detailsKeys,
+  folderThumbnailInvalidationKeys,
+  modHealthKeys,
+  thumbnailKeys,
+} from './model/queryKeys';
 export { useThumbnail } from './api/useThumbnail';
 export { ModThumbnail } from './ui/ModThumbnail';

@@ -19,7 +19,6 @@ import { useTranslation } from 'react-i18next';
 import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import type { WorkspaceObjectNode } from '@/entities/workspace';
 import { cn, getFileUrl } from '../../../shared/lib/utils';
-import { useActiveGame } from '@/entities/game';
 import { useThumbnail } from '@/entities/mod';
 import { buildWorkspaceSwitchPolicy } from '@/features/workspace-runtime';
 import { WorkspaceSwitchLabel } from '@/features/workspace-runtime';
@@ -66,6 +65,8 @@ interface ObjectRowItemProps extends React.HTMLAttributes<HTMLDivElement> {
   /** An enable/disable switch for this object is waiting on the backend. */
   isSwitchPending?: boolean;
   pendingDesiredEnabled?: boolean;
+  activeGameId?: string;
+  activeGameModPath?: string;
 }
 
 function ObjectRowItemInner({
@@ -80,16 +81,17 @@ function ObjectRowItemInner({
   onToggleBulkSelect,
   isSwitchPending = false,
   pendingDesiredEnabled,
+  activeGameId,
+  activeGameModPath,
   ...rest
 }: ObjectRowItemProps) {
   const { t } = useTranslation(['objects', 'common']);
-  const { activeGame } = useActiveGame();
 
   // Dynamic thumbnail: resolve from physical folder (same as FolderGrid)
   const absFolderPath =
-    activeGame?.mod_path && obj.folder_path ? `${activeGame.mod_path}/${obj.folder_path}` : null;
+    activeGameModPath && obj.folder_path ? `${activeGameModPath}/${obj.folder_path}` : null;
   const { data: dynamicThumb } = useThumbnail(
-    activeGame?.id || '',
+    activeGameId || '',
     absFolderPath ?? '',
     !!absFolderPath,
   );
@@ -356,12 +358,21 @@ export default memo(
     prev.obj.enabled_count === next.obj.enabled_count &&
     prev.obj.is_pinned === next.obj.is_pinned &&
     prev.obj.is_object_disabled === next.obj.is_object_disabled &&
+    prev.obj.is_effectively_active === next.obj.is_effectively_active &&
     prev.obj.has_naming_conflict === next.obj.has_naming_conflict &&
+    prev.obj.switch_state === next.obj.switch_state &&
+    prev.obj.switch_reason === next.obj.switch_reason &&
+    prev.obj.inactive_reason === next.obj.inactive_reason &&
+    prev.obj.capabilities === next.obj.capabilities &&
     prev.obj.thumbnail_path === next.obj.thumbnail_path &&
     prev.obj.metadata === next.obj.metadata &&
+    prev.activeGameId === next.activeGameId &&
+    prev.activeGameModPath === next.activeGameModPath &&
     prev.isMobile === next.isMobile &&
     prev.isSelected === next.isSelected &&
     prev.isDropTarget === next.isDropTarget &&
     prev.isBulkSelected === next.isBulkSelected &&
+    prev.isSwitchPending === next.isSwitchPending &&
+    prev.pendingDesiredEnabled === next.pendingDesiredEnabled &&
     prev.className === next.className,
 );

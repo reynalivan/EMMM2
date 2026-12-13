@@ -13,7 +13,7 @@ function normalizeKeywords(values: string[]): string[] {
 export default function PrivacyTab() {
   const { t } = useTranslation(['settings', 'common']);
   const { settings, saveSettingsAsync } = useSettings();
-  const { addToast } = useToastStore();
+  const addToast = useToastStore((state) => state.addToast);
   const [keywordInput, setKeywordInput] = useState('');
 
   if (!settings) return <div>{t('common:status.loading')}</div>;

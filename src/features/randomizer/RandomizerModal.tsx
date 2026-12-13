@@ -1,5 +1,4 @@
 import { formatAppError } from '../../shared/lib/appError';
-import { convertFileSrc } from '@tauri-apps/api/core';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -14,15 +13,9 @@ import { RefreshCw, Check, CheckSquare, Square, X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { publishRuntimeDescriptor } from '@/shared/lib/queryRefresh';
 import { applyRuntimeEffects } from '@/features/workspace-runtime/@x/randomizer';
-import {
-  buildRuntimeMutationDescriptor,
-  buildRefreshDescriptor,
-  buildWorkspacePathRewritesDescriptor,
-} from '@/features/workspace-runtime/@x/randomizer';
-import type { WorkspaceImpact } from '@/entities/workspace';
+import { buildWorkspacePathRewritesDescriptor } from '@/features/workspace-runtime/@x/randomizer';
 import { useAppStore } from '@/app/store';
 import { toast } from '@/shared/ui/toast';
-import { ModThumbnail } from '@/entities/mod';
 
 interface RandomizerModalProps {
   open: boolean;
@@ -30,44 +23,13 @@ interface RandomizerModalProps {
   gameId: string;
 }
 
-const RANDOMIZER_CATEGORIES: ReadonlyArray<{
-  value: StableCategory;
-  translationKey: 'character' | 'weapon' | 'ui' | 'other';
-}> = [
-  { value: 'Character', translationKey: 'character' },
-  { value: 'Weapon', translationKey: 'weapon' },
-  { value: 'UI', translationKey: 'ui' },
-  { value: 'Other', translationKey: 'other' },
-];
-
-function defaultScope(): RandomizerScope {
-  return { categories: ['Character'], include_unclassified: false };
-}
-
-function categoryLabel(objectType: string | null, t: (key: string) => string): string {
-  switch (objectType) {
-    case 'Character':
-      return t('randomizer.scope_character');
-    case 'Weapon':
-      return t('randomizer.scope_weapon');
-    case 'UI':
-      return t('randomizer.scope_ui');
-    case 'Other':
-      return t('randomizer.scope_other');
-    default:
-      return t('randomizer.scope_unclassified');
-  }
-}
-
-function buildBackupCollectionName(): string {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  const hh = String(now.getHours()).padStart(2, '0');
-  const min = String(now.getMinutes()).padStart(2, '0');
-  return `Backup before shuffle ${yyyy}-${mm}-${dd} ${hh}:${min}`;
-}
+import {
+  buildBackupCollectionName,
+  buildRandomizerRefreshDescriptor,
+  defaultScope,
+  RANDOMIZER_CATEGORIES,
+} from './randomizerHelpers';
+import { RandomizerProposalList } from './RandomizerProposalList';
 
 export default function RandomizerModal({ open, onClose, gameId }: RandomizerModalProps) {
   const { t } = useTranslation('collections');
@@ -265,15 +227,17 @@ export default function RandomizerModal({ open, onClose, gameId }: RandomizerMod
   };
 
   const toggleKeepCurrent = (proposal: RandomModProposal) => {
+    if (applying) return;
+    const isCurrentlyLocked = lockedObjectIds.has(proposal.object_id);
     setLockedObjectIds((current) => {
       const next = new Set(current);
-      if (next.has(proposal.object_id)) next.delete(proposal.object_id);
+      if (isCurrentlyLocked) next.delete(proposal.object_id);
       else next.add(proposal.object_id);
       return next;
     });
     setSelectedModIds((current) => {
       const next = new Set(current);
-      if (lockedObjectIds.has(proposal.object_id)) next.add(proposal.mod_id);
+      if (isCurrentlyLocked) next.add(proposal.mod_id);
       else next.delete(proposal.mod_id);
       return next;
     });
@@ -338,7 +302,6 @@ export default function RandomizerModal({ open, onClose, gameId }: RandomizerMod
             ? { collection_name: backupName.trim() }
             : null,
       });
-      if (sessionRef.current !== session) return;
       applyRuntimeEffects(
         queryClient,
         buildWorkspacePathRewritesDescriptor(result.impact.rewrites, []),
@@ -356,7 +319,9 @@ export default function RandomizerModal({ open, onClose, gameId }: RandomizerMod
         );
       }
       if (result.history_warning) toast.error(result.history_warning);
-      onClose();
+      if (sessionRef.current === session) {
+        onClose();
+      }
     } catch (e) {
       if (sessionRef.current === session) setError(formatAppError(e));
     } finally {
@@ -373,7 +338,16 @@ export default function RandomizerModal({ open, onClose, gameId }: RandomizerMod
     !!preview && (preview.unsafe_mod_names.length > 0 || preview.runtime_conflicts.length > 0);
 
   return (
-    <dialog ref={dialogRef} className="modal bg-overlay-mask" onClose={onClose}>
+    <dialog
+      ref={dialogRef}
+      className="modal bg-overlay-mask"
+      onCancel={(event) => {
+        if (applying) event.preventDefault();
+      }}
+      onClose={() => {
+        if (!applying) onClose();
+      }}
+    >
       <div className="modal-box relative flex max-h-[90vh] w-11/12 max-w-2xl flex-col overflow-y-auto border border-base-content/10 bg-base-100 shadow-none">
         <button
           className="btn btn-sm btn-circle absolute right-2 top-2 z-10"
@@ -453,78 +427,28 @@ export default function RandomizerModal({ open, onClose, gameId }: RandomizerMod
                 </span>
               </div>
 
-              {proposals.map((proposal) => {
-                const isLocked = lockedObjectIds.has(proposal.object_id);
-                const isSelected = !isLocked && selectedModIds.has(proposal.mod_id);
-                return (
-                  <div
-                    key={proposal.mod_id}
-                    className={`flex cursor-pointer items-center gap-4 rounded-xl border p-3 transition-[background-color,border-color,opacity] duration-150 ${
-                      isSelected
-                        ? 'bg-primary/10 border-primary/30'
-                        : 'bg-base-100 border-base-300 opacity-60 hover:opacity-100'
-                    }`}
-                    onClick={() => toggleSelection(proposal)}
-                  >
-                    <div className="text-primary mt-1">
-                      {isSelected ? <CheckSquare size={20} /> : <Square size={20} />}
-                    </div>
-
-                    <ModThumbnail
-                      gameId={gameId}
-                      thumbnailSrc={
-                        proposal.thumbnail_path ? convertFileSrc(proposal.thumbnail_path) : null
-                      }
-                      sizeClassName="size-10"
-                    />
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1 min-w-0">
-                        <p className="truncate text-sm font-medium text-base-content">
-                          {proposal.object_name}
-                        </p>
-                        <span className="badge badge-outline badge-xs shrink-0">
-                          {categoryLabel(proposal.object_type, t)}
-                        </span>
-                        <span className="badge badge-ghost badge-xs shrink-0">
-                          {proposal.mode === 'exclusive'
-                            ? t('randomizer.mode_exclusive')
-                            : t('randomizer.mode_additive')}
-                        </span>
-                      </div>
-                      <h4 className="font-semibold text-sm truncate" title={proposal.name}>
-                        {proposal.name}
-                      </h4>
-                      {proposal.active_mod_names.length > 0 && (
-                        <p className="text-xs opacity-60 truncate">
-                          {t('randomizer.current_mods', {
-                            names: proposal.active_mod_names.join(', '),
-                          })}
-                        </p>
-                      )}
-                    </div>
-                    {proposal.active_mod_names.length > 0 && (
-                      <button
-                        type="button"
-                        className={`btn btn-xs ${isLocked ? 'btn-outline' : 'btn-ghost'}`}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          toggleKeepCurrent(proposal);
-                        }}
-                        disabled={applying || reviewing}
-                      >
-                        {isLocked ? t('randomizer.keeping_current') : t('randomizer.keep_current')}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
+              <RandomizerProposalList
+                gameId={gameId}
+                proposals={proposals}
+                lockedObjectIds={lockedObjectIds}
+                selectedModIds={selectedModIds}
+                applying={applying}
+                reviewing={reviewing}
+                onToggleSelection={toggleSelection}
+                onToggleKeepCurrent={toggleKeepCurrent}
+              />
             </div>
           ) : (
-            <div className="flex h-full min-h-70 flex-col items-center justify-center gap-3 px-6 py-10 text-center">
-              <RefreshCw size={44} className="text-base-content/15" aria-hidden="true" />
-              <p className="max-w-sm text-sm text-base-content/60">{t('randomizer.empty_desc')}</p>
-            </div>
+            <RandomizerProposalList
+              gameId={gameId}
+              proposals={proposals}
+              lockedObjectIds={lockedObjectIds}
+              selectedModIds={selectedModIds}
+              applying={applying}
+              reviewing={reviewing}
+              onToggleSelection={toggleSelection}
+              onToggleKeepCurrent={toggleKeepCurrent}
+            />
           )}
         </div>
 
@@ -677,12 +601,4 @@ export default function RandomizerModal({ open, onClose, gameId }: RandomizerMod
       </form>
     </dialog>
   );
-}
-
-function buildRandomizerRefreshDescriptor(impact: WorkspaceImpact) {
-  if (impact.refresh_scopes.length > 0) {
-    return buildRefreshDescriptor(impact.refresh_scopes);
-  }
-
-  return buildRuntimeMutationDescriptor(['folderSwitch', 'collectionsCatalog']);
 }

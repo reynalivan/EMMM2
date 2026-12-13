@@ -136,10 +136,9 @@ export function buildRuntimeMutationDescriptor(
   return buildRefreshDescriptor(uniqueEvents);
 }
 
-// Rewrite descriptors no longer drop thumbnails: the thumbnail cache is
-// identity-keyed (DISABLED prefix stripped), so a toggle's old path resolves
-// to the SAME live entry — dropping it would force a pointless regeneration.
-// A real rename orphans the old key instead, and gcTime collects it.
+// Rewrite descriptors migrate cached thumbnail query entries when the old and
+// new canonical paths differ so toggles/renames avoid redundant IPC & skeleton flash
+// without overwriting a distinct coexisting collision folder's cache entry.
 export function buildPathRewriteDescriptor(
   oldPath: string,
   newPath: string,

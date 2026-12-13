@@ -1,5 +1,5 @@
 import { CheckCircle2, CircleMinus, Heart, Pin } from 'lucide-react';
-import { Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DashboardPayload } from '../model/dashboard';
 
@@ -23,13 +23,8 @@ const CATEGORY_SERIES = [
   'color-mix(in srgb, var(--color-base-content) 18%, var(--color-base-200))',
 ];
 
-const CHART_TOOLTIP_STYLE = {
-  backgroundColor: 'var(--color-base-200)',
-  border: '1px solid var(--color-base-300)',
-  borderRadius: '0.5rem',
-  fontSize: '0.875rem',
-  boxShadow: 'none',
-};
+const DONUT_RADIUS = 63;
+const DONUT_CIRCUMFERENCE = 2 * Math.PI * DONUT_RADIUS;
 
 export function DashboardCharts({ stats, categoryDistribution }: DashboardChartsProps) {
   return (
@@ -46,11 +41,38 @@ function CategoryDistributionChart({
   categoryDistribution: DashboardPayload['category_distribution'];
 }) {
   const { t } = useTranslation(['dashboard']);
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const chartData = categoryDistribution.map((slice) => ({
     ...slice,
     category:
       slice.category === 'Unassigned object' ? t('charts.unassigned_objects') : slice.category,
   }));
+  const totalCount = chartData.reduce((sum, item) => sum + item.count, 0);
+  const activeSlice = hoveredIndex !== null ? chartData[hoveredIndex] : null;
+  const gap = chartData.length > 1 ? 3 : 0;
+  const segments = chartData.reduce<
+    Array<{
+      category: string;
+      count: number;
+      segmentLength: number;
+      dashOffset: number;
+      nextOffset: number;
+      color: string;
+    }>
+  >((acc, { category, count }, index) => {
+    const startOffset = acc.length > 0 ? acc[acc.length - 1].nextOffset : 0;
+    const fraction = totalCount > 0 ? count / totalCount : 0;
+    const arcLength = fraction * DONUT_CIRCUMFERENCE;
+    acc.push({
+      category,
+      count,
+      segmentLength: Math.max(0, arcLength - gap),
+      dashOffset: -startOffset,
+      nextOffset: startOffset + arcLength,
+      color: CATEGORY_SERIES[index % CATEGORY_SERIES.length],
+    });
+    return acc;
+  }, []);
 
   return (
     <div className="card rounded-xl border border-base-content/8 bg-base-200/70">
@@ -59,42 +81,60 @@ function CategoryDistributionChart({
           <h2 className="card-title text-sm font-semibold text-base-content/70">
             {t('charts.category_title')}
           </h2>
+          {activeSlice && (
+            <span className="rounded-lg border border-base-300 bg-base-200 px-2 py-0.5 text-xs text-base-content">
+              {activeSlice.category}: {activeSlice.count}
+            </span>
+          )}
         </div>
         {categoryDistribution.length > 0 ? (
-          <div className="h-60 min-w-0 sm:h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={chartData}
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={48}
-                  outerRadius={78}
-                  paddingAngle={4}
-                  dataKey="count"
-                  nameKey="category"
-                  isAnimationActive={false}
+          <div className="flex h-60 flex-col items-center justify-center gap-3 sm:h-64">
+            <svg
+              data-testid="pie-chart"
+              role="img"
+              aria-label={t('charts.category_title')}
+              viewBox="0 0 200 200"
+              className="h-44 w-44 shrink-0"
+            >
+              <g transform="rotate(-90 100 100)">
+                {segments.map(({ category, count, segmentLength, dashOffset, color }, index) => (
+                  <circle
+                    key={category}
+                    cx="100"
+                    cy="100"
+                    r={DONUT_RADIUS}
+                    fill="none"
+                    stroke={color}
+                    strokeWidth={hoveredIndex === index ? 32 : 28}
+                    strokeDasharray={`${segmentLength} ${DONUT_CIRCUMFERENCE}`}
+                    strokeDashoffset={dashOffset}
+                    className="cursor-pointer transition-[stroke-width] duration-150"
+                    onMouseEnter={() => setHoveredIndex(index)}
+                    onMouseLeave={() => setHoveredIndex(null)}
+                  >
+                    <title>{`${category}: ${count}`}</title>
+                  </circle>
+                ))}
+              </g>
+            </svg>
+            <ul className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-base-content">
+              {chartData.map(({ category, count }, index) => (
+                <li
+                  key={category}
+                  className="flex items-center gap-1.5"
+                  onMouseEnter={() => setHoveredIndex(index)}
+                  onMouseLeave={() => setHoveredIndex(null)}
                 >
-                  {chartData.map(({ category }, index) => (
-                    <Cell
-                      key={category}
-                      fill={CATEGORY_SERIES[index % CATEGORY_SERIES.length]}
-                      stroke="var(--color-base-100)"
-                      strokeWidth={2}
-                    />
-                  ))}
-                </Pie>
-                <Tooltip
-                  contentStyle={CHART_TOOLTIP_STYLE}
-                  itemStyle={{ color: 'var(--color-base-content)' }}
-                />
-                <Legend
-                  verticalAlign="bottom"
-                  height={36}
-                  wrapperStyle={{ fontSize: 12, color: 'var(--color-base-content)' }}
-                />
-              </PieChart>
-            </ResponsiveContainer>
+                  <span
+                    className="inline-block h-2.5 w-2.5 rounded-xs"
+                    style={{ backgroundColor: CATEGORY_SERIES[index % CATEGORY_SERIES.length] }}
+                    aria-hidden="true"
+                  />
+                  <span>{category}</span>
+                  <span className="text-base-content/50">({count})</span>
+                </li>
+              ))}
+            </ul>
           </div>
         ) : (
           <div className="flex h-60 items-center justify-center text-base-content/40 sm:h-64">

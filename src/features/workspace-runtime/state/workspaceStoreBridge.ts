@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { selectWorkspaceRuntimeState } from './workspaceStoreSelectors';
 import { useAppStore } from '@/app/store';
@@ -15,6 +15,18 @@ export function getWorkspaceRuntimeState(): WorkspaceRuntimeState {
 
 export function dispatchWorkspaceRuntimeEvent(event: WorkspaceRuntimeEvent): WorkspaceRuntimeState {
   return useAppStore.getState().dispatchWorkspaceRuntime(event);
+}
+
+export function focusWorkspaceObject(folderPath: string): void {
+  dispatchWorkspaceRuntimeEvent({ type: 'OBJECT_FOCUSED', folderPath });
+}
+
+export function navigateWorkspaceExplorer(currentPath: string[], explorerSubPath?: string): void {
+  dispatchWorkspaceRuntimeEvent({
+    type: 'EXPLORER_NAVIGATED',
+    currentPath,
+    explorerSubPath,
+  });
 }
 
 export function useWorkspaceRuntimeSelector<T>(selector: (state: WorkspaceRuntimeState) => T): T {
@@ -66,12 +78,15 @@ export function useWorkspaceRuntime() {
     [],
   );
 
-  return {
-    state: runtimeState,
-    dispatch,
-    focusObject,
-    navigateExplorer,
-    selectMod,
-    clearSelection,
-  };
+  return useMemo(
+    () => ({
+      state: runtimeState,
+      dispatch,
+      focusObject,
+      navigateExplorer,
+      selectMod,
+      clearSelection,
+    }),
+    [clearSelection, dispatch, focusObject, navigateExplorer, runtimeState, selectMod],
+  );
 }

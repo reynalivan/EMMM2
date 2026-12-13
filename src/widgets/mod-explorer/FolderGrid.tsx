@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import FolderGridToolbar from './components/FolderGridToolbar';
 import FolderGridBanners from './components/FolderGridBanners';
 import FolderGridModals from './modals/FolderGridModals';
@@ -130,6 +130,11 @@ export default function FolderGrid() {
     observer.observe(chrome);
     return () => observer.disconnect();
   }, []);
+
+  const existingFolderNames = useMemo(
+    () => (isCreateFolderOpen ? (folderGrid.rawFolders?.map((folder) => folder.name) ?? []) : []),
+    [folderGrid.rawFolders, isCreateFolderOpen],
+  );
 
   return (
     <div
@@ -269,7 +274,7 @@ export default function FolderGrid() {
         currentPath={typeof currentPath === 'string' ? currentPath : undefined}
         objects={objects}
         createFolderOpen={isCreateFolderOpen}
-        existingFolderNames={folderGrid.rawFolders?.map((folder) => folder.name) ?? []}
+        existingFolderNames={existingFolderNames}
         isCreatingFolder={isCreatingFolder}
         closeCreateFolderDialog={closeCreateFolderDialog}
         handleCreateFolder={handleCreateFolder}

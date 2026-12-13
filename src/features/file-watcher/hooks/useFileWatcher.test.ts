@@ -577,10 +577,19 @@ describe('applyDiskReconcileResult', () => {
     );
     await Promise.resolve();
 
-    expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: runtimeQueryKeys.thumbnails,
-      refetchType: 'active',
-    });
+    const predicateCalls = (
+      queryClient.invalidateQueries as ReturnType<typeof vi.fn>
+    ).mock.calls.filter(([arg]) => typeof arg?.predicate === 'function');
+    expect(
+      predicateCalls.some(([arg]) =>
+        arg.predicate({ queryKey: ['thumbnails', 'e:/mods/albedo/skin1', 'game-1'] }),
+      ),
+    ).toBe(true);
+    expect(
+      predicateCalls.some(([arg]) =>
+        arg.predicate({ queryKey: ['thumbnails', 'e:/mods/amber/skin1', 'game-1'] }),
+      ),
+    ).toBe(false);
   });
 
   it('refreshes metadata and preview queries when a runtime file changes on disk', async () => {

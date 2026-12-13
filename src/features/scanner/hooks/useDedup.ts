@@ -19,7 +19,7 @@ import { useDedupScanStore } from '../stores/useDedupScanStore';
  * Query key factory for dedup cache management.
  * Ensures proper cache invalidation and refetch coordination.
  */
-export const dedupKeys = {
+const dedupKeys = {
   all: ['dedup'] as const,
   report: (gameId: string) => [...dedupKeys.all, 'report', gameId] as const,
   ignored: (gameId: string) => [...dedupKeys.all, 'ignored', gameId] as const,

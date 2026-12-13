@@ -1,5 +1,5 @@
 import { useDialogSync } from '../../shared/lib/hooks/useDialogSync';
-import { AlertTriangle, MoreHorizontal, Search, X } from 'lucide-react';
+import { AlertTriangle, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ConflictInfo } from '@/entities/workspace';
@@ -10,6 +10,7 @@ import {
 import { commands } from '../../shared/api/tauri/bindings';
 import { formatAppError } from '../../shared/lib/appError';
 import ConflictGroupCard from './ConflictGroupCard';
+import ConflictGroupListSidebar from './ConflictGroupListSidebar';
 import { confirmedDisabledPaths, isConflictGroupResolved } from './conflictApplyResult';
 import {
   chooseConflictModSetWinner,
@@ -71,6 +72,11 @@ export default function ConflictModal({
   const [filter, setFilter] = useState<ConflictFilter>('unresolved');
   const [selectedGroupKeys, setSelectedGroupKeys] = useState<ReadonlySet<string>>(new Set());
   const [groupSearch, setGroupSearch] = useState('');
+  const sessionRef = useRef(0);
+
+  useEffect(() => {
+    sessionRef.current += 1;
+  }, [gameId, open]);
 
   useDialogSync(dialogRef, open);
 
@@ -172,6 +178,7 @@ export default function ConflictModal({
   const handleIgnoreGroups = async (groups: ConflictModSet[], ignored: boolean) => {
     if (isInteractionDisabled || groups.length === 0) return;
 
+    const session = sessionRef.current;
     setActionError(null);
     try {
       await ignoredGroupsMutation.mutateAsync({
@@ -179,6 +186,7 @@ export default function ConflictModal({
         modPathGroups: groups.map((group) => group.modPaths),
         ignored,
       });
+      if (sessionRef.current !== session) return;
       const groupPaths = new Set(groups.flatMap((group) => group.modPaths));
       const affectedKeys = new Set(groups.map((group) => group.key));
       const otherPaths = new Set(
@@ -199,6 +207,7 @@ export default function ConflictModal({
         return next;
       });
     } catch (error) {
+      if (sessionRef.current !== session) return;
       setActionError(
         t('scanner:conflict_modal.ignore_failed', {
           error: formatAppError(error),
@@ -208,10 +217,12 @@ export default function ConflictModal({
   };
 
   const synchronizeConflicts = async () => {
+    const session = sessionRef.current;
     const latest = await (refreshConflicts
       ? refreshConflicts()
       : commands.getActiveModConflicts(gameId));
     const remaining = groupConflictsByModSet(latest);
+    if (sessionRef.current !== session) return remaining;
     const remainingPaths = new Set(remaining.flatMap((group) => group.modPaths));
     setDecisions((current) => new Map([...current].filter(([path]) => remainingPaths.has(path))));
     const completed = unresolvedConflictSets.filter((group) =>
@@ -273,6 +284,7 @@ export default function ConflictModal({
       return;
     }
 
+    const session = sessionRef.current;
     setIsSubmitting(true);
     setActionError(null);
     setPathErrors(new Map());
@@ -282,6 +294,7 @@ export default function ConflictModal({
         paths: pendingPaths,
         enable: false,
       });
+      if (sessionRef.current !== session) return;
       const failures = new Map(
         result.failures.map((failure) => [failure.path, formatAppError(failure.error)]),
       );
@@ -297,7 +310,9 @@ export default function ConflictModal({
       let remaining: ConflictModSet[];
       try {
         remaining = await synchronizeConflicts();
+        if (sessionRef.current !== session) return;
       } catch (error) {
+        if (sessionRef.current !== session) return;
         setActionError(
           t('scanner:conflict_modal.refresh_failed', { error: formatAppError(error) }),
         );
@@ -312,13 +327,14 @@ export default function ConflictModal({
         setActionError(t('scanner:conflict_modal.apply_incomplete'));
       }
     } catch (error) {
+      if (sessionRef.current !== session) return;
       setActionError(
         t('scanner:conflict_modal.submit_failed', {
           error: formatAppError(error),
         }),
       );
     } finally {
-      setIsSubmitting(false);
+      if (sessionRef.current === session) setIsSubmitting(false);
     }
   };
 
@@ -331,7 +347,7 @@ export default function ConflictModal({
   };
 
   const handleDisable = () => {
-    if (!activeConflictSet || summary.unresolvedCount > 0) return;
+    if (isInteractionDisabled || !activeConflictSet || summary.unresolvedCount > 0) return;
     void applyDisabledPaths(activeConflictSet, summary.disablePaths);
   };
 
@@ -481,196 +497,25 @@ export default function ConflictModal({
                 </p>
               ) : (
                 <div className="grid min-h-0 flex-1 grid-rows-[minmax(10rem,0.38fr)_minmax(0,1fr)] lg:grid-cols-[18rem_minmax(0,1fr)] lg:grid-rows-1">
-                  <aside className="flex min-h-0 flex-col border-b border-base-content/10 lg:border-b-0 lg:border-r lg:pr-4">
-                    <label className="relative mt-3 block shrink-0">
-                      <Search
-                        size={16}
-                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-base-content/45"
-                        aria-hidden="true"
-                      />
-                      <input
-                        type="search"
-                        value={groupSearch}
-                        onChange={(event) => setGroupSearch(event.target.value)}
-                        placeholder={t('scanner:conflict_modal.search_groups')}
-                        aria-label={t('scanner:conflict_modal.search_groups')}
-                        className="input input-sm min-h-10 w-full border-base-content/10 bg-base-200/40 pl-9 text-sm"
-                      />
-                    </label>
-
-                    {filter !== 'resolved' && (
-                      <div className="flex min-h-12 shrink-0 items-center gap-2 border-b border-base-content/10 py-2">
-                        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-xs text-base-content/70">
-                          <input
-                            type="checkbox"
-                            className="checkbox checkbox-warning checkbox-xs"
-                            checked={allDisplayedSelected}
-                            onChange={(event) =>
-                              selectGroups(visibleConflictSets, event.target.checked)
-                            }
-                            disabled={isInteractionDisabled}
-                            aria-label={t('scanner:conflict_modal.select_all')}
-                          />
-                          <span className="truncate">
-                            {t('scanner:conflict_modal.select_all_short')}
-                          </span>
-                        </label>
-                        <span
-                          className="shrink-0 text-xs tabular-nums text-base-content/55"
-                          aria-live="polite"
-                          aria-label={
-                            selectedConflictSets.length > 0
-                              ? t('scanner:conflict_modal.selected_groups', {
-                                  count: selectedConflictSets.length,
-                                })
-                              : t('scanner:conflict_modal.group_count', {
-                                  count: displayedConflictSets.length,
-                                })
-                          }
-                          title={
-                            selectedConflictSets.length > 0
-                              ? t('scanner:conflict_modal.selected_groups', {
-                                  count: selectedConflictSets.length,
-                                })
-                              : t('scanner:conflict_modal.group_count', {
-                                  count: displayedConflictSets.length,
-                                })
-                          }
-                        >
-                          {selectedConflictSets.length > 0
-                            ? selectedConflictSets.length
-                            : displayedConflictSets.length}
-                        </span>
-                        {selectedConflictSets.length > 0 && (
-                          <div className="flex shrink-0 items-center gap-1">
-                            <button
-                              type="button"
-                              className="btn btn-xs btn-ghost px-2"
-                              onClick={() =>
-                                void handleIgnoreGroups(
-                                  selectedConflictSets,
-                                  filter === 'unresolved',
-                                )
-                              }
-                              disabled={isBusy}
-                            >
-                              {t(
-                                `scanner:conflict_modal.${
-                                  filter === 'unresolved'
-                                    ? 'ignore_selected_short'
-                                    : 'restore_selected_short'
-                                }`,
-                                { count: selectedConflictSets.length },
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-xs btn-ghost px-2"
-                              onClick={() => setSelectedGroupKeys(new Set())}
-                              disabled={isInteractionDisabled}
-                              aria-label={t('scanner:conflict_modal.clear_selection')}
-                              title={t('scanner:conflict_modal.clear_selection')}
-                            >
-                              <X size={14} />
-                            </button>
-                          </div>
-                        )}
-                        {filter === 'unresolved' && selectedConflictSets.length === 0 && (
-                          <details className="group relative shrink-0">
-                            <summary
-                              className="btn btn-xs btn-ghost btn-square"
-                              aria-label={t('scanner:conflict_modal.more_actions')}
-                              title={t('scanner:conflict_modal.more_actions')}
-                            >
-                              <MoreHorizontal size={16} />
-                            </summary>
-                            <div className="absolute right-0 top-full z-20 mt-1 min-w-48 rounded-md border border-base-content/10 bg-base-100 p-1 shadow-lg">
-                              <button
-                                type="button"
-                                className="btn btn-sm w-full justify-start btn-ghost text-warning"
-                                onClick={() => {
-                                  if (
-                                    window.confirm(
-                                      t('scanner:conflict_modal.ignore_all_confirm', {
-                                        count: unresolvedConflictSets.length,
-                                      }),
-                                    )
-                                  ) {
-                                    void handleIgnoreGroups(unresolvedConflictSets, true);
-                                  }
-                                }}
-                                disabled={isBusy || unresolvedConflictSets.length === 0}
-                              >
-                                {t('scanner:conflict_modal.ignore_all', {
-                                  count: unresolvedConflictSets.length,
-                                })}
-                              </button>
-                            </div>
-                          </details>
-                        )}
-                      </div>
-                    )}
-
-                    <nav
-                      className="min-h-0 flex-1 overflow-y-auto py-2"
-                      aria-label={t('scanner:conflict_modal.group_list_label')}
-                    >
-                      {visibleConflictSets.length === 0 ? (
-                        <p
-                          className="px-3 py-6 text-center text-sm text-base-content/55"
-                          role="status"
-                        >
-                          {t('scanner:conflict_modal.search_empty')}
-                        </p>
-                      ) : (
-                        visibleConflictSets.map((group) => {
-                          const isActive = group.key === activeConflictSet?.key;
-                          const groupName = getConflictGroupName(group);
-                          return (
-                            <div
-                              key={group.key}
-                              className={`mb-1 flex min-w-0 items-start gap-2 rounded-md px-2 py-2 ${
-                                isActive
-                                  ? 'bg-base-content/8 ring-1 ring-inset ring-base-content/10'
-                                  : 'hover:bg-base-content/5'
-                              }`}
-                            >
-                              {filter !== 'resolved' && (
-                                <input
-                                  type="checkbox"
-                                  className="checkbox checkbox-warning checkbox-xs mt-0.5 shrink-0"
-                                  checked={selectedGroupKeys.has(group.key)}
-                                  onChange={(event) => selectGroups([group], event.target.checked)}
-                                  disabled={isInteractionDisabled}
-                                  aria-label={t('scanner:conflict_modal.select_named_group', {
-                                    name: groupName,
-                                  })}
-                                />
-                              )}
-                              <button
-                                type="button"
-                                disabled={isInteractionDisabled}
-                                onClick={() => setActiveKey(group.key)}
-                                title={groupName}
-                                aria-current={isActive ? 'true' : undefined}
-                                className="min-w-0 flex-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-warning focus-visible:outline-offset-2"
-                              >
-                                <span className="block truncate text-sm font-medium leading-5 text-base-content">
-                                  {groupName}
-                                </span>
-                                <span className="mt-0.5 block truncate text-xs leading-4 text-base-content/55">
-                                  {t('scanner:conflict_modal.group_summary', {
-                                    mods: group.modPaths.length,
-                                    conflicts: group.conflicts.length,
-                                  })}
-                                </span>
-                              </button>
-                            </div>
-                          );
-                        })
-                      )}
-                    </nav>
-                  </aside>
+                  <ConflictGroupListSidebar
+                    filter={filter}
+                    groupSearch={groupSearch}
+                    onGroupSearchChange={setGroupSearch}
+                    displayedConflictSets={displayedConflictSets}
+                    visibleConflictSets={visibleConflictSets}
+                    selectedConflictSets={selectedConflictSets}
+                    unresolvedConflictSets={unresolvedConflictSets}
+                    activeConflictSet={activeConflictSet}
+                    selectedGroupKeys={selectedGroupKeys}
+                    allDisplayedSelected={allDisplayedSelected}
+                    isBusy={isBusy}
+                    isInteractionDisabled={isInteractionDisabled}
+                    getGroupName={getConflictGroupName}
+                    onSelectGroups={selectGroups}
+                    onClearSelection={() => setSelectedGroupKeys(new Set())}
+                    onIgnoreGroups={handleIgnoreGroups}
+                    onSelectActiveKey={setActiveKey}
+                  />
 
                   <section className="min-h-0 overflow-y-auto py-4 lg:pl-5" aria-live="polite">
                     {activeConflictSet && (

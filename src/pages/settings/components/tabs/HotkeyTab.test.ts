@@ -41,7 +41,10 @@ vi.mock('../../../../shared/api/tauri/bindings', () => ({
 }));
 
 vi.mock('@/shared/ui/toast', () => ({
-  useToastStore: () => ({ addToast: vi.fn() }),
+  useToastStore: (selector?: (state: { addToast: ReturnType<typeof vi.fn> }) => unknown) => {
+    const state = { addToast: vi.fn() };
+    return selector ? selector(state) : state;
+  },
 }));
 
 const translate = ((key: string, values?: Record<string, unknown>) =>

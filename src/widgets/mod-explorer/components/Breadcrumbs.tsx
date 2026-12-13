@@ -6,6 +6,7 @@
 import { Folder, Home, Search, Star } from 'lucide-react';
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FocusEvent,
@@ -109,17 +110,21 @@ export default function ExplorerBreadcrumbs({
         ]
     : path.map((label, realIndex) => ({ label, realIndex }));
   const previousPathIndex = path.length - 2;
-  const previousFolders = [...previousFolderItems]
-    .filter((folder) =>
-      folder.name.toLocaleLowerCase().includes(previousFolderSearch.toLocaleLowerCase()),
-    )
-    .sort((left, right) => {
-      if (left.is_favorite !== right.is_favorite) {
-        return left.is_favorite ? -1 : 1;
-      }
+  const previousFolders = useMemo(() => {
+    if (!isPreviousFolderOpen) {
+      return [];
+    }
+    const query = previousFolderSearch.toLocaleLowerCase();
+    return [...previousFolderItems]
+      .filter((folder) => folder.name.toLocaleLowerCase().includes(query))
+      .sort((left, right) => {
+        if (left.is_favorite !== right.is_favorite) {
+          return left.is_favorite ? -1 : 1;
+        }
 
-      return left.name.localeCompare(right.name, undefined, { sensitivity: 'base' });
-    });
+        return left.name.localeCompare(right.name, undefined, { sensitivity: 'base' });
+      });
+  }, [isPreviousFolderOpen, previousFolderItems, previousFolderSearch]);
 
   const closePreviousFolder = () => setIsPreviousFolderOpen(false);
 

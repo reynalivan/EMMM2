@@ -7,6 +7,8 @@ export type QueryRefetchType = 'active' | 'inactive' | 'all' | 'none';
 
 export const runtimeQueryKeys = {
   workspaceViewModel: ['workspace', 'mods'] as const,
+  workspaceStructure: ['workspace', 'mods', 'structure'] as const,
+  workspacePreviews: ['workspace', 'mods', 'preview'] as const,
   folderStructure: ['mod-folders'] as const,
   folderMetadata: ['mod-folders'] as const,
   objectRows: ['objects', 'list'] as const,
@@ -33,11 +35,13 @@ export type RuntimeRefreshScope = keyof typeof runtimeQueryKeys;
 interface RefreshRuntimeQueriesOptions {
   refetchType?: QueryRefetchType;
   scopes: RuntimeRefreshScope[];
+  skipExplorerPages?: boolean;
 }
 
 interface PublishRuntimeEventsOptions {
   refetchType?: QueryRefetchType;
   events: RuntimeRefreshEvent[];
+  skipExplorerPages?: boolean;
 }
 
 interface PendingRuntimeRefresh {
@@ -46,6 +50,7 @@ interface PendingRuntimeRefresh {
   reject: (error: unknown) => void;
   refetchType: QueryRefetchType;
   scopes: Set<RuntimeRefreshScope>;
+  skipExplorerPages: boolean;
 }
 
 const runtimeEventScopes: Record<RuntimeRefreshEvent, RuntimeRefreshScope[]> = {
@@ -59,8 +64,8 @@ const runtimeEventScopes: Record<RuntimeRefreshEvent, RuntimeRefreshScope[]> = {
     'previewDetails',
   ],
   folderMetadataChanged: ['workspaceViewModel', 'folderMetadata', 'previewDetails'],
-  previewChanged: ['workspaceViewModel', 'previewDetails'],
-  thumbnailChanged: ['workspaceViewModel', 'thumbnails', 'previewDetails'],
+  previewChanged: ['previewDetails'],
+  thumbnailChanged: ['thumbnails', 'previewDetails'],
   conflictsChanged: ['conflicts'],
   runtimeStateChanged: ['collectionRuntime', 'workspaceViewModel', 'objectRows', 'objectCounts'],
   collectionsChanged: ['collections', 'collectionRuntime'],
@@ -125,6 +130,10 @@ function mergeRefetchType(current: QueryRefetchType, next: QueryRefetchType): Qu
   return 'all';
 }
 
+function isNonExplorerPageWorkspaceQuery(query: Query): boolean {
+  return query.queryKey[2] !== 'explorer-page';
+}
+
 async function refreshRuntimeQueriesNow(
   queryClient: QueryClient,
   options: RefreshRuntimeQueriesOptions,
@@ -137,6 +146,9 @@ async function refreshRuntimeQueriesNow(
     queryClient.invalidateQueries({
       queryKey,
       refetchType,
+      ...(options.skipExplorerPages && queryKey === runtimeQueryKeys.workspaceViewModel
+        ? { predicate: isNonExplorerPageWorkspaceQuery }
+        : {}),
     }),
   );
 
@@ -151,6 +163,7 @@ function scheduleRuntimeRefresh(
   const current = pendingRuntimeRefreshes.get(queryClient);
   if (current) {
     current.refetchType = mergeRefetchType(current.refetchType, nextRefetchType);
+    current.skipExplorerPages = current.skipExplorerPages && Boolean(options.skipExplorerPages);
     for (const scope of options.scopes) {
       current.scopes.add(scope);
     }
@@ -171,6 +184,7 @@ function scheduleRuntimeRefresh(
     reject: rejectPromise,
     refetchType: nextRefetchType,
     scopes: new Set(options.scopes),
+    skipExplorerPages: Boolean(options.skipExplorerPages),
   };
 
   pendingRuntimeRefreshes.set(queryClient, pending);
@@ -185,6 +199,7 @@ function scheduleRuntimeRefresh(
     void refreshRuntimeQueriesNow(queryClient, {
       scopes: [...latest.scopes],
       refetchType: latest.refetchType,
+      skipExplorerPages: latest.skipExplorerPages,
     })
       .then(() => {
         latest.resolve();
@@ -205,6 +220,7 @@ async function publishRuntimeEvents(
   await scheduleRuntimeRefresh(queryClient, {
     scopes,
     refetchType: options.refetchType,
+    skipExplorerPages: options.skipExplorerPages,
   });
 }
 
@@ -212,9 +228,19 @@ async function publishRuntimeEvents(
 export async function cancelRuntimeDescriptorQueries(
   queryClient: QueryClient,
   descriptor: RuntimeEffectDescriptor,
+  options?: { skipExplorerPages?: boolean },
 ): Promise<void> {
   const queryKeys = queryKeysForScopes(scopesForEvents(descriptor.refreshEvents));
-  await Promise.all(queryKeys.map((queryKey) => queryClient.cancelQueries({ queryKey })));
+  await Promise.all(
+    queryKeys.map((queryKey) =>
+      queryClient.cancelQueries({
+        queryKey,
+        ...(options?.skipExplorerPages && queryKey === runtimeQueryKeys.workspaceViewModel
+          ? { predicate: isNonExplorerPageWorkspaceQuery }
+          : {}),
+      }),
+    ),
+  );
 }
 
 export async function publishQueryScopes(
@@ -260,6 +286,7 @@ export async function publishRuntimeDescriptor(
   queryClient: QueryClient,
   descriptor: RuntimeEffectDescriptor,
   refetchType: QueryRefetchType = 'active',
+  options?: { skipExplorerPages?: boolean },
 ): Promise<void> {
   if (descriptor.refreshEvents.length === 0) {
     return;
@@ -268,5 +295,6 @@ export async function publishRuntimeDescriptor(
   await publishRuntimeEvents(queryClient, {
     events: descriptor.refreshEvents,
     refetchType,
+    skipExplorerPages: options?.skipExplorerPages,
   });
 }

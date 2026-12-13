@@ -1,6 +1,7 @@
+import { ProcessedInboxSection } from './components/ProcessedInboxSection';
+import { ReadyInboxSection } from './components/ReadyInboxSection';
 import { listen } from '@tauri-apps/api/event';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { Archive, PackageOpen, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -18,19 +19,12 @@ import {
   ModInboxTabs,
   NoGameState,
 } from './ModInboxChrome';
-import { EmptyState, ProcessedSourceRow, ReadyEntryRow } from './ModInboxRows';
 import { openProcessedDestinationInApp } from './navigation';
-import type {
-  ModInboxEntry,
-  ModInboxSnapshot,
-  ProcessedModInboxDestination,
-  ProcessedModInboxSource,
-} from './types';
+import type { ModInboxSnapshot, ProcessedModInboxDestination } from './types';
 import {
   WorkspacePageContent,
   WorkspacePageFrame,
 } from '@/shared/ui/components/layout/WorkspacePageFrame';
-import VirtualList from '@/shared/ui/components/ui/VirtualList';
 import WorkspacePanelSkeleton from '@/shared/ui/components/ui/WorkspacePanelSkeleton';
 
 const WATCHER_REFRESH_DEBOUNCE_MS = 600;
@@ -43,9 +37,6 @@ interface InboxRefreshSlot {
   pending: boolean;
   promise: Promise<void>;
 }
-
-const getReadyEntryKey = (entry: ModInboxEntry) => entry.entryKey;
-const getProcessedSourceKey = (source: ProcessedModInboxSource) => source.sourceId;
 
 export default function ModInboxPage() {
   const { t } = useTranslation('mod_inbox');
@@ -464,122 +455,29 @@ export default function ModInboxPage() {
             }
           >
             {activeTab === 'ready' ? (
-              <section className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col">
-                {snapshot.readyEntries.length === 0 ? (
-                  <EmptyState
-                    icon={<PackageOpen size={34} />}
-                    title={t('ready.empty_title')}
-                    description={t('ready.empty_description')}
-                  />
-                ) : readyUsesVirtualList ? (
-                  <VirtualList
-                    items={snapshot.readyEntries}
-                    getItemKey={getReadyEntryKey}
-                    estimateSize={() => 104}
-                    ariaLabel={t('tabs.ready')}
-                    initialOffset={getReadyScrollOffset}
-                    onScrollOffsetChange={saveReadyScrollOffset}
-                    className="pr-1 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-base-content/20"
-                    renderItem={(entry) => (
-                      <div className="pb-3">
-                        <ReadyEntryRow
-                          entry={entry}
-                          selected={readySelection.has(entry.entryKey)}
-                          onToggle={() => toggleSelection(entry.entryKey, setReadySelection)}
-                          onResume={() => {
-                            if (entry.pendingBatchId) {
-                              openImportBatchWizard({
-                                kind: 'existing',
-                                batchId: entry.pendingBatchId,
-                              });
-                            }
-                          }}
-                        />
-                      </div>
-                    )}
-                  />
-                ) : (
-                  <div className="space-y-3">
-                    {snapshot.readyEntries.map((entry) => (
-                      <ReadyEntryRow
-                        key={entry.entryKey}
-                        entry={entry}
-                        selected={readySelection.has(entry.entryKey)}
-                        onToggle={() => toggleSelection(entry.entryKey, setReadySelection)}
-                        onResume={() => {
-                          if (entry.pendingBatchId) {
-                            openImportBatchWizard({
-                              kind: 'existing',
-                              batchId: entry.pendingBatchId,
-                            });
-                          }
-                        }}
-                      />
-                    ))}
-                  </div>
-                )}
-              </section>
+              <ReadyInboxSection
+                entries={snapshot.readyEntries}
+                readySelection={readySelection}
+                usesVirtualList={readyUsesVirtualList}
+                initialOffset={getReadyScrollOffset}
+                onScrollOffsetChange={saveReadyScrollOffset}
+                onToggleSelection={(key) => toggleSelection(key, setReadySelection)}
+                onResumeBatch={(batchId) => openImportBatchWizard({ kind: 'existing', batchId })}
+              />
             ) : (
-              <section className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col">
-                {processedSelection.size > 0 && (
-                  <div className="flex min-h-10 justify-end">
-                    <button
-                      type="button"
-                      className="btn btn-error btn-outline btn-sm gap-2"
-                      onClick={() => setConfirmDelete(true)}
-                    >
-                      <Trash2 size={15} />
-                      {t('processed.delete_selected', { count: processedSelection.size })}
-                    </button>
-                  </div>
-                )}
-
-                {snapshot.processedSources.length === 0 ? (
-                  <EmptyState
-                    icon={<Archive size={34} />}
-                    title={t('processed.empty_title')}
-                    description={t('processed.empty_description')}
-                  />
-                ) : processedUsesVirtualList ? (
-                  <VirtualList
-                    items={snapshot.processedSources}
-                    getItemKey={getProcessedSourceKey}
-                    estimateSize={() => 190}
-                    ariaLabel={t('tabs.processed')}
-                    initialOffset={getProcessedScrollOffset}
-                    onScrollOffsetChange={saveProcessedScrollOffset}
-                    className="pr-1 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-base-content/20"
-                    renderItem={(source) => (
-                      <div className="pb-3">
-                        <ProcessedSourceRow
-                          source={source}
-                          selected={processedSelection.has(source.sourceId)}
-                          onToggle={() => toggleSelection(source.sourceId, setProcessedSelection)}
-                          onOpenInApp={(destination) => void openDestinationInApp(destination)}
-                          onOpenInExplorer={(destination) =>
-                            void commands.openInExplorer(activeGameId, destination.placedPath)
-                          }
-                        />
-                      </div>
-                    )}
-                  />
-                ) : (
-                  <div className="space-y-3">
-                    {snapshot.processedSources.map((source) => (
-                      <ProcessedSourceRow
-                        key={source.sourceId}
-                        source={source}
-                        selected={processedSelection.has(source.sourceId)}
-                        onToggle={() => toggleSelection(source.sourceId, setProcessedSelection)}
-                        onOpenInApp={(destination) => void openDestinationInApp(destination)}
-                        onOpenInExplorer={(destination) =>
-                          void commands.openInExplorer(activeGameId, destination.placedPath)
-                        }
-                      />
-                    ))}
-                  </div>
-                )}
-              </section>
+              <ProcessedInboxSection
+                sources={snapshot.processedSources}
+                processedSelection={processedSelection}
+                usesVirtualList={processedUsesVirtualList}
+                initialOffset={getProcessedScrollOffset}
+                onScrollOffsetChange={saveProcessedScrollOffset}
+                onToggleSelection={(sourceId) => toggleSelection(sourceId, setProcessedSelection)}
+                onDeleteSelected={() => setConfirmDelete(true)}
+                onOpenInApp={(destination) => void openDestinationInApp(destination)}
+                onOpenInExplorer={(destination) =>
+                  void commands.openInExplorer(activeGameId, destination.placedPath)
+                }
+              />
             )}
           </WorkspacePageContent>
         </>

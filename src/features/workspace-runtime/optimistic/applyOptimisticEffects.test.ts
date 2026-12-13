@@ -87,4 +87,36 @@ describe('applyRuntimeEffects', () => {
     expect(state.explorerSubPath).toBe('ALBEDO/Variants');
     expect(state.currentPath).toEqual(['ALBEDO', 'Variants']);
   });
+
+  it('migrates cached thumbnail queries on path rewrite without overwriting existing collision targets', () => {
+    const oldKey = thumbnailKeys.folder('E:/Mods/ALBEDO/DISABLED Variant', 'game-1');
+    const newKey = thumbnailKeys.folder('E:/Mods/ALBEDO/Variant', 'game-1');
+    queryClient.setQueryData(oldKey, 'asset://localhost/thumb.webp');
+
+    applyRuntimeEffects(
+      queryClient,
+      buildPathRewriteDescriptor(
+        'E:/Mods/ALBEDO/DISABLED Variant',
+        'E:/Mods/ALBEDO/Variant',
+        [],
+      ),
+    );
+
+    expect(queryClient.getQueryData(newKey)).toBe('asset://localhost/thumb.webp');
+    expect(queryClient.getQueryData(oldKey)).toBeUndefined();
+
+    // Existing target entry must not be overwritten on collision
+    queryClient.setQueryData(newKey, 'asset://localhost/existing.webp');
+    queryClient.setQueryData(oldKey, 'asset://localhost/other.webp');
+    applyRuntimeEffects(
+      queryClient,
+      buildPathRewriteDescriptor(
+        'E:/Mods/ALBEDO/DISABLED Variant',
+        'E:/Mods/ALBEDO/Variant',
+        [],
+      ),
+    );
+    expect(queryClient.getQueryData(newKey)).toBe('asset://localhost/existing.webp');
+    expect(queryClient.getQueryData(oldKey)).toBeUndefined();
+  });
 });

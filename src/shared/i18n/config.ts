@@ -19,38 +19,6 @@ import layoutEn from '../../shared/i18n/locales/en/layout.json';
 import matchWizardEn from '../../shared/i18n/locales/en/match_wizard.json';
 import modInboxEn from '../../shared/i18n/locales/en/mod_inbox.json';
 
-import commonId from '../../shared/i18n/locales/id/common.json';
-import welcomeId from '../../shared/i18n/locales/id/welcome.json';
-import onboardingId from '../../shared/i18n/locales/id/onboarding.json';
-import dashboardId from '../../shared/i18n/locales/id/dashboard.json';
-import gridId from '../../shared/i18n/locales/id/grid.json';
-import objectsId from '../../shared/i18n/locales/id/objects.json';
-import browserId from '../../shared/i18n/locales/id/browser.json';
-import scannerId from '../../shared/i18n/locales/id/scanner.json';
-import collectionsId from '../../shared/i18n/locales/id/collections.json';
-import settingsId from '../../shared/i18n/locales/id/settings.json';
-import folderGridId from '../../shared/i18n/locales/id/folder_grid.json';
-import previewId from '../../shared/i18n/locales/id/preview.json';
-import layoutId from '../../shared/i18n/locales/id/layout.json';
-import matchWizardId from '../../shared/i18n/locales/id/match_wizard.json';
-import modInboxId from '../../shared/i18n/locales/id/mod_inbox.json';
-
-import commonZh from '../../shared/i18n/locales/zh/common.json';
-import welcomeZh from '../../shared/i18n/locales/zh/welcome.json';
-import onboardingZh from '../../shared/i18n/locales/zh/onboarding.json';
-import dashboardZh from '../../shared/i18n/locales/zh/dashboard.json';
-import gridZh from '../../shared/i18n/locales/zh/grid.json';
-import objectsZh from '../../shared/i18n/locales/zh/objects.json';
-import browserZh from '../../shared/i18n/locales/zh/browser.json';
-import scannerZh from '../../shared/i18n/locales/zh/scanner.json';
-import collectionsZh from '../../shared/i18n/locales/zh/collections.json';
-import settingsZh from '../../shared/i18n/locales/zh/settings.json';
-import folderGridZh from '../../shared/i18n/locales/zh/folder_grid.json';
-import previewZh from '../../shared/i18n/locales/zh/preview.json';
-import layoutZh from '../../shared/i18n/locales/zh/layout.json';
-import matchWizardZh from '../../shared/i18n/locales/zh/match_wizard.json';
-import modInboxZh from '../../shared/i18n/locales/zh/mod_inbox.json';
-
 const resources = {
   en: {
     common: commonEn,
@@ -69,41 +37,149 @@ const resources = {
     match_wizard: matchWizardEn,
     mod_inbox: modInboxEn,
   },
-  id: {
-    common: commonId,
-    welcome: welcomeId,
-    onboarding: onboardingId,
-    dashboard: dashboardId,
-    grid: gridId,
-    objects: objectsId,
-    browser: browserId,
-    scanner: scannerId,
-    collections: collectionsId,
-    settings: settingsId,
-    folder_grid: folderGridId,
-    preview: previewId,
-    layout: layoutId,
-    match_wizard: matchWizardId,
-    mod_inbox: modInboxId,
+};
+
+type DynamicLocale = 'id' | 'zh';
+
+const LOCALE_LOADERS: Record<
+  DynamicLocale,
+  () => Promise<Record<string, Record<string, unknown>>>
+> = {
+  id: async () => {
+    const [
+      common,
+      welcome,
+      onboarding,
+      dashboard,
+      grid,
+      objects,
+      browser,
+      scanner,
+      collections,
+      settings,
+      folder_grid,
+      preview,
+      layout,
+      match_wizard,
+      mod_inbox,
+    ] = await Promise.all([
+      import('../../shared/i18n/locales/id/common.json'),
+      import('../../shared/i18n/locales/id/welcome.json'),
+      import('../../shared/i18n/locales/id/onboarding.json'),
+      import('../../shared/i18n/locales/id/dashboard.json'),
+      import('../../shared/i18n/locales/id/grid.json'),
+      import('../../shared/i18n/locales/id/objects.json'),
+      import('../../shared/i18n/locales/id/browser.json'),
+      import('../../shared/i18n/locales/id/scanner.json'),
+      import('../../shared/i18n/locales/id/collections.json'),
+      import('../../shared/i18n/locales/id/settings.json'),
+      import('../../shared/i18n/locales/id/folder_grid.json'),
+      import('../../shared/i18n/locales/id/preview.json'),
+      import('../../shared/i18n/locales/id/layout.json'),
+      import('../../shared/i18n/locales/id/match_wizard.json'),
+      import('../../shared/i18n/locales/id/mod_inbox.json'),
+    ]);
+    return {
+      common: common.default,
+      welcome: welcome.default,
+      onboarding: onboarding.default,
+      dashboard: dashboard.default,
+      grid: grid.default,
+      objects: objects.default,
+      browser: browser.default,
+      scanner: scanner.default,
+      collections: collections.default,
+      settings: settings.default,
+      folder_grid: folder_grid.default,
+      preview: preview.default,
+      layout: layout.default,
+      match_wizard: match_wizard.default,
+      mod_inbox: mod_inbox.default,
+    };
   },
-  zh: {
-    common: commonZh,
-    welcome: welcomeZh,
-    onboarding: onboardingZh,
-    dashboard: dashboardZh,
-    grid: gridZh,
-    objects: objectsZh,
-    browser: browserZh,
-    scanner: scannerZh,
-    collections: collectionsZh,
-    settings: settingsZh,
-    folder_grid: folderGridZh,
-    preview: previewZh,
-    layout: layoutZh,
-    match_wizard: matchWizardZh,
-    mod_inbox: modInboxZh,
+  zh: async () => {
+    const [
+      common,
+      welcome,
+      onboarding,
+      dashboard,
+      grid,
+      objects,
+      browser,
+      scanner,
+      collections,
+      settings,
+      folder_grid,
+      preview,
+      layout,
+      match_wizard,
+      mod_inbox,
+    ] = await Promise.all([
+      import('../../shared/i18n/locales/zh/common.json'),
+      import('../../shared/i18n/locales/zh/welcome.json'),
+      import('../../shared/i18n/locales/zh/onboarding.json'),
+      import('../../shared/i18n/locales/zh/dashboard.json'),
+      import('../../shared/i18n/locales/zh/grid.json'),
+      import('../../shared/i18n/locales/zh/objects.json'),
+      import('../../shared/i18n/locales/zh/browser.json'),
+      import('../../shared/i18n/locales/zh/scanner.json'),
+      import('../../shared/i18n/locales/zh/collections.json'),
+      import('../../shared/i18n/locales/zh/settings.json'),
+      import('../../shared/i18n/locales/zh/folder_grid.json'),
+      import('../../shared/i18n/locales/zh/preview.json'),
+      import('../../shared/i18n/locales/zh/layout.json'),
+      import('../../shared/i18n/locales/zh/match_wizard.json'),
+      import('../../shared/i18n/locales/zh/mod_inbox.json'),
+    ]);
+    return {
+      common: common.default,
+      welcome: welcome.default,
+      onboarding: onboarding.default,
+      dashboard: dashboard.default,
+      grid: grid.default,
+      objects: objects.default,
+      browser: browser.default,
+      scanner: scanner.default,
+      collections: collections.default,
+      settings: settings.default,
+      folder_grid: folder_grid.default,
+      preview: preview.default,
+      layout: layout.default,
+      match_wizard: match_wizard.default,
+      mod_inbox: mod_inbox.default,
+    };
   },
 };
+
+const loadedLocales = new Set<string>(['en']);
+const inFlightLoads = new Map<DynamicLocale, Promise<void>>();
+
+export async function ensureLocaleLoaded(language: string): Promise<void> {
+  const normalized = language.split('-')[0] as DynamicLocale;
+  if (normalized !== 'id' && normalized !== 'zh') return;
+  if (loadedLocales.has(normalized)) return;
+
+  const existing = inFlightLoads.get(normalized);
+  if (existing) return existing;
+
+  const loadPromise = (async () => {
+    const bundles = await LOCALE_LOADERS[normalized]();
+    for (const [namespace, bundle] of Object.entries(bundles)) {
+      i18n.addResourceBundle(normalized, namespace, bundle, true, true);
+    }
+    loadedLocales.add(normalized);
+  })().finally(() => {
+    inFlightLoads.delete(normalized);
+  });
+
+  inFlightLoads.set(normalized, loadPromise);
+  return loadPromise;
+}
+
+export async function changeAppLanguage(language: string): Promise<void> {
+  await ensureLocaleLoaded(language);
+  await i18n.changeLanguage(language);
+}
 
 i18n
   .use(LanguageDetector)
@@ -112,6 +188,9 @@ i18n
     resources,
     fallbackLng: 'en',
     debug: false,
+    react: {
+      bindI18nStore: 'added',
+    },
     interpolation: {
       escapeValue: false,
     },
@@ -134,6 +213,18 @@ i18n
     ],
     defaultNS: 'common',
   });
+
+i18n.on('languageChanged', (lng) => {
+  ensureLocaleLoaded(lng).catch((error) => {
+    console.error(`Failed to load locale bundle for ${lng}:`, error);
+  });
+});
+
+if (i18n.language) {
+  ensureLocaleLoaded(i18n.language).catch((error) => {
+    console.error(`Failed to load initial locale bundle for ${i18n.language}:`, error);
+  });
+}
 
 export const namespaces = [
   'common',

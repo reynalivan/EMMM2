@@ -266,6 +266,7 @@ export default function ObjectListToolbar({
             onClick={() => {
               onClearFilters();
               onSelectObjectType(null);
+              onStatusFilterChange('all');
             }}
             title={t('states.clear_filters')}
           >

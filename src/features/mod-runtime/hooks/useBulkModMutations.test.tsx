@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   buildWorkspacePathRewritesDescriptor: vi.fn(() => ({})),
   cancelRuntimeDescriptorQueries: vi.fn(),
   publishRuntimeDescriptor: vi.fn(),
+  ensureWorkspaceProjectionListener: vi.fn(),
+  scheduleWorkspaceSwitchRefresh: vi.fn(),
   toastSuccess: vi.fn(
     (_message: string, _duration?: number) =>
       `favorite-toast-${mocks.toastSuccess.mock.calls.length}`,
@@ -47,6 +49,10 @@ vi.mock('@/features/workspace-runtime/@x/mod-runtime', async (importOriginal) =>
     openBulkFileLockErrorDialog: vi.fn(() => false),
     openBulkFileInUseRetryDialog: vi.fn(() => false),
     nextWorkspaceIntentRevision: vi.fn(() => 123),
+    ensureWorkspaceProjectionListener: (...args: unknown[]) =>
+      mocks.ensureWorkspaceProjectionListener(...args),
+    scheduleWorkspaceSwitchRefresh: (...args: unknown[]) =>
+      mocks.scheduleWorkspaceSwitchRefresh(...args),
   };
 });
 
@@ -97,6 +103,8 @@ describe('bulk mod mutations', () => {
     useAppStore.setState({ activeGameId: 'game-1' });
     mocks.cancelRuntimeDescriptorQueries.mockResolvedValue(undefined);
     mocks.publishRuntimeDescriptor.mockResolvedValue(undefined);
+    mocks.ensureWorkspaceProjectionListener.mockResolvedValue(true);
+    mocks.scheduleWorkspaceSwitchRefresh.mockResolvedValue(undefined);
   });
 
   it('assigns a unique operation ID to the backend batch', async () => {
@@ -111,6 +119,7 @@ describe('bulk mod mutations', () => {
       });
     });
 
+    expect(mocks.ensureWorkspaceProjectionListener).toHaveBeenCalledTimes(1);
     expect(mocks.bulkToggleMods).toHaveBeenCalledWith(
       'game-1',
       ['E:/Mods/DISABLED Blue'],
@@ -119,6 +128,13 @@ describe('bulk mod mutations', () => {
       123,
       null,
       null,
+    );
+    expect(mocks.scheduleWorkspaceSwitchRefresh).toHaveBeenCalledWith(
+      expect.any(QueryClient),
+      expect.objectContaining({
+        gameId: 'game-1',
+        affectedPaths: ['E:/Mods/Blue'],
+      }),
     );
   });
 
@@ -359,7 +375,7 @@ describe('bulk mod mutations', () => {
   it('settles the mutation without waiting for background cache revalidation', async () => {
     let finishRefresh!: () => void;
     mocks.bulkToggleMods.mockResolvedValue(bulkResult);
-    mocks.publishRuntimeDescriptor.mockReturnValue(
+    mocks.scheduleWorkspaceSwitchRefresh.mockReturnValue(
       new Promise<void>((resolve) => {
         finishRefresh = resolve;
       }),
@@ -375,10 +391,10 @@ describe('bulk mod mutations', () => {
     });
 
     expect(result.current.isPending).toBe(false);
-    expect(mocks.cancelRuntimeDescriptorQueries.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.applyRuntimeEffects.mock.invocationCallOrder[0],
+    expect(mocks.applyRuntimeEffects.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.scheduleWorkspaceSwitchRefresh.mock.invocationCallOrder[0],
     );
-    await waitFor(() => expect(mocks.publishRuntimeDescriptor).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.scheduleWorkspaceSwitchRefresh).toHaveBeenCalled());
     finishRefresh();
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '../../../tests/testing/test-utils';
+import { fireEvent, render, screen } from '../../../tests/testing/test-utils';
 import { ModThumbnail } from './ModThumbnail';
 
 const mockUseThumbnail = vi.fn();
@@ -40,5 +40,23 @@ describe('ModThumbnail', () => {
 
     expect(container.querySelector('img')).toBeNull();
     expect(screen.getByTestId('icon-imageoff')).toBeInTheDocument();
+  });
+
+  it('resets error state when thumbnailSrc changes after a failed load', () => {
+    mockUseThumbnail.mockReturnValue({ data: null, isLoading: false });
+
+    const { container, rerender } = render(
+      <ModThumbnail gameId="g-1" thumbnailSrc="asset://broken-thumb" sizeClassName="size-10" />,
+    );
+
+    const img = container.querySelector('img');
+    expect(img).not.toBeNull();
+    fireEvent.error(img!);
+    expect(container.querySelector('img')).toBeNull();
+
+    rerender(
+      <ModThumbnail gameId="g-1" thumbnailSrc="asset://repaired-thumb" sizeClassName="size-10" />,
+    );
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('asset://repaired-thumb');
   });
 });

@@ -13,7 +13,7 @@ const MOD_VIEWER_RELEASE_URL = 'https://github.com/drelymk/mod_viewer/releases/l
 
 export default function IntegrationsTab() {
   const { t } = useTranslation('settings');
-  const { addToast } = useToastStore();
+  const addToast = useToastStore((state) => state.addToast);
   const { settings, setModViewerExecutable } = useSettings();
   const [pendingExecutable, setPendingExecutable] = useState<string | null>(null);
   const executable = settings?.external_tools?.mod_viewer_executable ?? null;

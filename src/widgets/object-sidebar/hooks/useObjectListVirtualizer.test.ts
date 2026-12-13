@@ -340,4 +340,29 @@ describe('useObjectListVirtualizer', () => {
 
     act(() => animationFrameCallbacks[0]?.(0));
   });
+
+  it('preserves input order for non-name sorts while keeping pinned items first', () => {
+    const dateOrdered: WorkspaceObjectNode[] = [
+      { ...mockObjects[0], name: 'Zeta', is_pinned: false },
+      { ...mockObjects[1], name: 'Alpha', is_pinned: true },
+    ];
+    const { result } = renderHook(() =>
+      useObjectListVirtualizer({
+        objects: [
+          dateOrdered[0],
+          { ...mockObjects[1], id: '6', name: 'Beta', is_pinned: false },
+          dateOrdered[1],
+        ],
+        schema: mockSchema as unknown as import('@/entities/game-object/model/object').GameSchema,
+        selectedObjectFolderPath: null,
+        isMobile: false,
+        sortBy: 'date',
+      }),
+    );
+
+    const rows = result.current.flatObjectItems
+      .filter((item) => item.type === 'row')
+      .map((item) => item.obj.name);
+    expect(rows.slice(0, 3)).toEqual(['Alpha', 'Zeta', 'Beta']);
+  });
 });

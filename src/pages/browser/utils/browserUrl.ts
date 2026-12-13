@@ -45,7 +45,11 @@ export function tabDisplayLabel(tab: BrowserTab): string | null {
     return tab.title;
   }
   if (tab.url) {
-    return new URL(tab.url).hostname;
+    try {
+      return new URL(tab.url).hostname || tab.url;
+    } catch {
+      return tab.url;
+    }
   }
   return null;
 }

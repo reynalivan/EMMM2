@@ -48,7 +48,8 @@ const useAppUpdaterStore = create<AppUpdaterState>((set, get) => ({
   },
 
   downloadAndInstall: async () => {
-    if (!get().update || get().operation.kind !== 'idle') return;
+    const targetUpdate = get().update;
+    if (!targetUpdate || get().operation.kind !== 'idle') return;
     const operation: UpdaterOperation = { kind: 'installing' };
     set({ operation, error: null, progress: { downloaded: 0, total: null } });
     try {
@@ -77,11 +78,11 @@ const useAppUpdaterStore = create<AppUpdaterState>((set, get) => ({
           });
         }
       };
-      await commands.installAppUpdate(progressChannel);
+      await commands.installAppUpdate(targetUpdate.version, progressChannel);
       // A successful install exits/restarts the app; retain admission until then.
     } catch (e) {
       if (get().operation !== operation) return;
-      set({ error: formatAppError(e), operation: IDLE_OPERATION });
+      set({ error: formatAppError(e), operation: IDLE_OPERATION, progress: null });
     }
   },
 

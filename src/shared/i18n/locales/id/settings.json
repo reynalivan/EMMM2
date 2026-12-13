@@ -422,6 +422,21 @@
         "not_required": "Tidak diperlukan",
         "sent": "Terkirim: {{binding}}",
         "manual": "Manual: {{binding}}"
+      },
+      "preview": {
+        "show": "Pratinjau overlay",
+        "hide": "Sembunyikan pratinjau",
+        "refresh": "Muat ulang pratinjau",
+        "namespace": "Renderer",
+        "renderer_ready": "TextPrinter siap",
+        "renderer_missing": "TextPrinter tidak ditemukan",
+        "slots": "Slot",
+        "panels_label": "Panel overlay yang dihasilkan",
+        "tier": "Tier sentinel",
+        "confidence": "Kecocokan",
+        "sources": "Mod",
+        "empty": "Belum ada mod aktif yang menghasilkan panel KeyViewer.",
+        "unmatched_mods": "Mod aktif tanpa sentinel KeyViewer"
       }
     },
     "reset": "Atur Ulang Semua ke Default",

@@ -52,9 +52,19 @@ export function useDropImportFlow({ objects }: DropDeps) {
   );
 
   const handleDropOnNewObjectSubmit = useCallback(
-    async (newObjectId: string, _objectName: string, paths: string[]) =>
-      openSpecificImport(newObjectId, paths),
-    [openSpecificImport],
+    async (newObjectId: string, _objectName: string, paths: string[]) => {
+      if (!activeGame || paths.length === 0) return;
+      openImportBatchWizard({
+        kind: 'sources',
+        gameId: activeGame.id,
+        flow: 'specific_import',
+        targetMode: 'specific',
+        targetObjectId: newObjectId,
+        targetSubpath: null,
+        paths,
+      });
+    },
+    [activeGame],
   );
 
   return {

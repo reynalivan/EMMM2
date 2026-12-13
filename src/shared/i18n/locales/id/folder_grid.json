@@ -190,6 +190,8 @@
     "apply": "Terapkan semua keputusan",
     "resolved": "Perubahan folder eksternal berhasil direconcile.",
     "resolve_failed": "Gagal mereconcile perubahan folder eksternal: {{error}}",
+    "candidates_truncated_notice": "Terlalu banyak kandidat folder terdeteksi di grup ini sehingga opsi rename dinonaktifkan. Perlakukan sebagai delete dan add yang terpisah.",
+    "duplicate_previous_path": "Setiap keputusan Rename harus memilih path sebelumnya yang berbeda.",
     "close": "Tutup"
   }
 }

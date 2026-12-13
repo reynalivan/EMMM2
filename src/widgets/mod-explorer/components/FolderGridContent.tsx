@@ -135,11 +135,12 @@ export default function FolderGridContent({
                       folderConflictScopes,
                     );
                     const folderMutationsDisabled = mutationsDisabled || protectedByConflict;
+                    const isSelected = isPathSelected(folder.path);
                     return (
                       <div key={folder.path} className="h-full min-w-0">
                         <FolderCard
                           folder={folder}
-                          isSelected={isPathSelected(folder.path)}
+                          isSelected={isSelected}
                           isActive={selectedModPath === folder.path}
                           onNavigate={handleNavigate}
                           onActivate={activateGridItem}
@@ -153,7 +154,7 @@ export default function FolderGridContent({
                           onRename={handleRenameRequest}
                           onDelete={handleDeleteRequest}
                           isFocused={focusedId === folder.path}
-                          selectionSize={selectedCount}
+                          selectionSize={isSelected ? selectedCount : 0}
                           onBulkToggle={handleBulkToggle}
                           onBulkDelete={handleBulkDeleteRequest}
                           onBulkTag={handleBulkTagRequest}
@@ -189,6 +190,7 @@ export default function FolderGridContent({
               folderConflictScopes,
             );
             const folderMutationsDisabled = mutationsDisabled || protectedByConflict;
+            const isSelected = isPathSelected(folder.path);
             return (
               <div
                 key={folder.path}
@@ -200,12 +202,12 @@ export default function FolderGridContent({
               >
                 <FolderListRow
                   item={folder}
-                  isSelected={isPathSelected(folder.path)}
+                  isSelected={isSelected}
                   isActive={selectedModPath === folder.path}
                   onActivate={activateGridItem}
                   toggleSelection={toggleGridSelection}
                   onToggleEnabled={handleToggleEnabledGuarded}
-                  selectionSize={selectedCount}
+                  selectionSize={isSelected ? selectedCount : 0}
                   onBulkToggle={handleBulkToggle}
                   onBulkDelete={handleBulkDeleteRequest}
                   onBulkTag={handleBulkTagRequest}

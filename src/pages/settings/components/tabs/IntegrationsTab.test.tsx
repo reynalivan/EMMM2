@@ -36,7 +36,10 @@ vi.mock('@/shared/api/tauri/bindings', () => ({
 }));
 
 vi.mock('@/shared/ui/toast', () => ({
-  useToastStore: () => ({ addToast: mockAddToast }),
+  useToastStore: (selector?: (state: { addToast: typeof mockAddToast }) => unknown) => {
+    const state = { addToast: mockAddToast };
+    return selector ? selector(state) : state;
+  },
 }));
 
 describe('IntegrationsTab', () => {

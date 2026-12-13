@@ -8,7 +8,8 @@ interface ProgressChannel {
 
 const { checkAppUpdate, installAppUpdate } = vi.hoisted(() => ({
   checkAppUpdate: vi.fn<() => Promise<AppUpdateInfo | null>>(),
-  installAppUpdate: vi.fn<(channel: ProgressChannel) => Promise<void>>(),
+  installAppUpdate:
+    vi.fn<(expectedVersion: string | null, channel: ProgressChannel) => Promise<void>>(),
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -162,7 +163,8 @@ describe('useAppUpdater', () => {
       void first.result.current.downloadAndInstall();
     });
     expect(installAppUpdate).toHaveBeenCalledTimes(1);
-    const channel = installAppUpdate.mock.calls[0][0];
+    expect(installAppUpdate.mock.calls[0][0]).toBe(AVAILABLE_UPDATE.version);
+    const channel = installAppUpdate.mock.calls[0][1];
     act(() => {
       channel.onmessage?.({ event: 'Started', data: { contentLength: 100 } });
       channel.onmessage?.({ event: 'Progress', data: { chunkLength: 20 } });
@@ -219,7 +221,7 @@ describe('useAppUpdater', () => {
     act(() => {
       firstCompletion = first.result.current.downloadAndInstall();
     });
-    const oldChannel = installAppUpdate.mock.calls[0][0];
+    const oldChannel = installAppUpdate.mock.calls[0][1];
     first.unmount();
     const { result } = renderHook(() => useAppUpdater());
     await act(async () => {
@@ -236,7 +238,7 @@ describe('useAppUpdater', () => {
       retryCompletion = result.current.downloadAndInstall();
     });
     expect(installAppUpdate).toHaveBeenCalledTimes(2);
-    const newChannel = installAppUpdate.mock.calls[1][0];
+    const newChannel = installAppUpdate.mock.calls[1][1];
     act(() => {
       newChannel.onmessage?.({ event: 'Started', data: { contentLength: 200 } });
       newChannel.onmessage?.({ event: 'Progress', data: { chunkLength: 40 } });
@@ -255,7 +257,7 @@ describe('useAppUpdater', () => {
       newChannel.onmessage?.({ event: 'Progress', data: { chunkLength: 100 } });
     });
     expect(result.current.isInstalling).toBe(false);
-    expect(result.current.progress).toEqual({ downloaded: 40, total: 200 });
+    expect(result.current.progress).toBeNull();
 
     await act(async () => {
       await result.current.checkForUpdate();

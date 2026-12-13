@@ -27,7 +27,7 @@ export function publishDiskReconcileRefresh(
       'objectRows',
     ],
     [result.folders_changed, 'folderStructureOnly'],
-    [thumbnailsChanged, 'thumbnailOnly'],
+    [thumbnailsChanged && result.scan_scope === 'Full', 'thumbnailOnly'],
     [result.runtime_file_changed, 'folderMetadataPreview'],
     [result.collections_changed, 'collectionsCatalog'],
     [dashboardAffected, 'dashboardKeybindings'],

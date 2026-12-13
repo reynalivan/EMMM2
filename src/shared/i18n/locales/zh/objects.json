@@ -222,6 +222,7 @@
     "favorite_removed_one": "已取消收藏 {{count}} 个对象",
     "favorite_removed_other": "已取消收藏 {{count}} 个对象",
     "pin_added_one": "已固定 {{count}} 个对象",
+    "delete_success": "已删除“{{name}}”。",
     "pin_added_other": "已固定 {{count}} 个对象",
     "pin_removed_one": "已取消固定 {{count}} 个对象",
     "pin_removed_other": "已取消固定 {{count}} 个对象",

@@ -126,9 +126,6 @@ const DuplicateReport = forwardRef<DuplicateReportHandle, Props>(function Duplic
             );
           }
         },
-        onError: (err) => {
-          toast.error(t('scanner:report.toast.action_failed', { error: formatAppError(err) }));
-        },
       },
     );
   };

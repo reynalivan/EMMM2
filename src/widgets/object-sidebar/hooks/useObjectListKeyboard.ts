@@ -9,8 +9,19 @@ interface UseObjectListKeyboardInput {
   objects: WorkspaceObjectNode[];
   bulkSelect: ReturnType<typeof useObjectBulkSelect>;
   setActivePane: (pane: 'objectList' | 'folderGrid') => void;
-  handleBulkDelete: (ids: Set<string>) => Promise<void>;
+  onRequestBulkDelete: () => void;
   handleDeleteObject: (id: string) => void;
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  if (target.isContentEditable) {
+    return true;
+  }
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
 
 export function useObjectListKeyboard({
@@ -20,7 +31,7 @@ export function useObjectListKeyboard({
   objects,
   bulkSelect,
   setActivePane,
-  handleBulkDelete,
+  onRequestBulkDelete,
   handleDeleteObject,
 }: UseObjectListKeyboardInput) {
   const onFocus = useCallback(
@@ -34,11 +45,11 @@ export function useObjectListKeyboard({
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      if (activePane !== 'objectList') {
+      if (activePane !== 'objectList' || isEditableTarget(event.target)) {
         return;
       }
 
-      if ((event.ctrlKey || event.metaKey) && event.key === 'a') {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
         event.preventDefault();
         bulkSelect.selectAll();
         return;
@@ -56,7 +67,7 @@ export function useObjectListKeyboard({
 
       if (bulkSelect.isAnySelected) {
         event.preventDefault();
-        void handleBulkDelete(bulkSelect.selectedIds).then(bulkSelect.clearSelection);
+        onRequestBulkDelete();
         return;
       }
 
@@ -77,10 +88,10 @@ export function useObjectListKeyboard({
     [
       activePane,
       bulkSelect,
-      handleBulkDelete,
       handleDeleteObject,
       mutationsDisabled,
       objects,
+      onRequestBulkDelete,
       selectedObjectFolderPath,
     ],
   );

@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
 import { commands } from '../../../shared/api/tauri/bindings';
 import { AlertTriangle, Loader2, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -20,10 +21,12 @@ export function RecoveryDialog({ tasks, onResolved }: RecoveryDialogProps) {
 
   useDialogSync(dialogRef, tasks.length > 0);
 
-  const resolveTasks = async (): Promise<void> => {
-    const remainingTasks = await commands.appStartupCheck();
-    onResolved(remainingTasks);
-  };
+  const resolveMutation = useMutation({
+    mutationFn: async ({ taskId, action }: { taskId: string; action: RecoveryAction }) => {
+      await commands.resolveRecoveryTask(taskId, action);
+      return commands.appStartupCheck();
+    },
+  });
 
   const handleResolve = async (action: RecoveryAction) => {
     if (!primaryTask) {
@@ -32,7 +35,10 @@ export function RecoveryDialog({ tasks, onResolved }: RecoveryDialogProps) {
 
     setPendingAction(action);
     try {
-      await commands.resolveRecoveryTask(primaryTask.id, action);
+      const remainingTasks = await resolveMutation.mutateAsync({
+        taskId: primaryTask.id,
+        action,
+      });
       const successKey =
         action === 'RETRY'
           ? 'recovery.toast.resumed'
@@ -40,7 +46,7 @@ export function RecoveryDialog({ tasks, onResolved }: RecoveryDialogProps) {
             ? 'recovery.toast.rolled_back'
             : 'recovery.toast.ignored';
       toast.success(t(successKey), 5000);
-      await resolveTasks();
+      onResolved(remainingTasks);
     } catch (e) {
       const failureKey =
         action === 'RETRY'

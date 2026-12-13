@@ -222,6 +222,7 @@
     "favorite_removed_one": "Menghapus {{count}} objek dari favorit",
     "favorite_removed_other": "Menghapus {{count}} objek dari favorit",
     "pin_added_one": "Menyematkan {{count}} objek",
+    "delete_success": "Berhasil menghapus \"{{name}}\".",
     "pin_added_other": "Menyematkan {{count}} objek",
     "pin_removed_one": "Melepas sematan {{count}} objek",
     "pin_removed_other": "Melepas sematan {{count}} objek",

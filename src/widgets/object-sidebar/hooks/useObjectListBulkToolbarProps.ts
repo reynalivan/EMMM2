@@ -45,7 +45,9 @@ export function useObjectListBulkToolbarProps({
           return;
         }
 
-        void action(bulkSelect.selectedIds, ...args).then(bulkSelect.clearSelection);
+        void action(bulkSelect.selectedIds, ...args)
+          .then(bulkSelect.clearSelection)
+          .catch(() => undefined);
       };
 
     const openTagModal = (mode: BulkTagModalState['mode']) => () => {

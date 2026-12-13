@@ -12,26 +12,6 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
 }));
 
-// Mock recharts to avoid canvas rendering issues in jsdom
-vi.mock('recharts', () => ({
-  PieChart: ({ children }: { children: React.ReactNode }) => (
-    <svg data-testid="pie-chart">{children}</svg>
-  ),
-  Pie: () => <g data-testid="pie" />,
-  Cell: () => null,
-  BarChart: ({ children }: { children: React.ReactNode }) => (
-    <svg data-testid="bar-chart">{children}</svg>
-  ),
-  Bar: () => <g data-testid="bar" />,
-  XAxis: () => null,
-  YAxis: () => null,
-  Tooltip: () => null,
-  ResponsiveContainer: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="responsive-container">{children}</div>
-  ),
-  Legend: () => null,
-}));
-
 // Mock hooks
 vi.mock('./hooks/useDashboardStats', () => ({
   useDashboardStats: vi.fn(),

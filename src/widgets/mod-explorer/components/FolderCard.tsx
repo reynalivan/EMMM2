@@ -90,7 +90,7 @@ function FolderCardInner({
     typeChip,
     actionNode: actionFolder,
     primaryWarningText,
-    switchPolicy,
+    displayedSwitchPolicy,
     thumbnailSrc,
     thumbLoading,
     imgError,
@@ -106,6 +106,7 @@ function FolderCardInner({
     isSelected,
     selectionSize,
     mutationsDisabled,
+    pendingDesiredEnabled,
     toggleSelection,
     onActivate,
     bulk: {
@@ -118,16 +119,6 @@ function FolderCardInner({
       onBulkMoveToObject,
     },
   });
-  const displayedSwitchPolicy =
-    pendingDesiredEnabled === undefined
-      ? switchPolicy
-      : {
-          ...switchPolicy,
-          checked: pendingDesiredEnabled,
-          label: switchPolicy.blocked
-            ? switchPolicy.label
-            : t(pendingDesiredEnabled ? 'common:status.enabled' : 'common:status.disabled'),
-        };
   const cardSwitchPolicy = isLockedByParent
     ? { ...displayedSwitchPolicy, label: t('common:status.disabled') }
     : displayedSwitchPolicy;
@@ -197,6 +188,7 @@ function FolderCardInner({
             onOpenMoveDialog={mutationsDisabled ? undefined : onOpenMoveDialog}
             onNavigate={hasFolderNameConflict ? undefined : onNavigate}
             hasFolderNameConflict={hasFolderNameConflict}
+            mutationsDisabled={mutationsDisabled}
             onToggleSafe={mutationsDisabled ? undefined : () => onToggleSafe?.(folder)}
             onSyncWithDb={
               onSyncWithDb && !mutationsDisabled ? () => onSyncWithDb(folder) : undefined
@@ -269,22 +261,8 @@ function FolderCardInner({
 
         {/* Info area */}
         <div
-          className={`relative isolate flex h-[92px] flex-none flex-col gap-1 px-3 py-2 ${isSelected ? 'rounded-none' : 'rounded-b-xl'}`}
+          className={`relative isolate flex h-[92px] flex-none flex-col gap-1 px-3 py-2 bg-base-300/90 ${isSelected ? 'rounded-none' : 'rounded-b-xl'}`}
         >
-          {thumbnailSrc && (
-            <div
-              className={`pointer-events-none absolute inset-x-0 -top-8 bottom-0 overflow-hidden ${isSelected ? 'rounded-none' : 'rounded-b-xl'}`}
-            >
-              <img
-                src={thumbnailSrc}
-                alt=""
-                aria-hidden="true"
-                loading="lazy"
-                decoding="async"
-                className="absolute inset-0 h-full w-full scale-110 object-cover opacity-100 blur-2xl brightness-75"
-              />
-            </div>
-          )}
           <div
             className={`pointer-events-none absolute inset-x-0 -top-8 bottom-0 bg-gradient-to-b from-black/10 via-black/65 to-black/90 ${isSelected ? 'rounded-none' : 'rounded-b-xl'}`}
           />

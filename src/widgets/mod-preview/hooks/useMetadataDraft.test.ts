@@ -117,7 +117,7 @@ describe('useMetadataDraft', () => {
         },
       );
       act(() => result.current.setDescriptionDraft('Old-path save'));
-      let save!: Promise<void>;
+      let save!: Promise<boolean>;
       act(() => {
         save = result.current.saveMetadata();
       });
@@ -200,7 +200,7 @@ describe('useMetadataDraft', () => {
         { initialProps: { ...source, description: baseline } },
       );
       act(() => result.current.setDescriptionDraft('Saved\nnonempty description'));
-      let save!: Promise<void>;
+      let save!: Promise<boolean>;
       act(() => {
         save = result.current.saveMetadata();
       });
@@ -280,7 +280,7 @@ describe('useMetadataDraft', () => {
         { initialProps: { path: 'A', values: source } },
       );
       act(() => result.current.setDescriptionDraft('Old save'));
-      let save!: Promise<void>;
+      let save!: Promise<boolean>;
       act(() => {
         save = result.current.saveMetadata();
       });
@@ -308,12 +308,12 @@ describe('useMetadataDraft', () => {
       usePathDraft({ activePath: 'A', fallbackTitle: 'A', source, onSave }),
     );
     act(() => result.current.setDescriptionDraft('Older'));
-    let olderSave!: Promise<void>;
+    let olderSave!: Promise<boolean>;
     act(() => {
       olderSave = result.current.saveMetadata();
     });
     act(() => result.current.setDescriptionDraft('Newer'));
-    let newerSave!: Promise<void>;
+    let newerSave!: Promise<boolean>;
     act(() => {
       newerSave = result.current.saveMetadata();
     });

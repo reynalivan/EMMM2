@@ -12,7 +12,7 @@ type ApiKeyDraft = { value: string; revision: number; show: boolean };
 export default function AITab() {
   const { t } = useTranslation(['settings', 'common']);
   const { settings, updateAiConfig, setAiApiKey, deleteAiApiKey, isLoading } = useSettings();
-  const { addToast } = useToastStore();
+  const addToast = useToastStore((state) => state.addToast);
   const [isTesting, setIsTesting] = useState(false);
 
   const [apiKeyDraft, setApiKeyDraft] = useState<ApiKeyDraft>({

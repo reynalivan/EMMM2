@@ -8,9 +8,7 @@ import { formatAppError } from '../../../shared/lib/appError';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { ImageIcon, X } from 'lucide-react';
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { X } from 'lucide-react';
 import { useMemo, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useGameSchema } from '../hooks/useObjectQueries';
@@ -20,6 +18,7 @@ import type { JsonValue } from '@/entities/game-object';
 import { useActiveGame } from '@/entities/game';
 import { toast } from '@/shared/ui/toast';
 import { type FilterDef, ItemStatus } from '@/entities/game-object';
+import { CreateObjectThumbnailPicker, type PendingThumbnail } from './CreateObjectThumbnailPicker';
 
 type CreateFormData = {
   name: string;
@@ -40,11 +39,6 @@ function createSchema(t: (key: string) => string) {
   });
 }
 
-type PendingThumbnail =
-  | { kind: 'file'; source_path: string; previewSrc: string }
-  | { kind: 'clipboard'; image_data: number[]; previewSrc: string }
-  | { kind: 'url'; url: string; previewSrc: string };
-
 interface CreateObjectModalProps {
   open: boolean;
   pendingPaths?: string[] | null;
@@ -63,7 +57,6 @@ export default function CreateObjectModal({
   const { data: gameSchema } = useGameSchema();
   const createObject = useCreateObject();
   const [thumbnail, setThumbnail] = useState<PendingThumbnail | null>(null);
-  const [thumbnailUrl, setThumbnailUrl] = useState('');
   const dialogRef = useRef<HTMLDialogElement>(null);
   const validationSchema = useMemo(() => createSchema(t), [t]);
 
@@ -112,64 +105,6 @@ export default function CreateObjectModal({
     prevCategoryRef.current = objectType;
   }, [objectType, setValue]);
 
-  useEffect(
-    () => () => {
-      if (thumbnail?.kind === 'clipboard') {
-        URL.revokeObjectURL(thumbnail.previewSrc);
-      }
-    },
-    [thumbnail],
-  );
-
-  const replaceThumbnail = (nextThumbnail: PendingThumbnail | null) => {
-    setThumbnail(nextThumbnail);
-  };
-
-  const selectThumbnailFile = async () => {
-    try {
-      const selected = await openDialog({
-        multiple: false,
-        filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
-      });
-      if (selected && typeof selected === 'string') {
-        replaceThumbnail({
-          kind: 'file',
-          source_path: selected,
-          previewSrc: convertFileSrc(selected),
-        });
-      }
-    } catch (error) {
-      toast.error(t('create_modal.thumbnail.file_error', { error: formatAppError(error) }));
-    }
-  };
-
-  const pasteThumbnail = async () => {
-    try {
-      const clipboardItems = await navigator.clipboard.read();
-      for (const item of clipboardItems) {
-        const imageType = item.types.find((type) => type.startsWith('image/'));
-        if (!imageType) continue;
-        const image = await item.getType(imageType);
-        replaceThumbnail({
-          kind: 'clipboard',
-          image_data: Array.from(new Uint8Array(await image.arrayBuffer())),
-          previewSrc: URL.createObjectURL(image),
-        });
-        return;
-      }
-      toast.warning(t('create_modal.thumbnail.no_clipboard_image'));
-    } catch (error) {
-      toast.error(t('create_modal.thumbnail.paste_error', { error: formatAppError(error) }));
-    }
-  };
-
-  const useThumbnailUrl = () => {
-    const url = thumbnailUrl.trim();
-    if (!url) return;
-    replaceThumbnail({ kind: 'url', url, previewSrc: url });
-    setThumbnailUrl('');
-  };
-
   useDialogSync(dialogRef, open && Boolean(activeGame));
 
   if (!open || !activeGame) return null;
@@ -198,14 +133,13 @@ export default function CreateObjectModal({
 
       // If we have items to import specifically for this new object
       if (pendingPaths && pendingPaths.length > 0 && onImportDropped) {
-        onImportDropped(newObjectId.id, data.name, pendingPaths);
+        await onImportDropped(newObjectId.id, data.name, pendingPaths);
       } else {
         toast.success(t('create_modal.success_message', { name: data.name }));
       }
 
       reset();
-      replaceThumbnail(null);
-      setThumbnailUrl('');
+      setThumbnail(null);
       onClose();
     } catch (err) {
       console.error('Failed to create object:', err);
@@ -218,9 +152,9 @@ export default function CreateObjectModal({
   };
 
   const handleClose = () => {
+    createObject.reset();
     reset();
-    replaceThumbnail(null);
-    setThumbnailUrl('');
+    setThumbnail(null);
     onClose();
   };
 
@@ -304,65 +238,7 @@ export default function CreateObjectModal({
             </div>
           )}
 
-          <div className="form-control w-full gap-2">
-            <label className="label py-1">
-              <span className="label-text font-medium">{t('create_modal.thumbnail.label')}</span>
-            </label>
-            <div className="flex items-center gap-3 rounded-box border border-base-300 bg-base-200/30 p-3">
-              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-box bg-base-300">
-                {thumbnail ? (
-                  <img
-                    src={thumbnail.previewSrc}
-                    alt={t('create_modal.thumbnail.alt')}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <ImageIcon className="opacity-40" size={28} aria-hidden="true" />
-                )}
-              </div>
-              <div className="flex min-w-0 flex-1 flex-wrap gap-2">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline"
-                  onClick={selectThumbnailFile}
-                >
-                  {t('create_modal.thumbnail.select_file')}
-                </button>
-                <button type="button" className="btn btn-sm btn-outline" onClick={pasteThumbnail}>
-                  {t('create_modal.thumbnail.paste')}
-                </button>
-                {thumbnail && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ghost btn-square"
-                    onClick={() => replaceThumbnail(null)}
-                    aria-label={t('create_modal.thumbnail.remove')}
-                    title={t('create_modal.thumbnail.remove')}
-                  >
-                    <X size={16} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            </div>
-            <div className="join w-full">
-              <input
-                type="url"
-                className="input input-bordered input-sm join-item min-w-0 flex-1"
-                value={thumbnailUrl}
-                placeholder={t('create_modal.thumbnail.url_placeholder')}
-                aria-label={t('create_modal.thumbnail.url_placeholder')}
-                onChange={(event) => setThumbnailUrl(event.target.value)}
-              />
-              <button
-                type="button"
-                className="btn btn-sm btn-outline join-item"
-                onClick={useThumbnailUrl}
-                disabled={!thumbnailUrl.trim()}
-              >
-                {t('create_modal.thumbnail.use_url')}
-              </button>
-            </div>
-          </div>
+          <CreateObjectThumbnailPicker thumbnail={thumbnail} onChange={setThumbnail} />
 
           {/* Dynamic Metadata Fields — per-category filters */}
           {categoryFilters.length > 0 && (
@@ -371,9 +247,9 @@ export default function CreateObjectModal({
           <DynamicMetadataFields filters={categoryFilters} register={register} />
           {/* Error feedback */}
           {createObject.isError && (
-            <div className="alert alert-error text-sm">
-              {createObject.error instanceof Error
-                ? createObject.error.message
+            <div role="alert" className="alert alert-error text-sm">
+              {createObject.error
+                ? formatAppError(createObject.error)
                 : t('create_modal.error_generic')}
             </div>
           )}

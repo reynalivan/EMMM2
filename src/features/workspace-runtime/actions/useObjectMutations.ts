@@ -46,6 +46,6 @@ export function useDeleteObject(options?: { publishOnSuccess?: boolean }) {
   );
 }
 
-export function useCreateObject() {
-  return useObjectListMutation((input: CreateObjectInput) => createObject(input));
+export function useCreateObject(options?: { publishOnSuccess?: boolean }) {
+  return useObjectListMutation((input: CreateObjectInput) => createObject(input), options);
 }

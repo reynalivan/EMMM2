@@ -195,44 +195,61 @@ export function ImportBatchWizardHost() {
     [showReview],
   );
 
-  const executeLaunch = useCallback(
-    async (request: ImportBatchLaunchRequest) => {
+  const runLoadingAction = useCallback(
+    async (
+      errorKey: 'errors.launch' | 'errors.update',
+      action: () => Promise<void>,
+      onError?: () => void,
+    ) => {
       setLoading(true);
-      setPhase('analyzing');
-      setReport(null);
-      setPasswordRequest(null);
       try {
-        let next: ImportBatch | null;
-        if (request.kind === 'existing') {
-          next = await commands.getImportBatch(request.batchId);
-          if (needsSourceAnalysis(next)) {
-            setBatch(next);
-            next = await analyzeBatch(next.id, null);
-          }
-        } else {
-          next = await commands.createImportBatch({
-            gameId: request.gameId,
-            flow: request.flow,
-            targetMode: request.targetMode,
-            targetObjectId: request.targetObjectId ?? null,
-            targetSubpath: request.targetSubpath ?? null,
-            sources: request.paths.map((path) => ({ path, sourceKind: null })),
-          });
-          setBatch(next);
-          next = await analyzeBatch(next.id, null);
-        }
-        if (!next) return;
-        setBatch(next);
-        await loadContext(next);
-        await prepareReview(next);
+        await action();
       } catch (error) {
-        toast.error(t('errors.launch', { error: formatImportError(error) }));
-        setPhase('idle');
+        toast.error(t(errorKey, { error: formatImportError(error) }));
+        onError?.();
       } finally {
         setLoading(false);
       }
     },
-    [analyzeBatch, formatImportError, loadContext, prepareReview, t],
+    [formatImportError, t],
+  );
+
+  const executeLaunch = useCallback(
+    async (request: ImportBatchLaunchRequest) => {
+      setPhase('analyzing');
+      setReport(null);
+      setPasswordRequest(null);
+      await runLoadingAction(
+        'errors.launch',
+        async () => {
+          let next: ImportBatch | null;
+          if (request.kind === 'existing') {
+            next = await commands.getImportBatch(request.batchId);
+            if (needsSourceAnalysis(next)) {
+              setBatch(next);
+              next = await analyzeBatch(next.id, null);
+            }
+          } else {
+            next = await commands.createImportBatch({
+              gameId: request.gameId,
+              flow: request.flow,
+              targetMode: request.targetMode,
+              targetObjectId: request.targetObjectId ?? null,
+              targetSubpath: request.targetSubpath ?? null,
+              sources: request.paths.map((path) => ({ path, sourceKind: null })),
+            });
+            setBatch(next);
+            next = await analyzeBatch(next.id, null);
+          }
+          if (!next) return;
+          setBatch(next);
+          await loadContext(next);
+          await prepareReview(next);
+        },
+        () => setPhase('idle'),
+      );
+    },
+    [analyzeBatch, loadContext, prepareReview, runLoadingAction],
   );
 
   const launch = useCallback(
@@ -242,33 +259,23 @@ export function ImportBatchWizardHost() {
 
   const retryWithPassword = async (submittedPassword: string) => {
     if (!passwordRequest || loading) return;
-    setLoading(true);
-    try {
+    await runLoadingAction('errors.launch', async () => {
       const next = await analyzeBatch(passwordRequest.batchId, submittedPassword);
       if (!next) return;
       setBatch(next);
       await loadContext(next);
       await prepareReview(next);
-    } catch (error) {
-      toast.error(t('errors.launch', { error: formatImportError(error) }));
-    } finally {
-      setLoading(false);
-    }
+    });
   };
 
   const cancelPasswordImport = async () => {
     if (!passwordRequest || loading) return;
-    setLoading(true);
-    try {
+    await runLoadingAction('errors.update', async () => {
       await commands.cancelImportBatch(passwordRequest.batchId);
       setBatch(null);
       setPasswordRequest(null);
       setPhase('idle');
-    } catch (error) {
-      toast.error(t('errors.update', { error: formatAppError(error) }));
-    } finally {
-      setLoading(false);
-    }
+    });
   };
 
   const refreshResumableBatch = useCallback(async () => {

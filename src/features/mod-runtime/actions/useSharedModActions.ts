@@ -46,17 +46,24 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
   const renameMod = useRenameMod();
   const deleteMod = useDeleteMod();
   const toggleModSafe = useToggleModSafe();
+  const { onRenameSuccess, onDeleteSuccess, onMoveSuccess, switchSurface } = options;
   const switchActions = useWorkspaceSwitchActions();
+  const {
+    toggleNode,
+    setNodeEnabled,
+    resolveDuplicateForceEnable,
+    resolveDuplicateEnableOnly,
+  } = switchActions;
   const dialogState = useWorkspaceRuntimeSelector((state) => state.dialogState);
 
   const state = useMemo(() => selectSharedModDialogState(dialogState), [dialogState]);
-  const resolvedSwitchSurface = options.switchSurface ?? 'folder_grid';
+  const resolvedSwitchSurface = switchSurface ?? 'folder_grid';
 
   const handleToggleEnabled = useCallback(
     async (folder: ModFolder) => {
-      await switchActions.toggleNode(folder as WorkspaceExplorerNode, resolvedSwitchSurface);
+      await toggleNode(folder as WorkspaceExplorerNode, resolvedSwitchSurface);
     },
-    [resolvedSwitchSurface, switchActions],
+    [resolvedSwitchSurface, toggleNode],
   );
 
   const handleDuplicateForceEnable = useCallback(
@@ -65,7 +72,7 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
         const { folder, duplicates, enableDisabledAncestors, parentEnableConfirmation } =
           state.duplicateWarning;
 
-        const nextPath = await switchActions.resolveDuplicateForceEnable(
+        const nextPath = await resolveDuplicateForceEnable(
           folder,
           enableDisabledAncestors,
           parentEnableConfirmation,
@@ -95,11 +102,16 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
         }
       })();
     },
-    [state.duplicateWarning, activeGame, switchActions, t],
+    [
+      state.duplicateWarning,
+      activeGame,
+      resolveDuplicateForceEnable,
+      t,
+    ],
   );
 
   const handleDuplicateEnableOnly = useCallback(() => {
-    void switchActions.resolveDuplicateEnableOnly(
+    void resolveDuplicateEnableOnly(
       state.duplicateWarning.folder,
       state.duplicateWarning.enableDisabledAncestors,
       state.duplicateWarning.parentEnableConfirmation,
@@ -108,14 +120,14 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
     state.duplicateWarning.enableDisabledAncestors,
     state.duplicateWarning.folder,
     state.duplicateWarning.parentEnableConfirmation,
-    switchActions,
+    resolveDuplicateEnableOnly,
   ]);
 
   const handleEnableOnlyThis = useCallback(
     (folder: ModFolder) => {
-      void switchActions.resolveDuplicateEnableOnly(folder);
+      void resolveDuplicateEnableOnly(folder);
     },
-    [switchActions],
+    [resolveDuplicateEnableOnly],
   );
 
   const handleToggleFavorite = useCallback(
@@ -153,9 +165,9 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
         targetSubpath: targetSubpath ?? null,
         status,
       });
-      options.onMoveSuccess?.();
+      onMoveSuccess?.();
     },
-    [activeGame, options, queryClient],
+    [activeGame, onMoveSuccess, queryClient],
   );
 
   const handleRenameSubmit = useCallback(
@@ -181,10 +193,10 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
         return false;
       }
       closeWorkspaceDialog('modRename');
-      options.onRenameSuccess?.();
+      onRenameSuccess?.();
       return true;
     },
-    [activeGame, options, renameMod, state.renameDialog.folder, t],
+    [activeGame, onRenameSuccess, renameMod, state.renameDialog.folder, t],
   );
 
   const handleDeleteConfirm = useCallback(async () => {
@@ -197,10 +209,14 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
       return;
     }
 
-    await deleteMod.mutateAsync({ path: folder.path, gameId: activeGame.id });
-    closeWorkspaceDialog('modDelete');
-    options.onDeleteSuccess?.();
-  }, [activeGame, deleteMod, options, state.deleteConfirm.folder]);
+    try {
+      await deleteMod.mutateAsync({ path: folder.path, gameId: activeGame.id });
+      closeWorkspaceDialog('modDelete');
+      onDeleteSuccess?.();
+    } catch {
+      closeWorkspaceDialog('modDelete');
+    }
+  }, [activeGame, deleteMod, onDeleteSuccess, state.deleteConfirm.folder]);
 
   const setDeleteConfirm = useCallback((next: { open: boolean; folder: ModFolder | null }) => {
     if (next.open && next.folder) {
@@ -259,7 +275,7 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
         queryClient,
         switchSurface: resolvedSwitchSurface,
         switchActions: {
-          setNodeEnabled: switchActions.setNodeEnabled,
+          setNodeEnabled,
         },
         translate: t,
       });
@@ -275,11 +291,16 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
     queryClient,
     resolvedSwitchSurface,
     state.activeContextDialog.folder,
-    switchActions.setNodeEnabled,
+    setNodeEnabled,
     t,
   ]);
 
+  const openMoveDialog = useCallback((folder: ModFolder) => {
+    openModDialog('modMove', { folder });
+  }, []);
+
   return {
+    switchActions,
     moveDialog: state.moveDialog,
     renameDialog: state.renameDialog,
     deleteConfirm: state.deleteConfirm,
@@ -289,7 +310,7 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
     isFolderSwitchPending: switchActions.isNodePending,
     getPendingDesiredEnabled: switchActions.getPendingDesiredEnabled,
     setDeleteConfirm,
-    openMoveDialog: (folder: ModFolder) => openModDialog('modMove', { folder }),
+    openMoveDialog,
     closeMoveDialog,
     handleToggleEnabled,
     handleDuplicateForceEnable,

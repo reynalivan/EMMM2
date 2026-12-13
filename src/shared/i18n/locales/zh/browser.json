@@ -109,6 +109,19 @@
     "refresh": "刷新下载",
     "retry": "重新下载",
     "retry_title": "重新下载此文件",
+    "actions_menu": "下载操作",
+    "open_file": "打开文件",
+    "open_in_file_explorer": "在文件资源管理器中打开",
+    "rename": "重命名文件",
+    "rename_title": "重命名已下载的文件",
+    "rename_description": "为此文件选择新名称。",
+    "filename": "文件名",
+    "renaming": "正在重命名...",
+    "save_rename": "保存名称",
+    "remove_from_list": "从列表中移除",
+    "delete_file": "删除文件",
+    "delete_file_title": "删除已下载的文件？",
+    "delete_file_confirm": "确定要删除 {{filename}} 吗？该文件将被移动到回收站。",
     "delete_title": "从列表中移除",
     "delete": "删除",
     "status": {
@@ -149,7 +162,10 @@
       "resume_failed": "此下载无法继续。",
       "refresh_link_failed": "无法刷新来源页面。",
       "open_source_failed": "无法打开下载来源。",
-      "delete_failed": "无法移除此下载。请重试。"
+      "delete_failed": "无法移除此下载。请重试。",
+      "rename_failed": "无法重命名此文件。请重试。",
+      "open_file_failed": "无法打开此文件。",
+      "open_location_failed": "无法打开文件位置。"
     },
     "confirmation": {
       "title": "下载此文件？",

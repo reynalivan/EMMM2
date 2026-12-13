@@ -251,9 +251,9 @@ export default function PreviewPanel() {
           applyPendingTransition();
         }}
         onSaveUnsaved={async () => {
-          await saveMetadata();
+          const metadataSaved = await saveMetadata();
           const editorSaved = await saveEditor();
-          if (!editorSaved) {
+          if (!metadataSaved || !editorSaved) {
             return;
           }
           applyPendingTransition();

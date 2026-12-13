@@ -75,12 +75,17 @@ export function CanonicalObjectCombobox({
   const triggerRef = useRef<HTMLInputElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const [popoverPosition, setPopoverPosition] = useState<PopoverPosition | null>(null);
-  const selected = entries.find((entry) => entry.entryKey === selectedEntryKey) ?? null;
-  const suggestedKeys = useMemo(
-    () => new Set(suggestions.map((suggestion) => suggestion.entryKey)),
+  const entriesByKey = useMemo(
+    () => new Map(entries.map((entry) => [entry.entryKey, entry])),
+    [entries],
+  );
+  const suggestionsByKey = useMemo(
+    () => new Map(suggestions.map((suggestion) => [suggestion.entryKey, suggestion])),
     [suggestions],
   );
+  const selected = (selectedEntryKey ? entriesByKey.get(selectedEntryKey) : undefined) ?? null;
   const visibleEntries = useMemo(() => {
+    if (!isOpen) return [];
     const ranks = entries
       .map((entry) => ({ entry, rank: searchRank(query, entry) }))
       .filter(
@@ -90,8 +95,8 @@ export function CanonicalObjectCombobox({
       .sort(
         (left, right) =>
           left.rank - right.rank ||
-          Number(suggestedKeys.has(right.entry.entryKey)) -
-            Number(suggestedKeys.has(left.entry.entryKey)) ||
+          Number(suggestionsByKey.has(right.entry.entryKey)) -
+            Number(suggestionsByKey.has(left.entry.entryKey)) ||
           left.entry.name.localeCompare(right.entry.name),
       );
     if (query.trim()) {
@@ -99,14 +104,14 @@ export function CanonicalObjectCombobox({
     }
 
     const suggested = suggestions
-      .map((suggestion) => entries.find((entry) => entry.entryKey === suggestion.entryKey))
+      .map((suggestion) => entriesByKey.get(suggestion.entryKey))
       .filter((entry): entry is CanonicalClassificationCatalogEntry => entry !== undefined);
     const suggestedKeySet = new Set(suggested.map((entry) => entry.entryKey));
     return [...suggested, ...entries.filter((entry) => !suggestedKeySet.has(entry.entryKey))].slice(
       0,
       MAX_VISIBLE_RESULTS,
     );
-  }, [entries, query, suggestedKeys, suggestions]);
+  }, [entries, entriesByKey, isOpen, query, suggestions, suggestionsByKey]);
   const activeEntry = visibleEntries[activeIndex] ?? null;
   const hasManualOption = onSelectManual !== undefined && manualOptionLabel !== undefined;
   const activeManualOption = hasManualOption && activeIndex === visibleEntries.length;
@@ -243,7 +248,7 @@ export function CanonicalObjectCombobox({
                   <li className="pointer-events-none px-3 py-2 text-sm opacity-60">{emptyLabel}</li>
                 )}
                 {visibleEntries.map((entry, index) => {
-                  const suggestion = suggestions.find((item) => item.entryKey === entry.entryKey);
+                  const suggestion = suggestionsByKey.get(entry.entryKey);
                   return (
                     <li key={entry.entryKey}>
                       <button

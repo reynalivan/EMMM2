@@ -123,7 +123,7 @@ const objectSwitchResult = {
 };
 
 function setup() {
-  const { result } = renderHook(() => useObjectBulkActions({ objects, setIsSyncing: vi.fn() }));
+  const { result } = renderHook(() => useObjectBulkActions({ objects }));
   return result;
 }
 

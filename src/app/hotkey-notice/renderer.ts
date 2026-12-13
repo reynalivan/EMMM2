@@ -1,5 +1,6 @@
 import type { i18n } from 'i18next';
 import type { HotkeyNotice } from '@/shared/api/tauri/bindings.gen';
+import { ensureLocaleLoaded } from '@/shared/i18n/config';
 import { acceptHotkeyNotice, buildHotkeyNoticeView } from '@/shared/lib/hotkeyNotice';
 
 interface NoticeTransport {
@@ -34,6 +35,7 @@ export async function mountHotkeyNoticeRenderer(
     )
       return;
     current = candidate;
+    await ensureLocaleLoaded(candidate.language);
     await translation.changeLanguage(candidate.language);
     if (disposed || current !== candidate || candidate.expires_at_ms <= Date.now()) return;
     const t = translation.getFixedT(candidate.language, 'settings');

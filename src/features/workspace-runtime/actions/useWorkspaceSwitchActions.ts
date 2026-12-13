@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useActiveGame } from '@/entities/game';
@@ -9,11 +9,7 @@ import type {
   WorkspaceNode,
   WorkspaceObjectNode,
   WorkspaceSwitchInput,
-  WorkspaceSwitchResult,
 } from '@/entities/workspace';
-import type { ModFolder } from '@/entities/game-object';
-import { identityPathKey } from '@/shared/lib/pathKey';
-import { formatBulkSuccessMessage } from '@/shared/lib/hooks/bulkToastMessages';
 import {
   dispatchWorkspaceRuntimeEvent,
   getWorkspaceRuntimeState,
@@ -24,6 +20,7 @@ import {
   executeWorkspaceSwitch,
   isWorkspaceGameCurrent,
   isWorkspaceObjectNode,
+  nextWorkspaceIntentRevision,
   primeWorkspaceRootEpoch,
   invalidateWorkspaceRootEpoch,
   type WorkspaceSwitchEffectsOptions,
@@ -59,94 +56,138 @@ export {
   setObjectBulkPendingDesired,
 } from './switchPendingState';
 
-function dialogFolder(
-  path: string,
-  name?: string,
-  id: string | null = null,
-  physicalIdentity?: string | null,
-): Pick<ModFolder, 'id' | 'path' | 'name' | 'filesystem_identity'> {
-  const segments = path.replace(/\\/g, '/').split('/').filter(Boolean);
-  const fallbackName = segments[segments.length - 1] ?? path;
+import {
+  dialogFolder,
+  showFolderDiskCommitToast,
+  withLatestFolderPath,
+} from './workspaceSwitchActionHelpers';
+
+import type { QueryClient } from '@tanstack/react-query';
+import type { SwitchRecord } from './switchPendingState';
+
+type SwitchResult = NonNullable<Awaited<ReturnType<typeof executeWorkspaceSwitch>>>;
+
+function createDeferredPromise<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
+}
+
+function createSyncErrorHandlers(
+  gameId: string,
+  pendingKey: string,
+  record: SwitchRecord,
+  requestedRevision: number,
+): Pick<WorkspaceSwitchEffectsOptions, 'onSyncError' | 'shouldNotifySyncError'> {
+  const isCurrent = () =>
+    !record.syncRefreshPaused &&
+    isWorkspaceGameCurrent(gameId) &&
+    switchRecords.get(pendingKey) === record &&
+    record.revision === requestedRevision;
   return {
-    id,
-    path,
-    name: name ?? fallbackName,
-    ...(physicalIdentity ? { filesystem_identity: physicalIdentity } : {}),
+    onSyncError: (error: unknown) => {
+      if (!isCurrent()) return;
+      record.syncError = error;
+      publishPendingSnapshot();
+    },
+    shouldNotifySyncError: isCurrent,
   };
 }
 
-const FOLDER_SUCCESS_TOAST_SETTLE_MS = 500;
-
-interface PendingFolderSuccessToast {
-  gameId: string;
-  changes: Map<string, { path: string; enabled: boolean }>;
-  timer: ReturnType<typeof setTimeout>;
+function handleBlockedModSwitch(
+  result: SwitchResult,
+  folder: ReturnType<typeof dialogFolder>,
+  resumeInput: WorkspaceSwitchInput,
+  enableDisabledAncestors: boolean,
+  parentEnableConfirmation: string | null,
+  shouldNotify: boolean = true,
+): boolean {
+  if (result.status === 'requires_parent_enable' && result.parent_enable_requirement) {
+    if (shouldNotify) {
+      dispatchWorkspaceRuntimeEvent({
+        type: 'DIALOG_OPENED',
+        dialog: {
+          kind: 'folderEnableParent',
+          folder,
+          requirement: result.parent_enable_requirement,
+          resumeInput,
+        },
+      });
+    }
+    return true;
+  }
+  if (result.status === 'requires_duplicate_resolution') {
+    if (shouldNotify) {
+      dispatchWorkspaceRuntimeEvent({
+        type: 'DIALOG_OPENED',
+        dialog: {
+          kind: 'modDuplicateWarning',
+          folder,
+          duplicates: result.duplicates,
+          requiresResolution: true,
+          enableDisabledAncestors,
+          parentEnableConfirmation,
+        },
+      });
+    }
+    return true;
+  }
+  return false;
 }
 
-let pendingFolderSuccessToast: PendingFolderSuccessToast | null = null;
-
-function showFolderDiskCommitToast(
-  gameId: string,
-  result: WorkspaceSwitchResult,
-  enabled: boolean,
-  notify = true,
+function dispatchPostCommitDuplicateWarning(
+  result: SwitchResult,
+  folder: ReturnType<typeof dialogFolder>,
+  enableDisabledAncestors: boolean,
+  parentEnableConfirmation: string | null,
 ) {
-  if (
-    !notify ||
-    result.status !== 'applied' ||
-    typeof result.disk_revision !== 'number' ||
-    !result.primary_path
-  ) {
-    return;
-  }
-
-  if (pendingFolderSuccessToast && pendingFolderSuccessToast.gameId !== gameId) {
-    clearTimeout(pendingFolderSuccessToast.timer);
-    pendingFolderSuccessToast = null;
-  }
-  const changes =
-    pendingFolderSuccessToast?.changes ?? new Map<string, { path: string; enabled: boolean }>();
-  changes.set(identityPathKey(result.primary_path) ?? result.primary_path, {
-    path: result.primary_path,
-    enabled,
+  if (result.duplicates.length === 0) return;
+  dispatchWorkspaceRuntimeEvent({
+    type: 'DIALOG_OPENED',
+    dialog: {
+      kind: 'modDuplicateWarning',
+      folder,
+      duplicates: result.duplicates,
+      requiresResolution: false,
+      enableDisabledAncestors,
+      parentEnableConfirmation,
+    },
   });
-  if (pendingFolderSuccessToast) {
-    clearTimeout(pendingFolderSuccessToast.timer);
-  }
-  const timer = setTimeout(() => {
-    if (pendingFolderSuccessToast?.timer !== timer) return;
-    pendingFolderSuccessToast = null;
-    if (!isWorkspaceGameCurrent(gameId)) return;
-
-    const committed = [...changes.values()];
-    const action = committed.every((change) => change.enabled)
-      ? 'enabled'
-      : committed.every((change) => !change.enabled)
-        ? 'disabled'
-        : 'updated';
-    toast.success(
-      formatBulkSuccessMessage(
-        committed.map((change) => change.path),
-        action,
-      ),
-    );
-  }, FOLDER_SUCCESS_TOAST_SETTLE_MS);
-  pendingFolderSuccessToast = { gameId, changes, timer };
 }
 
-function withLatestFolderPath(node: WorkspaceNode, latestNode: WorkspaceNode | undefined) {
-  if (
-    !isWorkspaceObjectNode(node) &&
-    latestNode &&
-    !isWorkspaceObjectNode(latestNode) &&
-    node.filesystem_identity !== latestNode.filesystem_identity
-  )
-    return node;
-  if (isWorkspaceObjectNode(node) || !latestNode || isWorkspaceObjectNode(latestNode)) {
-    return node;
-  }
-  return { ...node, path: latestNode.path };
+function buildSwitchOutcome(
+  queryClient: QueryClient,
+  gameId: string,
+  kind: 'folderSwitch' | 'objectSwitch',
+  result: SwitchResult,
+  options?: WorkspaceNodeSwitchOptions,
+): WorkspaceNodeSwitchOutcome {
+  const effectOptions: WorkspaceSwitchEffectsOptions = { ...options, gameId };
+  const settled =
+    kind === 'objectSwitch' && result.status === 'noop'
+      ? Promise.resolve()
+      : applyWorkspaceSwitchEffects(queryClient, result, kind, effectOptions);
+  return {
+    path: result.primary_path!,
+    settled,
+    resumeSync: () =>
+      applyWorkspaceSwitchEffects(queryClient, result, kind, {
+        ...effectOptions,
+        replayPathRewrites: false,
+      }),
+    diskRevision: result.disk_revision,
+    sourceEpoch:
+      'source_epoch' in result && typeof result.source_epoch === 'string'
+        ? result.source_epoch
+        : undefined,
+  };
 }
+
+const mountedConsumersByGame = new Map<string, number>();
 
 export function useWorkspaceSwitchActions() {
   const { t } = useTranslation(['common', 'objects']);
@@ -167,16 +208,17 @@ export function useWorkspaceSwitchActions() {
   );
   useEffect(() => {
     if (!activeGame?.id) return;
+    const gameId = activeGame.id;
+    mountedConsumersByGame.set(gameId, (mountedConsumersByGame.get(gameId) ?? 0) + 1);
     const root = activeGame.mod_path;
-    const previousRoot = rootsByGame.get(activeGame.id);
+    const previousRoot = rootsByGame.get(gameId);
     if (previousRoot !== undefined && previousRoot !== root) {
-      discardGameSwitchRecords(activeGame.id);
-      invalidateWorkspaceRootEpoch(activeGame.id);
+      discardGameSwitchRecords(gameId);
+      invalidateWorkspaceRootEpoch(gameId);
     }
-    rootsByGame.set(activeGame.id, root);
+    rootsByGame.set(gameId, root);
     let cancelled = false;
     if (!activationBlocksMutations) {
-      const gameId = activeGame.id;
       void primeWorkspaceRootEpoch(gameId)
         .then(() => {
           if (cancelled || !isWorkspaceGameCurrent(gameId)) return;
@@ -190,10 +232,15 @@ export function useWorkspaceSwitchActions() {
     }
     return () => {
       cancelled = true;
-      // A receipt from this activation must refresh again even if its old promise settles after return.
-      for (const [key, record] of switchRecords) {
-        if (key.startsWith(`${activeGame.id}:`) && record.resumeSync)
-          record.syncRefreshPaused = true;
+      const remaining = Math.max(0, (mountedConsumersByGame.get(gameId) ?? 1) - 1);
+      if (remaining === 0) {
+        mountedConsumersByGame.delete(gameId);
+        // A receipt from this activation must refresh again even if its old promise settles after return.
+        for (const [key, record] of switchRecords) {
+          if (key.startsWith(`${gameId}:`) && record.resumeSync) record.syncRefreshPaused = true;
+        }
+      } else {
+        mountedConsumersByGame.set(gameId, remaining);
       }
     };
   }, [activeGame?.id, activeGame?.mod_path, activationBlocksMutations, activationGeneration]);
@@ -234,37 +281,9 @@ export function useWorkspaceSwitchActions() {
         return null;
       }
 
-      if (result.status === 'requires_parent_enable' && result.parent_enable_requirement) {
-        if (options?.shouldNotifyResult?.() === false) {
-          return null;
-        }
-        dispatchWorkspaceRuntimeEvent({
-          type: 'DIALOG_OPENED',
-          dialog: {
-            kind: 'folderEnableParent',
-            folder: dialogFolder(node.path, node.name, node.id, node.filesystem_identity),
-            requirement: result.parent_enable_requirement,
-            resumeInput: input,
-          },
-        });
-        return null;
-      }
-
-      if (result.status === 'requires_duplicate_resolution') {
-        if (options?.shouldNotifyResult?.() === false) {
-          return null;
-        }
-        dispatchWorkspaceRuntimeEvent({
-          type: 'DIALOG_OPENED',
-          dialog: {
-            kind: 'modDuplicateWarning',
-            folder: dialogFolder(node.path, node.name, node.id, node.filesystem_identity),
-            duplicates: result.duplicates,
-            requiresResolution: true,
-            enableDisabledAncestors: false,
-            parentEnableConfirmation: null,
-          },
-        });
+      const folder = dialogFolder(node.path, node.name, node.id, node.filesystem_identity);
+      const shouldNotifyResult = options?.shouldNotifyResult?.() !== false;
+      if (handleBlockedModSwitch(result, folder, input, false, null, shouldNotifyResult)) {
         return null;
       }
 
@@ -273,41 +292,23 @@ export function useWorkspaceSwitchActions() {
         return null;
       }
 
-      const shouldNotifyResult = options?.shouldNotifyResult?.() !== false;
       showFolderDiskCommitToast(activeGame.id, result, desiredEnabled, shouldNotifyResult);
-      const settled = applyWorkspaceSwitchEffects(queryClient, result, 'folderSwitch', {
-        ...options,
-        gameId: activeGame.id,
-      });
-      if (result.duplicates.length > 0 && shouldNotifyResult) {
-        dispatchWorkspaceRuntimeEvent({
-          type: 'DIALOG_OPENED',
-          dialog: {
-            kind: 'modDuplicateWarning',
-            folder: dialogFolder(nextPath, node.name, node.id, node.filesystem_identity),
-            duplicates: result.duplicates,
-            requiresResolution: false,
-            enableDisabledAncestors: false,
-            parentEnableConfirmation: null,
-          },
-        });
+      const outcome = buildSwitchOutcome(
+        queryClient,
+        activeGame.id,
+        'folderSwitch',
+        result,
+        options,
+      );
+      if (shouldNotifyResult) {
+        dispatchPostCommitDuplicateWarning(
+          result,
+          dialogFolder(nextPath, node.name, node.id, node.filesystem_identity),
+          false,
+          null,
+        );
       }
-
-      return {
-        path: nextPath,
-        settled,
-        resumeSync: () =>
-          applyWorkspaceSwitchEffects(queryClient, result, 'folderSwitch', {
-            ...options,
-            gameId: activeGame.id,
-            replayPathRewrites: false,
-          }),
-        diskRevision: result.disk_revision,
-        sourceEpoch:
-          'source_epoch' in result && typeof result.source_epoch === 'string'
-            ? result.source_epoch
-            : undefined,
-      };
+      return outcome;
     },
     [activeGame, activationBlocksMutations, queryClient, t],
   );
@@ -352,30 +353,7 @@ export function useWorkspaceSwitchActions() {
         options?.onSourceEpochResolved?.(result.source_epoch);
       }
 
-      const nextPath = result.primary_path;
-      let settled = Promise.resolve();
-      if (result.status !== 'noop') {
-        settled = applyWorkspaceSwitchEffects(queryClient, result, 'objectSwitch', {
-          ...options,
-          gameId,
-        });
-      }
-
-      return {
-        path: nextPath,
-        settled,
-        resumeSync: () =>
-          applyWorkspaceSwitchEffects(queryClient, result, 'objectSwitch', {
-            ...options,
-            gameId,
-            replayPathRewrites: false,
-          }),
-        diskRevision: result.disk_revision,
-        sourceEpoch:
-          'source_epoch' in result && typeof result.source_epoch === 'string'
-            ? result.source_epoch
-            : undefined,
-      };
+      return buildSwitchOutcome(queryClient, gameId, 'objectSwitch', result, options);
     },
     [activeGame, activationBlocksMutations, queryClient],
   );
@@ -395,6 +373,98 @@ export function useWorkspaceSwitchActions() {
     },
     [setExplorerNodeEnabled, setObjectNodeEnabled],
   );
+
+  type CoalescedStepOutcome = {
+    path?: string | null;
+    diskRevision?: number | null;
+    sourceEpoch?: string;
+    settled?: Promise<void>;
+    resumeSync?: () => Promise<void>;
+    updateAlias?: boolean;
+    onSettledLatest?: () => void;
+  };
+
+  function runCoalescedSwitchIntent<
+    TIntent extends {
+      desiredEnabled: boolean;
+      pendingRevision: number;
+      completion: Promise<string | null>;
+      resolve: (value: string | null) => void;
+      reject: (reason?: unknown) => void;
+    },
+  >(
+    gameId: string,
+    pendingKey: string,
+    record: ReturnType<typeof switchRecord>,
+    intent: TIntent,
+    clearSlot: () => void,
+    executeStep: (
+      requestedEnabled: boolean,
+      requestedRevision: number,
+    ) => Promise<CoalescedStepOutcome | null>,
+  ): Promise<string | null> {
+    markPending(pendingKey, true);
+    const run = async () => {
+      let clearDesiredAfterRefresh = false;
+      try {
+        while (true) {
+          const requestedEnabled = intent.desiredEnabled;
+          const requestedRevision = intent.pendingRevision;
+          const outcome = await executeStep(requestedEnabled, requestedRevision);
+          if (switchRecords.get(pendingKey) !== record || !isWorkspaceGameCurrent(gameId)) {
+            intent.resolve(null);
+            return;
+          }
+          if (outcome && typeof outcome.diskRevision === 'number' && outcome.path) {
+            record.diskObservation = {
+              path: outcome.path,
+              enabled: requestedEnabled,
+              revision: outcome.diskRevision,
+              sourceEpoch: outcome.sourceEpoch,
+            };
+          }
+          if (outcome?.path && outcome.updateAlias !== false) {
+            removeRecordAliases(pendingKey, record);
+            addRecordAlias(gameId, pendingKey, record, outcome.path);
+          }
+          if (
+            intent.desiredEnabled !== requestedEnabled ||
+            intent.pendingRevision !== requestedRevision
+          ) {
+            continue;
+          }
+          if (!outcome?.path) {
+            intent.resolve(null);
+            return;
+          }
+          clearDesiredAfterRefresh = true;
+          retainSwitchRefresh(
+            gameId,
+            pendingKey,
+            record,
+            intent.pendingRevision,
+            outcome.diskRevision ?? null,
+            outcome.sourceEpoch,
+            outcome.settled ?? Promise.resolve(),
+            outcome.resumeSync ?? (() => Promise.resolve()),
+          );
+          outcome.onSettledLatest?.();
+          intent.resolve(outcome.path);
+          return;
+        }
+      } catch (error) {
+        intent.reject(error);
+      } finally {
+        clearSlot();
+        if (switchRecords.get(pendingKey) === record) markPending(pendingKey, false);
+        if (!clearDesiredAfterRefresh) {
+          clearPendingDesired(pendingKey, intent.pendingRevision);
+        }
+      }
+    };
+    void run();
+    return intent.completion;
+  }
 
   const submitNodeIntent = useCallback(
     (
@@ -457,12 +527,7 @@ export function useWorkspaceSwitchActions() {
         return existingIntent.completion;
       }
 
-      let resolve!: (path: string | null) => void;
-      let reject!: (error: unknown) => void;
-      const completion = new Promise<string | null>((onResolve, onReject) => {
-        resolve = onResolve;
-        reject = onReject;
-      });
+      const { promise: completion, resolve, reject } = createDeferredPromise<string | null>();
       const intent: LatestNodeToggleIntent = {
         desiredEnabled,
         pendingRevision: setPendingDesired(pendingKey, desiredEnabled),
@@ -475,103 +540,42 @@ export function useWorkspaceSwitchActions() {
         reject,
       };
       record.nodeIntent = intent;
-      markPending(pendingKey, true);
 
-      const runLatestIntent = async () => {
-        let clearDesiredAfterRefresh = false;
-        try {
-          while (true) {
-            const requestedEnabled = intent.desiredEnabled;
-            const requestedRevision = intent.pendingRevision;
-            const intentNode = intent.node;
-            const outcome = await intent.execute(intentNode, requestedEnabled, intent.surface, {
-              ...intent.options,
-              intentRevision: requestedRevision,
-              onSourceEpochResolved: (epoch) => {
-                if (switchRecords.get(pendingKey) === record) record.sourceEpochHint = epoch;
-              },
-              onSyncError: (error: unknown) => {
-                if (
-                  record.syncRefreshPaused ||
-                  !isWorkspaceGameCurrent(gameId) ||
-                  switchRecords.get(pendingKey) !== record ||
-                  record.revision !== requestedRevision
-                )
-                  return;
-                record.syncError = error;
-                publishPendingSnapshot();
-              },
-              shouldNotifySyncError: () =>
-                !record.syncRefreshPaused &&
-                isWorkspaceGameCurrent(gameId) &&
-                switchRecords.get(pendingKey) === record &&
-                record.revision === requestedRevision,
-              shouldNotifyResult: () =>
-                switchRecords.get(pendingKey) === record &&
-                record.nodeIntent === intent &&
-                intent.pendingRevision === requestedRevision,
-            });
-            if (switchRecords.get(pendingKey) !== record) {
-              intent.resolve(null);
-              return;
-            }
-            if (outcome && typeof outcome.diskRevision === 'number') {
-              record.diskObservation = {
-                path: outcome.path,
-                enabled: requestedEnabled,
-                revision: outcome.diskRevision,
-                sourceEpoch: outcome.sourceEpoch,
-              };
-            }
-
-            if (outcome?.path && !isWorkspaceObjectNode(intentNode)) {
-              intent.node = { ...intentNode, path: outcome.path };
-              record.node = intent.node;
-              removeRecordAliases(pendingKey, record);
-              addRecordAlias(gameId, pendingKey, record, outcome.path);
-            }
-            if (
-              intent.desiredEnabled !== requestedEnabled ||
-              intent.pendingRevision !== requestedRevision
-            ) {
-              continue;
-            }
-            if (!outcome?.path) {
-              intent.resolve(null);
-              return;
-            }
-
-            clearDesiredAfterRefresh = true;
-            const completedRevision = intent.pendingRevision;
-            retainSwitchRefresh(
-              gameId,
-              pendingKey,
-              record,
-              completedRevision,
-              outcome.diskRevision,
-              outcome.sourceEpoch,
-              outcome.settled,
-              outcome.resumeSync,
-            );
-            intent.resolve(outcome.path);
-            return;
+      return runCoalescedSwitchIntent(
+        gameId,
+        pendingKey,
+        record,
+        intent,
+        () => {
+          if (record.nodeIntent === intent) record.nodeIntent = undefined;
+        },
+        async (requestedEnabled, requestedRevision) => {
+          const intentNode = intent.node;
+          const outcome = await intent.execute(intentNode, requestedEnabled, intent.surface, {
+            ...intent.options,
+            intentRevision: requestedRevision,
+            onSourceEpochResolved: (epoch) => {
+              if (switchRecords.get(pendingKey) === record) record.sourceEpochHint = epoch;
+            },
+            ...createSyncErrorHandlers(gameId, pendingKey, record, requestedRevision),
+            shouldNotifyResult: () =>
+              switchRecords.get(pendingKey) === record &&
+              record.nodeIntent === intent &&
+              intent.pendingRevision === requestedRevision,
+          });
+          if (outcome?.path && !isWorkspaceObjectNode(intentNode)) {
+            intent.node = { ...intentNode, path: outcome.path };
+            record.node = intent.node;
           }
-        } catch (error) {
-          intent.reject(error);
-        } finally {
-          if (record.nodeIntent === intent) {
-            record.nodeIntent = undefined;
-          }
-          if (switchRecords.get(pendingKey) === record) markPending(pendingKey, false);
-          if (!clearDesiredAfterRefresh) {
-            clearPendingDesired(pendingKey, intent.pendingRevision);
-          }
-        }
-      };
-      void runLatestIntent();
-      return completion;
+          if (!outcome) return null;
+          return {
+            ...outcome,
+            updateAlias: Boolean(outcome.path && !isWorkspaceObjectNode(intentNode)),
+          };
+        },
+      );
     },
-    [activeGame?.id, activationBlocksMutations, executeNodeEnabled],
+    [activeGame, activationBlocksMutations, executeNodeEnabled],
   );
 
   const setNodeEnabled = submitNodeIntent;
@@ -631,12 +635,7 @@ export function useWorkspaceSwitchActions() {
         return existing.completion;
       }
 
-      let resolve!: (path: string | null) => void;
-      let reject!: (error: unknown) => void;
-      const completion = new Promise<string | null>((onResolve, onReject) => {
-        resolve = onResolve;
-        reject = onReject;
-      });
+      const { promise: completion, resolve, reject } = createDeferredPromise<string | null>();
       const intent: LatestFolderPathIntent = {
         path,
         expectedIdentity: expectedIdentity ?? undefined,
@@ -647,284 +646,229 @@ export function useWorkspaceSwitchActions() {
         reject,
       };
       record.pathIntent = intent;
-      markPending(pendingKey, true);
-
-      const runLatestIntent = async () => {
-        let clearDesiredAfterRefresh = false;
-        try {
-          while (true) {
-            const requestedEnabled = intent.desiredEnabled;
-            const requestedRevision = intent.pendingRevision;
-            const input: WorkspaceSwitchInput = {
-              game_id: gameId,
-              target: {
-                kind: 'mod_path',
-                value: intent.path,
-                ...(intent.expectedIdentity ? { expected_identity: intent.expectedIdentity } : {}),
-              },
-              desired_enabled: requestedEnabled,
-              resolution: 'normal',
-              enable_disabled_ancestors: false,
-              parent_enable_confirmation: null,
-              origin_surface: 'folder_grid',
-            };
-            const result = await executeWorkspaceSwitch(input, requestedRevision);
-            if (result && typeof result.source_epoch === 'string')
-              record.sourceEpochHint = result.source_epoch;
-            if (switchRecords.get(pendingKey) !== record) {
-              intent.resolve(null);
-              return;
-            }
-            if (!isWorkspaceGameCurrent(gameId)) {
-              intent.resolve(null);
-              return;
-            }
-            if (result?.primary_path) {
-              if (typeof result.disk_revision === 'number') {
-                record.diskObservation = {
-                  path: result.primary_path,
-                  enabled: requestedEnabled,
-                  revision: result.disk_revision,
-                  sourceEpoch:
-                    'source_epoch' in result && typeof result.source_epoch === 'string'
-                      ? result.source_epoch
-                      : undefined,
-                };
-              }
-              intent.path = result.primary_path;
-              removeRecordAliases(pendingKey, record);
-              addRecordAlias(gameId, pendingKey, record, intent.path);
-            }
-            if (
-              intent.desiredEnabled !== requestedEnabled ||
-              intent.pendingRevision !== requestedRevision
-            ) {
-              continue;
-            }
-            if (!result) {
-              intent.resolve(null);
-              return;
-            }
-            if (result.status === 'requires_parent_enable' && result.parent_enable_requirement) {
-              dispatchWorkspaceRuntimeEvent({
-                type: 'DIALOG_OPENED',
-                dialog: {
-                  kind: 'folderEnableParent',
-                  folder: dialogFolder(intent.path, undefined, null, intent.expectedIdentity),
-                  requirement: result.parent_enable_requirement,
-                  resumeInput: input,
-                },
-              });
-              intent.resolve(null);
-              return;
-            }
-            if (result.status === 'requires_duplicate_resolution') {
-              dispatchWorkspaceRuntimeEvent({
-                type: 'DIALOG_OPENED',
-                dialog: {
-                  kind: 'modDuplicateWarning',
-                  folder: dialogFolder(intent.path, undefined, null, intent.expectedIdentity),
-                  duplicates: result.duplicates,
-                  requiresResolution: true,
-                  enableDisabledAncestors: false,
-                  parentEnableConfirmation: null,
-                },
-              });
-              intent.resolve(null);
-              return;
-            }
-            if (!result.primary_path) {
-              intent.resolve(null);
-              return;
-            }
-
-            clearDesiredAfterRefresh = true;
-            showFolderDiskCommitToast(gameId, result, requestedEnabled);
-            const syncOptions: WorkspaceSwitchEffectsOptions = {
-              gameId,
-              onSyncError: (error: unknown) => {
-                if (
-                  record.syncRefreshPaused ||
-                  !isWorkspaceGameCurrent(gameId) ||
-                  switchRecords.get(pendingKey) !== record ||
-                  record.revision !== requestedRevision
-                )
-                  return;
-                record.syncError = error;
-                publishPendingSnapshot();
-              },
-              shouldNotifySyncError: () =>
-                !record.syncRefreshPaused &&
-                isWorkspaceGameCurrent(gameId) &&
-                switchRecords.get(pendingKey) === record &&
-                record.revision === requestedRevision,
-            };
-            const settled = applyWorkspaceSwitchEffects(
-              queryClient,
-              result,
-              'folderSwitch',
-              syncOptions,
-            );
-            const completedRevision = intent.pendingRevision;
-            retainSwitchRefresh(
-              gameId,
-              pendingKey,
-              record,
-              completedRevision,
-              result.disk_revision,
-              result.source_epoch ?? undefined,
-              settled,
-              () =>
-                applyWorkspaceSwitchEffects(queryClient, result, 'folderSwitch', {
-                  ...syncOptions,
-                  replayPathRewrites: false,
-                }),
-            );
-            if (result.duplicates.length > 0 && requestedRevision === intent.pendingRevision) {
-              dispatchWorkspaceRuntimeEvent({
-                type: 'DIALOG_OPENED',
-                dialog: {
-                  kind: 'modDuplicateWarning',
-                  folder: dialogFolder(
-                    result.primary_path,
-                    undefined,
-                    null,
-                    intent.expectedIdentity,
-                  ),
-                  duplicates: result.duplicates,
-                  requiresResolution: false,
-                  enableDisabledAncestors: false,
-                  parentEnableConfirmation: null,
-                },
-              });
-            }
-            intent.resolve(result.primary_path);
-            return;
-          }
-        } catch (error) {
-          intent.reject(error);
-        } finally {
+      return runCoalescedSwitchIntent(
+        gameId,
+        pendingKey,
+        record,
+        intent,
+        () => {
           if (record.pathIntent === intent) record.pathIntent = undefined;
-          if (switchRecords.get(pendingKey) === record) markPending(pendingKey, false);
-          if (!clearDesiredAfterRefresh) {
-            clearPendingDesired(pendingKey, intent.pendingRevision);
+        },
+        async (requestedEnabled, requestedRevision) => {
+          const input: WorkspaceSwitchInput = {
+            game_id: gameId,
+            target: {
+              kind: 'mod_path',
+              value: intent.path,
+              ...(intent.expectedIdentity ? { expected_identity: intent.expectedIdentity } : {}),
+            },
+            desired_enabled: requestedEnabled,
+            resolution: 'normal',
+            enable_disabled_ancestors: false,
+            parent_enable_confirmation: null,
+            origin_surface: 'folder_grid',
+          };
+          const result = await executeWorkspaceSwitch(input, requestedRevision);
+          if (result && typeof result.source_epoch === 'string') {
+            record.sourceEpochHint = result.source_epoch;
           }
-        }
-      };
-      void runLatestIntent();
-      return completion;
+          if (result?.primary_path) {
+            intent.path = result.primary_path;
+          }
+          if (!result || switchRecords.get(pendingKey) !== record || !isWorkspaceGameCurrent(gameId)) {
+            return {
+              path: result?.primary_path ?? null,
+              diskRevision: result?.disk_revision,
+              sourceEpoch:
+                result && 'source_epoch' in result && typeof result.source_epoch === 'string'
+                  ? result.source_epoch
+                  : undefined,
+            };
+          }
+          if (
+            intent.desiredEnabled !== requestedEnabled ||
+            intent.pendingRevision !== requestedRevision
+          ) {
+            return {
+              path: result.primary_path,
+              diskRevision: result.disk_revision,
+              sourceEpoch:
+                'source_epoch' in result && typeof result.source_epoch === 'string'
+                  ? result.source_epoch
+                  : undefined,
+            };
+          }
+          const folder = dialogFolder(intent.path, undefined, null, intent.expectedIdentity);
+          if (handleBlockedModSwitch(result, folder, input, false, null) || !result.primary_path) {
+            return null;
+          }
+
+          showFolderDiskCommitToast(gameId, result, requestedEnabled);
+          const syncOptions: WorkspaceSwitchEffectsOptions = {
+            gameId,
+            ...createSyncErrorHandlers(gameId, pendingKey, record, requestedRevision),
+          };
+          const settled = applyWorkspaceSwitchEffects(
+            queryClient,
+            result,
+            'folderSwitch',
+            syncOptions,
+          );
+          const primaryPath = result.primary_path;
+          return {
+            path: primaryPath,
+            diskRevision: result.disk_revision,
+            sourceEpoch: result.source_epoch ?? undefined,
+            settled,
+            resumeSync: () =>
+              applyWorkspaceSwitchEffects(queryClient, result, 'folderSwitch', {
+                ...syncOptions,
+                replayPathRewrites: false,
+              }),
+            onSettledLatest: () => {
+              dispatchPostCommitDuplicateWarning(
+                result,
+                dialogFolder(primaryPath, undefined, null, intent.expectedIdentity),
+                false,
+                null,
+              );
+            },
+          };
+        },
+      );
     },
-    [activeGame?.id, activationBlocksMutations, queryClient, submitNodeIntent, t],
+    [activeGame, activationBlocksMutations, queryClient, submitNodeIntent, t],
+  );
+
+  const commitDialogSwitchResult = useCallback(
+    (
+      gameId: string,
+      targetPath: string,
+      expectedIdentity: string | null | undefined,
+      result: NonNullable<Awaited<ReturnType<typeof executeWorkspaceSwitch>>>,
+    ) => {
+      const pendingKey = folderPathPendingKey(gameId, targetPath, expectedIdentity ?? undefined);
+      const record = switchRecord(pendingKey);
+      record.physicalIdentity = expectedIdentity ?? record.physicalIdentity;
+      if (typeof result.source_epoch === 'string') {
+        record.sourceEpochHint = result.source_epoch;
+      }
+      if (result.primary_path && typeof result.disk_revision === 'number') {
+        record.diskObservation = {
+          path: result.primary_path,
+          enabled: true,
+          revision: result.disk_revision,
+          sourceEpoch: typeof result.source_epoch === 'string' ? result.source_epoch : undefined,
+        };
+        removeRecordAliases(pendingKey, record);
+        addRecordAlias(gameId, pendingKey, record, result.primary_path);
+      }
+      const revision = nextWorkspaceIntentRevision();
+      const syncOptions: WorkspaceSwitchEffectsOptions = {
+        gameId,
+        ...createSyncErrorHandlers(gameId, pendingKey, record, revision),
+      };
+      const settled = applyWorkspaceSwitchEffects(
+        queryClient,
+        result,
+        'folderSwitch',
+        syncOptions,
+      );
+      retainSwitchRefresh(
+        gameId,
+        pendingKey,
+        record,
+        revision,
+        result.disk_revision,
+        result.source_epoch ?? undefined,
+        settled,
+        () =>
+          applyWorkspaceSwitchEffects(queryClient, result, 'folderSwitch', {
+            ...syncOptions,
+            replayPathRewrites: false,
+          }),
+      );
+    },
+    [queryClient],
+  );
+
+  const resolveDuplicateSwitch = useCallback(
+    async (
+      folder: Pick<WorkspaceExplorerNode, 'path' | 'filesystem_identity'> | null,
+      resolution: 'force_enable' | 'enable_only_this',
+      enableDisabledAncestors: boolean = false,
+      parentEnableConfirmation: string | null = null,
+    ) => {
+      if (!folder || !activeGame?.id || activationBlocksMutations) {
+        return null;
+      }
+
+      const input: WorkspaceSwitchInput = {
+        game_id: activeGame.id,
+        target: {
+          kind: 'mod_path',
+          value: folder.path,
+          ...(folder.filesystem_identity ? { expected_identity: folder.filesystem_identity } : {}),
+        },
+        desired_enabled: true,
+        resolution,
+        enable_disabled_ancestors: enableDisabledAncestors,
+        parent_enable_confirmation: parentEnableConfirmation,
+        origin_surface: 'folder_grid',
+      };
+      const result = await executeWorkspaceSwitch(input);
+      if (!result || !isWorkspaceGameCurrent(input.game_id)) {
+        return null;
+      }
+      if (
+        handleBlockedModSwitch(
+          result,
+          dialogFolder(folder.path, undefined, null, folder.filesystem_identity),
+          input,
+          enableDisabledAncestors,
+          parentEnableConfirmation,
+        ) ||
+        (resolution === 'force_enable' && !result.primary_path)
+      ) {
+        return null;
+      }
+
+      showFolderDiskCommitToast(activeGame.id, result, true);
+      commitDialogSwitchResult(activeGame.id, folder.path, folder.filesystem_identity, result);
+      dispatchWorkspaceRuntimeEvent({ type: 'DIALOG_CLOSED', kind: 'modDuplicateWarning' });
+      return result.primary_path;
+    },
+    [activeGame, activationBlocksMutations, commitDialogSwitchResult],
   );
 
   const resolveDuplicateForceEnable = useCallback(
-    async (
+    (
       folder: Pick<WorkspaceExplorerNode, 'path' | 'filesystem_identity'> | null,
       enableDisabledAncestors: boolean = false,
       parentEnableConfirmation: string | null = null,
-    ) => {
-      if (!folder || !activeGame?.id || activationBlocksMutations) {
-        return null;
-      }
-
-      const input: WorkspaceSwitchInput = {
-        game_id: activeGame.id,
-        target: {
-          kind: 'mod_path',
-          value: folder.path,
-          ...(folder.filesystem_identity ? { expected_identity: folder.filesystem_identity } : {}),
-        },
-        desired_enabled: true,
-        resolution: 'force_enable',
-        enable_disabled_ancestors: enableDisabledAncestors,
-        parent_enable_confirmation: parentEnableConfirmation,
-        origin_surface: 'folder_grid',
-      };
-      const result = await executeWorkspaceSwitch(input);
-      if (!isWorkspaceGameCurrent(input.game_id)) {
-        return null;
-      }
-      if (result?.status === 'requires_parent_enable' && result.parent_enable_requirement) {
-        dispatchWorkspaceRuntimeEvent({
-          type: 'DIALOG_OPENED',
-          dialog: {
-            kind: 'folderEnableParent',
-            folder: dialogFolder(folder.path, undefined, null, folder.filesystem_identity),
-            requirement: result.parent_enable_requirement,
-            resumeInput: input,
-          },
-        });
-        return null;
-      }
-      if (!result?.primary_path) {
-        return null;
-      }
-
-      showFolderDiskCommitToast(activeGame.id, result, true);
-      void applyWorkspaceSwitchEffects(queryClient, result, 'folderSwitch', {
-        gameId: activeGame.id,
-      }).catch((error: unknown) => {
-        console.warn('[WorkspaceSwitch] Conflict-resolution sync was interrupted:', error);
-      });
-      dispatchWorkspaceRuntimeEvent({ type: 'DIALOG_CLOSED', kind: 'modDuplicateWarning' });
-      return result.primary_path;
-    },
-    [activeGame, activationBlocksMutations, queryClient],
+    ) =>
+      resolveDuplicateSwitch(
+        folder,
+        'force_enable',
+        enableDisabledAncestors,
+        parentEnableConfirmation,
+      ),
+    [resolveDuplicateSwitch],
   );
 
   const resolveDuplicateEnableOnly = useCallback(
-    async (
+    (
       folder: Pick<WorkspaceExplorerNode, 'path' | 'filesystem_identity'> | null,
       enableDisabledAncestors: boolean = false,
       parentEnableConfirmation: string | null = null,
-    ) => {
-      if (!folder || !activeGame?.id || activationBlocksMutations) {
-        return null;
-      }
-
-      const input: WorkspaceSwitchInput = {
-        game_id: activeGame.id,
-        target: {
-          kind: 'mod_path',
-          value: folder.path,
-          ...(folder.filesystem_identity ? { expected_identity: folder.filesystem_identity } : {}),
-        },
-        desired_enabled: true,
-        resolution: 'enable_only_this',
-        enable_disabled_ancestors: enableDisabledAncestors,
-        parent_enable_confirmation: parentEnableConfirmation,
-        origin_surface: 'folder_grid',
-      };
-      const result = await executeWorkspaceSwitch(input);
-      if (!result) {
-        return null;
-      }
-      if (!isWorkspaceGameCurrent(input.game_id)) {
-        return null;
-      }
-      if (result.status === 'requires_parent_enable' && result.parent_enable_requirement) {
-        dispatchWorkspaceRuntimeEvent({
-          type: 'DIALOG_OPENED',
-          dialog: {
-            kind: 'folderEnableParent',
-            folder: dialogFolder(folder.path, undefined, null, folder.filesystem_identity),
-            requirement: result.parent_enable_requirement,
-            resumeInput: input,
-          },
-        });
-        return null;
-      }
-
-      showFolderDiskCommitToast(activeGame.id, result, true);
-      void applyWorkspaceSwitchEffects(queryClient, result, 'folderSwitch', {
-        gameId: activeGame.id,
-      }).catch((error: unknown) => {
-        console.warn('[WorkspaceSwitch] Conflict-resolution sync was interrupted:', error);
-      });
-      dispatchWorkspaceRuntimeEvent({ type: 'DIALOG_CLOSED', kind: 'modDuplicateWarning' });
-      return result.primary_path;
-    },
-    [activeGame, activationBlocksMutations, queryClient],
+    ) =>
+      resolveDuplicateSwitch(
+        folder,
+        'enable_only_this',
+        enableDisabledAncestors,
+        parentEnableConfirmation,
+      ),
+    [resolveDuplicateSwitch],
   );
 
   const resolveParentEnable = useCallback(async () => {
@@ -943,106 +887,110 @@ export function useWorkspaceSwitchActions() {
       return null;
     }
 
-    if (result.status === 'requires_parent_enable' && result.parent_enable_requirement) {
-      dispatchWorkspaceRuntimeEvent({
-        type: 'DIALOG_OPENED',
-        dialog: {
-          kind: 'folderEnableParent',
-          folder: dialogState.folder,
-          requirement: result.parent_enable_requirement,
-          resumeInput: confirmedInput,
-        },
-      });
-      return null;
-    }
-
-    if (result.status === 'requires_duplicate_resolution') {
-      dispatchWorkspaceRuntimeEvent({
-        type: 'DIALOG_OPENED',
-        dialog: {
-          kind: 'modDuplicateWarning',
-          folder: dialogState.folder,
-          duplicates: result.duplicates,
-          requiresResolution: true,
-          enableDisabledAncestors: true,
-          parentEnableConfirmation: dialogState.requirement.confirmation_token,
-        },
-      });
-      return null;
-    }
-    if (!result.primary_path || !activeGame?.id) {
+    if (
+      handleBlockedModSwitch(
+        result,
+        dialogState.folder,
+        confirmedInput,
+        true,
+        dialogState.requirement.confirmation_token,
+      ) ||
+      !result.primary_path ||
+      !activeGame?.id
+    ) {
       return null;
     }
 
     showFolderDiskCommitToast(activeGame.id, result, true);
-    void applyWorkspaceSwitchEffects(queryClient, result, 'folderSwitch', {
-      gameId: activeGame.id,
-    }).catch((error: unknown) => {
-      console.warn('[WorkspaceSwitch] Parent-enable sync was interrupted:', error);
-    });
+    commitDialogSwitchResult(
+      activeGame.id,
+      dialogState.folder.path,
+      dialogState.folder.filesystem_identity,
+      result,
+    );
     dispatchWorkspaceRuntimeEvent({ type: 'DIALOG_CLOSED', kind: 'folderEnableParent' });
-    if (result.duplicates.length > 0) {
-      dispatchWorkspaceRuntimeEvent({
-        type: 'DIALOG_OPENED',
-        dialog: {
-          kind: 'modDuplicateWarning',
-          folder: dialogFolder(
-            result.primary_path,
-            dialogState.folder.name,
-            dialogState.folder.id,
-            dialogState.folder.filesystem_identity,
-          ),
-          duplicates: result.duplicates,
-          requiresResolution: false,
-          enableDisabledAncestors: true,
-          parentEnableConfirmation: dialogState.requirement.confirmation_token,
-        },
-      });
-    }
+    dispatchPostCommitDuplicateWarning(
+      result,
+      dialogFolder(
+        result.primary_path,
+        dialogState.folder.name,
+        dialogState.folder.id,
+        dialogState.folder.filesystem_identity,
+      ),
+      true,
+      dialogState.requirement.confirmation_token,
+    );
     return result.primary_path;
-  }, [activeGame, activationBlocksMutations, queryClient]);
+  }, [activeGame, activationBlocksMutations, commitDialogSwitchResult]);
 
   const isPending = activationBlocksMutations;
 
-  const isNodePending = (node: WorkspaceNode | null | undefined) => {
-    if (!node) {
-      return false;
-    }
-    return (
-      activationBlocksMutations ||
-      (activeGame?.id !== undefined &&
-        switchRecords.get(nodePendingKey(activeGame.id, node))?.pending === true)
-    );
-  };
+  const isNodePending = useCallback(
+    (node: WorkspaceNode | null | undefined) => {
+      if (!node) {
+        return false;
+      }
+      return (
+        activationBlocksMutations ||
+        (activeGame?.id !== undefined &&
+          switchRecords.get(nodePendingKey(activeGame.id, node))?.pending === true)
+      );
+    },
+    [activationBlocksMutations, activeGame?.id, switchRecords],
+  );
 
-  const getPendingDesiredEnabled = (node: WorkspaceNode | null | undefined) => {
-    if (!node || !activeGame?.id) {
-      return undefined;
-    }
-    return switchRecords.get(nodePendingKey(activeGame.id, node))?.desiredEnabled;
-  };
+  const getPendingDesiredEnabled = useCallback(
+    (node: WorkspaceNode | null | undefined) => {
+      if (!node || !activeGame?.id) {
+        return undefined;
+      }
+      return switchRecords.get(nodePendingKey(activeGame.id, node))?.desiredEnabled;
+    },
+    [activeGame?.id, switchRecords],
+  );
 
-  const getNodeSyncError = (node: WorkspaceNode | null | undefined): unknown => {
-    if (!node || !activeGame?.id) return undefined;
-    return switchRecords.get(nodePendingKey(activeGame.id, node))?.syncError;
-  };
+  const getNodeSyncError = useCallback(
+    (node: WorkspaceNode | null | undefined): unknown => {
+      if (!node || !activeGame?.id) return undefined;
+      return switchRecords.get(nodePendingKey(activeGame.id, node))?.syncError;
+    },
+    [activeGame?.id, switchRecords],
+  );
 
-  const getNodeDiskObservation = (node: WorkspaceNode | null | undefined) => {
-    if (!node || !activeGame?.id) return undefined;
-    return switchRecords.get(nodePendingKey(activeGame.id, node))?.diskObservation;
-  };
+  const getNodeDiskObservation = useCallback(
+    (node: WorkspaceNode | null | undefined) => {
+      if (!node || !activeGame?.id) return undefined;
+      return switchRecords.get(nodePendingKey(activeGame.id, node))?.diskObservation;
+    },
+    [activeGame?.id, switchRecords],
+  );
 
-  return {
-    isPending,
-    isNodePending,
-    getPendingDesiredEnabled,
-    getNodeSyncError,
-    getNodeDiskObservation,
-    toggleNode,
-    setNodeEnabled,
-    setFolderPathEnabled,
-    resolveParentEnable,
-    resolveDuplicateForceEnable,
-    resolveDuplicateEnableOnly,
-  };
+  return useMemo(
+    () => ({
+      isPending,
+      isNodePending,
+      getPendingDesiredEnabled,
+      getNodeSyncError,
+      getNodeDiskObservation,
+      toggleNode,
+      setNodeEnabled,
+      setFolderPathEnabled,
+      resolveParentEnable,
+      resolveDuplicateForceEnable,
+      resolveDuplicateEnableOnly,
+    }),
+    [
+      getNodeDiskObservation,
+      getNodeSyncError,
+      getPendingDesiredEnabled,
+      isNodePending,
+      isPending,
+      resolveDuplicateEnableOnly,
+      resolveDuplicateForceEnable,
+      resolveParentEnable,
+      setFolderPathEnabled,
+      setNodeEnabled,
+      toggleNode,
+    ],
+  );
 }

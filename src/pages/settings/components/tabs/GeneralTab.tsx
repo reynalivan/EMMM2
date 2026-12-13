@@ -39,7 +39,7 @@ export default function GeneralTab() {
     refreshCustomThemes,
   } = useCustomThemes();
   const { t } = useTranslation(['settings', 'common']);
-  const { addToast } = useToastStore();
+  const addToast = useToastStore((state) => state.addToast);
   const [appVersion, setAppVersion] = useState('');
   const [activeTrustDocument, setActiveTrustDocument] = useState<TrustDocument | null>(null);
   const [isImportingTheme, setIsImportingTheme] = useState(false);

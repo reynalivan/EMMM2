@@ -16,10 +16,19 @@ import type {
 import type { ObjectSummary } from '@/entities/game-object';
 import { destinationDecision } from './utils/importBatchDecision';
 import { ImportBatchWizardItemRow } from './components/ImportBatchWizardItemRow';
-import { useDialogSync } from '@/shared/lib/hooks/useDialogSync';
 
-type ConfidenceFilter = 'all' | 'high' | 'medium' | 'low' | 'no_match' | 'errors';
-type SortMode = 'review' | 'confidence_desc' | 'name';
+import {
+  destinationMatch,
+  filterMatches,
+  FILTERS,
+  initiallySelectedItemIds,
+  isUnresolved,
+  needsMetadataRecovery,
+  reviewWeight,
+  type ConfidenceFilter,
+  type SortMode,
+} from './importBatchWizardModel';
+import { ImportResultDialog } from './ImportResultDialog';
 
 type Props = {
   batch: ImportBatch;
@@ -54,74 +63,6 @@ type Props = {
   onClose: () => void;
   onReviewRemaining?: () => void;
 };
-
-const FILTERS: ConfidenceFilter[] = ['all', 'high', 'medium', 'low', 'no_match', 'errors'];
-
-function isUnresolved(item: ImportItem): boolean {
-  return ['awaiting_category', 'awaiting_destination', 'discovered', 'staged'].includes(
-    item.status,
-  );
-}
-
-function needsMetadataRecovery(item: ImportItem): boolean {
-  return [
-    'committing',
-    'reconciling',
-    'finalizing_metadata',
-    'partial',
-    'metadata_pending',
-  ].includes(item.status);
-}
-
-function filterMatches(item: ImportItem, filter: ConfidenceFilter): boolean {
-  if (filter === 'all') return true;
-  if (filter === 'errors') {
-    return (item.error !== null && !needsMetadataRecovery(item)) || item.status === 'failed';
-  }
-  return item.error === null && destinationMatch(item).tier === filter;
-}
-
-function reviewWeight(item: ImportItem): number {
-  if (needsMetadataRecovery(item)) return -2;
-  if (item.error || item.status === 'failed') return -1;
-  if (
-    isUnresolved(item) &&
-    (item.identityMatchStatus === 'needs_review' ||
-      item.reviewGate.reasons.length > 0 ||
-      item.diagnostics.length > 0 ||
-      item.targetComparison !== null)
-  ) {
-    return 0;
-  }
-  const { tier } = destinationMatch(item);
-  if (tier === 'no_match') return 1;
-  if (tier === 'low') return 2;
-  if (tier === 'medium') return 3;
-  return 4;
-}
-
-function destinationMatch(item: ImportItem): {
-  confidencePercentage: number;
-  tier: ImportItem['confidenceTier'];
-} {
-  const destination = item.destinationSuggestions[0];
-  return destination
-    ? { confidencePercentage: destination.confidencePercentage, tier: destination.confidenceTier }
-    : { confidencePercentage: item.confidencePercentage, tier: item.confidenceTier };
-}
-
-function initiallySelectedItemIds(items: ImportItem[]): Set<string> {
-  return new Set(
-    items
-      .filter(
-        (item) =>
-          ((item.status === 'awaiting_destination' && item.decision === 'pending') ||
-            (item.status === 'ready' && item.decision !== 'skip')) &&
-          item.destinationSuggestions[0]?.confidenceTier === 'high',
-      )
-      .map((item) => item.id),
-  );
-}
 
 export function ImportBatchWizard({
   batch,
@@ -596,30 +537,6 @@ export function ImportBatchWizard({
           </div>
         </footer>
       </div>
-    </dialog>
-  );
-}
-
-function ImportResultDialog({
-  children,
-  onClose,
-}: {
-  children: React.ReactNode;
-  onClose: () => void;
-}) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  useDialogSync(dialogRef, true);
-  return (
-    <dialog
-      ref={dialogRef}
-      className="modal"
-      aria-labelledby="import-result-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-    >
-      {children}
     </dialog>
   );
 }

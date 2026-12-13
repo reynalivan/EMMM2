@@ -43,7 +43,7 @@ const demoModHealth: ModHealthReport = {
 let demoDownloads: BrowserDownloadDto[] = [
   {
     id: 'demo-download-active',
-    game_id: 'demo-game',
+    game_id: 'demo-zenless',
     session_id: null,
     filename: 'Nekomata Streetwear.zip',
     file_path: null,
@@ -60,7 +60,7 @@ let demoDownloads: BrowserDownloadDto[] = [
   },
   {
     id: 'demo-download-finished',
-    game_id: 'demo-game',
+    game_id: 'demo-zenless',
     session_id: null,
     filename: 'Lumina Square Recolor.zip',
     file_path: 'C:\\Demo\\Downloads\\Lumina Square Recolor.zip',

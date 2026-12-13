@@ -1,5 +1,5 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
-import { StrictMode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,12 +26,29 @@ const { state, games, initStore } = vi.hoisted(() => ({
   ],
 }));
 
+vi.mock('@tanstack/react-query', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-query')>();
+  return {
+    ...actual,
+    useQuery: vi.fn().mockReturnValue({ data: null, isLoading: false, error: null }),
+    useMutation: ({ mutationFn }: { mutationFn: (variables: unknown) => Promise<unknown> }) => ({
+      mutate: mutationFn,
+      mutateAsync: mutationFn,
+      isPending: false,
+    }),
+    useQueryClient: vi.fn().mockReturnValue({ invalidateQueries: vi.fn(), setQueryData: vi.fn() }),
+  };
+});
+
 vi.mock('@/app/store', () => ({
   useAppStore: Object.assign((selector: (value: typeof state) => unknown) => selector(state), {
     getState: () => ({ ...state, initStore }),
   }),
 }));
-vi.mock('@/entities/settings', () => ({ useSettings: () => ({ settings: undefined }) }));
+vi.mock('@/entities/settings', () => ({
+  useSettings: () => ({ settings: undefined }),
+  LiquidThemeProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
 vi.mock('@/pages/settings', () => ({
   useThemeRuntime: () => undefined,
   DynamicThemeInjector: () => null,

@@ -165,14 +165,14 @@ export function useMetadataDraft({
     }));
   }, [draft, metadataDirty, synced]);
 
-  const saveMetadata = useCallback(async () => {
+  const saveMetadata = useCallback(async (): Promise<boolean> => {
     if (!activePath || !metadataDirty) {
-      return;
+      return true;
     }
 
     if (draft.actual_name.trim() === '') {
       toast.warning(t('preview:metadata.title_required'));
-      return;
+      return false;
     }
 
     const selection = selectionRef.current;
@@ -181,7 +181,7 @@ export function useMetadataDraft({
       selection.gameId !== gameId ||
       selection.filesystemIdentity !== filesystemIdentity
     )
-      return;
+      return false;
     const attempt = { values: draft, revision: selection.revision };
     selection.save = attempt;
     try {
@@ -191,7 +191,7 @@ export function useMetadataDraft({
         selection.save !== attempt ||
         selection.revision !== attempt.revision
       )
-        return;
+        return false;
       setState((previous) => {
         const merged = { ...previous.draft };
         for (const key of FIELD_KEYS) {
@@ -199,14 +199,16 @@ export function useMetadataDraft({
         }
         return { ...previous, draft: merged, synced: saved };
       });
+      return true;
     } catch (error) {
       if (
         selectionRef.current !== selection ||
         selection.save !== attempt ||
         selection.revision !== attempt.revision
       )
-        return;
+        return false;
       toast.error(t('preview:metadata.save_error', { error: formatAppError(error) }));
+      return false;
     } finally {
       if (selection.save === attempt && selection.revision === attempt.revision)
         selection.save = null;

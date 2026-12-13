@@ -225,12 +225,16 @@ export default function CollectionsPage() {
 
   const confirmRemoveMissing = useCallback(async () => {
     if (!gameId || !pendingMissingMods) return;
-    await saveChangesMutation.mutateAsync({
-      gameId,
-      collectionId: pendingMissingMods.collectionId,
-      confirmRemoveMissing: true,
-    });
-    setPendingMissingMods(null);
+    try {
+      await saveChangesMutation.mutateAsync({
+        gameId,
+        collectionId: pendingMissingMods.collectionId,
+        confirmRemoveMissing: true,
+      });
+      setPendingMissingMods(null);
+    } catch {
+      /* Error toast handled by useSaveCollectionChanges.onError */
+    }
   }, [gameId, pendingMissingMods, saveChangesMutation]);
 
   // ── No active game guard ──

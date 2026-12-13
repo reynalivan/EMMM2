@@ -15,9 +15,10 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 const mockAddToast = vi.fn();
 vi.mock('@/shared/ui/toast', () => ({
-  useToastStore: () => ({
-    addToast: mockAddToast,
-  }),
+  useToastStore: (selector?: (state: { addToast: typeof mockAddToast }) => unknown) => {
+    const state = { addToast: mockAddToast };
+    return selector ? selector(state) : state;
+  },
 }));
 
 const mockRunMaintenance = vi.fn();

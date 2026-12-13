@@ -22,7 +22,7 @@ export const DynamicThemeInjector: React.FC = () => {
         console.error(`[DynamicTheme] Failed to load custom theme "${theme}"`);
       }
       if (existingStyle) {
-        existingStyle.innerHTML = '';
+        existingStyle.textContent = '';
       }
       return;
     }
@@ -37,7 +37,7 @@ export const DynamicThemeInjector: React.FC = () => {
       styleTag.id = 'dynamic-theme-style';
       document.head.appendChild(styleTag);
     }
-    styleTag.innerHTML = generateThemeCss(customTheme);
+    styleTag.textContent = generateThemeCss(customTheme);
   }, [customTheme, isBuiltin, isError, theme]);
 
   return null;

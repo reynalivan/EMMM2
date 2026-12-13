@@ -26,27 +26,53 @@ export function useBulkProgress() {
       return;
     }
 
-    let unlisten: () => void;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
     const setupListener = async () => {
-      unlisten = await listen<BulkProgressPayload>('bulk-progress', (event) => {
-        setProgress(event.payload);
+      try {
+        const stopListening = await listen<BulkProgressPayload>('bulk-progress', (event) => {
+          if (disposed) {
+            return;
+          }
+          setProgress(event.payload);
 
-        // Auto-hide when complete
-        if (event.payload.active && event.payload.current >= event.payload.total) {
-          const completedOperationId = event.payload.operation_id;
-          setTimeout(() => {
-            setProgress((prev) =>
-              prev.operation_id === completedOperationId ? { ...prev, active: false } : prev,
-            );
-          }, 1500);
+          // Auto-hide when complete
+          if (event.payload.active && event.payload.current >= event.payload.total) {
+            const completedOperationId = event.payload.operation_id;
+            if (hideTimer !== undefined) {
+              clearTimeout(hideTimer);
+            }
+            hideTimer = setTimeout(() => {
+              hideTimer = undefined;
+              if (!disposed) {
+                setProgress((prev) =>
+                  prev.operation_id === completedOperationId ? { ...prev, active: false } : prev,
+                );
+              }
+            }, 1500);
+          }
+        });
+
+        if (disposed) {
+          stopListening();
+          return;
         }
-      });
+        unlisten = stopListening;
+      } catch {
+        // Ignore listener registration errors in non-Tauri or torn-down contexts
+      }
     };
 
-    setupListener();
+    void setupListener();
 
     return () => {
+      disposed = true;
+      if (hideTimer !== undefined) {
+        clearTimeout(hideTimer);
+        hideTimer = undefined;
+      }
       unlisten?.();
     };
   }, []);

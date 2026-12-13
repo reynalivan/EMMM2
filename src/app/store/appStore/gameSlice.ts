@@ -7,51 +7,82 @@ import { refreshStartupReadModels } from '@/shared/lib/queryRefresh';
 import { publishSettingsSnapshot } from '@/entities/settings';
 import { toast } from '@/shared/ui/toast';
 import type { AppSliceCreator } from './sliceTypes';
-import type {
-  DiskReconcileResult,
-  DiskReconcileProgress,
-  DiskReconcileReason,
-  FolderNameConflictGroup,
-  GameActivationStatus,
-  RenameConfirmationGroup,
-  RuntimeSyncStatus,
-} from '@/shared/api/tauri/bindings';
+import type { DiskReconcileResult } from '@/shared/api/tauri/bindings';
 
-/** Disk Reconcile bookkeeping for one game. */
-export interface DiskReconcileEntry {
-  /** Epoch ms of the last successful reconcile. */
-  at: number;
-  /** Disk changed since that reconcile, so the next read must re-sync. */
-  pending: boolean;
-  /** Non-null while the mods folder is gone; the message explains why. */
-  unavailable: string | null;
-  /** Latest measured scan progress, cleared by every terminal result. */
-  progress: DiskReconcileProgress | null;
-  /** Monotonic backend revision of the newest disk observation for this game. */
-  revision: number;
+import {
+  activationPhaseOrder,
+  activationStatusInformationScore,
+  EMPTY_DISK_RECONCILE,
+  ensureRuntimeStatusListeners,
+  runtimePhaseOrder,
+  type DiskReconcileEntry,
+  type FolderConflictReport,
+  type FolderConflictReportStatus,
+  type GameSlice,
+  type StartupActivationRequest,
+} from './gameSliceHelpers';
+
+function patchDiskReconcile(
+  state: Pick<GameSlice, 'diskReconcileByGame'>,
+  gameId: string,
+  patch: Partial<DiskReconcileEntry>,
+): Pick<GameSlice, 'diskReconcileByGame'> {
+  return {
+    diskReconcileByGame: {
+      ...state.diskReconcileByGame,
+      [gameId]: {
+        ...(state.diskReconcileByGame[gameId] ?? EMPTY_DISK_RECONCILE),
+        ...patch,
+      },
+    },
+  };
 }
 
-const EMPTY_DISK_RECONCILE: DiskReconcileEntry = {
-  at: 0,
-  pending: false,
-  unavailable: null,
-  progress: null,
-  revision: 0,
-};
+function buildInitialReconcilePatch(
+  gameId: string,
+  report: DiskReconcileResult,
+): Partial<GameSlice> {
+  const revision = report.reconcile_revision;
+  return {
+    diskReconcileByGame: {
+      [gameId]: {
+        at: report.status === 'Applied' ? Date.now() : 0,
+        pending: false,
+        unavailable:
+          report.status === 'SourceUnavailable'
+            ? (report.error_message ?? 'Mods folder is unavailable')
+            : null,
+        progress: null,
+        revision,
+      },
+    },
+    folderConflictsByGame: { [gameId]: report.folder_conflicts },
+    folderConflictReportsByGame: {
+      [gameId]: {
+        revision,
+        groups: report.folder_conflicts,
+        status:
+          report.status === 'AppliedWithFolderConflicts' && report.folder_conflicts.length > 0
+            ? 'open'
+            : 'cleared',
+        reason: report.reason,
+      },
+    },
+    renameConfirmationsByGame: { [gameId]: report.rename_confirmations },
+  };
+}
+export type {
+  DiskReconcileEntry,
+  FolderConflictReport,
+  FolderConflictReportStatus,
+  GameSlice,
+} from './gameSliceHelpers';
 
-let runtimeSyncListenerReady: Promise<void> | null = null;
-let gameActivationListenerReady: Promise<void> | null = null;
 let startupReconcileUnlisten: (() => void) | null = null;
 let startupReconcileHandlerReady = false;
 const startupReconcileGapResultsByGame = new Map<string, DiskReconcileResult[]>();
 let activeGameRequestSequence = 0;
 let storeInitialization: Promise<void> | null = null;
-
-interface StartupActivationRequest {
-  gameId: string;
-  requestSequence: number;
-  generation: number | null;
-}
 
 let startupActivationRequest: StartupActivationRequest | null = null;
 
@@ -89,122 +120,6 @@ function queueStartupReconcileResult(result: DiskReconcileResult): void {
     results.sort((left, right) => left.reconcile_revision - right.reconcile_revision);
   }
   startupReconcileGapResultsByGame.set(result.game_id, results);
-}
-
-interface SetActiveGameOptions {
-  /**
-   * The caller already has a screen that will fetch the workspace data. Do
-   * not keep a route transition open just to warm the same query cache.
-   */
-  deferWorkspacePrefetch?: boolean;
-  /** Onboarding must observe activation completion before leaving its gate. */
-  requireActivationStatusListener?: boolean;
-}
-
-const runtimePhaseOrder: Record<RuntimeSyncStatus['phase'], number> = {
-  queued: 0,
-  running: 1,
-  succeeded: 2,
-  needs_manual_reload: 2,
-  failed: 2,
-};
-
-const activationPhaseOrder: Record<GameActivationStatus['phase'], number> = {
-  syncing: 0,
-  ready: 1,
-  source_unavailable: 1,
-  failed: 1,
-};
-
-function activationStatusInformationScore(status: GameActivationStatus): number {
-  return (
-    Number(status.reconcile_revision !== null) +
-    Number(status.runtime_sync_generation !== null) +
-    Number(status.error !== null)
-  );
-}
-
-export type FolderConflictReportStatus = 'open' | 'resolvedExternally' | 'cleared';
-
-/** Latest disk-authoritative folder-conflict report for one game. */
-export interface FolderConflictReport {
-  revision: number;
-  groups: FolderNameConflictGroup[];
-  status: FolderConflictReportStatus;
-  reason: DiskReconcileReason;
-}
-
-export interface GameSlice {
-  // Global Settings (Persisted in config.json)
-  activeGameId: string | null;
-  /** The latest selection while its backend activation request is pending. */
-  requestedGameId: string | null;
-  /** Origin of the startup selection; never grants disk mutation readiness. */
-  startupRecoveryGameId: string | null;
-  autoCloseLauncher: boolean;
-
-  // One entry per game so the three fields can never drift apart.
-  diskReconcileByGame: Record<string, DiskReconcileEntry>;
-  folderConflictsByGame: Record<string, FolderNameConflictGroup[]>;
-  folderConflictReportsByGame: Record<string, FolderConflictReport>;
-  renameConfirmationsByGame: Record<string, RenameConfirmationGroup[]>;
-  runtimeSyncByGame: Record<string, RuntimeSyncStatus>;
-  gameActivationByGame: Record<string, GameActivationStatus>;
-
-  initStore: () => Promise<void>;
-  takeStartupDiskReconcileResults: (gameId: string) => DiskReconcileResult[];
-  setActiveGameId: (id: string | null, options?: SetActiveGameOptions) => Promise<void>;
-  setAutoCloseLauncher: (enabled: boolean) => Promise<void>;
-  setDiskReconcileTimestamp: (gameId: string, timestamp: number) => void;
-  setDiskReconcileProgress: (gameId: string, progress: DiskReconcileProgress | null) => void;
-  markDiskReconcilePending: (gameId: string, dirty: boolean) => void;
-  setDiskSourceUnavailable: (gameId: string, message: string | null) => void;
-  setFolderConflicts: (gameId: string, conflicts: FolderNameConflictGroup[]) => void;
-  applyFolderConflictReconcileResult: (result: DiskReconcileResult) => boolean;
-  setRenameConfirmations: (gameId: string, groups: RenameConfirmationGroup[]) => void;
-  setRuntimeSyncStatus: (status: RuntimeSyncStatus) => void;
-  setGameActivationStatus: (status: GameActivationStatus) => void;
-}
-
-function ensureRuntimeSyncListener(
-  get: () => Pick<GameSlice, 'setRuntimeSyncStatus' | 'setGameActivationStatus'>,
-): Promise<void> {
-  if (!runtimeSyncListenerReady) {
-    runtimeSyncListenerReady = listen<RuntimeSyncStatus>('runtime_sync:status', (event) => {
-      get().setRuntimeSyncStatus(event.payload);
-    })
-      .then(() => undefined)
-      .catch((error) => {
-        runtimeSyncListenerReady = null;
-        throw error;
-      });
-  }
-  return runtimeSyncListenerReady;
-}
-
-function ensureGameActivationListener(
-  get: () => Pick<GameSlice, 'setRuntimeSyncStatus' | 'setGameActivationStatus'>,
-): Promise<void> {
-  if (!gameActivationListenerReady) {
-    gameActivationListenerReady = listen<GameActivationStatus>(
-      'game_activation:status',
-      (event) => {
-        get().setGameActivationStatus(event.payload);
-      },
-    )
-      .then(() => undefined)
-      .catch((error) => {
-        gameActivationListenerReady = null;
-        throw error;
-      });
-  }
-  return gameActivationListenerReady;
-}
-
-function ensureRuntimeStatusListeners(
-  get: () => Pick<GameSlice, 'setRuntimeSyncStatus' | 'setGameActivationStatus'>,
-) {
-  return Promise.allSettled([ensureRuntimeSyncListener(get), ensureGameActivationListener(get)]);
 }
 
 export const createGameSlice: AppSliceCreator<GameSlice> = (set, get) => ({
@@ -272,7 +187,6 @@ export const createGameSlice: AppSliceCreator<GameSlice> = (set, get) => ({
         const needsActivation = activeGameId !== null && get().activeGameId !== activeGameId;
         publishSettingsSnapshot(queryClient, settings);
         const activeReport = activeGameId ? (startupReportsByGame.get(activeGameId) ?? null) : null;
-        const activeReportRevision = activeReport?.reconcile_revision ?? 0;
 
         set({
           ...(needsActivation
@@ -280,38 +194,7 @@ export const createGameSlice: AppSliceCreator<GameSlice> = (set, get) => ({
             : { activeGameId }),
           autoCloseLauncher: settings.auto_close_launcher ?? false,
           ...(activeGameId && activeReport
-            ? {
-                diskReconcileByGame: {
-                  [activeGameId]: {
-                    at: activeReport.status === 'Applied' ? Date.now() : 0,
-                    pending: false,
-                    unavailable:
-                      activeReport.status === 'SourceUnavailable'
-                        ? (activeReport.error_message ?? 'Mods folder is unavailable')
-                        : null,
-                    progress: null,
-                    revision: activeReportRevision,
-                  },
-                },
-                folderConflictsByGame: {
-                  [activeGameId]: activeReport.folder_conflicts,
-                },
-                folderConflictReportsByGame: {
-                  [activeGameId]: {
-                    revision: activeReportRevision,
-                    groups: activeReport.folder_conflicts,
-                    status:
-                      activeReport.status === 'AppliedWithFolderConflicts' &&
-                      activeReport.folder_conflicts.length > 0
-                        ? 'open'
-                        : 'cleared',
-                    reason: activeReport.reason,
-                  },
-                },
-                renameConfirmationsByGame: {
-                  [activeGameId]: activeReport.rename_confirmations,
-                },
-              }
+            ? buildInitialReconcilePatch(activeGameId, activeReport)
             : {}),
         });
         startupInitialized = true;
@@ -492,54 +375,31 @@ export const createGameSlice: AppSliceCreator<GameSlice> = (set, get) => ({
 
   // A successful reconcile resets volatile state while retaining its ordering revision.
   setDiskReconcileTimestamp: (gameId, timestamp) =>
-    set((state) => {
-      const current = state.diskReconcileByGame[gameId] ?? EMPTY_DISK_RECONCILE;
-      return {
-        diskReconcileByGame: {
-          ...state.diskReconcileByGame,
-          [gameId]: {
-            ...current,
-            at: timestamp,
-            pending: false,
-            unavailable: null,
-            progress: null,
-          },
-        },
-      };
-    }),
+    set((state) =>
+      patchDiskReconcile(state, gameId, {
+        at: timestamp,
+        pending: false,
+        unavailable: null,
+        progress: null,
+      }),
+    ),
   setDiskReconcileProgress: (gameId, progress) =>
-    set((state) => ({
-      diskReconcileByGame: {
-        ...state.diskReconcileByGame,
-        [gameId]: {
-          ...(state.diskReconcileByGame[gameId] ?? EMPTY_DISK_RECONCILE),
-          progress,
-          pending: progress !== null,
-        },
-      },
-    })),
+    set((state) =>
+      patchDiskReconcile(state, gameId, {
+        progress,
+        pending: progress !== null,
+      }),
+    ),
   markDiskReconcilePending: (gameId, dirty) =>
-    set((state) => ({
-      diskReconcileByGame: {
-        ...state.diskReconcileByGame,
-        [gameId]: {
-          ...(state.diskReconcileByGame[gameId] ?? EMPTY_DISK_RECONCILE),
-          pending: dirty,
-        },
-      },
-    })),
+    set((state) => patchDiskReconcile(state, gameId, { pending: dirty })),
   setDiskSourceUnavailable: (gameId, message) =>
-    set((state) => ({
-      diskReconcileByGame: {
-        ...state.diskReconcileByGame,
-        [gameId]: {
-          ...(state.diskReconcileByGame[gameId] ?? EMPTY_DISK_RECONCILE),
-          unavailable: message,
-          pending: false,
-          progress: null,
-        },
-      },
-    })),
+    set((state) =>
+      patchDiskReconcile(state, gameId, {
+        unavailable: message,
+        pending: false,
+        progress: null,
+      }),
+    ),
   setFolderConflicts: (gameId, conflicts) =>
     set((state) => ({
       folderConflictsByGame: {

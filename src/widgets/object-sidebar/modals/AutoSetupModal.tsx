@@ -27,7 +27,7 @@ export default function AutoSetupModal({ open, onClose }: AutoSetupModalProps) {
   const { t } = useTranslation(['objects', 'common']);
   const { activeGame } = useActiveGame();
   const { data: dbEntriesRaw, isLoading: isDbLoading } = useMasterDb();
-  const createObject = useCreateObject();
+  const createObject = useCreateObject({ publishOnSuccess: false });
   const queryClient = useQueryClient();
 
   const [search, setSearch] = useState('');
@@ -55,6 +55,15 @@ export default function AutoSetupModal({ open, onClose }: AutoSetupModalProps) {
 
   const allEntryNames = useMemo(() => dbEntries.map((entry) => entry.name), [dbEntries]);
 
+  // Reset transient state when modal closes or active game changes
+  useEffect(() => {
+    if (!open) {
+      setSelectedNames(new Set());
+      setSearch('');
+      setProgress(0);
+    }
+  }, [open, activeGame?.id]);
+
   // Default: check all entries when modal opens or dbEntries changes (if empty)
   useEffect(() => {
     if (!open || allEntryNames.length === 0) {
@@ -74,15 +83,21 @@ export default function AutoSetupModal({ open, onClose }: AutoSetupModalProps) {
 
   if (!open || !activeGame) return null;
 
+  const isAllSelected =
+    filteredEntries.length > 0 && filteredEntries.every((entry) => selectedNames.has(entry.name));
+
   const handleToggleAll = () => {
-    if (selectedNames.size === filteredEntries.length) {
-      // All currently filtered are selected -> deselect all
-      setSelectedNames(new Set());
+    const next = new Set(selectedNames);
+    if (isAllSelected) {
+      for (const entry of filteredEntries) {
+        next.delete(entry.name);
+      }
     } else {
-      // Select all filtered
-      const allNames = new Set(filteredEntries.map((e) => e.name));
-      setSelectedNames(allNames);
+      for (const entry of filteredEntries) {
+        next.add(entry.name);
+      }
     }
+    setSelectedNames(next);
   };
 
   const handleToggleEntry = (name: string) => {
@@ -157,18 +172,21 @@ export default function AutoSetupModal({ open, onClose }: AutoSetupModalProps) {
 
   const handleClose = () => {
     if (isCreating) return;
+    setSelectedNames(new Set());
     setSearch('');
     onClose();
   };
-
-  const isAllSelected =
-    filteredEntries.length > 0 && filteredEntries.every((entry) => selectedNames.has(entry.name));
 
   return (
     <dialog
       ref={dialogRef}
       className="modal modal-bottom sm:modal-middle"
       aria-labelledby="auto-setup-title"
+      onCancel={(event) => {
+        if (isCreating) {
+          event.preventDefault();
+        }
+      }}
       onClose={handleClose}
     >
       <div className="modal-box relative flex max-h-[90vh] w-11/12 max-w-4xl flex-col overflow-hidden border border-base-content/10 bg-base-100 p-4 shadow-none">
@@ -323,7 +341,9 @@ export default function AutoSetupModal({ open, onClose }: AutoSetupModalProps) {
         )}
       </div>
       <form method="dialog" className="modal-backdrop bg-base-300/60">
-        <button onClick={handleClose}>{t('common:actions.close')}</button>
+        <button onClick={handleClose} disabled={isCreating}>
+          {t('common:actions.close')}
+        </button>
       </form>
     </dialog>
   );

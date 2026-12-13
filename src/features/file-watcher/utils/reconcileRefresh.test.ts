@@ -55,4 +55,20 @@ describe('publishDiskReconcileRefresh', () => {
       expect(queryClient.getQueryState(['conflicts', 'game-1'])?.isInvalidated).toBe(true);
     });
   });
+
+  it('does not broadcast-invalidate all thumbnails for scoped thumbnail_roots updates', async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(['thumbnails', 'e:/mods/alice/mod1', 'game-1'], 'url-1');
+    queryClient.setQueryData(['thumbnails', 'e:/mods/bob/mod2', 'game-1'], 'url-2');
+
+    publishDiskReconcileRefresh(
+      queryClient,
+      createResult({ scan_scope: 'Scoped', thumbnail_roots: ['Alice'] }),
+      false,
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(queryClient.getQueryState(['thumbnails', 'e:/mods/alice/mod1', 'game-1'])?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(['thumbnails', 'e:/mods/bob/mod2', 'game-1'])?.isInvalidated).toBe(false);
+  });
 });

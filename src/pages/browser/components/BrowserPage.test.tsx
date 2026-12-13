@@ -1,6 +1,106 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DownloadConfirmationDialog } from './DownloadConfirmationDialog';
+import { BrowserPage } from './BrowserPage';
+import { createNewBrowserTab, useBrowserStore } from '@/entities/browser';
+
+const browserPageMocks = vi.hoisted(() => ({
+  saveSessionTabs: vi.fn().mockResolvedValue(undefined),
+  getSessionTabs: vi.fn().mockResolvedValue([]),
+}));
+
+vi.mock('@/shared/api/tauri/bindings', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/shared/api/tauri/bindings')>();
+  return {
+    ...actual,
+    commands: {
+      ...actual.commands,
+      browserSaveSessionTabs: (...args: unknown[]) => browserPageMocks.saveSessionTabs(...args),
+      browserGetSessionTabs: (...args: unknown[]) => browserPageMocks.getSessionTabs(...args),
+      browserGetAdblockEnabled: vi.fn().mockResolvedValue(true),
+    },
+  };
+});
+
+vi.mock('@tauri-apps/api/webview', () => ({
+  Webview: { getByLabel: vi.fn().mockResolvedValue(null) },
+}));
+
+vi.mock('@/app/store', () => ({
+  useAppStore: (selector: (state: { activeGameId: string | null }) => unknown) =>
+    selector({ activeGameId: 'game-1' }),
+}));
+
+vi.mock('@/features/hotkey-feedback', () => ({
+  useHotkeyNoticeStore: () => ({}),
+}));
+
+vi.mock('@/widgets/top-bar', () => ({
+  TopBarActionsPortal: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}));
+
+vi.mock('../hooks/useDownloads', () => ({
+  useDownloads: () => ({
+    downloads: [],
+    activeCount: 0,
+    cancelDownload: vi.fn(),
+    pauseDownload: vi.fn(),
+    resumeDownload: vi.fn(),
+    retryDownload: vi.fn(),
+    deleteDownload: vi.fn(),
+    openDownloadFile: vi.fn(),
+    openDownloadFolder: vi.fn(),
+    importDownload: vi.fn(),
+  }),
+}));
+
+vi.mock('../hooks/useBrowserLibrary', () => ({
+  useBrowserLibrary: () => ({
+    bookmarks: [],
+    history: [],
+    addBookmark: { isPending: false, mutate: vi.fn(), mutateAsync: vi.fn() },
+    updateBookmark: { isPending: false, mutate: vi.fn(), mutateAsync: vi.fn() },
+    removeBookmark: { isPending: false, mutate: vi.fn(), mutateAsync: vi.fn() },
+    clearHistory: { isPending: false, mutate: vi.fn(), mutateAsync: vi.fn() },
+  }),
+}));
+
+vi.mock('../hooks/useBrowserWebviewEvents', () => ({
+  useBrowserWebviewEvents: vi.fn(),
+}));
+
+vi.mock('../hooks/useWebviewSync', () => ({
+  useWebviewSync: vi.fn(),
+}));
+
+vi.mock('./BrowserTabBar', () => ({
+  BrowserTabBar: () => <div data-testid="browser-tab-bar" />,
+}));
+
+vi.mock('./BrowserToolbar', () => ({
+  BrowserToolbar: () => <div data-testid="browser-toolbar" />,
+}));
+
+vi.mock('./DownloadManagerPanel', () => ({
+  DownloadManagerPanel: () => null,
+}));
+
+vi.mock('./BrowserLibraryPanel', () => ({
+  BrowserLibraryPanel: () => null,
+}));
+
+vi.mock('./BrowserNewTabPage', () => ({
+  BrowserNewTabPage: () => <div data-testid="browser-new-tab-page" />,
+}));
+
+vi.mock('./BrowserChromeTrayPanel', () => ({
+  BrowserChromeTrayPanel: () => null,
+}));
+
+vi.mock('./BrowserOverlays', () => ({
+  BrowserNavigationErrorOverlay: () => null,
+  BrowserOverlays: () => null,
+}));
 
 describe('DownloadConfirmationDialog', () => {
   it('focuses the download action and rejects the request when Escape is pressed', async () => {
@@ -63,5 +163,47 @@ describe('DownloadConfirmationDialog', () => {
 
     expect(onReject).toHaveBeenCalledTimes(1);
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+});
+
+describe('BrowserPage session persistence', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    browserPageMocks.saveSessionTabs.mockClear();
+    browserPageMocks.getSessionTabs.mockResolvedValue([]);
+    useBrowserStore.setState({
+      gameId: 'game-1',
+      tabs: [
+        {
+          ...createNewBrowserTab(),
+          id: 'tab-1',
+          url: 'https://gamebanana.com',
+          title: 'GameBanana',
+          isNewTab: false,
+          isLoading: false,
+        },
+      ],
+      activeTabId: 'tab-1',
+    });
+  });
+
+  it('persists an empty array when closing the last non-new tab', async () => {
+    render(<BrowserPage />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => {
+      useBrowserStore.setState({ tabs: [], activeTabId: null });
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+      await Promise.resolve();
+    });
+
+    expect(browserPageMocks.saveSessionTabs).toHaveBeenCalledWith('game-1', []);
+    vi.useRealTimers();
   });
 });

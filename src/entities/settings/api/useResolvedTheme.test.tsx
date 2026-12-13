@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CustomTheme, ThemeMetadata } from '@/shared/api/tauri/bindings';
 import { useLiquidThemeConfig } from '@/shared/ui/liquid/liquidTheme';
+import { LiquidThemeProvider } from '../ui/LiquidThemeProvider';
 import { useResolvedTheme } from './useResolvedTheme';
 
 vi.unmock('@tanstack/react-query');
@@ -31,7 +32,9 @@ function renderThemes(cachedThemes?: ThemeMetadata[]) {
   client.setQueryData(['settings'], { theme: mocks.theme });
   if (cachedThemes) client.setQueryData(['custom-themes', 'list'], cachedThemes);
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    <QueryClientProvider client={client}>
+      <LiquidThemeProvider>{children}</LiquidThemeProvider>
+    </QueryClientProvider>
   );
   const hook = renderHook(
     () => ({ resolved: useResolvedTheme(), liquid: useLiquidThemeConfig('control').config }),

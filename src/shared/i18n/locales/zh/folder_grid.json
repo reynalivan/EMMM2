@@ -190,6 +190,8 @@
     "apply": "应用所有决定",
     "resolved": "外部文件夹更改已同步。",
     "resolve_failed": "同步外部文件夹更改失败：{{error}}",
+    "candidates_truncated_notice": "此组检测到的候选文件夹过多，已禁用重命名匹配。请将其视为独立的删除和新增。",
+    "duplicate_previous_path": "每个重命名决定必须选择不同的旧路径。",
     "close": "关闭"
   }
 }

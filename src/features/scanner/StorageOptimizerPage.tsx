@@ -41,6 +41,10 @@ export default function StorageOptimizerPage() {
     scanGameId === activeGameId ? storedProgress : IDLE_DEDUP_SCAN_PROGRESS;
   const isScanning = storedProgress.isScanning;
 
+  const effectiveDuplicateActionState = isScanning
+    ? { selectionCount: 0, isApplying: false }
+    : duplicateActionState;
+
   const handleDuplicateActionStateChange = useCallback((next: DuplicateReportActionState) => {
     setDuplicateActionState((current) =>
       current.selectionCount === next.selectionCount && current.isApplying === next.isApplying
@@ -51,6 +55,7 @@ export default function StorageOptimizerPage() {
 
   const handleStartScan = useCallback(() => {
     if (!activeGame || isScanning) return;
+    setDuplicateActionState({ selectionCount: 0, isApplying: false });
     startScan.mutate({ gameId: activeGame.id, modsRoot: activeGame.mod_path });
   }, [activeGame, isScanning, startScan]);
 
@@ -68,8 +73,8 @@ export default function StorageOptimizerPage() {
               <StorageFilterTabs activeTab={activeTab} onChange={setActiveTab} />
               <DuplicateReportApplyButton
                 className="ml-auto"
-                selectionCount={duplicateActionState.selectionCount}
-                isApplying={duplicateActionState.isApplying}
+                selectionCount={effectiveDuplicateActionState.selectionCount}
+                isApplying={effectiveDuplicateActionState.isApplying}
                 onApply={() => duplicateReportRef.current?.requestApply()}
               />
             </div>

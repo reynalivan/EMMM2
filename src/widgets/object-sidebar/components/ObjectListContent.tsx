@@ -6,6 +6,7 @@
 import { type Ref } from 'react';
 import { type Virtualizer } from '@tanstack/react-virtual';
 import { ChevronUp, ChevronDown } from 'lucide-react';
+import { useActiveGame } from '@/entities/game';
 import ObjectRowItem from './ObjectRowItem';
 import CategorySection from './CategorySection';
 import { ObjectContextMenu, type ContextMenuTarget } from './ObjectContextMenu';
@@ -119,6 +120,7 @@ export default function ObjectListContent({
   isObjectSwitchPending,
   getObjectPendingDesiredEnabled,
 }: ContentProps) {
+  const { activeGame } = useActiveGame();
   const ctx = contextMenuProps;
 
   return (
@@ -203,6 +205,8 @@ export default function ObjectListContent({
                     onToggleBulkSelect={item.obj.is_registered ? onToggleBulkSelect : undefined}
                     isSwitchPending={isObjectSwitchPending?.(item.obj)}
                     pendingDesiredEnabled={getObjectPendingDesiredEnabled?.(item.obj)}
+                    activeGameId={activeGame?.id}
+                    activeGameModPath={activeGame?.mod_path}
                   />
                 </ContextMenu>
               </div>

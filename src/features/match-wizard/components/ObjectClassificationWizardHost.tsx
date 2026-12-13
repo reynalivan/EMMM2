@@ -4,9 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { commands } from '../../../shared/api/tauri/bindings';
 import type {
   CanonicalClassificationCatalogEntry,
-  JsonValue,
   GameSchema,
-  ObjectClassificationDecision,
   ObjectClassificationPreviewItem,
   StableCategory,
 } from '../../../shared/api/tauri/bindings.gen';
@@ -21,63 +19,16 @@ import {
 } from '@/features/import-batches/@x/match-wizard';
 import { CanonicalObjectCombobox } from './CanonicalObjectCombobox';
 
-const CATEGORIES: StableCategory[] = ['Character', 'Weapon', 'UI', 'Other'];
-
-type Draft = {
-  selected: boolean;
-  mode: 'canonical' | 'manual';
-  canonicalEntryKey: string | null;
-  category: StableCategory;
-  subCategory: string | null;
-  metadata: JsonValue;
-};
-
-type LaunchOwner = {
-  generation: number;
-  request: ObjectClassificationLaunchRequest;
-  completed: boolean;
-};
-
-function completeLaunch(owner: LaunchOwner, result: 'applied' | 'cancelled') {
-  if (owner.completed) return;
-  owner.completed = true;
-  owner.request.onComplete?.(result);
-}
-
-function isJsonObject(value: JsonValue): value is Record<string, JsonValue> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function metadataChips(entry: CanonicalClassificationCatalogEntry, schema: GameSchema | null) {
-  const entryMetadata = entry.metadata;
-  if (!isJsonObject(entryMetadata)) return [];
-  const category = schema?.categories.find((candidate) => candidate.name === entry.category);
-  const configured =
-    category?.filters
-      ?.map((filter) => ({ label: filter.label, value: entryMetadata[filter.key] }))
-      .filter((item): item is { label: string; value: JsonValue } => item.value !== undefined) ??
-    [];
-  if (configured.length > 0) {
-    return configured.map((item) => ({ label: item.label, value: String(item.value) }));
-  }
-  return Object.entries(entryMetadata)
-    .filter(([, value]) => ['string', 'number', 'boolean'].includes(typeof value))
-    .slice(0, 3)
-    .map(([label, value]) => ({ label, value: String(value) }));
-}
-
-function canonicalDecision(entryKey: string): ObjectClassificationDecision {
-  return { kind: 'canonical', entryKey };
-}
-
-function manualDecision(draft: Draft): ObjectClassificationDecision {
-  return {
-    kind: 'manual',
-    category: draft.category,
-    subCategory: draft.subCategory,
-    metadata: draft.metadata,
-  };
-}
+import {
+  canonicalDecision,
+  CATEGORIES,
+  completeLaunch,
+  isJsonObject,
+  manualDecision,
+  metadataChips,
+  type Draft,
+  type LaunchOwner,
+} from './objectClassificationModel';
 
 export function ObjectClassificationWizardHost() {
   const { t } = useTranslation(['match_wizard', 'common']);

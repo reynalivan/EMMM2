@@ -422,6 +422,21 @@
         "not_required": "Not required",
         "sent": "Sent: {{binding}}",
         "manual": "Manual: {{binding}}"
+      },
+      "preview": {
+        "show": "Preview generated overlay",
+        "hide": "Hide overlay preview",
+        "refresh": "Refresh preview",
+        "namespace": "Renderer",
+        "renderer_ready": "TextPrinter ready",
+        "renderer_missing": "TextPrinter missing",
+        "slots": "Slots",
+        "panels_label": "Generated overlay panels",
+        "tier": "Sentinel tier",
+        "confidence": "Match",
+        "sources": "Mods",
+        "empty": "No enabled mods produced a KeyViewer panel.",
+        "unmatched_mods": "Enabled mods without KeyViewer sentinels"
       }
     },
     "reset": "Reset All to Defaults",
