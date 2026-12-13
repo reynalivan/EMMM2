@@ -11,43 +11,12 @@ import {
 import { seedGameAndOpenDashboard, gotoWorkspaceView } from '../support/app.js';
 import { createObject, reconcile, waitForWorkspaceCoreReady } from '../support/data.js';
 import { invokeInApp } from '../support/ipc.js';
+import { waitForVisibleButton, waitForVisibleElement } from '../support/ui.js';
 import type { ImportBatch, ImportBatchReport } from '../../../src/shared/api/tauri/bindings.gen.js';
 
-async function visibleElement(selector: string) {
-  let found: WebdriverIO.Element | undefined;
-  await browser.waitUntil(
-    async () => {
-      for (const element of await $$(selector)) {
-        if (await element.isDisplayed()) {
-          found = element;
-          return true;
-        }
-      }
-      return false;
-    },
-    { timeout: 10_000, timeoutMsg: `Visible element not found: ${selector}` },
-  );
-  if (!found) throw new Error(`Visible element not found: ${selector}`);
-  return found;
-}
-
-async function visibleButton(text: string) {
-  let found: WebdriverIO.Element | undefined;
-  await browser.waitUntil(
-    async () => {
-      for (const button of await $$('button')) {
-        if ((await button.isDisplayed()) && (await button.getText()) === text) {
-          found = button;
-          return true;
-        }
-      }
-      return false;
-    },
-    { timeout: 10_000, timeoutMsg: `Visible button not found: ${text}` },
-  );
-  if (!found) throw new Error(`Visible button not found: ${text}`);
-  return found;
-}
+const visibleElement = (selector: string) =>
+  waitForVisibleElement(selector, 10_000, `Visible element not found: ${selector}`);
+const visibleButton = (text: string) => waitForVisibleButton(text, 10_000);
 
 describe('Audit follow-up — native import and randomizer regressions', () => {
   let game: MockGame;

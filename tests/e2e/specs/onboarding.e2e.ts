@@ -1,36 +1,24 @@
 import { browser, $, expect } from '@wdio/globals';
-import fs from 'fs/promises';
-import path from 'path';
-import os from 'os';
+import { createMockGame, removeMockGame, type MockGame } from '../support/fixtures.js';
 
 describe('Startup from a persisted isolated configuration (req-03)', () => {
-  let mockGamePath: string;
+  let game: MockGame;
 
   before(async () => {
-    // Create mock game folder for FTUE manual setup
-    const tempDir = os.tmpdir();
-    mockGamePath = path.join(tempDir, `EMMM_FTUE_Game_${Date.now()}`);
-    await fs.mkdir(mockGamePath, { recursive: true });
-    await fs.mkdir(path.join(mockGamePath, 'Mods'), { recursive: true });
-
-    // Core files for validation
-    await fs.writeFile(path.join(mockGamePath, 'Fake_Loader.exe'), '');
-    await fs.writeFile(path.join(mockGamePath, 'd3dx.ini'), '');
-    await fs.writeFile(path.join(mockGamePath, 'd3d11.dll'), '');
+    game = await createMockGame('FTUE_Game');
   });
 
   after(async () => {
-    // Cleanup
-    await fs.rm(mockGamePath, { recursive: true, force: true });
+    await removeMockGame(game);
   });
 
   it('TC-03-08: Seeded configuration routes startup to the dashboard', async () => {
     await browser.url('http://tauri.localhost/');
-    await browser.pause(2000);
 
     // The global `before` in wdio.conf.ts resets the (E2E-only) database, so
     // AppRouter lands on /welcome here rather than skipping to the dashboard.
     const auroraBg = await $('[data-testid="aurora-bg"]');
+    await auroraBg.waitForExist({ timeout: 10000 });
     await expect(auroraBg).toBeExisting();
 
     const logo = await $('[data-testid="logo"]');
@@ -64,7 +52,7 @@ describe('Startup from a persisted isolated configuration (req-03)', () => {
       } catch (e) {
         done({ success: false, error: String(e) });
       }
-    }, mockGamePath)) as { success: boolean; error?: string; res?: unknown };
+    }, game.root)) as { success: boolean; error?: string; res?: unknown };
 
     if (!result.success) {
       throw new Error(`[E2E] onboarding game setup failed: ${result.error}`);
@@ -72,7 +60,6 @@ describe('Startup from a persisted isolated configuration (req-03)', () => {
 
     console.log('[E2E] Manual game added successfully. Refreshing page...');
     await browser.refresh();
-    await browser.pause(5000); // Wait for boot and state init
 
     // 5. Verify Dashboard Transition
     console.log('[E2E] Waiting for dashboard-layout...');

@@ -4,13 +4,77 @@ import type { MockGame } from './fixtures.js';
 import { waitForWorkspaceCoreReady } from './data.js';
 import type { AppSettings } from '../../../src/shared/api/tauri/bindings.gen.js';
 
-const APP_URL = 'http://tauri.localhost/';
+export const APP_URL = 'http://tauri.localhost/';
 
 /** Boots the app at its root URL and waits for React to mount. */
 export async function bootApp(): Promise<void> {
   await browser.url(APP_URL);
   const root = await $('#root');
   await root.waitForExist({ timeout: 20000 });
+}
+
+export function isSettingsRevisionConflict(error: unknown): error is Error {
+  return (
+    error instanceof Error &&
+    error.message.startsWith('[IPC] save_settings failed:') &&
+    error.message.includes('Settings changed since this screen was loaded.')
+  );
+}
+
+export function buildSafeE2eSettings(
+  settings: AppSettings,
+  overrides?: Partial<AppSettings>,
+): AppSettings {
+  if (!settings.hotkeys) {
+    throw new Error('Native fixture settings omitted hotkey configuration');
+  }
+  return {
+    ...settings,
+    language: 'en',
+    hotkeys: { ...settings.hotkeys, enabled: false },
+    diagnostics: { ...settings.diagnostics, telemetry_enabled: false },
+    ...overrides,
+  };
+}
+
+export async function saveSettingsWithRetry(
+  mutator: (current: AppSettings) => AppSettings,
+  operation = 'e2e.save_settings',
+): Promise<AppSettings> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const current = await invokeInApp<AppSettings>('get_settings');
+    const next = mutator(current);
+    try {
+      await invokeInApp('save_settings', { settings: next });
+      return next;
+    } catch (error) {
+      if (attempt !== 0 || !isSettingsRevisionConflict(error)) throw error;
+      console.log(
+        `EMMM_E2E_SETUP_RETRY ${JSON.stringify({
+          operation,
+          originalError: error.message,
+          retry: 1,
+        })}`,
+      );
+    }
+  }
+  throw new Error(`Settings save retry exhausted for ${operation}`);
+}
+
+export async function configureGameInbox(
+  gameId: string,
+  inboxPath: string,
+  operation = 'e2e_inbox.save_settings',
+): Promise<void> {
+  await saveSettingsWithRetry(
+    (current) =>
+      buildSafeE2eSettings(current, {
+        games: current.games.map((game) =>
+          game.id === gameId ? { ...game, ready_to_move_path: inboxPath } : game,
+        ),
+      }),
+    operation,
+  );
 }
 
 /**
@@ -30,16 +94,10 @@ export async function seedGamesAndOpenDashboard(
     throw new Error('At least one mock game is required');
   }
   await bootApp();
-  const settings = await invokeInApp<AppSettings>('get_settings');
-  if (!settings.hotkeys) throw new Error('Native fixture settings omitted hotkey configuration');
-  await invokeInApp('save_settings', {
-    settings: {
-      ...settings,
-      language: 'en',
-      hotkeys: { ...settings.hotkeys, enabled: false },
-      diagnostics: { ...settings.diagnostics, telemetry_enabled: false },
-    },
-  });
+  await saveSettingsWithRetry(
+    (settings) => buildSafeE2eSettings(settings),
+    'seed_game.save_settings',
+  );
 
   // `add_game_manual` only validates the folder and returns a candidate — it
   // does not persist. `save_onboarding_games` is what writes it to settings,

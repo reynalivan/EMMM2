@@ -82,7 +82,7 @@ describe('Phase 1b — Game Edit / Remove / Auto-detect', () => {
 
       await rejects('auto_detect_games', { rootPath: instance.modsPath });
     } finally {
-      await fs.rm(xxmiRoot, { recursive: true, force: true });
+      await removeMockGame(instance);
     }
   });
 

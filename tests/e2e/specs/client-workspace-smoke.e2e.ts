@@ -6,6 +6,7 @@ import type { ChainablePromiseElement } from 'webdriverio';
 import {
   addMockMod,
   createMockGame,
+  pathExists,
   scheduleMockGameRemoval,
   type MockGame,
 } from '../support/fixtures.js';
@@ -13,6 +14,12 @@ import { gotoWorkspaceView, seedGamesAndOpenDashboard } from '../support/app.js'
 import { getObjects, reconcile, waitForWorkspaceCoreReady } from '../support/data.js';
 import { invokeInApp } from '../support/ipc.js';
 import { listVisiblePreviewImages } from '../support/previewImages.js';
+import {
+  clickWhenClickable,
+  replaceInputText,
+  waitForVisibleElement,
+  xpathText,
+} from '../support/ui.js';
 import type {
   AppSettings,
   CollectionPreview,
@@ -37,55 +44,12 @@ const PNG_BASE64 =
 const PREVIEW_INI =
   '[TextureOverrideQAPreview]\nhash = 00000f01\n\n[Constants]\nglobal $qa = 0\n\n[KeyQA]\nkey = VK_F6\ntype = cycle\n$qa = 0,1\n';
 
-function xpathText(value: string): string {
-  if (!value.includes("'")) return `'${value}'`;
-  if (!value.includes('"')) return `"${value}"`;
-  return `concat(${value
-    .split("'")
-    .map((part) => `'${part}'`)
-    .join(', "\'", ')})`;
-}
-
-async function exists(target: string): Promise<boolean> {
-  try {
-    await fs.access(target);
-    return true;
-  } catch (error: unknown) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
-    throw error;
-  }
-}
-
-async function click(selector: string): Promise<void> {
-  const control = await $(selector);
-  await control.waitForClickable({ timeout: UI_TIMEOUT });
-  await control.click();
-}
-
-async function replaceText(control: ChainablePromiseElement, value: string): Promise<void> {
-  await control.waitForClickable({ timeout: UI_TIMEOUT });
-  await control.click();
-  await browser.keys(['Control', 'a']);
-  await browser.keys(['Backspace']);
-  if (value.length > 0) await browser.keys(Array.from(value));
-}
-
-async function visibleElement(selector: string): Promise<WebdriverIO.Element> {
-  await browser.waitUntil(
-    async () => {
-      for (const candidate of await $$(selector)) {
-        if (await candidate.isDisplayed()) return true;
-      }
-      return false;
-    },
-    { timeout: UI_TIMEOUT, timeoutMsg: `No displayed workspace control matches ${selector}` },
-  );
-  const candidates = await $$(selector);
-  for (const candidate of candidates) {
-    if (await candidate.isDisplayed()) return candidate;
-  }
-  throw new Error(`No displayed workspace control matches ${selector}`);
-}
+const exists = pathExists;
+const click = (selector: string) => clickWhenClickable(selector, UI_TIMEOUT);
+const replaceText = (control: ChainablePromiseElement, value: string) =>
+  replaceInputText(control, value, UI_TIMEOUT);
+const visibleElement = (selector: string) =>
+  waitForVisibleElement(selector, UI_TIMEOUT, `No displayed workspace control matches ${selector}`);
 
 async function card(name: string): Promise<ChainablePromiseElement> {
   const item = await $(

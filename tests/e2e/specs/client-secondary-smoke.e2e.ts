@@ -2,7 +2,6 @@ import { browser, $, $$, expect } from '@wdio/globals';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
-  AppSettings,
   BrowserBookmark,
   DupScanReport,
   ImportBatch,
@@ -15,12 +14,17 @@ import {
   scheduleMockGameRemoval,
   type MockGame,
 } from '../support/fixtures.js';
-import { gotoWorkspaceView, seedGamesAndOpenDashboard } from '../support/app.js';
+import {
+  APP_URL,
+  configureGameInbox,
+  gotoWorkspaceView,
+  seedGamesAndOpenDashboard,
+} from '../support/app.js';
 import { getObjects, reconcile, waitForWorkspaceCoreReady } from '../support/data.js';
 import { invokeInApp } from '../support/ipc.js';
+import { buttonXpath, clickWhenClickable, expectWorkspaceView } from '../support/ui.js';
 
 const WAIT_TIMEOUT = 30_000;
-const APP_URL = 'http://tauri.localhost/';
 const ARTIFACT_ROOT = path.resolve('logs/client-smoke-20261007/secondary');
 const ARTIFACT_STAMP = new Date().toISOString().replace(/[^a-zA-Z0-9_-]/g, '-');
 const ARCHIVE_FIXTURE = path.resolve('tests/e2e/fixtures/sample-mod.zip');
@@ -33,82 +37,12 @@ interface SecondaryFixture {
   inbox: string;
 }
 
-async function click(selector: string): Promise<void> {
-  const control = await $(selector);
-  await control.waitForClickable({ timeout: WAIT_TIMEOUT });
-  await control.click();
-}
-
-function textButton(label: string): string {
-  return `.//button[normalize-space(.)="${label}"]`;
-}
-
-async function expectView(view: string): Promise<void> {
-  await expect(
-    await $(`[data-testid="dashboard-layout"][data-workspace-view="${view}"]`),
-  ).toExist();
-}
+const click = (selector: string) => clickWhenClickable(selector, WAIT_TIMEOUT);
+const textButton = buttonXpath;
+const expectView = expectWorkspaceView;
 
 async function inboxSnapshot(fixture: SecondaryFixture): Promise<ModInboxSnapshot> {
   return invokeInApp<ModInboxSnapshot>('get_mod_inbox', { gameId: fixture.gameId });
-}
-
-function isSettingsRevisionConflict(error: unknown): error is Error {
-  return (
-    error instanceof Error &&
-    error.message.startsWith('[IPC] save_settings failed:') &&
-    error.message.includes('Settings changed since this screen was loaded.')
-  );
-}
-
-function setupSettings(settings: AppSettings): AppSettings {
-  if (!settings.hotkeys) throw new Error('Native fixture settings omitted hotkey configuration');
-  return {
-    ...settings,
-    language: 'en',
-    hotkeys: { ...settings.hotkeys, enabled: false },
-    diagnostics: { ...settings.diagnostics, telemetry_enabled: false },
-  };
-}
-
-function recordSetupRetry(operation: string, error: Error): void {
-  console.log(
-    `EMMM_E2E_SETUP_RETRY ${JSON.stringify({ operation, originalError: error.message, retry: 1 })}`,
-  );
-}
-
-async function seedFixtureGame(game: MockGame, label: string): Promise<string> {
-  const name = `QA Secondary ${label}`;
-  try {
-    return (await seedGamesAndOpenDashboard([{ game, name }]))[0];
-  } catch (error) {
-    if (!isSettingsRevisionConflict(error)) throw error;
-    recordSetupRetry('seed_game.save_settings', error);
-  }
-
-  // The shared seed stopped at its first save, before creating a game. Retry
-  // that save once with current revision, then complete the same seed sequence.
-  const fresh = await invokeInApp<AppSettings>('get_settings');
-  await invokeInApp('save_settings', { settings: setupSettings(fresh) });
-  const candidate = await invokeInApp<{ id: string; name: string }>('add_game_manual', {
-    gameType: 'GIMI',
-    path: game.root,
-  });
-  await invokeInApp('save_onboarding_games', { games: [{ ...candidate, name }] });
-  await invokeInApp('set_active_game', { gameId: candidate.id });
-  await browser.url(APP_URL);
-  await $('[data-testid="dashboard-layout"]').waitForDisplayed({ timeout: WAIT_TIMEOUT });
-  await waitForWorkspaceCoreReady(candidate.id, WAIT_TIMEOUT);
-  return candidate.id;
-}
-
-function inboxSetupSettings(settings: AppSettings, gameId: string, inbox: string): AppSettings {
-  return {
-    ...setupSettings(settings),
-    games: settings.games.map((candidate) =>
-      candidate.id === gameId ? { ...candidate, ready_to_move_path: inbox } : candidate,
-    ),
-  };
 }
 
 async function startFixture(label: string, withDuplicates = false): Promise<SecondaryFixture> {
@@ -118,17 +52,12 @@ async function startFixture(label: string, withDuplicates = false): Promise<Seco
     await addMockMod(game, 'QACloneObject', 'QACloneA');
     await addMockMod(game, 'QACloneObject', 'QACloneB');
   }
-  const gameId = await seedFixtureGame(game, label);
+  const [gameId] = await seedGamesAndOpenDashboard(
+    [{ game, name: `QA Secondary ${label}` }],
+    WAIT_TIMEOUT,
+  );
   const inbox = path.join(game.root, 'QAInbox');
-  const settings = await invokeInApp<AppSettings>('get_settings');
-  try {
-    await invokeInApp('save_settings', { settings: inboxSetupSettings(settings, gameId, inbox) });
-  } catch (error) {
-    if (!isSettingsRevisionConflict(error)) throw error;
-    recordSetupRetry('seed_inbox.save_settings', error);
-    const fresh = await invokeInApp<AppSettings>('get_settings');
-    await invokeInApp('save_settings', { settings: inboxSetupSettings(fresh, gameId, inbox) });
-  }
+  await configureGameInbox(gameId, inbox, 'seed_inbox.save_settings');
   await waitForWorkspaceCoreReady(gameId, WAIT_TIMEOUT);
   await browser.url(APP_URL);
   await $('[data-testid="dashboard-layout"]').waitForDisplayed({ timeout: WAIT_TIMEOUT });

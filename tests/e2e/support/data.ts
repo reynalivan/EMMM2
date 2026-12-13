@@ -202,3 +202,7 @@ export async function reconcile(gameId: string, reason = 'ManualRepair'): Promis
   await invokeInApp('reconcile_disk_state_cmd', { gameId, reason, forceFull: true });
   await waitForWorkspaceCoreReady(gameId);
 }
+
+export function emitE2eResult(payload: Record<string, unknown>): void {
+  console.log(`EMMM_E2E_RESULT ${JSON.stringify(payload)}`);
+}

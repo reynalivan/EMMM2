@@ -1,32 +1,15 @@
 import { browser, $, expect } from '@wdio/globals';
-import fs from 'fs/promises';
-import path from 'path';
-import os from 'os';
+import { createMockGame, removeMockGame, type MockGame } from '../support/fixtures.js';
 
 describe('Game Management (req-02)', () => {
-  let mockGamePath: string;
-  let mockModPath: string;
-  let mockExePath: string;
+  let game: MockGame;
 
   before(async () => {
-    // Create mock game folder to safely test file operations
-    const tempDir = os.tmpdir();
-    mockGamePath = path.join(tempDir, `EMMM_Mock_Game_${Date.now()}`);
-    mockModPath = path.join(mockGamePath, 'Mods');
-    mockExePath = path.join(mockGamePath, 'Fake_Game_Loader.exe'); // use 'loader' in name as hint for validator
-
-    await fs.mkdir(mockGamePath, { recursive: true });
-    await fs.mkdir(mockModPath, { recursive: true });
-
-    // Create required 3DMigoto core files to pass backend validation
-    await fs.writeFile(mockExePath, 'mock exe binary content');
-    await fs.writeFile(path.join(mockGamePath, 'd3dx.ini'), '[Main]\n');
-    await fs.writeFile(path.join(mockGamePath, 'd3d11.dll'), 'mock dll content');
+    game = await createMockGame('Mock_Game');
   });
 
   after(async () => {
-    // Cleanup mock folder after test
-    await fs.rm(mockGamePath, { recursive: true, force: true });
+    await removeMockGame(game);
   });
 
   it('TC-02-05: Manual Add Game (Settings) & Launch', async () => {
@@ -46,13 +29,13 @@ describe('Game Management (req-02)', () => {
       }
       const { invoke } = (window as unknown as TauriWindow).__TAURI__.core;
       try {
-        const game = await invoke('add_game_manual', { gameType: 'GIMI', path: gamePath });
-        await invoke('save_onboarding_games', { games: [game] });
+        const res = await invoke('add_game_manual', { gameType: 'GIMI', path: gamePath });
+        await invoke('save_onboarding_games', { games: [res] });
       } catch {
         // Already registered from an earlier run — the dashboard is reachable either way.
       }
       done();
-    }, mockGamePath);
+    }, game.root);
 
     await browser.url('http://tauri.localhost/');
 
@@ -83,10 +66,10 @@ describe('Game Management (req-02)', () => {
     await nameInput.setValue('Test Mock E2E Game');
 
     const modPathInput = await $('input[placeholder="C:/Games/Genshin Impact/Mods"]');
-    await modPathInput.setValue(mockModPath);
+    await modPathInput.setValue(game.modsPath);
 
     const exeInput = await $('input[placeholder="C:/Games/Genshin Impact/GenshinImpact.exe"]');
-    await exeInput.setValue(mockExePath);
+    await exeInput.setValue(game.exePath);
 
     // Submit Game
     const submitBtn = await $('[data-testid="game-form-submit"]');

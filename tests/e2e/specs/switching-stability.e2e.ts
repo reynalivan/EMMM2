@@ -15,6 +15,7 @@ import {
 } from '../support/fixtures.js';
 import { gotoWorkspaceView, seedGamesAndOpenDashboard } from '../support/app.js';
 import {
+  emitE2eResult,
   findObject,
   waitForProjectionCheckpoint,
   waitForWorkspaceCoreReady,
@@ -32,9 +33,7 @@ import {
 const PROJECTION_TIMEOUT = 30_000;
 const SYNTHETIC_BURST_SIZES = [100, 1_000] as const;
 
-function emitResult(payload: Record<string, unknown>): void {
-  console.log(`EMMM_E2E_RESULT ${JSON.stringify(payload)}`);
-}
+const emitResult = emitE2eResult;
 
 interface ExplorerNode {
   id: string;

@@ -13,12 +13,16 @@ import type {
   BrowserSessionTab,
 } from '../../../src/shared/api/tauri/bindings.gen.js';
 import { createMockGame, scheduleMockGameRemoval, type MockGame } from '../support/fixtures.js';
-import { gotoWorkspaceView, seedGamesAndOpenDashboard } from '../support/app.js';
-import { waitForWorkspaceCoreReady } from '../support/data.js';
+import {
+  APP_URL,
+  configureGameInbox,
+  gotoWorkspaceView,
+  seedGamesAndOpenDashboard,
+} from '../support/app.js';
 import { invokeInApp } from '../support/ipc.js';
+import { buttonXpath, clickWhenClickable } from '../support/ui.js';
 
 const E2E_IDENTIFIER = 'com.reynalivan.emmm.e2e';
-const APP_URL = 'http://tauri.localhost/';
 const WAIT_TIMEOUT = 30_000;
 const DATABASE_BUSY_TIMEOUT_MS = 2_500;
 const FILTER_TIMESTAMP_KEY = 'adblock_last_success_at';
@@ -41,15 +45,8 @@ interface FilterFixtureSeed {
   seededValue: string;
 }
 
-function button(label: string): string {
-  return `.//button[normalize-space(.)="${label}"]`;
-}
-
-async function click(selector: string): Promise<void> {
-  const control = await $(selector);
-  await control.waitForClickable({ timeout: WAIT_TIMEOUT });
-  await control.click();
-}
+const button = buttonXpath;
+const click = (selector: string) => clickWhenClickable(selector, WAIT_TIMEOUT);
 
 function ownedRelativePath(root: string, candidate: string): string {
   const relative = path.relative(path.toNamespacedPath(root), path.toNamespacedPath(candidate));
@@ -59,73 +56,12 @@ function ownedRelativePath(root: string, candidate: string): string {
   return relative;
 }
 
-function safeSettings(settings: AppSettings, gameId?: string, inbox?: string): AppSettings {
-  if (!settings.hotkeys) throw new Error('Native QA settings omitted hotkeys');
-  return {
-    ...settings,
-    language: 'en',
-    hotkeys: { ...settings.hotkeys, enabled: false },
-    diagnostics: { ...settings.diagnostics, telemetry_enabled: false },
-    games: settings.games.map((game) =>
-      game.id === gameId && inbox ? { ...game, ready_to_move_path: inbox } : game,
-    ),
-  };
-}
-
-function settingsConflict(error: unknown): error is Error {
-  return (
-    error instanceof Error &&
-    error.message.startsWith('[IPC] save_settings failed:') &&
-    error.message.includes('Settings changed since this screen was loaded.')
-  );
-}
-
 async function seedGame(game: MockGame): Promise<string> {
-  try {
-    return (await seedGamesAndOpenDashboard([{ game, name: 'QA Local Browser' }]))[0];
-  } catch (error) {
-    if (!settingsConflict(error)) throw error;
-    console.log(
-      `EMMM_E2E_SETUP_RETRY ${JSON.stringify({
-        operation: 'browser_seed.save_settings',
-        originalError: error.message,
-        retry: 1,
-      })}`,
-    );
-  }
-  const current = await invokeInApp<AppSettings>('get_settings');
-  await invokeInApp('save_settings', { settings: safeSettings(current) });
-  const candidate = await invokeInApp<{ id: string }>('add_game_manual', {
-    gameType: 'GIMI',
-    path: game.root,
-  });
-  await invokeInApp('save_onboarding_games', {
-    games: [{ ...candidate, name: 'QA Local Browser' }],
-  });
-  await invokeInApp('set_active_game', { gameId: candidate.id });
-  await browser.url(APP_URL);
-  await $('[data-testid="dashboard-layout"]').waitForDisplayed({ timeout: WAIT_TIMEOUT });
-  await waitForWorkspaceCoreReady(candidate.id, WAIT_TIMEOUT);
-  return candidate.id;
+  return (await seedGamesAndOpenDashboard([{ game, name: 'QA Local Browser' }], WAIT_TIMEOUT))[0];
 }
 
 async function saveInboxSettings(gameId: string, inbox: string): Promise<void> {
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const current = await invokeInApp<AppSettings>('get_settings');
-    try {
-      await invokeInApp('save_settings', { settings: safeSettings(current, gameId, inbox) });
-      return;
-    } catch (error) {
-      if (attempt !== 0 || !settingsConflict(error)) throw error;
-      console.log(
-        `EMMM_E2E_SETUP_RETRY ${JSON.stringify({
-          operation: 'browser_inbox.save_settings',
-          originalError: error.message,
-          retry: 1,
-        })}`,
-      );
-    }
-  }
+  await configureGameInbox(gameId, inbox, 'browser_inbox.save_settings');
 }
 
 async function seedLocalFilterTimestamp(gameId: string): Promise<FilterFixtureSeed> {

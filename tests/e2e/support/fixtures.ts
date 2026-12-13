@@ -187,3 +187,15 @@ export async function listDir(dir: string): Promise<string[]> {
     return [];
   }
 }
+
+export async function pathExists(candidate: string): Promise<boolean> {
+  try {
+    await fs.access(candidate);
+    return true;
+  } catch (error: unknown) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return false;
+    }
+    throw error;
+  }
+}

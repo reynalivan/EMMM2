@@ -1,15 +1,19 @@
 import { browser, expect } from '@wdio/globals';
 import { randomUUID } from 'crypto';
-import fs from 'fs/promises';
 import path from 'path';
 import {
   addMockMods,
   createMockGame,
+  pathExists,
   scheduleMockGameRemoval,
   type MockGame,
 } from '../support/fixtures.js';
 import { seedGamesAndOpenDashboard } from '../support/app.js';
-import { waitForProjectionCheckpoint, type WorkspaceSwitchReceipt } from '../support/data.js';
+import {
+  emitE2eResult,
+  waitForProjectionCheckpoint,
+  type WorkspaceSwitchReceipt,
+} from '../support/data.js';
 import {
   clearAsyncIpcInApp,
   invokeInApp,
@@ -51,21 +55,7 @@ interface CorpusEntry {
   identity: string;
 }
 
-function emitResult(payload: Record<string, unknown>): void {
-  console.log(`EMMM_E2E_RESULT ${JSON.stringify(payload)}`);
-}
-
-async function pathExists(candidate: string): Promise<boolean> {
-  try {
-    await fs.access(candidate);
-    return true;
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return false;
-    }
-    throw error;
-  }
-}
+const emitResult = emitE2eResult;
 
 async function loadExplorerNodes(gameId: string, subPath: string): Promise<ExplorerNode[]> {
   const items: ExplorerNode[] = [];
