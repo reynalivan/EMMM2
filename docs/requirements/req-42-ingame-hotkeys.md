@@ -142,7 +142,7 @@ Runtime Artifacts (.emmm_data/):
   KeyViewer.ini               -> 3DMigoto render logic
 
 Render Pipeline (3DMigoto help.ini):
-  - For full end-to-end pipeline and "Big Picture" details, see [req-43-dynamic-keyviewer.md](file:///e:/Dev/EMMMNEW/docs/requirements/req-43-dynamic-keyviewer.md#4-architecture--pipeline-the-big-picture).
+  - For full end-to-end pipeline and "Big Picture" details, see `docs/trd.md` and `docs/history/`.
   1. User toggles F7 ($kv_active = 0|1)
   2. [Present] resets $kv_has_active = 0
   3. TextureOverride hits set $kv_has_active = 1 and $kv_active_code = 0xHASH

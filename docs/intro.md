@@ -72,4 +72,4 @@ EMMM's capabilities are thoroughly documented across **44 dedicated requirement 
 
 ---
 
-> _This document serves as the high-level introduction to the EMMM ecosystem. For specific implementation details, refer to the individual `req-*.md` specification files in the `docs/requirements` directory._
+> _This document serves as the high-level introduction to the EMMM ecosystem. For technical architecture and implementation details, refer to [docs/trd.md](trd.md) and [docs/knowledge/](knowledge/)._

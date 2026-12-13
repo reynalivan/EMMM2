@@ -103,7 +103,8 @@ pnpm tauri dev
 | `pnpm build`                                        | Type-check and build the frontend.                    |
 | `pnpm tauri build`                                  | Create the desktop application bundle.                |
 | `pnpm test --run`                                   | Run the Vitest suite once.                            |
-| `pnpm test:e2e`                                     | Run WebdriverIO browser end-to-end tests.             |
+| `pnpm test:e2e`                                     | Run WebdriverIO native desktop end-to-end tests.      |
+| `pnpm verify`                                       | Run full frontend and backend verification checks.    |
 | `pnpm lint`                                         | Run ESLint.                                           |
 | `pnpm lint:arch`                                    | Check frontend architecture boundaries.               |
 | `pnpm format`                                       | Format supported files with Prettier.                 |
@@ -117,11 +118,10 @@ Copy `.env.example` to `.env` only when you need local GameBanana or observabili
 ## Documentation
 
 - [Project introduction](docs/intro.md)
-- [Requirements](docs/requirements)
-- [Test cases](docs/test-cases)
+- [Technical reference (TRD)](docs/trd.md)
 - [Architecture and migration notes](docs/relocation.md)
 - [Contribution and agent guidance](AGENT.md)
 
 ## Status
 
-This repository is under active development. Check the requirements and test cases before relying on a workflow that is important to your mod library.
+This repository is under active development. Check the documentation under `docs/` before relying on a workflow that is important to your mod library.

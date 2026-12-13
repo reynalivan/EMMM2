@@ -28,22 +28,20 @@ This application uses a _hybrid_ architecture that combines _native_ execution s
 - **Async State:** **TanStack Query** (Caching layer between Rust & React).
 - **Localization:** **i18next** + **react-i18next** + **i18next-browser-languagedetector** (Namespace-based runtime localization for EN/ID/ZH).
 - **Virtualization:** **@tanstack/react-virtual** (**CRITICAL**: Render 10k+ rows @ 60fps).
-- **Data Grid:** **TanStack Table** (Headless UI for report tables).
 - **Forms:** **React Hook Form** + **Zod** (Metadata & settings input validation).
-- **Drag & Drop:** **dnd-kit** (For UI reordering and category changes).
 - **Icons:** **Lucide React** (Vector icons).
-- **Animations:** **Framer Motion** (Micro-animations and layout transitions).
+- **Animations:** **Motion** (`motion` package, micro-animations and layout transitions).
 
 #### **Backend (Core Logic - Rust Crates)**
 
 - **Database:** **`sqlx`** (Async SQLite with compile-time query verification).
 - **Async Runtime:** **`tokio`** (For non-blocking I/O operations).
-- **File Watcher:** **`notify`** v7 via **`notify-debouncer-full`** (500 ms debounce, rename From/To stitching via Windows file IDs; error/overflow degrades to a force-full reconcile).
+- **File Watcher:** **`notify`** v8.2 via **`notify-debouncer-full`** (500 ms debounce, rename From/To stitching via Windows file IDs; error/overflow degrades to a force-full reconcile).
 - **Archive:** **`compress-tools`** v0.16 over statically linked libarchive, wrapped by an EMMM-owned secure iterator that enforces path containment, entry/byte/ratio limits, progress, cancellation, staging cleanup, and password-aware errors.
 - **Image Proc:** **`image`** (Resize & Convert to WebP thumbnails).
 - **Hashing:** **`blake3`** (Super-fast content hashing for deduplication).
-- **System Ops:** Custom soft-delete to `./app_data/trash/` (Safe Trash System).
-- **Plugins:** `tauri-plugin-single-instance`, `tauri-plugin-dialog`, `tauri-plugin-fs`, `tauri-plugin-log`.
+- **System Ops:** OS Recycle Bin soft-delete via **`trash`** crate (`trash::delete`).
+- **Plugins:** `tauri-plugin-single-instance`, `tauri-plugin-dialog`, `tauri-plugin-log`, `tauri-plugin-updater`, `tauri-plugin-global-shortcut`, `tauri-plugin-opener`.
 - **Security:** **`keyring`** (OS Keychain for API Keys).
 
 ---
@@ -70,7 +68,7 @@ EMMM is governed by **42 detailed Requirement Specifications** (`req-*.md`). All
 - In-app operations suppress the File Watcher to avoid feedback loops: broad operations (scan, archive extraction, import) hold a blanket guard, while toggle/rename/move/trash register path-scoped, identity-keyed suppressions with a 2 s tail so unrelated external events keep flowing.
 - Watcher, refocus, and Mods-entry refreshes must go through **Disk Reconcile** (`reconcile_disk_state_cmd`) to keep the DB projection aligned with the filesystem.
 - Explicit scanning/import flows must go through **Deep Match Scanner** (`deepmatch_preview_cmd`, `deepmatch_scanner_cmd`).
-- All operations update the UI optimistically before the Rust backend completes the I/O.
+- Mutations follow an invalidation-only model: the UI waits for Rust backend confirmation and refreshes affected scopes rather than guessing state optimistically.
 
 ### 2.4 Maximum Frontend Alignment (Rust Offloading)
 
@@ -81,7 +79,7 @@ EMMM is governed by **42 detailed Requirement Specifications** (`req-*.md`). All
 ### 2.5 Localization as a Build-Time Policy
 
 - **Zero-Hardcode UI Rule**: All user-facing frontend copy (labels, titles, empty states, placeholders, tooltips, button text, dialog copy, aria-labels, and toast messages) MUST resolve from i18n namespaces, not inline literals or `defaultValue` production fallbacks.
-- **Namespace Layout**: Locale resources are file-based and must follow `src/locales/<lang>/<namespace>.json` with nested keys and explicit namespace prefixes where required.
+- **Namespace Layout**: Locale resources are file-based and must follow `src/shared/i18n/locales/<lang>/<namespace>.json` with nested keys and explicit namespace prefixes where required.
 - **Primary Locale**: `en` is the canonical source locale. `id` and `zh` must mirror the same key structure.
 - **Tooling Enforcement**: `i18next-cli` is the repository-level extractor/auditor used to lint hardcoded strings and sync secondary locale structure.
 
@@ -141,7 +139,7 @@ Standard INI parser crates cannot be used because 3DMigoto syntax is unique (dup
 
 ## 5. Security & Deployment
 
-- **Zero Cost Updater (`req-34`):** Uses Tauri Updater pointing to GitHub Releases. `schema.json` and MasterDB updates are fetched incrementally from raw GitHub URLs.
+- **Zero Cost Updater (`req-34`):** Uses Tauri Updater pointing to GitHub Releases. Catalog pack updates are verified and imported via signed `catalog-pack.zip` archives (see `docs/catalog-asset-pack.md`).
 - **Log Rotation:** `tauri-plugin-log` configured for max 5 files, 2MB each, stored in `%AppData%`.
 - **API Keys:** User AI API keys are stored in the secure OS keychain (`keyring` crate), never in plaintext databases.
 
@@ -149,50 +147,25 @@ Standard INI parser crates cannot be used because 3DMigoto syntax is unique (dup
 
 ## 6. Project Structure
 
-**Root Project:** `EMMMNEW/`
+**Root Project:** `EMMM2/` (FSD frontend + modular-monolith Rust backend; see `docs/relocation.md` for the full module/slice map)
 
 ```text
-EMMMNEW/
-├── docs/                       # Documentation & Requirements
-│   ├── requirements/            # req-01 to req-43 (The absolute source of truth)
-│   ├── workflows/               # Automation standards
-│   └── rules/                   # Coding standards
-├── .github/                     # CI/CD Workflows
-├── src-tauri/                   # [BACKEND - RUST CORE]
-│   ├── migrations/              # SQLx Migrations
-│   ├── src/
-│   │   ├── commands/            # Tauri IPC Endpoints
-│   │   ├── database/            # Data Access Layer (Repositories)
-│   │   ├── services/            # Business Logic (Decoupled from Schema)
-│   │   │   ├── scanner/         # req-25 (Scan Engine), req-26 (Deep Match Scanner)
-│   │   │   ├── disk_reconcile/  # runtime filesystem reconciliation (watcher/focus/mods-entry)
-│   │   │   ├── mod_files/       # req-13 (Core Ops), req-22 (Trash), req-37 (Archives)
-│   │   │   ├── ini/             # req-18 (INI Parser)
-│   │   │   ├── collections/     # req-31 (Collections & Presets)
-│   │   │   ├── privacy/         # req-30 (Safe Mode Filter)
-│   │   │   └── update/          # req-34 (Zero Cost Updater)
-│   │   ├── types/               # Shared Rust types & models
-│   │   ├── lib.rs               # App Builder & setup
-│   │   └── main.rs              # App Entry Point
-│   ├── tauri.conf.json          # Desktop permissions & setup
-│   └── Cargo.toml
-├── src/                         # [FRONTEND - REACT UI]
-│   ├── components/              # UI Components (Atomic Design)
-│   ├── features/                # Domain Driven Components
-│   │   ├── collections/         # req-31 (Collections UI)
-│   │   ├── dashboard/           # Home & Landing views
-│   │   ├── foldergrid/          # req-11, req-12 (Main Mod Listing)
-│   │   ├── objectlist/          # req-06, req-07 (Object Navigation)
-│   │   ├── onboarding/          # First-time App Setup wizard
-│   │   ├── preview/             # req-16, req-17, req-18 (Side Panel)
-│   │   ├── scanner/             # Dedup/Scanner Dashboard
-│   │   └── settings/            # App configuration & preferences
-│   ├── hooks/                   # Custom business logic hooks
-│   ├── locales/                 # i18n resources: <lang>/<namespace>.json
-│   ├── stores/                  # Global State (Zustand: appStore, sessionStore)
-│   ├── App.tsx                  # Main Layout & Routing
-│   └── index.css                # Tailwind Directives
-├── i18next.config.ts            # i18next-cli extractor/sync configuration
+EMMM2/
+├── docs/                       # Documentation, requirements & history logs
+├── .github/                    # CI/CD Workflows
+├── src-tauri/                  # [BACKEND - RUST MODULAR MONOLITH]
+│   ├── migrations/             # SQLx Migrations
+│   ├── src/modules/            # Domain modules (api, adapters, application, domain)
+│   ├── src/platform/           # OS, FS, process, image & lock primitives
+│   └── src/shared/             # Errors, path keys, sync helpers
+├── src/                        # [FRONTEND - FEATURE-SLICED DESIGN]
+│   ├── app/                    # Entrypoint, providers, router, Zustand store
+│   ├── pages/                  # Route pages
+│   ├── widgets/                # Composite UI panels (object-sidebar, mod-explorer, mod-preview, top-bar)
+│   ├── features/               # Feature slices
+│   ├── entities/               # Domain entities & query hooks
+│   └── shared/                 # Typed Specta bindings, UI kit, i18n/locales/<lang>/<ns>.json
+├── i18next.config.ts           # i18next-cli extractor/sync configuration
 └── package.json
 ```
 
