@@ -30,20 +30,20 @@ dependency fix. Existing notices remain visible in the raw audit and decision lo
 - `fxhash`, `paste` and Unicode tables retain explicitly accepted, temporary
   maintenance risk through selectors, Specta and URLPattern. Follow up with the
   owning upstream; unrelated new vulnerabilities are not accepted.
-- ZIP advisories concern convenience extraction APIs and Unix permissions/links.
-  The application manually preflights and copies entries in
-  `modules/library/application/mods/archive/zip_reader.rs` and the catalog pack
-  import/update readers. Mod extraction rejects links, unsafe entry types, path
-  traversal and collisions, and uses bounded copying with no-overwrite creation.
-  Catalog extraction accepts bounded metadata/avatar entries, not arbitrary
-  archive destinations. The updater disables its legacy ZIP feature and retains
+- Production ZIP reading uses `compress-tools` (statically linked `libarchive`)
+  paired with `modules/library/application/mods/archive/zip_metadata.rs` for
+  flag-aware CP437/UTF-8 Central Directory names and pre-decompression quotas.
+  `zip` is no longer in `[dependencies]` (retained only as `zip 9` in
+  `[dev-dependencies]` for test fixture generation), clearing all `zip` RustSec
+  advisories. Mod extraction rejects links, unsafe entry types, path traversal,
+  and collisions, and uses bounded copying with no-overwrite creation. Catalog
+  extraction accepts bounded metadata/avatar entries, not arbitrary archive
+  destinations. The updater disables its legacy ZIP feature and retains
   signature-verified raw MSI/NSIS support. Do not re-enable ZIP updater assets.
 
-ZIP 9 was tested and rejected: unmarked bytes `C3 A9` changed from CP437
-`├⌐` to UTF-8 `é`, breaking legitimate INI asset references. The regression test
-`staging_preserves_cp437_asset_names_that_also_form_valid_utf8` protects this
-compatibility contract. Existing archive tests cover traversal, links, modes,
-collisions, passwords, compression and resource limits.
+Existing archive tests cover flag-aware CP437/UTF-8 filenames
+(`staging_preserves_cp437_asset_names_that_also_form_valid_utf8`), traversal,
+links, modes, collisions, passwords, compression, and resource limits.
 
 For this temporary source-reachability justification, the exception binds the
 entire Rust source tree (including build.rs) to a SHA-256 digest, normalized to LF
@@ -66,6 +66,12 @@ The 2026-12-13 audit remediation pass (`ARCH-02`, `ARCH-03`, `SEC-01`..`SEC-03`,
 `BUG-01`..`BUG-03`, `PERF-01`..`PERF-02`) was reviewed before renewing the 30-day
 window and source digest. Archive readers (`zip_reader.rs`), `tauri-plugin-updater`
 features (`rustls-tls` only), and extraction entry points did not change.
+
+The subsequent `zip 2.4.2` → `compress-tools` migration (`0014 #20`) removed
+`zip` from `[dependencies]`, routed mod and catalog ZIP extraction through
+`compress-tools` + `zip_metadata.rs` (preserving flag-aware CP437/UTF-8 parity),
+moved `zip 9` to `[dev-dependencies]`, removed all 6 `zip` exceptions, and
+renewed the source digest.
 
 References: [RustSec ignores](https://github.com/rustsec/rustsec/blob/main/cargo-audit/README.md#ignoring-advisories),
 [OpenVEX justifications](https://github.com/openvex/spec/blob/main/OPENVEX-SPEC.md#status-labels),

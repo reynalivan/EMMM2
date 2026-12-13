@@ -1,9 +1,8 @@
 {
   "$schema": "https://unpkg.com/knip@latest/schema.json",
   "entry": [
-    "src/app/entrypoint/main.tsx",
+    "src/app/hotkey-notice/main.ts",
     "scripts/*.mjs",
-    "wdio.conf.ts",
     "tests/e2e/specs/*.e2e.ts"
   ],
   "project": [
@@ -12,6 +11,14 @@
     "tests/e2e/**/*.ts"
   ],
   "ignore": [
-    "src/shared/api/tauri/bindings.gen.ts"
+    "src/shared/api/tauri/bindings.gen.ts",
+    "src/demo/runtime/*.disabled.ts",
+    "tests/e2e/capture/**"
+  ],
+  "ignoreDependencies": [
+    "daisyui",
+    "tailwindcss",
+    "@tauri-apps/cli",
+    "@wdio/local-runner"
   ]
 }

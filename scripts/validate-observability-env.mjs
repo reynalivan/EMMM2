@@ -1,3 +1,5 @@
+import { pathToFileURL } from 'node:url';
+
 const requiredWhenEnabled = [
   'EMMM_GRAFANA_OTLP_METRICS_ENDPOINT',
   'EMMM_GRAFANA_OTLP_AUTHORIZATION',
@@ -31,7 +33,7 @@ function loadProjectEnvironment() {
   }
 }
 
-function isHttpsUrl(value) {
+export function isHttpsUrl(value) {
   try {
     return new URL(value).protocol === 'https:';
   } catch {
@@ -39,8 +41,8 @@ function isHttpsUrl(value) {
   }
 }
 
-function validateUrl(name, expectedPath) {
-  const value = process.env[name] ?? '';
+export function validateUrl(name, expectedPath, env = process.env) {
+  const value = env[name] ?? '';
   if (!isHttpsUrl(value)) {
     throw new Error(`${name} must be an HTTPS URL.`);
   }
@@ -50,26 +52,32 @@ function validateUrl(name, expectedPath) {
   }
 }
 
-function main() {
-  loadProjectEnvironment();
-  if (process.env.EMMM_REQUIRE_GRAFANA_OBSERVABILITY !== 'true') {
-    console.log('Grafana observability is optional; configuration validation skipped.');
-    return;
+export function validateObservabilityEnv(env = process.env) {
+  if (env.EMMM_REQUIRE_GRAFANA_OBSERVABILITY !== 'true') {
+    return { required: false, message: 'Grafana observability is optional; configuration validation skipped.' };
   }
 
-  const missing = requiredWhenEnabled.filter((name) => !(process.env[name] ?? '').trim());
+  const missing = requiredWhenEnabled.filter((name) => !(env[name] ?? '').trim());
   if (missing.length > 0) {
     throw new Error(`Missing required Grafana release configuration: ${missing.join(', ')}.`);
   }
 
-  validateUrl('EMMM_GRAFANA_OTLP_METRICS_ENDPOINT', '/v1/metrics');
-  validateUrl('VITE_GRAFANA_FARO_URL');
-  console.log('Grafana observability release configuration is valid.');
+  validateUrl('EMMM_GRAFANA_OTLP_METRICS_ENDPOINT', '/v1/metrics', env);
+  validateUrl('VITE_GRAFANA_FARO_URL', undefined, env);
+  return { required: true, message: 'Grafana observability release configuration is valid.' };
 }
 
-try {
-  main();
-} catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
+function main() {
+  loadProjectEnvironment();
+  const result = validateObservabilityEnv(process.env);
+  console.log(result.message);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    main();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 }

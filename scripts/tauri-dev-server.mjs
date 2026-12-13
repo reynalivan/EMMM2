@@ -86,6 +86,13 @@ async function acquireStartupLock() {
 
       const ownerPid = await readLockOwnerPid();
       if (ownerPid !== null && isProcessAlive(ownerPid)) return null;
+      if (ownerPid === null) {
+        const lockStat = await stat(lockPath).catch(() => null);
+        if (!lockStat || Date.now() - lockStat.mtimeMs < 3000) {
+          await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+          continue;
+        }
+      }
 
       await unlink(lockPath).catch((unlinkError) => {
         if (!hasErrorCode(unlinkError, 'ENOENT')) throw unlinkError;

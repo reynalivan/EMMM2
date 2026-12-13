@@ -64,7 +64,7 @@ export default defineConfig(({ command, mode }) => {
       globals: true,
       environment: 'jsdom',
       setupFiles: './src/tests/setupTests.ts',
-      include: ['src/**/*.{test,spec}.{ts,tsx}'],
+      include: ['src/**/*.{test,spec}.{ts,tsx}', 'scripts/**/*.test.ts'],
       css: true,
       deps: {
         optimizer: {

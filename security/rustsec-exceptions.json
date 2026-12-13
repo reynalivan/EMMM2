@@ -14,121 +14,8 @@
       "reason": "SQLx SQLite-only production tree excludes the optional MySQL/RSA dependency. Lockfile presence is not executable reachability.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2023-0071.html; security/README.md; CI windows-tree.txt",
       "followUp": "Keep SQLx default features disabled; re-evaluate before enabling MySQL, PostgreSQL or another release target.",
-      "graph": null
-    },
-    {
-      "advisory": "RUSTSEC-2026-0367",
-      "package": "zip",
-      "version": "2.4.2",
-      "kind": "vulnerability",
-      "disposition": "vulnerable-code-not-used",
-      "owner": "reynalivan",
-      "reviewedAt": "2026-12-13T00:00:00Z",
-      "expiresAt": "2027-01-12T00:00:00Z",
-      "reason": "Application ZIP readers manually validate and copy entries; they never call ZipArchive/ZipStreamReader extraction. Links, privileged file types, unsafe paths and collisions are rejected. Updater legacy ZIP support is disabled. ZIP 9 failed the CP437 asset-name regression, so upgrading now would corrupt legitimate mod references.",
-      "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0367.html; security/README.md; CI windows-tree.txt; src-tauri/src/modules/library/application/mods/archive/zip_reader.rs; archive regression tests",
-      "followUp": "Adopt an upstream version that fixes the extraction advisories AND preserves flag-aware CP437 names; keep the archive regression suite and re-review the whole Rust source tree after any source change.",
-      "graph": {
-        "features": [
-          "_deflate-any",
-          "aes",
-          "aes-crypto",
-          "bzip2",
-          "constant_time_eq",
-          "deflate-flate2",
-          "deflate64",
-          "flate2",
-          "getrandom",
-          "hmac",
-          "lzma",
-          "lzma-rs",
-          "pbkdf2",
-          "sha1",
-          "xz",
-          "zeroize",
-          "zstd"
-        ],
-        "parents": [
-          "emmm"
-        ]
-      },
-      "sourceTreeSha256": "a47e01a5e609a6208c5e0944a4514d1170f7501a45ab7adb15b2e82214462ffa"
-    },
-    {
-      "advisory": "RUSTSEC-2026-0368",
-      "package": "zip",
-      "version": "2.4.2",
-      "kind": "vulnerability",
-      "disposition": "vulnerable-code-not-used",
-      "owner": "reynalivan",
-      "reviewedAt": "2026-12-13T00:00:00Z",
-      "expiresAt": "2027-01-12T00:00:00Z",
-      "reason": "Application ZIP readers manually validate and copy entries; they never call ZipArchive/ZipStreamReader extraction. Links, privileged file types, unsafe paths and collisions are rejected. Updater legacy ZIP support is disabled. ZIP 9 failed the CP437 asset-name regression, so upgrading now would corrupt legitimate mod references.",
-      "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0368.html; security/README.md; CI windows-tree.txt; src-tauri/src/modules/library/application/mods/archive/zip_reader.rs; archive regression tests",
-      "followUp": "Adopt an upstream version that fixes the extraction advisories AND preserves flag-aware CP437 names; keep the archive regression suite and re-review the whole Rust source tree after any source change.",
-      "graph": {
-        "features": [
-          "_deflate-any",
-          "aes",
-          "aes-crypto",
-          "bzip2",
-          "constant_time_eq",
-          "deflate-flate2",
-          "deflate64",
-          "flate2",
-          "getrandom",
-          "hmac",
-          "lzma",
-          "lzma-rs",
-          "pbkdf2",
-          "sha1",
-          "xz",
-          "zeroize",
-          "zstd"
-        ],
-        "parents": [
-          "emmm"
-        ]
-      },
-      "sourceTreeSha256": "a47e01a5e609a6208c5e0944a4514d1170f7501a45ab7adb15b2e82214462ffa"
-    },
-    {
-      "advisory": "RUSTSEC-2026-0369",
-      "package": "zip",
-      "version": "2.4.2",
-      "kind": "vulnerability",
-      "disposition": "vulnerable-code-not-used",
-      "owner": "reynalivan",
-      "reviewedAt": "2026-12-13T00:00:00Z",
-      "expiresAt": "2027-01-12T00:00:00Z",
-      "reason": "Application ZIP readers manually validate and copy entries; they never call ZipArchive/ZipStreamReader extraction. Links, privileged file types, unsafe paths and collisions are rejected. Updater legacy ZIP support is disabled. ZIP 9 failed the CP437 asset-name regression, so upgrading now would corrupt legitimate mod references.",
-      "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0369.html; security/README.md; CI windows-tree.txt; src-tauri/src/modules/library/application/mods/archive/zip_reader.rs; archive regression tests",
-      "followUp": "Adopt an upstream version that fixes the extraction advisories AND preserves flag-aware CP437 names; keep the archive regression suite and re-review the whole Rust source tree after any source change.",
-      "graph": {
-        "features": [
-          "_deflate-any",
-          "aes",
-          "aes-crypto",
-          "bzip2",
-          "constant_time_eq",
-          "deflate-flate2",
-          "deflate64",
-          "flate2",
-          "getrandom",
-          "hmac",
-          "lzma",
-          "lzma-rs",
-          "pbkdf2",
-          "sha1",
-          "xz",
-          "zeroize",
-          "zstd"
-        ],
-        "parents": [
-          "emmm"
-        ]
-      },
-      "sourceTreeSha256": "a47e01a5e609a6208c5e0944a4514d1170f7501a45ab7adb15b2e82214462ffa"
+      "graph": null,
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2025-0057",
@@ -144,10 +31,9 @@
       "followUp": "Track selectors/kuchikiki replacement of fxhash; new vulnerability advisories remain blocking.",
       "graph": {
         "features": [],
-        "parents": [
-          "selectors@0.24.0"
-        ]
-      }
+        "parents": ["selectors@0.24.0"]
+      },
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2024-0436",
@@ -163,10 +49,9 @@
       "followUp": "Track the compatible Specta migration away from paste; avoid an unrelated RC API migration in this patch.",
       "graph": {
         "features": [],
-        "parents": [
-          "specta@2.0.0-rc.22"
-        ]
-      }
+        "parents": ["specta@2.0.0-rc.22"]
+      },
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2024-0370",
@@ -180,7 +65,8 @@
       "reason": "The locked macro dependency is not selected in the Windows production normal/build tree.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2024-0370.html; security/README.md; CI windows-tree.txt",
       "followUp": "Remove the obsolete transitive dependency through its owning upstream when compatible.",
-      "graph": null
+      "graph": null,
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2025-0081",
@@ -196,10 +82,9 @@
       "followUp": "Track the Tauri/urlpattern migration to maintained Unicode data; new vulnerability advisories remain blocking.",
       "graph": {
         "features": [],
-        "parents": [
-          "unic-ucd-ident@0.9.0"
-        ]
-      }
+        "parents": ["unic-ucd-ident@0.9.0"]
+      },
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2025-0075",
@@ -214,14 +99,10 @@
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2025-0075.html; security/README.md; CI windows-tree.txt",
       "followUp": "Track the Tauri/urlpattern migration to maintained Unicode data; new vulnerability advisories remain blocking.",
       "graph": {
-        "features": [
-          "default"
-        ],
-        "parents": [
-          "unic-char-property@0.9.0",
-          "unic-ucd-ident@0.9.0"
-        ]
-      }
+        "features": ["default"],
+        "parents": ["unic-char-property@0.9.0", "unic-ucd-ident@0.9.0"]
+      },
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2025-0080",
@@ -236,13 +117,10 @@
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2025-0080.html; security/README.md; CI windows-tree.txt",
       "followUp": "Track the Tauri/urlpattern migration to maintained Unicode data; new vulnerability advisories remain blocking.",
       "graph": {
-        "features": [
-          "default"
-        ],
-        "parents": [
-          "unic-ucd-version@0.9.0"
-        ]
-      }
+        "features": ["default"],
+        "parents": ["unic-ucd-version@0.9.0"]
+      },
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2025-0100",
@@ -257,15 +135,10 @@
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2025-0100.html; security/README.md; CI windows-tree.txt",
       "followUp": "Track the Tauri/urlpattern migration to maintained Unicode data; new vulnerability advisories remain blocking.",
       "graph": {
-        "features": [
-          "default",
-          "id",
-          "xid"
-        ],
-        "parents": [
-          "urlpattern@0.3.0"
-        ]
-      }
+        "features": ["default", "id", "xid"],
+        "parents": ["urlpattern@0.3.0"]
+      },
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2025-0098",
@@ -281,10 +154,9 @@
       "followUp": "Track the Tauri/urlpattern migration to maintained Unicode data; new vulnerability advisories remain blocking.",
       "graph": {
         "features": [],
-        "parents": [
-          "unic-ucd-ident@0.9.0"
-        ]
-      }
+        "parents": ["unic-ucd-ident@0.9.0"]
+      },
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2026-0371",
@@ -298,7 +170,8 @@
       "reason": "The Linux D-Bus stack is absent from the Windows production normal/build tree.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0371.html; security/README.md; CI windows-tree.txt",
       "followUp": "Track the Tauri D-Bus dependency migration to zbus 6 before extending release targets.",
-      "graph": null
+      "graph": null,
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2026-0370",
@@ -312,7 +185,8 @@
       "reason": "The Linux D-Bus stack is absent from the Windows production normal/build tree.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0370.html; security/README.md; CI windows-tree.txt",
       "followUp": "Track the Tauri D-Bus dependency migration to zbus 6 before extending release targets.",
-      "graph": null
+      "graph": null,
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2026-0372",
@@ -326,7 +200,8 @@
       "reason": "The Linux D-Bus stack is absent from the Windows production normal/build tree.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0372.html; security/README.md; CI windows-tree.txt",
       "followUp": "Track the Tauri D-Bus dependency migration to zbus 6 before extending release targets.",
-      "graph": null
+      "graph": null,
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2024-0429",
@@ -340,7 +215,8 @@
       "reason": "GTK/GLib belongs to the non-Windows Tauri backend and is absent from the Windows normal/build tree.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2024-0429.html; security/README.md; CI windows-tree.txt",
       "followUp": "Upgrade the Tauri GTK stack before any Linux release; this exception does not authorize Linux distribution.",
-      "graph": null
+      "graph": null,
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2026-0097",
@@ -365,11 +241,10 @@
           "small_rng",
           "std"
         ],
-        "parents": [
-          "phf_generator@0.8.0"
-        ]
+        "parents": ["phf_generator@0.8.0"]
       },
-      "forbiddenFeature": "log"
+      "forbiddenFeature": "log",
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2026-0620",
@@ -384,17 +259,10 @@
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0620.html; security/README.md; CI windows-tree.txt",
       "followUp": "Upgrade ed25519-dalek when a release compatible with curve25519-dalek >=5.1.0 is published.",
       "graph": {
-        "features": [
-          "alloc",
-          "digest",
-          "precomputed-tables",
-          "zeroize"
-        ],
-        "parents": [
-          "ed25519-dalek@2.2.0"
-        ]
+        "features": ["alloc", "digest", "precomputed-tables", "zeroize"],
+        "parents": ["ed25519-dalek@2.2.0"]
       },
-      "sourceTreeSha256": "a47e01a5e609a6208c5e0944a4514d1170f7501a45ab7adb15b2e82214462ffa"
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2026-0459",
@@ -409,19 +277,10 @@
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0459.html; security/README.md; CI windows-tree.txt",
       "followUp": "Upgrade sqlx when a release bundling libsqlite3-sys >=0.39.0 is available.",
       "graph": {
-        "features": [
-          "bundled",
-          "bundled_bindings",
-          "cc",
-          "pkg-config",
-          "unlock_notify",
-          "vcpkg"
-        ],
-        "parents": [
-          "sqlx-sqlite@0.8.6"
-        ]
+        "features": ["bundled", "bundled_bindings", "cc", "pkg-config", "unlock_notify", "vcpkg"],
+        "parents": ["sqlx-sqlite@0.8.6"]
       },
-      "sourceTreeSha256": "a47e01a5e609a6208c5e0944a4514d1170f7501a45ab7adb15b2e82214462ffa"
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2026-0592",
@@ -436,11 +295,7 @@
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0592.html; security/README.md; CI windows-tree.txt",
       "followUp": "Run cargo update -p url once url >=2.5.9 is resolvable in the lockfile.",
       "graph": {
-        "features": [
-          "default",
-          "serde",
-          "std"
-        ],
+        "features": ["default", "serde", "std"],
         "parents": [
           "adblock@0.13.3",
           "reqwest@0.13.2",
@@ -460,121 +315,7 @@
           "urlpattern@0.3.0"
         ]
       },
-      "sourceTreeSha256": "a47e01a5e609a6208c5e0944a4514d1170f7501a45ab7adb15b2e82214462ffa"
-    },
-    {
-      "advisory": "RUSTSEC-2026-0429",
-      "package": "zip",
-      "version": "2.4.2",
-      "kind": "vulnerability",
-      "disposition": "vulnerable-code-not-used",
-      "owner": "reynalivan",
-      "reviewedAt": "2026-12-13T00:00:00Z",
-      "expiresAt": "2027-01-12T00:00:00Z",
-      "reason": "Application ZIP readers manually validate and copy entries; they never call ZipArchive::extract on symlinks. ZIP 9 failed the CP437 asset-name regression.",
-      "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0429.html; security/README.md; CI windows-tree.txt; src-tauri/src/modules/library/application/mods/archive/zip_reader.rs",
-      "followUp": "Adopt an upstream version that fixes extraction advisories AND preserves flag-aware CP437 names.",
-      "graph": {
-        "features": [
-          "_deflate-any",
-          "aes",
-          "aes-crypto",
-          "bzip2",
-          "constant_time_eq",
-          "deflate-flate2",
-          "deflate64",
-          "flate2",
-          "getrandom",
-          "hmac",
-          "lzma",
-          "lzma-rs",
-          "pbkdf2",
-          "sha1",
-          "xz",
-          "zeroize",
-          "zstd"
-        ],
-        "parents": [
-          "emmm"
-        ]
-      },
-      "sourceTreeSha256": "a47e01a5e609a6208c5e0944a4514d1170f7501a45ab7adb15b2e82214462ffa"
-    },
-    {
-      "advisory": "RUSTSEC-2026-0545",
-      "package": "zip",
-      "version": "2.4.2",
-      "kind": "vulnerability",
-      "disposition": "vulnerable-code-not-used",
-      "owner": "reynalivan",
-      "reviewedAt": "2026-12-13T00:00:00Z",
-      "expiresAt": "2027-01-12T00:00:00Z",
-      "reason": "ZIP 9 failed the CP437 asset-name regression; mod archives are reviewed locally before enablement and encrypted archives require explicit user password entry.",
-      "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0545.html; security/README.md; CI windows-tree.txt",
-      "followUp": "Adopt an upstream version that fixes AES auth checks AND preserves flag-aware CP437 names.",
-      "graph": {
-        "features": [
-          "_deflate-any",
-          "aes",
-          "aes-crypto",
-          "bzip2",
-          "constant_time_eq",
-          "deflate-flate2",
-          "deflate64",
-          "flate2",
-          "getrandom",
-          "hmac",
-          "lzma",
-          "lzma-rs",
-          "pbkdf2",
-          "sha1",
-          "xz",
-          "zeroize",
-          "zstd"
-        ],
-        "parents": [
-          "emmm"
-        ]
-      },
-      "sourceTreeSha256": "a47e01a5e609a6208c5e0944a4514d1170f7501a45ab7adb15b2e82214462ffa"
-    },
-    {
-      "advisory": "RUSTSEC-2026-0548",
-      "package": "zip",
-      "version": "2.4.2",
-      "kind": "vulnerability",
-      "disposition": "vulnerable-code-not-used",
-      "owner": "reynalivan",
-      "reviewedAt": "2026-12-13T00:00:00Z",
-      "expiresAt": "2027-01-12T00:00:00Z",
-      "reason": "Application ZIP readers never use ZipStreamReader; entries are opened via ZipArchive central-directory iteration and preflighted for path safety.",
-      "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0548.html; security/README.md; CI windows-tree.txt; src-tauri/src/modules/library/application/mods/archive/zip_reader.rs",
-      "followUp": "Adopt an upstream version that fixes ZipStreamReader AND preserves flag-aware CP437 names.",
-      "graph": {
-        "features": [
-          "_deflate-any",
-          "aes",
-          "aes-crypto",
-          "bzip2",
-          "constant_time_eq",
-          "deflate-flate2",
-          "deflate64",
-          "flate2",
-          "getrandom",
-          "hmac",
-          "lzma",
-          "lzma-rs",
-          "pbkdf2",
-          "sha1",
-          "xz",
-          "zeroize",
-          "zstd"
-        ],
-        "parents": [
-          "emmm"
-        ]
-      },
-      "sourceTreeSha256": "a47e01a5e609a6208c5e0944a4514d1170f7501a45ab7adb15b2e82214462ffa"
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2026-0543",
@@ -603,10 +344,9 @@
           "winapi",
           "windows-link"
         ],
-        "parents": [
-          "emmm"
-        ]
-      }
+        "parents": ["emmm"]
+      },
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2026-0441",
@@ -622,10 +362,9 @@
       "followUp": "Remove when hyper drops pin-utils.",
       "graph": {
         "features": [],
-        "parents": [
-          "hyper@1.8.1"
-        ]
-      }
+        "parents": ["hyper@1.8.1"]
+      },
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2026-0486",
@@ -639,7 +378,8 @@
       "reason": "rustix is a Unix-only syscall crate absent from the Windows normal/build dependency tree.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0486.html; security/README.md; CI windows-tree.txt",
       "followUp": "Re-evaluate before any Linux or macOS release target.",
-      "graph": null
+      "graph": null,
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     },
     {
       "advisory": "RUSTSEC-2026-0386",
@@ -694,8 +434,7 @@
           "tower@0.5.3"
         ]
       },
-      "sourceTreeSha256": "a47e01a5e609a6208c5e0944a4514d1170f7501a45ab7adb15b2e82214462ffa"
+      "sourceTreeSha256": "0c98205cb1c80faff1a925af1ed3ffd27d9201b228274315638732408cc49677"
     }
-  ],
-  "sourceTreeSha256": "a47e01a5e609a6208c5e0944a4514d1170f7501a45ab7adb15b2e82214462ffa"
+  ]
 }

@@ -30,12 +30,14 @@
     "lint:fix": "eslint . --fix",
     "check:dead-code": "knip --no-exit-code",
     "verify:frontend": "pnpm lint && pnpm lint:arch && pnpm i18n:lint && pnpm exec tsc --noEmit && pnpm vitest run",
-    "format": "prettier --write ."
+    "verify:backend": "cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml --lib",
+    "verify": "pnpm verify:frontend && pnpm verify:backend",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "dependencies": {
     "@grafana/faro-react": "^2.11.0",
     "@grafana/faro-web-sdk": "^2.11.0",
-    "@grafana/faro-web-tracing": "^2.11.0",
     "@hookform/resolvers": "^5.4.0",
     "@radix-ui/react-context-menu": "^2.3.2",
     "@tanstack/react-query": "^5.101.2",
@@ -54,7 +56,6 @@
     "react-hook-form": "^7.80.0",
     "react-i18next": "^17.0.8",
     "react-router-dom": "^7.18.5",
-    "recharts": "^3.9.1",
     "tailwind-merge": "^3.6.0",
     "zod": "^4.6.6",
     "zustand": "^5.0.14"
@@ -89,7 +90,6 @@
     "knip": "^6.33.0",
     "prettier": "^3.9.4",
     "tailwindcss": "^4.3.2",
-    "ts-node": "^10.9.2",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.62.1",
     "vite": "^8.1.3",

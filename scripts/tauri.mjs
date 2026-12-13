@@ -143,11 +143,20 @@ async function acquirePreparationLock() {
       if (!hasErrorCode(error, 'EEXIST')) throw error;
 
       const ownerPid = await readLockOwnerPid();
-      if (ownerPid === null || !isProcessAlive(ownerPid)) {
+      if (ownerPid !== null && !isProcessAlive(ownerPid)) {
         await unlink(lockPath).catch((unlinkError) => {
           if (!hasErrorCode(unlinkError, 'ENOENT')) throw unlinkError;
         });
         continue;
+      }
+      if (ownerPid === null) {
+        const lockStat = await stat(lockPath).catch(() => null);
+        if (lockStat && Date.now() - lockStat.mtimeMs >= 3000) {
+          await unlink(lockPath).catch((unlinkError) => {
+            if (!hasErrorCode(unlinkError, 'ENOENT')) throw unlinkError;
+          });
+          continue;
+        }
       }
 
       await new Promise((resolveWait) => setTimeout(resolveWait, lockWaitMs));
