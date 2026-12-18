@@ -122,6 +122,20 @@ Copy `.env.example` to `.env` only when you need local GameBanana or observabili
 - [Architecture and migration notes](docs/relocation.md)
 - [Contribution and agent guidance](AGENT.md)
 
+## Security and antivirus verification
+
+Windows `.msi` releases are currently distributed without an Authenticode code-signing certificate. Heuristic scanners (including Windows Defender) can occasionally flag unsigned desktop utilities that register global hotkeys, inspect file locks, or extract mod archives.
+
+- **Verify installer integrity:** Compare the downloaded `.msi` against `SHA256SUMS.txt` attached to each GitHub Release:
+
+  ```powershell
+  Get-FileHash .\EMMM_*.msi -Algorithm SHA256
+  ```
+
+- **Code signing:** Free code signing applied for via [SignPath.io](https://about.signpath.io/) / [SignPath Foundation](https://signpath.org/) *(pending approval; current releases remain unsigned — see [Code Signing Policy](SIGNING_POLICY.md))*.
+- **Report a false positive:** Submit the official release `.msi` as a **Software developer** to [Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/filesubmission) or build directly from source using the steps above.
+- **Policies:** [Code Signing Policy](SIGNING_POLICY.md) · [Privacy Policy](PRIVACY.md) · [License (GPL-3.0-only)](LICENSE)
+
 ## Status
 
 This repository is under active development. Check the documentation under `docs/` before relying on a workflow that is important to your mod library.
