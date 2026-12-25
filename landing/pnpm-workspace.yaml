@@ -1,0 +1,2 @@
+# Isolate landing site from root repository pnpm workspace.
+packages: []

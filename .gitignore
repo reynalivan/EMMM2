@@ -58,7 +58,7 @@ emmm.db*
 
 # Project Specific
 .history/
-#.agent/
+/.agent/
 .codebuddy
 #.vscode/
 .opencode/
