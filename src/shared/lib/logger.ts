@@ -1,4 +1,4 @@
-import { trace, info, error, attachConsole } from '@tauri-apps/plugin-log';
+import { trace, info, warn, error, attachConsole } from '@tauri-apps/plugin-log';
 
 export async function initLogger() {
   await attachConsole();
@@ -7,5 +7,6 @@ export async function initLogger() {
 export const logger = {
   trace,
   info,
+  warn,
   error,
 };

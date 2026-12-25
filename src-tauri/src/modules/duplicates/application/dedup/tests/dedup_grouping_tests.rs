@@ -1,7 +1,7 @@
 use super::{build_groups, ScoredPair};
 use crate::modules::duplicates::application::dedup::snapshot::{FileEntry, ModSnapshot};
 use crate::modules::duplicates::domain::dup_scan::DupScanSignal;
-use crate::modules::workspace::application::scanner::core::walker::ModCandidate;
+use crate::modules::workspace::api::scanner::core::walker::ModCandidate;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -11,6 +11,7 @@ fn snapshot(name: &str) -> ModSnapshot {
         rel_path: "body.dds".to_string(),
         abs_path: path.join("body.dds"),
         size_bytes: 10,
+        modified_ns: 0,
         extension: "dds".to_string(),
     };
 

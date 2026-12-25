@@ -1,8 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::modules::matching::application::deep_matcher::analysis::indexes::MatcherIndexes;
-use crate::modules::matching::application::deep_matcher::models::types::DbEntry;
-use crate::modules::workspace::domain::normalizer;
+use crate::modules::matching::application::deep_matcher::models::types::{DbEntry, EntryKind};
+use crate::modules::workspace::api::domain::normalizer;
+use crate::modules::workspace::api::scanner::sync::helpers::canonical_entry_key;
 use crate::shared::errors::ScannerError;
 
 /// The Master DB containing all known objects for matching.
@@ -15,8 +16,12 @@ pub struct MasterDb {
     /// candidate's name and aliases during matching.
     pub(crate) direct_name_tokens: Vec<HashSet<String>>,
     pub(crate) direct_alias_tokens: Vec<HashSet<String>>,
+    /// Pre-computed (alias, normalized_tokens) pairs for zero-allocation AliasStrict matching.
+    pub(crate) strict_skin_aliases: Vec<Vec<(String, HashSet<String>)>>,
+    pub(crate) strict_entry_aliases: Vec<Vec<(String, HashSet<String>)>>,
     /// Deterministic indexes and document-frequency maps for staged matcher.
     pub(crate) indexes: MatcherIndexes,
+    pub(crate) canonical_key_index: HashMap<String, usize>,
 }
 
 impl MasterDb {
@@ -42,6 +47,35 @@ impl MasterDb {
                     .collect()
             })
             .collect();
+        let collect_alias_pairs = |aliases: Vec<&String>| -> Vec<(String, HashSet<String>)> {
+            let mut seen = HashSet::new();
+            aliases
+                .into_iter()
+                .filter_map(|alias| {
+                    let tokens = normalizer::preprocess_text(alias);
+                    if tokens.is_empty() || !seen.insert(alias.as_str()) {
+                        return None;
+                    }
+                    Some((alias.clone(), tokens))
+                })
+                .collect()
+        };
+        let strict_skin_aliases: Vec<Vec<(String, HashSet<String>)>> = entries
+            .iter()
+            .map(|entry| {
+                collect_alias_pairs(
+                    entry
+                        .custom_skins
+                        .iter()
+                        .flat_map(|skin| skin.aliases.iter())
+                        .collect(),
+                )
+            })
+            .collect();
+        let strict_entry_aliases: Vec<Vec<(String, HashSet<String>)>> = entries
+            .iter()
+            .map(|entry| collect_alias_pairs(entry.aliases.iter().collect()))
+            .collect();
         let keywords: Vec<(usize, HashSet<String>)> = entries
             .iter()
             .zip(&direct_name_tokens)
@@ -61,30 +95,48 @@ impl MasterDb {
             .collect();
 
         let indexes = MatcherIndexes::build(&entries, &keywords);
+        let mut canonical_key_index = HashMap::with_capacity(entries.len());
+        for (index, entry) in entries.iter().enumerate() {
+            if entry.entry_kind == EntryKind::Canonical {
+                canonical_key_index
+                    .entry(canonical_entry_key(&entry.name))
+                    .or_insert(index);
+            }
+        }
 
         Self {
             entries,
             keywords,
             direct_name_tokens,
             direct_alias_tokens,
+            strict_skin_aliases,
+            strict_entry_aliases,
             indexes,
+            canonical_key_index,
         }
+    }
+
+    pub fn find_canonical_by_key(&self, key: &str) -> Option<&DbEntry> {
+        self.canonical_key_index
+            .get(key)
+            .and_then(|&index| self.entries.get(index))
     }
 
     /// Load from JSON string.
     /// Supports new object format `{"entries": [...], "hash_db": {...}}`.
     /// When hash_db is present, merges hashes into matching entries by name.
     pub fn from_json(json: &str) -> Result<Self, ScannerError> {
-        let value: serde_json::Value = serde_json::from_str(json)?;
+        let mut value: serde_json::Value = serde_json::from_str(json)?;
 
         let (mut entries, hash_db) = match value {
-            serde_json::Value::Object(ref map) if map.contains_key("entries") => {
-                let mut entries_json = map["entries"].clone();
+            serde_json::Value::Object(ref mut map) if map.contains_key("entries") => {
+                let mut entries_json = map.remove("entries").unwrap_or_default();
                 preserve_catalog_tags(&mut entries_json);
                 let entries: Vec<DbEntry> = serde_json::from_value(entries_json)?;
-                let hash_db: std::collections::HashMap<String, Vec<String>> =
-                    serde_json::from_value(map.get("hash_db").cloned().unwrap_or_default())
-                        .unwrap_or_default();
+                let hash_db: std::collections::HashMap<String, Vec<String>> = map
+                    .remove("hash_db")
+                    .and_then(|hash_value| serde_json::from_value(hash_value).ok())
+                    .unwrap_or_default();
                 (entries, hash_db)
             }
             _ => {
@@ -167,7 +219,7 @@ fn catalog_tags(entry: &DbEntry) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::MasterDb;
-    use crate::modules::workspace::domain::normalizer;
+    use crate::modules::workspace::api::domain::normalizer;
 
     #[test]
     fn direct_support_tokens_match_runtime_normalization() {

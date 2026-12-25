@@ -52,6 +52,7 @@ describe('ObjectContextMenu', () => {
     onRevealInExplorer: vi.fn(),
     onEnableObject: vi.fn(),
     onDisableObject: vi.fn(),
+    onDisableObjectMods: vi.fn(),
   });
 
   it('renders unpinned object menu and wires actions', () => {
@@ -145,5 +146,29 @@ describe('ObjectContextMenu', () => {
     expect(syncButton).toBeDisabled();
     fireEvent.click(syncButton);
     expect(handlers.onSyncWithDb).not.toHaveBeenCalled();
+  });
+
+  it('triggers disable all mods in folder action when enabled mods action is available', () => {
+    const handlers = createHandlers();
+    const itemTarget: ContextMenuTarget = {
+      id: 'obj-1',
+      name: 'Raiden',
+      isEnabled: false,
+      isPinned: false,
+      capabilities: baseCapabilities,
+    };
+
+    render(
+      <ObjectContextMenu
+        item={itemTarget}
+        isSyncing={false}
+        categories={dummyCategories}
+        {...handlers}
+      />,
+    );
+
+    const disableAllButton = screen.getByRole('button', { name: 'Disable All Mods in Folder' });
+    fireEvent.click(disableAllButton);
+    expect(handlers.onDisableObjectMods).toHaveBeenCalledWith('obj-1');
   });
 });

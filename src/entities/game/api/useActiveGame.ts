@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useAppStore } from '@/app/store';
-import { gameGateway } from './gameGateway';
+import { commands } from '@/shared/api/tauri/bindings';
+import { settingsKeys } from '@/entities/settings/@x/game';
 
 export function useActiveGame() {
   const activeGameId = useAppStore((state) => state.activeGameId);
@@ -12,17 +13,20 @@ export function useActiveGame() {
     isLoading,
     error,
   } = useQuery({
-    queryKey: ['settings'],
-    queryFn: () => gameGateway.getSettings(),
+    queryKey: settingsKeys.all,
+    queryFn: () => commands.getSettings(),
+    staleTime: Infinity,
   });
 
   const games = settings?.games || [];
   const activeGame = games.find((g) => g.id === activeGameId) || null;
+  const hasLoadedSettings = settings !== undefined && settings !== null;
 
   return {
     activeGame,
     isLoading,
     error,
     games,
+    hasLoadedSettings,
   };
 }

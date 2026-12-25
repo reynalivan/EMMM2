@@ -39,7 +39,3 @@ export function setDemoSettings(settings: AppSettings): AppSettings {
   currentDemoSettings = settings;
   return currentDemoSettings;
 }
-
-export const demoGameGateway = {
-  getSettings: async (): Promise<AppSettings> => getDemoSettings(),
-};

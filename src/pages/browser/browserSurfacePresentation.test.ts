@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  APP_MENU_BROWSER_LEFT_INSET_PX,
   getBrowserSidePanelLayout,
   getBrowserSurfacePresentation,
 } from './browserSurfacePresentation';
@@ -13,50 +12,76 @@ describe('browser surface presentation', () => {
         availableWidth: 1200,
         hasBlockingOverlay: false,
         isAppMenuOpen: false,
-        isChromeTrayOpen: false,
       }),
-    ).toEqual({ visibility: 'visible', focus: 'browser', leftInsetPx: 0 });
+    ).toEqual({ visibility: 'visible', focus: 'browser', freezeSurface: false });
   });
 
-  it('keeps the browser visible but hands DOM controls focus for non-blocking UI', () => {
+  it('keeps the browser visible with DOM focus for docked side panel or live find bar', () => {
     expect(
       getBrowserSurfacePresentation({
         activeSidePanel: 'downloads',
         availableWidth: 1200,
         hasBlockingOverlay: false,
-        isAppMenuOpen: true,
-        isChromeTrayOpen: true,
+        isAppMenuOpen: false,
+        isFindBarOpen: true,
       }),
     ).toEqual({
       visibility: 'visible',
       focus: 'dom',
-      leftInsetPx: APP_MENU_BROWSER_LEFT_INSET_PX,
+      freezeSurface: false,
     });
   });
 
-  it('hides the browser for blocking UI regardless of other browser UI', () => {
+  it('freezes the browser into a snapshot when floating menus, app menu, or overlays open', () => {
     expect(
       getBrowserSurfacePresentation({
         activeSidePanel: 'downloads',
         availableWidth: 1200,
         hasBlockingOverlay: true,
-        isAppMenuOpen: true,
-        isChromeTrayOpen: true,
+        isAppMenuOpen: false,
       }),
-    ).toEqual({ visibility: 'hidden', focus: 'dom', leftInsetPx: 0 });
-  });
+    ).toEqual({ visibility: 'hidden', focus: 'dom', freezeSurface: true });
 
-  it('hides native browser content while a global hotkey notice is visible', () => {
+    expect(
+      getBrowserSurfacePresentation({
+        activeSidePanel: null,
+        availableWidth: 1200,
+        hasBlockingOverlay: false,
+        isAppMenuOpen: true,
+      }),
+    ).toEqual({ visibility: 'hidden', focus: 'dom', freezeSurface: true });
+
     expect(
       getBrowserSurfacePresentation({
         activeSidePanel: null,
         availableWidth: 1200,
         hasBlockingOverlay: false,
         isAppMenuOpen: false,
-        isChromeTrayOpen: false,
-        hasHotkeyNotice: true,
+        isFloatingChromeOpen: true,
       }),
-    ).toEqual({ visibility: 'hidden', focus: 'dom', leftInsetPx: 0 });
+    ).toEqual({ visibility: 'hidden', focus: 'dom', freezeSurface: true });
+
+    expect(
+      getBrowserSurfacePresentation({
+        activeSidePanel: null,
+        availableWidth: 1200,
+        hasBlockingOverlay: false,
+        hasGlobalOverlay: true,
+        isAppMenuOpen: false,
+      }),
+    ).toEqual({ visibility: 'hidden', focus: 'dom', freezeSurface: true });
+  });
+
+  it('freezes native browser content when a global overlay is active', () => {
+    expect(
+      getBrowserSurfacePresentation({
+        activeSidePanel: null,
+        availableWidth: 1200,
+        hasBlockingOverlay: false,
+        hasGlobalOverlay: true,
+        isAppMenuOpen: false,
+      }),
+    ).toEqual({ visibility: 'hidden', focus: 'dom', freezeSurface: true });
   });
 
   it('uses a full panel when the remaining browser viewport would be too narrow', () => {
@@ -66,15 +91,24 @@ describe('browser surface presentation', () => {
     expect(getBrowserSidePanelLayout('library', 1072)).toBe('docked');
   });
 
-  it('hides the browser while a side panel occupies the full viewport', () => {
+  it('hides without snapshot while a side panel or navigation error occupies the full viewport', () => {
     expect(
       getBrowserSurfacePresentation({
         activeSidePanel: 'library',
         availableWidth: 700,
         hasBlockingOverlay: false,
         isAppMenuOpen: false,
-        isChromeTrayOpen: false,
       }),
-    ).toEqual({ visibility: 'hidden', focus: 'dom', leftInsetPx: 0 });
+    ).toEqual({ visibility: 'hidden', focus: 'dom', freezeSurface: false });
+
+    expect(
+      getBrowserSurfacePresentation({
+        activeSidePanel: null,
+        availableWidth: 1200,
+        hasBlockingOverlay: false,
+        hasNavigationError: true,
+        isAppMenuOpen: false,
+      }),
+    ).toEqual({ visibility: 'hidden', focus: 'dom', freezeSurface: false });
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ImageIcon } from 'lucide-react';
 import type {
@@ -6,7 +6,9 @@ import type {
   CanonicalSuggestion,
 } from '../../../shared/api/tauri/bindings.gen';
 import { LiquidSurface } from '@/shared/ui/liquid';
-import { getFileUrl } from '@/shared/lib/utils';
+import { ModThumbnail } from '@/entities/mod';
+import { metadataChips } from './objectClassificationModel';
+import { useFloatingPopoverPosition } from './useFloatingPopoverPosition';
 
 type CanonicalObjectComboboxProps = {
   ariaLabel?: string;
@@ -14,6 +16,7 @@ type CanonicalObjectComboboxProps = {
   disabled?: boolean;
   emptyLabel: string;
   entries: CanonicalClassificationCatalogEntry[];
+  entriesByKey?: ReadonlyMap<string, CanonicalClassificationCatalogEntry>;
   manualOptionHint?: string;
   manualOptionLabel?: string;
   onSelectManual?: () => void;
@@ -25,15 +28,10 @@ type CanonicalObjectComboboxProps = {
 
 const MAX_VISIBLE_RESULTS = 24;
 
-type PopoverPosition = {
-  left: number;
-  top: number;
-  width: number;
-  maxHeight: number;
-};
-
-function searchRank(query: string, entry: CanonicalClassificationCatalogEntry): number | null {
-  const normalizedQuery = query.trim().toLocaleLowerCase();
+function searchRank(
+  normalizedQuery: string,
+  entry: CanonicalClassificationCatalogEntry,
+): number | null {
   if (!normalizedQuery) return 0;
   const name = entry.name.toLocaleLowerCase();
   if (name === normalizedQuery) return 0;
@@ -44,14 +42,10 @@ function searchRank(query: string, entry: CanonicalClassificationCatalogEntry): 
   return null;
 }
 
-function metadataChips(entry: CanonicalClassificationCatalogEntry): string[] {
-  if (!entry.metadata || Array.isArray(entry.metadata) || typeof entry.metadata !== 'object') {
-    return [];
-  }
-  return Object.entries(entry.metadata)
-    .filter(([, value]) => ['string', 'number', 'boolean'].includes(typeof value))
+function entryMetadataLabels(entry: CanonicalClassificationCatalogEntry): string[] {
+  return metadataChips(entry, null)
     .slice(0, 2)
-    .map(([key, value]) => `${key}: ${String(value)}`);
+    .map((chip) => `${chip.label}: ${chip.value}`);
 }
 
 export function CanonicalObjectCombobox({
@@ -60,6 +54,7 @@ export function CanonicalObjectCombobox({
   disabled = false,
   emptyLabel,
   entries,
+  entriesByKey: providedEntriesByKey,
   manualOptionHint,
   manualOptionLabel,
   onSelectManual,
@@ -71,23 +66,46 @@ export function CanonicalObjectCombobox({
   const listId = useId();
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [hasTyped, setHasTyped] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  const triggerRef = useRef<HTMLInputElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
-  const [popoverPosition, setPopoverPosition] = useState<PopoverPosition | null>(null);
-  const entriesByKey = useMemo(
-    () => new Map(entries.map((entry) => [entry.entryKey, entry])),
-    [entries],
+  const { triggerRef, popoverRef, popoverPosition, portalContainer } =
+    useFloatingPopoverPosition<HTMLInputElement>({
+      open: isOpen,
+      minWidth: 320,
+      maxWidth: 640,
+      maxHeight: 360,
+      minHeight: 144,
+    });
+  const localEntriesByKey = useMemo(
+    () => (providedEntriesByKey ? null : new Map(entries.map((entry) => [entry.entryKey, entry]))),
+    [entries, providedEntriesByKey],
   );
+  const entriesByKey = providedEntriesByKey ?? localEntriesByKey!;
   const suggestionsByKey = useMemo(
-    () => new Map(suggestions.map((suggestion) => [suggestion.entryKey, suggestion])),
-    [suggestions],
+    () =>
+      isOpen
+        ? new Map(suggestions.map((suggestion) => [suggestion.entryKey, suggestion]))
+        : new Map<string, CanonicalSuggestion>(),
+    [isOpen, suggestions],
   );
   const selected = (selectedEntryKey ? entriesByKey.get(selectedEntryKey) : undefined) ?? null;
   const visibleEntries = useMemo(() => {
     if (!isOpen) return [];
+    const trimmedQuery = hasTyped ? query.trim() : '';
+    if (!trimmedQuery) {
+      const suggested = suggestions
+        .map((suggestion) => entriesByKey.get(suggestion.entryKey))
+        .filter((entry): entry is CanonicalClassificationCatalogEntry => entry !== undefined);
+      const suggestedKeySet = new Set(suggested.map((entry) => entry.entryKey));
+      return [
+        ...suggested,
+        ...entries.filter((entry) => !suggestedKeySet.has(entry.entryKey)),
+      ].slice(0, MAX_VISIBLE_RESULTS);
+    }
+
+    const normalizedQuery = trimmedQuery.toLocaleLowerCase();
     const ranks = entries
-      .map((entry) => ({ entry, rank: searchRank(query, entry) }))
+      .map((entry) => ({ entry, rank: searchRank(normalizedQuery, entry) }))
       .filter(
         (candidate): candidate is { entry: CanonicalClassificationCatalogEntry; rank: number } =>
           candidate.rank !== null,
@@ -99,19 +117,8 @@ export function CanonicalObjectCombobox({
             Number(suggestionsByKey.has(left.entry.entryKey)) ||
           left.entry.name.localeCompare(right.entry.name),
       );
-    if (query.trim()) {
-      return ranks.slice(0, MAX_VISIBLE_RESULTS).map((candidate) => candidate.entry);
-    }
-
-    const suggested = suggestions
-      .map((suggestion) => entriesByKey.get(suggestion.entryKey))
-      .filter((entry): entry is CanonicalClassificationCatalogEntry => entry !== undefined);
-    const suggestedKeySet = new Set(suggested.map((entry) => entry.entryKey));
-    return [...suggested, ...entries.filter((entry) => !suggestedKeySet.has(entry.entryKey))].slice(
-      0,
-      MAX_VISIBLE_RESULTS,
-    );
-  }, [entries, entriesByKey, isOpen, query, suggestions, suggestionsByKey]);
+    return ranks.slice(0, MAX_VISIBLE_RESULTS).map((candidate) => candidate.entry);
+  }, [entries, entriesByKey, hasTyped, isOpen, query, suggestions, suggestionsByKey]);
   const activeEntry = visibleEntries[activeIndex] ?? null;
   const hasManualOption = onSelectManual !== undefined && manualOptionLabel !== undefined;
   const activeManualOption = hasManualOption && activeIndex === visibleEntries.length;
@@ -120,6 +127,7 @@ export function CanonicalObjectCombobox({
   const selectEntry = (entryKey: string) => {
     onSelect(entryKey);
     setQuery('');
+    setHasTyped(false);
     setActiveIndex(0);
     setIsOpen(false);
   };
@@ -127,39 +135,10 @@ export function CanonicalObjectCombobox({
   const selectManual = () => {
     onSelectManual?.();
     setQuery('');
+    setHasTyped(false);
     setActiveIndex(0);
     setIsOpen(false);
   };
-
-  const updatePopoverPosition = useCallback(() => {
-    const trigger = triggerRef.current;
-    if (!trigger) return;
-    const rect = trigger.getBoundingClientRect();
-    const gutter = 8;
-    const width = Math.min(Math.max(rect.width, 320), window.innerWidth - gutter * 2);
-    const left = Math.min(Math.max(gutter, rect.left), window.innerWidth - width - gutter);
-    const below = window.innerHeight - rect.bottom - gutter - 6;
-    const above = rect.top - gutter - 6;
-    const opensAbove = below < 280 && above > below;
-    const maxHeight = Math.max(144, Math.min(360, opensAbove ? above : below));
-    setPopoverPosition({
-      left,
-      top: opensAbove ? rect.top - maxHeight - 6 : rect.bottom + 6,
-      width,
-      maxHeight,
-    });
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!isOpen) return;
-    updatePopoverPosition();
-    window.addEventListener('resize', updatePopoverPosition);
-    window.addEventListener('scroll', updatePopoverPosition, true);
-    return () => {
-      window.removeEventListener('resize', updatePopoverPosition);
-      window.removeEventListener('scroll', updatePopoverPosition, true);
-    };
-  }, [isOpen, updatePopoverPosition]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -170,7 +149,7 @@ export function CanonicalObjectCombobox({
     };
     document.addEventListener('pointerdown', closeOutside);
     return () => document.removeEventListener('pointerdown', closeOutside);
-  }, [isOpen]);
+  }, [isOpen, popoverRef, triggerRef]);
 
   return (
     <div className="relative min-w-72">
@@ -192,17 +171,19 @@ export function CanonicalObjectCombobox({
         disabled={disabled}
         placeholder={selected?.name ?? searchPlaceholder}
         role="combobox"
-        value={isOpen ? query : (selected?.name ?? '')}
-        onBlur={() => setIsOpen(false)}
+        value={isOpen ? (hasTyped ? query : (selected?.name ?? '')) : (selected?.name ?? '')}
         onChange={(event) => {
+          setHasTyped(true);
           setQuery(event.target.value);
           setActiveIndex(0);
           setIsOpen(true);
         }}
-        onFocus={() => {
+        onFocus={(event) => {
+          setHasTyped(false);
           setQuery('');
           setActiveIndex(0);
           setIsOpen(true);
+          event.currentTarget.select();
         }}
         onKeyDown={(event) => {
           if (event.key === 'ArrowDown') {
@@ -222,7 +203,11 @@ export function CanonicalObjectCombobox({
           } else if (event.key === 'Escape') {
             event.preventDefault();
             setIsOpen(false);
+            setHasTyped(false);
             setQuery('');
+          } else if (event.key === 'Tab') {
+            setIsOpen(false);
+            setHasTyped(false);
           }
         }}
       />
@@ -232,7 +217,14 @@ export function CanonicalObjectCombobox({
           <div
             ref={popoverRef}
             className="fixed z-[calc(var(--workspace-layer-modal)+1)]"
-            style={popoverPosition}
+            style={{
+              left: popoverPosition.left,
+              ...(popoverPosition.openAbove
+                ? { bottom: popoverPosition.bottom }
+                : { top: popoverPosition.top }),
+              width: popoverPosition.width,
+              maxHeight: popoverPosition.maxHeight,
+            }}
           >
             <LiquidSurface
               liquidRole="overlay"
@@ -261,17 +253,18 @@ export function CanonicalObjectCombobox({
                         onMouseEnter={() => setActiveIndex(index)}
                         onClick={() => selectEntry(entry.entryKey)}
                       >
-                        {entry.thumbnailPath ? (
-                          <img
-                            src={getFileUrl(entry.thumbnailPath)}
-                            alt=""
-                            className="size-10 shrink-0 rounded-md object-cover"
-                          />
-                        ) : (
-                          <span className="grid size-10 shrink-0 place-items-center rounded-md bg-base-200 text-base-content/45">
-                            <ImageIcon size={16} aria-hidden="true" />
-                          </span>
-                        )}
+                        <ModThumbnail
+                          gameId=""
+                          thumbnailSrc={entry.thumbnailPath ?? null}
+                          sizeClassName="size-10"
+                          fallbackIcon={
+                            <ImageIcon
+                              size={16}
+                              aria-hidden="true"
+                              className="text-base-content/45"
+                            />
+                          }
+                        />
                         <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
                           <span className="truncate font-medium">{entry.name}</span>
                           <span className="flex flex-wrap gap-1 text-xs opacity-80">
@@ -283,7 +276,7 @@ export function CanonicalObjectCombobox({
                                 {suggestion.confidencePercentage}%
                               </span>
                             )}
-                            {metadataChips(entry).map((chip) => (
+                            {entryMetadataLabels(entry).map((chip) => (
                               <span className="badge badge-outline badge-xs" key={chip}>
                                 {chip}
                               </span>
@@ -318,7 +311,7 @@ export function CanonicalObjectCombobox({
               </ul>
             </LiquidSurface>
           </div>,
-          document.body,
+          portalContainer ?? document.body,
         )}
     </div>
   );

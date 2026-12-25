@@ -1,7 +1,7 @@
 use super::*;
-use crate::modules::games::domain::models::GameType;
+use crate::modules::games::api::domain::models::GameType;
 use crate::modules::settings::application::config::GameConfig;
-use crate::modules::system::adapters::sqlite::settings;
+use crate::modules::system::api::sqlite::settings;
 use std::path::PathBuf;
 use std::sync::{Arc, Barrier};
 
@@ -13,12 +13,13 @@ fn game(mod_path: &str) -> GameConfig {
         instance_path: PathBuf::from(mod_path),
         mod_path: PathBuf::from(mod_path),
         ready_to_move_path: None,
-        launch_mode: crate::modules::games::domain::models::LaunchMode::Standalone,
+        launch_mode: crate::modules::games::api::domain::models::LaunchMode::Standalone,
         game_exe: Some(PathBuf::from("C:/Games/A/game.exe")),
         loader_exe: None,
         xxmi_launcher_exe: None,
         launch_args: None,
         warnings: Vec::new(),
+        pre_launch: None,
     }
 }
 
@@ -41,20 +42,9 @@ async fn fresh_settings_use_onyx_and_preserve_persisted_dark() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn missing_external_tools_setting_defaults_to_no_mod_viewer_executable() {
-    let pool = crate::test_utils::init_test_db().await.pool;
-    let service = ConfigService::new_for_test(pool);
-
-    assert_eq!(
-        service.get_settings().external_tools.mod_viewer_executable,
-        None
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn loading_legacy_hotkey_defaults_migrates_f6_once_and_preserves_custom_bindings() {
     let pool = crate::test_utils::init_test_db().await.pool;
-    let legacy = crate::modules::automation::application::hotkeys::HotkeyConfig {
+    let legacy = crate::modules::automation::api::hotkeys::HotkeyConfig {
         next_preset: "Ctrl+F6".to_string(),
         prev_preset: "Shift+F6".to_string(),
         toggle_overlay: "Alt+F6".to_string(),
@@ -84,73 +74,6 @@ async fn loading_legacy_hotkey_defaults_migrates_f6_once_and_preserves_custom_bi
     let reloaded = ConfigService::new_for_test(pool);
     assert_eq!(reloaded.get_settings().hotkeys.next_preset, "Ctrl+F6");
     assert_eq!(reloaded.get_settings().hotkeys.prev_preset, "Shift+F6");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mod_viewer_executable_set_replace_clear_and_reload() {
-    let pool = crate::test_utils::init_test_db().await.pool;
-    let service = ConfigService::new_for_test(pool.clone());
-    let temp = tempfile::TempDir::new().expect("temporary tool directory should create");
-    let first = temp.path().join("mod-viewer.EXE");
-    let replacement = temp.path().join("mod-viewer-replacement.exe");
-    std::fs::write(&first, "first viewer").expect("first viewer fixture should write");
-    std::fs::write(&replacement, "replacement viewer")
-        .expect("replacement viewer fixture should write");
-
-    let saved = service
-        .set_mod_viewer_executable(Some(first.clone()))
-        .expect("first executable should save");
-    assert_eq!(saved.external_tools.mod_viewer_executable, Some(first));
-
-    let replaced = service
-        .set_mod_viewer_executable(Some(replacement.clone()))
-        .expect("replacement executable should save");
-    assert_eq!(
-        replaced.external_tools.mod_viewer_executable,
-        Some(replacement.clone())
-    );
-
-    let reloaded = ConfigService::new_for_test(pool.clone());
-    assert_eq!(
-        reloaded.get_settings().external_tools.mod_viewer_executable,
-        Some(replacement)
-    );
-
-    service
-        .set_mod_viewer_executable(None)
-        .expect("clearing executable should save");
-    let cleared = ConfigService::new_for_test(pool);
-    assert_eq!(
-        cleared.get_settings().external_tools.mod_viewer_executable,
-        None
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mod_viewer_executable_rejects_relative_missing_directory_and_non_exe_paths() {
-    let pool = crate::test_utils::init_test_db().await.pool;
-    let service = ConfigService::new_for_test(pool);
-    let temp = tempfile::TempDir::new().expect("temporary tool directory should create");
-    let missing = temp.path().join("missing.exe");
-    let non_executable = temp.path().join("mod-viewer.txt");
-    std::fs::write(&non_executable, "not an executable")
-        .expect("non-executable fixture should write");
-
-    for invalid in [
-        PathBuf::from("mod-viewer.exe"),
-        missing,
-        temp.path().to_path_buf(),
-        non_executable,
-    ] {
-        assert!(
-            service.set_mod_viewer_executable(Some(invalid)).is_err(),
-            "invalid Mod Viewer executable should be rejected"
-        );
-    }
-    assert_eq!(
-        service.get_settings().external_tools.mod_viewer_executable,
-        None
-    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -276,7 +199,7 @@ async fn full_settings_save_cannot_change_existing_mods_path() {
         .save_settings(edited)
         .expect_err("existing mods path must use source recovery");
 
-    assert!(error.to_string().contains("source recovery"));
+    assert!(error.to_string().contains("Mods directory command"));
     assert_eq!(
         service.get_settings().games[0].mod_path,
         PathBuf::from("C:/Mods/Original")
@@ -332,6 +255,24 @@ async fn failed_late_settings_write_rolls_back_database_and_memory() {
             .await
             .expect("stored setting should load");
     assert_eq!(stored, "false");
+
+    sqlx::query("DROP TRIGGER fail_config_game_update")
+        .execute(&pool)
+        .await
+        .expect("fault trigger should drop");
+
+    let themed = service
+        .set_theme("ocean".to_string())
+        .expect("atomic theme change should persist");
+    assert_eq!(themed.theme, "ocean");
+    assert!(service.set_theme("   ".to_string()).is_err());
+
+    let localized = service
+        .set_language("id".to_string())
+        .expect("atomic language change should persist");
+    assert_eq!(localized.language, "id");
+    assert_eq!(localized.revision, themed.revision + 1);
+    assert!(service.set_language("".to_string()).is_err());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -362,7 +303,7 @@ async fn removing_game_survives_config_reload() {
 async fn non_authoritative_empty_snapshot_cannot_delete_persisted_game_children() {
     let pool = crate::test_utils::init_test_db().await.pool;
     let persisted_game = game("C:/Mods/A");
-    crate::modules::games::adapters::sqlite::game::upsert_game(
+    crate::modules::games::api::sqlite::game::upsert_game(
         &pool,
         &crate::modules::settings::application::config::models::config_to_game_row(&persisted_game),
     )
@@ -397,6 +338,13 @@ async fn non_authoritative_empty_snapshot_cannot_delete_persisted_game_children(
             .expect("object count should load");
     assert_eq!(game_count, 1);
     assert_eq!(object_count, 1);
+
+    // Ensure non-authoritative config recovers automatically once SQLite is readable.
+    service
+        .ensure_authoritative()
+        .expect("config should recover from readable DB");
+    assert!(service.is_authoritative());
+    assert_eq!(service.get_settings().games.len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -458,7 +406,7 @@ async fn database_reset_serializes_with_paused_settings_writer() {
 async fn snapshot_captured_before_reset_cannot_resurrect_legacy_revision_zero_data() {
     let pool = crate::test_utils::init_test_db().await.pool;
     let persisted_game = game("C:/Mods/A");
-    crate::modules::games::adapters::sqlite::game::upsert_game(
+    crate::modules::games::api::sqlite::game::upsert_game(
         &pool,
         &crate::modules::settings::application::config::models::config_to_game_row(&persisted_game),
     )
@@ -486,13 +434,13 @@ async fn snapshot_captured_before_reset_cannot_resurrect_legacy_revision_zero_da
 async fn late_reset_delete_failure_rolls_back_database_and_preserves_memory() {
     let pool = crate::test_utils::init_test_db().await.pool;
     let persisted_game = game("C:/Mods/A");
-    crate::modules::games::adapters::sqlite::game::upsert_game(
+    crate::modules::games::api::sqlite::game::upsert_game(
         &pool,
         &crate::modules::settings::application::config::models::config_to_game_row(&persisted_game),
     )
     .await
     .expect("game fixture should persist");
-    crate::modules::system::adapters::sqlite::settings::set_setting(&pool, "theme", "light")
+    crate::modules::system::api::sqlite::settings::set_setting(&pool, "theme", "light")
         .await
         .expect("theme fixture should persist");
     sqlx::query(
@@ -552,4 +500,58 @@ fn validate_game_mod_path_rejects_roots_unc_and_app_data() {
     assert!(validate_game_mod_path(Path::new("\\\\server\\share\\Mods"), Some(&app_data)).is_err());
     assert!(validate_game_mod_path(&app_data.join("mods"), Some(&app_data)).is_err());
     assert!(validate_game_mod_path(Path::new("D:\\Games\\Genshin\\Mods"), Some(&app_data)).is_ok());
+}
+
+#[test]
+fn external_tools_config_deserializes_legacy_json_and_validates_custom_tools() {
+    use super::super::{
+        validate_custom_tools, CustomToolDefinition, CustomToolScope, ExternalToolsConfig,
+    };
+
+    let legacy: ExternalToolsConfig =
+        serde_json::from_str(r#"{"mod_viewer_executable":null}"#).unwrap();
+    assert!(legacy.custom_tools.is_empty());
+
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("merge.exe");
+    std::fs::write(&exe, b"bin").unwrap();
+
+    let valid = vec![CustomToolDefinition {
+        id: "merge".to_string(),
+        name: "Merge Tool".to_string(),
+        executable: exe.clone(),
+        args: vec!["--target".to_string(), "{{ModPath}}".to_string()],
+        working_dir_template: Some("{{ModsRoot}}".to_string()),
+        scope: CustomToolScope::Mod,
+        run_as_admin: false,
+        auto_reconcile_after_exit: true,
+        kill_on_exit: false,
+    }];
+    assert!(validate_custom_tools(&valid).is_ok());
+
+    let mut invalid_dir = valid.clone();
+    invalid_dir[0].executable = dir.path().to_path_buf();
+    assert!(validate_custom_tools(&invalid_dir).is_err());
+
+    let mut invalid_tok = valid.clone();
+    invalid_tok[0].args = vec!["{{UnknownToken}}".to_string()];
+    assert!(validate_custom_tools(&invalid_tok).is_err());
+
+    let shell = dir.path().join("powershell.exe");
+    std::fs::write(&shell, b"bin").unwrap();
+    let mut elevated_shell = valid.clone();
+    elevated_shell[0].executable = shell;
+    elevated_shell[0].run_as_admin = true;
+    assert!(validate_custom_tools(&elevated_shell).is_err());
+
+    let script = dir.path().join("helper.bat");
+    std::fs::write(&script, b"@echo hi").unwrap();
+    let mut elevated_script = valid.clone();
+    elevated_script[0].executable = script;
+    elevated_script[0].run_as_admin = true;
+    assert!(validate_custom_tools(&elevated_script).is_err());
+
+    let mut unc_tool = valid;
+    unc_tool[0].executable = PathBuf::from(r"\\server\share\tool.exe");
+    assert!(validate_custom_tools(&unc_tool).is_err());
 }

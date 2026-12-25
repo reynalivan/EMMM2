@@ -124,6 +124,7 @@ function createObject(overrides: Partial<WorkspaceObjectNode> = {}): WorkspaceOb
     safe_mod_count: 2,
     unsafe_mod_count: 0,
     unclassified_mod_count: 0,
+    available_update_count: 0,
     thumbnail_path: null,
     is_pinned: false,
     is_auto_sync: false,
@@ -171,6 +172,7 @@ describe('useSharedObjectActions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useAppStore.setState({
+      activeGameId: 'game-1',
       workspaceDialogState: { kind: 'none' },
       workspacePreviewDirty: false,
       workspacePreviewTransition: { kind: 'idle', pendingTarget: null },
@@ -301,5 +303,72 @@ describe('useSharedObjectActions', () => {
 
     expect(publishRuntimeDescriptor).toHaveBeenCalledTimes(1);
     expect(toastError).toHaveBeenCalledWith('boom');
+  });
+
+  it('does not close an unrelated newer delete dialog when an earlier delete finishes', async () => {
+    let resolveDelete!: () => void;
+    deleteObjectMutateAsync.mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolveDelete = resolve;
+      }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const object = createObject({ id: 'object-1', name: 'Alpha' });
+    useAppStore.setState({
+      workspaceDialogState: { kind: 'objectDelete', id: 'object-1', name: 'Alpha' },
+    });
+
+    const { result } = renderHook(
+      () => useSharedObjectActions({ objects: [object], schema: undefined }),
+      { wrapper: createWrapper(queryClient) },
+    );
+
+    let pendingDelete!: Promise<void>;
+    act(() => {
+      pendingDelete = result.current.confirmDeleteObject();
+    });
+
+    useAppStore.setState({
+      workspaceDialogState: { kind: 'objectDelete', id: 'object-2', name: 'Beta' },
+    });
+
+    await act(async () => {
+      resolveDelete();
+      await pendingDelete;
+    });
+
+    expect(useAppStore.getState().workspaceDialogState).toEqual({
+      kind: 'objectDelete',
+      id: 'object-2',
+      name: 'Beta',
+    });
+  });
+
+  it('suppresses post-await pin success toast after switching games', async () => {
+    let resolvePin!: () => void;
+    runObjectBatchMutation.mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolvePin = resolve;
+      }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const object = createObject({ is_pinned: false });
+    const { result } = renderHook(
+      () => useSharedObjectActions({ objects: [object], schema: undefined }),
+      { wrapper: createWrapper(queryClient) },
+    );
+
+    let pendingPin!: Promise<void>;
+    act(() => {
+      pendingPin = result.current.handlePin(object.id);
+    });
+    useAppStore.setState({ activeGameId: 'game-2' });
+
+    await act(async () => {
+      resolvePin();
+      await pendingPin;
+    });
+
+    expect(toastSuccess).not.toHaveBeenCalled();
   });
 });

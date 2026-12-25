@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::modules::workspace::domain::normalizer;
+use crate::modules::workspace::api::domain::normalizer;
 
 use super::*;
 use crate::modules::matching::application::deep_matcher::CustomSkin;
@@ -110,4 +110,51 @@ fn mmr_malformed_unicode_hashes_are_ignored_without_panicking() {
         Some("abcdef90".to_string())
     );
     assert_eq!(normalize_hash("ABCDEF90"), Some("abcdef90".to_string()));
+}
+
+#[test]
+fn test_runtime_targets_index_resources_and_skip_shaders() {
+    use crate::modules::matching::application::deep_matcher::models::types::{
+        RuntimeResourceKind, RuntimeTarget, RuntimeTargetProvenance,
+    };
+
+    let provenance = RuntimeTargetProvenance {
+        source_repo: "test-repo".to_string(),
+        commit: "abc123".to_string(),
+        path: "characters/test.json".to_string(),
+    };
+    let entries = vec![DbEntry {
+        name: "RuntimeHero".to_string(),
+        aliases: vec![],
+        object_type: "Character".to_string(),
+        entry_kind: Default::default(),
+        custom_skins: vec![],
+        thumbnail_path: None,
+        metadata: None,
+        hash_db: std::collections::HashMap::new(),
+        runtime_targets: vec![
+            RuntimeTarget {
+                variant: "Default".to_string(),
+                component: None,
+                resource_kind: RuntimeResourceKind::PositionVb,
+                hash: "11223344".to_string(),
+                slot: None,
+                match_first_index: None,
+                provenance: provenance.clone(),
+            },
+            RuntimeTarget {
+                variant: "Default".to_string(),
+                component: None,
+                resource_kind: RuntimeResourceKind::Shader,
+                hash: "0011223344556677".to_string(),
+                slot: None,
+                match_first_index: None,
+                provenance,
+            },
+        ],
+    }];
+
+    let indexes = MatcherIndexes::build(&entries, &[]);
+    assert_eq!(indexes.hash_index.get("11223344"), Some(&vec![0]));
+    assert!(!indexes.hash_index.contains_key("44556677"));
 }

@@ -18,7 +18,8 @@ export type RuntimeRefreshEvent =
   | 'browserHomepageChanged'
   | 'dedupChanged'
   | 'dedupReportChanged'
-  | 'scannerChanged';
+  | 'scannerChanged'
+  | 'modInboxChanged';
 
 /**
  * Invalidation-only contract: effects either evict caches (`thumbnailPaths`,

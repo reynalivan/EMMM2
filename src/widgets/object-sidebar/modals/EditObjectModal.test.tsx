@@ -187,6 +187,7 @@ const mockObject: ObjectSummary = {
   safe_mod_count: 5,
   unsafe_mod_count: 0,
   unclassified_mod_count: 0,
+  available_update_count: 0,
   thumbnail_path: null,
   is_pinned: false,
   is_auto_sync: false,

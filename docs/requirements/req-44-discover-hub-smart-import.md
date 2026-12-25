@@ -456,24 +456,29 @@ On `DownloadEvent::Requested`:
 
 ## 15. Acceptance Criteria (Testable)
 
-| #        | Criteria                                                                                                                                            |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| AC-44.01 | Clicking "Download" in Discover Hub opens a new browser tab pointing to the GameBanana mod profile URL.                                             |
-| AC-44.02 | A `.zip` downloaded from any in-app browser tab is saved to `BrowserDownloadsRoot`, not the Windows Downloads folder.                               |
-| AC-44.03 | The `Finished` download item appears in the Download Manager with status `✅ Finished` and an enabled "Import" button.                              |
-| AC-44.04 | Single-selecting a `Finished` item and clicking "Import" shows the Game Picker dialog (if multiple games exist).                                    |
-| AC-44.05 | Multi-selecting 3 `Finished` items and clicking "Import Selected" shows the Game Picker once and creates 3 Import Jobs for the same target game.    |
-| AC-44.06 | When only 1 game is configured, the Game Picker is skipped and import proceeds automatically.                                                       |
-| AC-44.07 | A new `+` tab loads the configured Browser Homepage (default: `https://www.google.com`).                                                            |
-| AC-44.08 | Changing the Browser Homepage URL in Settings to `https://gamebanana.com` → next new tab loads that URL.                                            |
-| AC-44.09 | Entering `file:///C:/Windows` in the address bar shows an inline error and blocks navigation.                                                       |
-| AC-44.10 | Successfully imported mods appear in the target game's workspace with status `DISABLED`.                                                            |
-| AC-44.11 | Opening ≥5 tabs, switching between them, and closing all — no crash occurs.                                                                         |
-| AC-44.12 | Corrupted archive → Import Job status is `Failed: InvalidArchive`. UI offers "Retry" and "Open file location".                                      |
-| AC-44.13 | Low-confidence match (< 0.70) → Import Job is suspended; Needs Review modal appears with candidate list.                                            |
-| AC-44.16 | Confirming Needs Review keeps the stored canonical relation (`match_entry_key`, `match_alias_name`) and only changes the physical placement target. |
-| AC-44.14 | Remote web page inside a browser tab cannot invoke any EMMM Tauri command (IPC is isolated).                                                        |
-| AC-44.15 | Duplicate archive (same `archive_hash`) → flagged as duplicate; auto-mode keeps both with suffix `(2)`.                                             |
+| #        | Criteria                                                                                                                                         |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| AC-44.01 | Clicking "Download" in Discover Hub opens a new browser tab pointing to the GameBanana mod profile URL.                                          |
+| AC-44.02 | A `.zip` downloaded from any in-app browser tab is saved to `BrowserDownloadsRoot`, not the Windows Downloads folder.                            |
+| AC-44.03 | The `Finished` download item appears in the Download Manager with status `✅ Finished` and an enabled "Import" button.                           |
+| AC-44.04 | Single-selecting a `Finished` item and clicking "Import" shows the Game Picker dialog (if multiple games exist).                                 |
+| AC-44.05 | Multi-selecting 3 `Finished` items and clicking "Import Selected" shows the Game Picker once and creates 3 Import Jobs for the same target game. |
+| AC-44.06 | When only 1 game is configured, the Game Picker is skipped and import proceeds automatically.                                                    |
+| AC-44.07 | A new `+` tab loads the configured Browser Homepage (default: `https://www.google.com`).                                                         |
+| AC-44.08 | Changing the Browser Homepage URL in Settings to `https://gamebanana.com` → next new tab loads that URL.                                         |
+| AC-44.09 | Entering `file:///C:/Windows` in the address bar shows an inline error and blocks navigation.                                                    |
+| AC-44.10 | Successfully imported mods appear in the target game's workspace with status `DISABLED`.                                                         |
+
+## Current Implementation Notes (Reconciled)
+
+- Browser downloads and local/inbox sources share the `import_batch` & Match Wizard review pipeline (`create_import_batch`, `analyze_import_batch_with_options`, `commit_import_batch`) alongside `ModInboxPage` (`get_mod_inbox`, `create_mod_inbox_batch`, `set_mod_inbox_path`).
+- Hybrid GameBanana `apiv11` catalog browsing is implemented as the native `Discover` view (`workspaceView: 'discover'`, `src-tauri/src/modules/discover/`, `src/pages/discover/`) routing 1-click downloads into `download_handler` / `ModInbox`, while the existing WebView2 `browser` view is relabeled `Web Browser` and serves as the interactive fallback.
+  | AC-44.11 | Opening ≥5 tabs, switching between them, and closing all — no crash occurs. |
+  | AC-44.12 | Corrupted archive → Import Job status is `Failed: InvalidArchive`. UI offers "Retry" and "Open file location". |
+  | AC-44.13 | Low-confidence match (< 0.70) → Import Job is suspended; Needs Review modal appears with candidate list. |
+  | AC-44.16 | Confirming Needs Review keeps the stored canonical relation (`match_entry_key`, `match_alias_name`) and only changes the physical placement target. |
+  | AC-44.14 | Remote web page inside a browser tab cannot invoke any EMMM Tauri command (IPC is isolated). |
+  | AC-44.15 | Duplicate archive (same `archive_hash`) → flagged as duplicate; auto-mode keeps both with suffix `(2)`. |
 
 ---
 

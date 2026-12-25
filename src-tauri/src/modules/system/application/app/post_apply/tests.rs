@@ -139,7 +139,7 @@ async fn composition_fixture(game_id: &str) -> CompositionFixture {
         &crate::test_utils::TestGameFixture {
             id: game_id,
             name: "GIMI",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: &importer_path,
             mods_path: Some(&mods_path),
         },
@@ -162,7 +162,7 @@ async fn composition_fixture(game_id: &str) -> CompositionFixture {
                 object_id: None,
                 actual_name: name,
                 folder_path,
-                status: crate::modules::games::domain::models::ItemStatus::Enabled,
+                status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
                 is_safe: true,
                 object_type: Some("Other"),
                 mods_path: Some(&mods_path),
@@ -213,7 +213,7 @@ fn overlay_context(fixture: &CompositionFixture) -> PostApplyContext {
             preset_status_overlay_enabled: true,
             ..HotkeyConfig::default()
         },
-        keyviewer_enabled: true,
+        keyviewer: KeyViewerConfig::default(),
         safe_mode: false,
         status_fields: None,
     }
@@ -253,7 +253,7 @@ async fn keyviewer_matches_only_the_observed_catalog_draw_context() {
         published_generation_dir(&fixture.mods_root).join("keybinds/active/character_000.txt"),
     )
     .unwrap();
-    assert!(text.contains("Key: F1"));
+    assert!(text.contains("F1"), "{text}");
     fixture.pool.close().await;
 }
 
@@ -291,7 +291,7 @@ async fn keyviewer_keeps_distinct_sources_for_duplicate_panel_names() {
                     object_id: None,
                     actual_name: panel_name,
                     folder_path: &folder_path,
-                    status: crate::modules::games::domain::models::ItemStatus::Enabled,
+                    status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
                     is_safe: true,
                     object_type: Some("Other"),
                     mods_path: Some(&fixture.mods_root.to_string_lossy()),
@@ -310,14 +310,8 @@ async fn keyviewer_keeps_distinct_sources_for_duplicate_panel_names() {
                 .filter(|text| text.starts_with(&format!("{panel_name}\n")))
                 .collect::<Vec<_>>();
         assert_eq!(texts.len(), 2);
-        assert_eq!(
-            texts.iter().filter(|text| text.contains("Key: F1")).count(),
-            1
-        );
-        assert_eq!(
-            texts.iter().filter(|text| text.contains("Key: F2")).count(),
-            1
-        );
+        assert_eq!(texts.iter().filter(|text| text.contains("F1")).count(), 1);
+        assert_eq!(texts.iter().filter(|text| text.contains("F2")).count(), 1);
         fixture.pool.close().await;
     }
 }
@@ -325,17 +319,18 @@ async fn keyviewer_keeps_distinct_sources_for_duplicate_panel_names() {
 #[tokio::test]
 async fn keyviewer_repairs_missing_and_corrupt_resources_without_changing_inputs() {
     let fixture = overlay_fixture("kv-resource-repair").await;
+    std::fs::write(
+        &fixture.first_ini,
+        "[TextureOverrideFirstPosition]\nhash = 11111111\nvb0 = ResourceFirst\n[KeyGeneric]\nkey = F1\n",
+    )
+    .unwrap();
     run_post_apply_tasks(overlay_context(&fixture))
         .await
         .unwrap();
     let entrypoint_path = fixture.mods_root.join(".emmm_data/KeyViewer.ini");
     let expected_ini = std::fs::read_to_string(&entrypoint_path).unwrap();
     let existing_generation = published_generation_dir(&fixture.mods_root);
-    std::fs::write(
-        &entrypoint_path,
-        expected_ini.replace("$emmm_kv_detect_000 = 1", "$emmm_kv_detect_000 = 0"),
-    )
-    .unwrap();
+    std::fs::write(&entrypoint_path, format!("{expected_ini}\n; corrupt\n")).unwrap();
     assert_eq!(
         run_post_apply_tasks_with_options(
             overlay_context(&fixture),
@@ -359,9 +354,9 @@ async fn keyviewer_repairs_missing_and_corrupt_resources_without_changing_inputs
     for force_publish in [false, true] {
         let previous = published_generation_dir(&fixture.mods_root);
         let manifest_before = read_manifest(&fixture.mods_root.join(".emmm_data")).unwrap();
-        std::fs::remove_file(previous.join("keybinds/active/character_000.txt")).unwrap();
+        assert!(!previous.join("keybinds/active/character_001.txt").exists());
         std::fs::write(
-            previous.join("keybinds/active/character_001.txt"),
+            previous.join("keybinds/active/character_000.txt"),
             "corrupt",
         )
         .unwrap();
@@ -379,14 +374,10 @@ async fn keyviewer_repairs_missing_and_corrupt_resources_without_changing_inputs
         let repaired = published_generation_dir(&fixture.mods_root);
         assert_ne!(previous, repaired);
         assert!(repaired.join("keybinds/active/character_000.txt").is_file());
-        assert!(
-            std::fs::read_to_string(repaired.join("keybinds/active/character_001.txt"))
-                .unwrap()
-                .contains("No switcher key on this mod")
-        );
+        assert!(!repaired.join("keybinds/active/character_001.txt").exists());
         assert!(repaired.join("status/runtime_status.txt").is_file());
         assert_eq!(
-            std::fs::read_to_string(previous.join("keybinds/active/character_001.txt")).unwrap(),
+            std::fs::read_to_string(previous.join("keybinds/active/character_000.txt")).unwrap(),
             "corrupt"
         );
         let manifest_after = read_manifest(&fixture.mods_root.join(".emmm_data")).unwrap();
@@ -592,18 +583,21 @@ fn benchmark_100k_entry_composition_cache_update() {
             section_name: "TextureOverrideBody".to_string(),
             file_path: PathBuf::from("mod.ini"),
         }],
-        keybinds: vec![
-            crate::modules::library::application::ini::document::KeyBinding {
-                section_name: "KeyToggle".to_string(),
-                key: Some("F1".to_string()),
-                back: None,
-                binding_type: Some("toggle".to_string()),
-                condition: None,
-                key_line_idx: Some(1),
-                back_line_idx: None,
-            },
-        ],
+        keybinds: vec![crate::modules::library::api::ini::document::KeyBinding {
+            section_name: "KeyToggle".to_string(),
+            key: Some("F1".to_string()),
+            back: None,
+            binding_type: Some("toggle".to_string()),
+            condition: None,
+            key_line_idx: Some(1),
+            back_line_idx: None,
+        }],
         ini_fingerprints: vec!["fixture-fingerprint".to_string()],
+        cycle_summaries: BTreeMap::new(),
+        control_labels: BTreeMap::new(),
+        has_lock_guard: false,
+        has_builtin_hud: false,
+        help_key: None,
     });
     let mods = (0..ENTRY_COUNT)
         .map(|index| {
@@ -691,12 +685,12 @@ fn benchmark_100k_entry_composition_cache_update() {
     let aggregation_p50 = aggregation_samples[3];
     let aggregation_p95 = aggregation_samples[6];
     eprintln!(
-            "KeyViewer 100k-entry composition: samples={SAMPLE_COUNT} estimated_bytes={estimated_bytes} update_p50_us={} update_p95_us={} aggregate_p50_ms={} aggregate_p95_ms={}",
-            p50.as_micros(),
-            p95.as_micros(),
-            aggregation_p50.as_millis(),
-            aggregation_p95.as_millis(),
-        );
+        "KeyViewer 100k-entry composition: samples={SAMPLE_COUNT} estimated_bytes={estimated_bytes} update_p50_us={} update_p95_us={} aggregate_p50_ms={} aggregate_p95_ms={}",
+        p50.as_micros(),
+        p95.as_micros(),
+        aggregation_p50.as_millis(),
+        aggregation_p95.as_millis(),
+    );
 }
 
 #[tokio::test]
@@ -949,17 +943,20 @@ fn fallback_candidate(
                 file_path: PathBuf::from("fixture.ini"),
             },
         }],
-        keybinds: vec![
-            crate::modules::library::application::ini::document::KeyBinding {
-                section_name: "KeyFixture".to_string(),
-                key: Some("CTRL+[".to_string()),
-                back: None,
-                binding_type: None,
-                condition: None,
-                key_line_idx: None,
-                back_line_idx: None,
-            },
-        ],
+        keybinds: vec![crate::modules::library::api::ini::document::KeyBinding {
+            section_name: "KeyFixture".to_string(),
+            key: Some("CTRL+[".to_string()),
+            back: None,
+            binding_type: None,
+            condition: None,
+            key_line_idx: None,
+            back_line_idx: None,
+        }],
+        cycle_summaries: BTreeMap::new(),
+        control_labels: BTreeMap::new(),
+        has_lock_guard: false,
+        has_builtin_hud: false,
+        help_key: None,
     }
 }
 
@@ -1058,9 +1055,7 @@ fn fallback_keeps_detectable_mod_without_keybinds() {
     .unwrap()
     .unwrap();
 
-    assert_eq!(panels.len(), 1);
-    assert_eq!(panels[0].name, "No Keybind");
-    assert!(panels[0].sources[0].keybinds.is_empty());
+    assert!(panels.is_empty());
     assert_eq!(
         diagnostics,
         FallbackDiagnostics {
@@ -1117,13 +1112,13 @@ fn benchmark_100k_fallback_grouping() {
         .unwrap()
         .unwrap();
     eprintln!(
-            "KeyViewer 100k fallback grouping: candidates={COUNT} panels={} missing_sentinels={} missing_keybinds={} ambiguous_hashes={} elapsed_ms={}",
-            panels.len(),
-            diagnostics.missing_sentinels,
-            diagnostics.missing_keybinds,
-            diagnostics.ambiguous_hashes,
-            started.elapsed().as_millis(),
-        );
+        "KeyViewer 100k fallback grouping: candidates={COUNT} panels={} missing_sentinels={} missing_keybinds={} ambiguous_hashes={} elapsed_ms={}",
+        panels.len(),
+        diagnostics.missing_sentinels,
+        diagnostics.missing_keybinds,
+        diagnostics.ambiguous_hashes,
+        started.elapsed().as_millis(),
+    );
     assert_eq!(panels.len(), COUNT);
 }
 
@@ -1317,9 +1312,11 @@ fn current_failure_is_recorded_without_settling_retry_work() {
 
 #[test]
 fn game_switch_revokes_an_older_games_publication_commit() {
-    let _test_guard = crate::modules::reconciliation::application::disk_reconcile::orchestrator::activation_epoch_test_guard();
+    let _test_guard = crate::modules::reconciliation::api::disk_reconcile::orchestrator::activation_epoch_test_guard();
     let game_id = "keyviewer-activation-authority-test";
-    let state = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState::new();
+    let state =
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState::new(
+        );
     state.begin_activation(Some(game_id.to_string()));
     let authority = state
         .activation_authority_for(game_id)
@@ -1364,11 +1361,11 @@ fn runtime_sync_only_retries_failed_publication_and_reports_manual_reload() {
     assert!(!manual.requires_retry());
     assert!(manual.needs_manual_reload());
     assert_eq!(
-            manual.diagnostic_message().as_deref(),
-            Some(
-                "Manual reload required: press F10 in the active game to reload its configuration. active game is not focused"
-            )
-        );
+        manual.diagnostic_message().as_deref(),
+        Some(
+            "Manual reload required: press F10 in the active game to reload its configuration. active game is not focused"
+        )
+    );
 }
 
 #[tokio::test]
@@ -1377,7 +1374,7 @@ async fn runtime_reload_distinguishes_noop_disabled_overlay_from_mod_changes() {
     let settings = unknown_process_settings(&fixture);
     for cause in [OverlaySyncCause::Startup, OverlaySyncCause::SettingsChanged] {
         let mut context = overlay_context(&fixture);
-        context.keyviewer_enabled = false;
+        context.keyviewer.enabled = false;
         context.hotkeys.preset_status_overlay_enabled = false;
         let result = synchronize_overlay_context(
             context,
@@ -1393,7 +1390,7 @@ async fn runtime_reload_distinguishes_noop_disabled_overlay_from_mod_changes() {
         assert_eq!(result.reload, RuntimeReloadOutcome::NotRequired);
     }
     let mut context = overlay_context(&fixture);
-    context.keyviewer_enabled = false;
+    context.keyviewer.enabled = false;
     context.hotkeys.preset_status_overlay_enabled = false;
     let changed = synchronize_overlay_context(
         context,
@@ -1412,13 +1409,13 @@ async fn runtime_reload_distinguishes_noop_disabled_overlay_from_mod_changes() {
 
 fn unknown_process_settings(
     fixture: &CompositionFixture,
-) -> crate::modules::settings::application::config::AppSettings {
-    crate::modules::settings::application::config::AppSettings {
+) -> crate::modules::settings::api::config::AppSettings {
+    crate::modules::settings::api::config::AppSettings {
         active_game_id: Some(fixture.game_id.clone()),
-        games: vec![crate::modules::settings::application::config::GameConfig {
+        games: vec![crate::modules::settings::api::config::GameConfig {
             id: fixture.game_id.clone(),
             name: "GIMI".into(),
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             instance_path: fixture.mods_root.parent().unwrap().to_path_buf(),
             mod_path: fixture.mods_root.clone(),
             ready_to_move_path: None,
@@ -1428,6 +1425,7 @@ fn unknown_process_settings(
             xxmi_launcher_exe: None,
             launch_args: None,
             warnings: Vec::new(),
+            pre_launch: None,
         }],
         ..Default::default()
     }
@@ -1525,7 +1523,7 @@ async fn runtime_reload_disabling_owned_overlay_is_a_publication() {
         .await
         .unwrap();
     let mut context = overlay_context(&fixture);
-    context.keyviewer_enabled = false;
+    context.keyviewer.enabled = false;
     context.hotkeys.preset_status_overlay_enabled = false;
     let disabled = synchronize_overlay_context(
         context,
@@ -1562,7 +1560,7 @@ async fn runtime_reload_superseded_mod_intent_survives_noop_settings_sync() {
             let fixture =
                 overlay_fixture(&format!("reload-merged-mod-intent-{enabled}-{index}")).await;
             let mut context = overlay_context(&fixture);
-            context.keyviewer_enabled = enabled;
+            context.keyviewer.enabled = enabled;
             context.hotkeys.preset_status_overlay_enabled = enabled;
             run_post_apply_tasks(context.clone()).await.unwrap();
             let older = reserve_overlay_sync_revision_for_cause(
@@ -1609,12 +1607,12 @@ async fn superseded_stopped_game_preserves_legacy_resources_without_a_manifest()
     let old_generation = data.join("generations/gen-123/keep.txt");
     std::fs::create_dir_all(old_generation.parent().unwrap()).unwrap();
     std::fs::write(&old_generation, "owned old generation").unwrap();
-    let settings = crate::modules::settings::application::config::AppSettings {
+    let settings = crate::modules::settings::api::config::AppSettings {
         active_game_id: Some(fixture.game_id.clone()),
-        games: vec![crate::modules::settings::application::config::GameConfig {
+        games: vec![crate::modules::settings::api::config::GameConfig {
             id: fixture.game_id.clone(),
             name: "GIMI".into(),
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             instance_path: fixture.mods_root.parent().unwrap().to_path_buf(),
             mod_path: fixture.mods_root.clone(),
             ready_to_move_path: None,
@@ -1624,6 +1622,7 @@ async fn superseded_stopped_game_preserves_legacy_resources_without_a_manifest()
             xxmi_launcher_exe: None,
             launch_args: None,
             warnings: Vec::new(),
+            pre_launch: None,
         }],
         ..Default::default()
     };
@@ -1655,12 +1654,12 @@ async fn superseded_stopped_game_preserves_legacy_resources_without_a_manifest()
 #[tokio::test]
 async fn stopped_game_publication_does_not_require_a_manual_reload_binding() {
     let fixture = overlay_fixture("stopped-game-no-manual-reload").await;
-    let mut settings = crate::modules::settings::application::config::AppSettings {
+    let mut settings = crate::modules::settings::api::config::AppSettings {
         active_game_id: Some(fixture.game_id.clone()),
-        games: vec![crate::modules::settings::application::config::GameConfig {
+        games: vec![crate::modules::settings::api::config::GameConfig {
             id: fixture.game_id.clone(),
             name: "GIMI".to_string(),
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             instance_path: fixture.mods_root.parent().unwrap().to_path_buf(),
             mod_path: fixture.mods_root.clone(),
             ready_to_move_path: None,
@@ -1673,6 +1672,7 @@ async fn stopped_game_publication_does_not_require_a_manual_reload_binding() {
             xxmi_launcher_exe: None,
             launch_args: None,
             warnings: Vec::new(),
+            pre_launch: None,
         }],
         ..Default::default()
     };
@@ -1715,11 +1715,11 @@ async fn stopped_game_publication_does_not_require_a_manual_reload_binding() {
 #[test]
 fn runtime_diagnostics_explain_when_generation_cleanup_is_disabled() {
     let game_id = "runtime-diagnostics-without-executable";
-    let settings = crate::modules::settings::application::config::AppSettings {
-        games: vec![crate::modules::settings::application::config::GameConfig {
+    let settings = crate::modules::settings::api::config::AppSettings {
+        games: vec![crate::modules::settings::api::config::GameConfig {
             id: game_id.to_string(),
             name: "GIMI".to_string(),
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             instance_path: PathBuf::from("C:/Game"),
             mod_path: PathBuf::from("C:/Game/Mods"),
             ready_to_move_path: None,
@@ -1729,6 +1729,7 @@ fn runtime_diagnostics_explain_when_generation_cleanup_is_disabled() {
             xxmi_launcher_exe: None,
             launch_args: None,
             warnings: Vec::new(),
+            pre_launch: None,
         }],
         ..Default::default()
     };
@@ -1760,18 +1761,18 @@ async fn collection_context_uses_the_newest_persisted_runtime_settings() {
         game_id: "game".to_string(),
         mods_path: old_mods,
         hotkeys: HotkeyConfig::default(),
-        keyviewer_enabled: true,
+        keyviewer: KeyViewerConfig::default(),
         safe_mode: false,
         status_fields: Some(generator::StatusFields {
             preset_name: Some("Committed preset".to_string()),
             ..Default::default()
         }),
     };
-    let settings = crate::modules::settings::application::config::AppSettings {
-        games: vec![crate::modules::settings::application::config::GameConfig {
+    let settings = crate::modules::settings::api::config::AppSettings {
+        games: vec![crate::modules::settings::api::config::GameConfig {
             id: "game".to_string(),
             name: "GIMI".to_string(),
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             instance_path: PathBuf::from("C:/New"),
             mod_path: new_mods.clone(),
             ready_to_move_path: None,
@@ -1781,15 +1782,17 @@ async fn collection_context_uses_the_newest_persisted_runtime_settings() {
             xxmi_launcher_exe: None,
             launch_args: None,
             warnings: Vec::new(),
+            pre_launch: None,
         }],
         hotkeys: HotkeyConfig {
             toggle_overlay: "F8".to_string(),
             ..HotkeyConfig::default()
         },
-        keyviewer: crate::modules::automation::application::hotkeys::KeyViewerConfig {
+        keyviewer: crate::modules::automation::api::hotkeys::KeyViewerConfig {
             enabled: false,
+            ..Default::default()
         },
-        safety: crate::modules::settings::application::config::SafetyConfig {
+        safety: crate::modules::settings::api::config::SafetyConfig {
             runtime_safe_mode_by_game: std::collections::BTreeMap::from([(
                 "game".to_string(),
                 true,
@@ -1804,7 +1807,7 @@ async fn collection_context_uses_the_newest_persisted_runtime_settings() {
 
     assert_eq!(refreshed.mods_path, new_mods);
     assert_eq!(refreshed.hotkeys.toggle_overlay, "F8");
-    assert!(!refreshed.keyviewer_enabled);
+    assert!(!refreshed.keyviewer.enabled);
     assert!(refreshed.safe_mode);
     assert_eq!(
         refreshed
@@ -1826,9 +1829,12 @@ fn manifest_requires_the_entrypoint_to_reference_its_generation() {
     let resources = ExpectedKeyViewerResources {
         panels: &[],
         toggle_key: "F7",
-        keyviewer_enabled: false,
+        keyviewer: KeyViewerConfig {
+            enabled: false,
+            ..KeyViewerConfig::default()
+        },
         status_text: Some("fixture".to_string()),
-        game_type: crate::modules::games::domain::models::GameType::Gimi,
+        game_type: crate::modules::games::api::domain::models::GameType::Gimi,
         text_namespace: None,
     };
     let entrypoint = emmm_data.join("KeyViewer.ini");
@@ -1936,28 +1942,29 @@ async fn readonly_audit_preserves_disabled_keyviewer_entrypoint_and_generations(
         &crate::test_utils::TestGameFixture {
             id: "audit-game",
             name: "GIMI",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: &root.path().to_string_lossy(),
             mods_path: Some(&mods.to_string_lossy()),
         },
     )
     .await
     .unwrap();
-    let settings = crate::modules::settings::application::config::AppSettings {
+    let settings = crate::modules::settings::api::config::AppSettings {
         active_game_id: Some("audit-game".to_string()),
-        games: vec![crate::modules::settings::application::config::GameConfig {
+        games: vec![crate::modules::settings::api::config::GameConfig {
             id: "audit-game".to_string(),
             name: "GIMI".to_string(),
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             instance_path: root.path().to_path_buf(),
             mod_path: mods.clone(),
             ready_to_move_path: None,
-            launch_mode: crate::modules::games::domain::models::LaunchMode::Standalone,
+            launch_mode: crate::modules::games::api::domain::models::LaunchMode::Standalone,
             game_exe: Some(root.path().join("missing-game.exe")),
             loader_exe: None,
             xxmi_launcher_exe: None,
             launch_args: None,
             warnings: Vec::new(),
+            pre_launch: None,
         }],
         ..Default::default()
     };
@@ -1966,7 +1973,10 @@ async fn readonly_audit_preserves_disabled_keyviewer_entrypoint_and_generations(
         game_id: "audit-game".to_string(),
         mods_path: mods,
         hotkeys: HotkeyConfig::default(),
-        keyviewer_enabled: false,
+        keyviewer: KeyViewerConfig {
+            enabled: false,
+            ..KeyViewerConfig::default()
+        },
         safe_mode: false,
         status_fields: None,
     };
@@ -2003,7 +2013,7 @@ async fn missing_mods_root_is_not_created_by_post_apply() {
         game_id: "missing-game".to_string(),
         mods_path: missing.clone(),
         hotkeys: HotkeyConfig::default(),
-        keyviewer_enabled: true,
+        keyviewer: KeyViewerConfig::default(),
         safe_mode: false,
         status_fields: None,
     })
@@ -2031,7 +2041,7 @@ async fn missing_catalog_publishes_a_status_only_overlay() {
         &crate::test_utils::TestGameFixture {
             id: "game-status-only",
             name: "GIMI",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: &game_path,
             mods_path: Some(&mods_path),
         },
@@ -2049,7 +2059,10 @@ async fn missing_catalog_publishes_a_status_only_overlay() {
         game_id: "game-status-only".to_string(),
         mods_path: mods.clone(),
         hotkeys: hotkeys.clone(),
-        keyviewer_enabled: false,
+        keyviewer: KeyViewerConfig {
+            enabled: false,
+            ..KeyViewerConfig::default()
+        },
         safe_mode: false,
         status_fields: None,
     })
@@ -2076,7 +2089,10 @@ async fn missing_catalog_publishes_a_status_only_overlay() {
         game_id: "game-status-only".to_string(),
         mods_path: mods.clone(),
         hotkeys,
-        keyviewer_enabled: false,
+        keyviewer: KeyViewerConfig {
+            enabled: false,
+            ..KeyViewerConfig::default()
+        },
         safe_mode: false,
         status_fields: None,
     })
@@ -2125,7 +2141,7 @@ async fn missing_catalog_generates_a_hash_based_mod_panel() {
         &crate::test_utils::TestGameFixture {
             id: "game-mod-fallback",
             name: "GIMI",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: &game_path,
             mods_path: Some(&mods_path),
         },
@@ -2140,7 +2156,7 @@ async fn missing_catalog_generates_a_hash_based_mod_panel() {
             object_id: None,
             actual_name: "Unclassified Arlecchino",
             folder_path: "Unclassified Arlecchino",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: Some("Other"),
             mods_path: Some(&mods_path),
@@ -2154,7 +2170,7 @@ async fn missing_catalog_generates_a_hash_based_mod_panel() {
         game_id: "game-mod-fallback".to_string(),
         mods_path: mods.clone(),
         hotkeys: HotkeyConfig::default(),
-        keyviewer_enabled: true,
+        keyviewer: KeyViewerConfig::default(),
         safe_mode: false,
         status_fields: None,
     })
@@ -2175,8 +2191,7 @@ async fn missing_catalog_generates_a_hash_based_mod_panel() {
     )
     .unwrap();
     assert!(keybind_text.contains("Unclassified Arlecchino"));
-    assert!(keybind_text.contains("Key: CTRL+["));
-    assert!(keybind_text.contains("Back: NO_CTRL+ALT+]"));
+    assert!(keybind_text.contains("Ctrl+[ | Alt+]"), "{keybind_text}");
     assert!(keybind_text.contains("[F7] Toggle Overlay"));
 }
 
@@ -2212,7 +2227,7 @@ async fn unclassified_enabled_mod_generates_keyviewer_from_catalog_and_ini() {
         &crate::test_utils::TestGameFixture {
             id: "unclassified-keyviewer",
             name: "GIMI",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: &importer_path,
             mods_path: Some(&mods_path),
         },
@@ -2227,7 +2242,7 @@ async fn unclassified_enabled_mod_generates_keyviewer_from_catalog_and_ini() {
             object_id: None,
             actual_name: "Unclassified Arlecchino",
             folder_path: "Unclassified Arlecchino",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: Some("Other"),
             mods_path: Some(&mods_path),
@@ -2250,7 +2265,7 @@ async fn unclassified_enabled_mod_generates_keyviewer_from_catalog_and_ini() {
         game_id: "unclassified-keyviewer".to_string(),
         mods_path: mods.clone(),
         hotkeys,
-        keyviewer_enabled: true,
+        keyviewer: KeyViewerConfig::default(),
         safe_mode: false,
         status_fields: None,
     })
@@ -2274,15 +2289,14 @@ async fn unclassified_enabled_mod_generates_keyviewer_from_catalog_and_ini() {
     )
     .unwrap();
     assert!(keybind_text.contains("Arlecchino"));
-    assert!(keybind_text.contains("Back: NO_CTRL+ALT+]"));
-    assert!(keybind_text.contains("Toggle: CTRL+["));
+    assert!(keybind_text.contains("Ctrl+[ | Alt+]"), "{keybind_text}");
     assert!(keybind_text.contains("[F9] Toggle Overlay"));
     let status_text =
         std::fs::read_to_string(generation.join("status").join("runtime_status.txt")).unwrap();
     assert_eq!(
-            status_text,
-            "Safe Mode: OFF | Toggle: F8\nCollection: None\nPrevious: SHIFT+F8 | Next: CTRL+F8\nKeyViewer: ON | Toggle: F9\nReload config: manual reload required"
-        );
+        status_text,
+        "Safe Mode: OFF | Toggle: F8\nCollection: None\nPrevious: SHIFT+F8 | Next: CTRL+F8\nKeyViewer: ON | Toggle: F9\nReload config: manual reload required"
+    );
 
     pool.close().await;
 }
@@ -2633,7 +2647,7 @@ fn preflight_uses_the_effective_include_root_and_installed_capabilities() {
     let preflight = read_runtime_preflight(
         temp.path(),
         &mods,
-        crate::modules::games::domain::models::GameType::Gimi,
+        crate::modules::games::api::domain::models::GameType::Gimi,
     )
     .unwrap();
 
@@ -2668,7 +2682,7 @@ fn preflight_reads_ascii_directives_from_non_utf8_importer_ini() {
     let preflight = read_runtime_preflight(
         temp.path(),
         &mods,
-        crate::modules::games::domain::models::GameType::Gimi,
+        crate::modules::games::api::domain::models::GameType::Gimi,
     )
     .unwrap();
 
@@ -2700,13 +2714,13 @@ fn preflight_cache_invalidates_when_an_importer_ini_snapshot_changes() {
     let first = read_runtime_preflight(
         temp.path(),
         &mods,
-        crate::modules::games::domain::models::GameType::Gimi,
+        crate::modules::games::api::domain::models::GameType::Gimi,
     )
     .unwrap();
     let second = read_runtime_preflight(
         temp.path(),
         &mods,
-        crate::modules::games::domain::models::GameType::Gimi,
+        crate::modules::games::api::domain::models::GameType::Gimi,
     )
     .unwrap();
     assert_eq!(first, second);
@@ -2719,7 +2733,7 @@ fn preflight_cache_invalidates_when_an_importer_ini_snapshot_changes() {
     let changed = read_runtime_preflight(
         temp.path(),
         &mods,
-        crate::modules::games::domain::models::GameType::Gimi,
+        crate::modules::games::api::domain::models::GameType::Gimi,
     )
     .unwrap();
     assert!(!changed.callback_slots.contains("vb0"));
@@ -2743,7 +2757,7 @@ fn preflight_rejects_a_configured_root_outside_include_recursive() {
     let error = read_runtime_preflight(
         temp.path(),
         &wrong_mods,
-        crate::modules::games::domain::models::GameType::Gimi,
+        crate::modules::games::api::domain::models::GameType::Gimi,
     )
     .unwrap_err();
     assert!(error.to_string().contains("RuntimeModsRootMismatch"));
@@ -2760,18 +2774,19 @@ fn target_requires_an_active_callback_for_its_resource_slot() {
         diagnostics: Vec::new(),
     };
     let position_target = RuntimeTarget {
-            variant: "Default".to_string(),
-            component: None,
-            resource_kind: RuntimeResourceKind::PositionVb,
-            hash: "1234abcd".to_string(),
-            slot: None,
-            match_first_index: None,
-            provenance: crate::modules::matching::application::deep_matcher::models::types::RuntimeTargetProvenance {
+        variant: "Default".to_string(),
+        component: None,
+        resource_kind: RuntimeResourceKind::PositionVb,
+        hash: "1234abcd".to_string(),
+        slot: None,
+        match_first_index: None,
+        provenance:
+            crate::modules::matching::api::deep_matcher::models::types::RuntimeTargetProvenance {
                 source_repo: "fixture".to_string(),
                 commit: "abc".to_string(),
                 path: "hash.json".to_string(),
             },
-        };
+    };
     let texture_target = RuntimeTarget {
         resource_kind: RuntimeResourceKind::Texture,
         slot: Some("ps-t1".to_string()),
@@ -2825,4 +2840,294 @@ fn recover_duplicate_migration_rejects_traversal_and_non_keyviewer_entries() {
         std::fs::write(duplicate_migration_journal_path(&emmm_data), journal).unwrap();
         assert!(recover_duplicate_migration(&emmm_data, &entrypoint).is_err());
     }
+}
+
+#[test]
+fn preflight_warns_when_debugger_ini_is_included() {
+    let temp = TempDir::new().unwrap();
+    let mods = temp.path().join("Mods");
+    let core = temp.path().join("Core");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::create_dir_all(&core).unwrap();
+    std::fs::write(
+        core.join("renderer.ini"),
+        "namespace = GIMIv8\nResourceText = null\nResourceTextParams = null\n[CommandListPrintText]\nchecktextureoverride = vb0\n",
+    )
+    .unwrap();
+
+    std::fs::write(
+        temp.path().join("d3dx.ini"),
+        "[Include]\n;include = Core\\Debugger\\Debugger.ini\ninclude_recursive = Mods\n",
+    )
+    .unwrap();
+    let clean = read_runtime_preflight(
+        temp.path(),
+        &mods,
+        crate::modules::games::api::domain::models::GameType::Gimi,
+    )
+    .unwrap();
+    assert!(!clean
+        .diagnostics
+        .iter()
+        .any(|diag| diag.starts_with("DebuggerActive:")));
+
+    std::fs::write(
+        temp.path().join("d3dx.ini"),
+        "[Include]\ninclude = Core\\Debugger\\Debugger.ini\ninclude_recursive = Mods\n",
+    )
+    .unwrap();
+    let active = read_runtime_preflight(
+        temp.path(),
+        &mods,
+        crate::modules::games::api::domain::models::GameType::Gimi,
+    )
+    .unwrap();
+    assert!(active
+        .diagnostics
+        .iter()
+        .any(|diag| diag.starts_with("DebuggerActive:")));
+}
+
+#[test]
+fn preflight_detects_nested_debugger_include_and_caches_diagnostics() {
+    let temp = TempDir::new().unwrap();
+    let mods = temp.path().join("Mods");
+    let core = temp.path().join("Core").join("GIMI");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::create_dir_all(&core).unwrap();
+    std::fs::write(
+        temp.path().join("d3dx.ini"),
+        "[Include]\ninclude_recursive = Mods\n",
+    )
+    .unwrap();
+    std::fs::write(
+        core.join("main.ini"),
+        "namespace = GIMIv8\nResourceText = null\nResourceTextParams = null\n[CommandListPrintText]\nchecktextureoverride = vb0\n[Include]\ninclude = Debugger\\Debugger.ini\n",
+    )
+    .unwrap();
+
+    let preflight = read_runtime_preflight(
+        temp.path(),
+        &mods,
+        crate::modules::games::api::domain::models::GameType::Gimi,
+    )
+    .unwrap();
+    assert_eq!(
+        preflight
+            .diagnostics
+            .iter()
+            .filter(|diag| diag.starts_with("DebuggerActive:"))
+            .count(),
+        1
+    );
+    let cached = cached_preflight_diagnostics(
+        temp.path(),
+        &mods,
+        crate::modules::games::api::domain::models::GameType::Gimi,
+    );
+    assert!(cached
+        .iter()
+        .any(|diag| diag.starts_with("DebuggerActive:")));
+}
+
+#[test]
+fn catalog_entries_include_non_character_runtime_targets() {
+    use crate::modules::workspace::api::scanner::master_db::CatalogKeyviewerEntry;
+
+    let preflight = RuntimePreflight {
+        runtime_mods_root: PathBuf::from("Mods"),
+        runtime_include_roots: vec![PathBuf::from("Mods")],
+        text_namespace: "GIMIv8".to_string(),
+        renderer_available: true,
+        callback_slots: HashSet::from(["vb0".to_string(), "ib".to_string()]),
+        diagnostics: Vec::new(),
+    };
+    let provenance =
+        crate::modules::matching::api::deep_matcher::models::types::RuntimeTargetProvenance {
+            source_repo: "fixture".to_string(),
+            commit: "abc".to_string(),
+            path: "hash.json".to_string(),
+        };
+    let entries = vec![
+        CatalogKeyviewerEntry {
+            name: "Mistsplitter".to_string(),
+            object_type: "Weapon".to_string(),
+            aliases: vec![],
+            runtime_targets: vec![RuntimeTarget {
+                variant: "Default".to_string(),
+                component: None,
+                resource_kind: RuntimeResourceKind::IndexBuffer,
+                hash: "AAAA1111".to_string(),
+                slot: Some("ib".to_string()),
+                match_first_index: None,
+                provenance: provenance.clone(),
+            }],
+            catalog_id: "test-cat".to_string(),
+            catalog_version: "1.0.0".to_string(),
+        },
+        CatalogKeyviewerEntry {
+            name: "IgnoredBucket".to_string(),
+            object_type: "Other".to_string(),
+            aliases: vec![],
+            runtime_targets: vec![RuntimeTarget {
+                variant: "Default".to_string(),
+                component: None,
+                resource_kind: RuntimeResourceKind::PositionVb,
+                hash: "BBBB2222".to_string(),
+                slot: None,
+                match_first_index: None,
+                provenance,
+            }],
+            catalog_id: "test-cat".to_string(),
+            catalog_version: "1.0.0".to_string(),
+        },
+    ];
+
+    let mapped = kv_entries_from_catalog(entries, &preflight);
+    assert_eq!(mapped.len(), 1);
+    assert_eq!(mapped[0].name, "Mistsplitter");
+    assert_eq!(mapped[0].object_type, "Weapon");
+    assert_eq!(mapped[0].code_hashes, vec!["aaaa1111".to_string()]);
+}
+
+#[test]
+fn manifest_verifies_all_keybind_page_files_for_multipage_panels() {
+    use crate::modules::automation::api::keyviewer::{
+        generator,
+        matcher::{MatchConfidence, MatchResult},
+        models::{KeyViewerPanel, SourceKeyBinding},
+    };
+    use crate::modules::library::api::ini::document::KeyBinding;
+
+    let temp = TempDir::new().unwrap();
+    let emmm_data = temp.path().join(".emmm_data");
+    let generation_id = format!("g{}", "b".repeat(64));
+    let generation = emmm_data.join(KEYVIEWER_RESOURCE_ROOT).join(&generation_id);
+    std::fs::create_dir_all(generation.join("keybinds/active")).unwrap();
+
+    let keybinds = (1..=80)
+        .map(|index| KeyBinding {
+            section_name: format!("KeyToggle{index}"),
+            key: Some(format!("F{index}")),
+            back: None,
+            binding_type: Some(format!("Toggle_{index}")),
+            condition: None,
+            key_line_idx: Some(index),
+            back_line_idx: None,
+        })
+        .collect();
+    let panel = KeyViewerPanel {
+        match_result: MatchResult {
+            object_name: "Furina".to_string(),
+            object_type: "Character".to_string(),
+            score: 1.0,
+            matched_hashes: vec!["deadbeef".to_string()],
+            matched_targets: Vec::new(),
+            sentinels: Vec::new(),
+            confidence: MatchConfidence::High,
+        },
+        sources: vec![SourceKeyBinding {
+            mod_name: "FurinaMod".to_string(),
+            keybinds,
+            cycle_summaries: BTreeMap::new(),
+            control_labels: BTreeMap::new(),
+            ..Default::default()
+        }],
+    };
+    let resources = ExpectedKeyViewerResources {
+        panels: &[panel],
+        toggle_key: "F7",
+        keyviewer: KeyViewerConfig::default(),
+        status_text: None,
+        game_type: crate::modules::games::api::domain::models::GameType::Gimi,
+        text_namespace: None,
+    };
+
+    let pages = resources.panel_pages();
+    assert_eq!(pages.len(), 1);
+    assert!(pages[0].len() > 1);
+    for (page_index, body) in pages[0].iter().enumerate() {
+        let page_file = generator::keybind_page_file_name(0, page_index);
+        std::fs::write(generation.join("keybinds/active").join(page_file), body).unwrap();
+    }
+
+    let entrypoint = emmm_data.join("KeyViewer.ini");
+    std::fs::write(
+        &entrypoint,
+        resources.entrypoint_text(&generation_id).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        manifest_path(&emmm_data),
+        serde_json::to_string(&KeyViewerManifest {
+            version: KEYVIEWER_MANIFEST_VERSION,
+            fingerprint: "abc".to_string(),
+            generation_id: generation_id.clone(),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+
+    assert!(published_artifact_matches(
+        &emmm_data,
+        &entrypoint,
+        "abc",
+        &resources
+    ));
+    std::fs::remove_file(
+        generation
+            .join("keybinds/active")
+            .join(generator::keybind_page_file_name(0, 1)),
+    )
+    .unwrap();
+    assert!(!published_artifact_matches(
+        &emmm_data,
+        &entrypoint,
+        "abc",
+        &resources
+    ));
+}
+
+#[test]
+fn runtime_preflight_flags_reshade_load_order_risk() {
+    let temp = TempDir::new().unwrap();
+    let mods = temp.path().join("Mods");
+    let core = temp.path().join("Core");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::create_dir_all(&core).unwrap();
+    std::fs::write(
+        core.join("text.ini"),
+        "namespace = GIMIv8\nResourceText = null\nResourceTextParams = null\n[CommandListPrintText]\nchecktextureoverride = vb0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        temp.path().join("d3dx.ini"),
+        "[Include]\ninclude_recursive = Mods\n",
+    )
+    .unwrap();
+
+    let clean = read_runtime_preflight(
+        temp.path(),
+        &mods,
+        crate::modules::games::api::domain::models::GameType::Gimi,
+    )
+    .unwrap();
+    assert!(!clean
+        .diagnostics
+        .iter()
+        .any(|diag| diag.starts_with("ReShadeLoadOrderRisk:")));
+
+    std::fs::write(temp.path().join("ReShade.ini"), "[GENERAL]\n").unwrap();
+    std::fs::write(temp.path().join("ReShade64.dll"), b"mz").unwrap();
+
+    let risky = read_runtime_preflight(
+        temp.path(),
+        &mods,
+        crate::modules::games::api::domain::models::GameType::Gimi,
+    )
+    .unwrap();
+    assert!(risky
+        .diagnostics
+        .iter()
+        .any(|diag| diag.starts_with("ReShadeLoadOrderRisk:")));
 }

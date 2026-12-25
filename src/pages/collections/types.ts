@@ -94,7 +94,7 @@ export function isCollectionWorkspaceSourceEqual(
   return left.collectionId === right.collectionId;
 }
 
-export function buildCurrentRuntimeRow(
+function buildCurrentRuntimeRow(
   snapshot: CollectionRuntimeSnapshot,
   label: string,
 ): CollectionListRow {

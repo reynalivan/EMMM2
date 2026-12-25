@@ -589,3 +589,69 @@ pub(crate) fn rename_no_replace_into(
         "Handle-relative no-replace rename is unavailable on this platform",
     ))
 }
+
+/// Atomically renames `source` to `destination` within the same parent while
+/// pinning the parent directory (and namespace proof when supplied) and
+/// verifying both parent and source identities immediately before publication.
+pub(crate) fn rename_pinned_with_identity(
+    source: &Path,
+    destination: &Path,
+    expected_identity: &str,
+    expected_parent_identity: &str,
+    namespace_proof: Option<&crate::platform::fs::file_utils::FilesystemNamespaceProof>,
+    before_publication: impl FnOnce(),
+) -> io::Result<()> {
+    let parent = source
+        .parent()
+        .ok_or_else(|| io::Error::other("Invalid path"))?;
+    if destination.parent() != Some(parent) {
+        return Err(io::Error::other("Toggle rename must remain in one parent"));
+    }
+    if crate::platform::fs::file_utils::filesystem_identity(parent).as_deref()
+        != Some(expected_parent_identity)
+    {
+        return Err(io::Error::other("Toggle parent changed after planning"));
+    }
+    let namespace_pins = namespace_proof
+        .map(|proof| {
+            proof
+                .pin_paths(&[source.to_path_buf(), destination.to_path_buf()])
+                .map_err(|error| io::Error::other(error.to_string()))
+        })
+        .transpose()?;
+    let fallback_parent = if namespace_pins.is_none() {
+        Some(PinnedDirectory::open(parent)?)
+    } else {
+        None
+    };
+    let parent_pin = if let Some(pins) = namespace_pins.as_ref() {
+        let normalized_parent = crate::shared::path_key::physical_namespace_path(parent)
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        pins.iter()
+            .find(|pin| pin.path() == normalized_parent.as_path())
+            .ok_or_else(|| io::Error::other("Toggle parent is not pinned"))?
+    } else {
+        fallback_parent
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Toggle parent pin is unavailable"))?
+    };
+    if parent_pin.identity() != expected_parent_identity {
+        return Err(io::Error::other("Toggle parent changed while pinning"));
+    }
+    let source_name = source
+        .file_name()
+        .ok_or_else(|| io::Error::other("Toggle source has no name"))?;
+    let destination_name = destination
+        .file_name()
+        .ok_or_else(|| io::Error::other("Toggle destination has no name"))?;
+    let owned_source =
+        PinnedDirectory::open_for_rename(&parent_pin.stable_path().join(source_name))?;
+    if owned_source.identity() != expected_identity {
+        return Err(io::Error::other(format!(
+            "Folder changed while preparing the rename: {}",
+            source.display()
+        )));
+    }
+    before_publication();
+    owned_source.rename_into(parent_pin, destination_name)
+}

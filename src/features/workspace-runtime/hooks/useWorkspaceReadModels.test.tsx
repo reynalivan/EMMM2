@@ -6,9 +6,10 @@ import type {
   WorkspaceStructureInput,
   WorkspaceStructureViewModel,
 } from '@/shared/api/tauri/bindings.gen';
-import { useWorkspacePreview, useWorkspaceStructure } from './useWorkspaceViewModel';
+import { useWorkspacePreview, useWorkspaceViewModel } from './useWorkspaceViewModel';
 
 const state = vi.hoisted(() => ({
+  activeGameId: 'game-1',
   explorerSubPath: 'Characters/Amber',
   selectedObjectFolderPath: 'Characters/Amber',
   selectedModPath: 'E:/Mods/Characters/Amber/A',
@@ -27,7 +28,7 @@ const api = vi.hoisted(() => ({
 vi.mock('@tanstack/react-query', async () => await vi.importActual('@tanstack/react-query'));
 
 vi.mock('@/entities/game', () => ({
-  useActiveGame: () => ({ activeGame: { id: 'game-1' } }),
+  useActiveGame: () => ({ activeGame: { id: state.activeGameId } }),
 }));
 
 vi.mock('@/app/store', () => ({
@@ -109,6 +110,7 @@ function previewFixture(input: WorkspacePreviewInput): WorkspacePreviewResult {
 
 describe('workspace split read models', () => {
   beforeEach(() => {
+    state.activeGameId = 'game-1';
     state.explorerSubPath = 'Characters/Amber';
     state.selectedObjectFolderPath = 'Characters/Amber';
     state.selectedModPath = 'E:/Mods/Characters/Amber/A';
@@ -125,7 +127,7 @@ describe('workspace split read models', () => {
 
   it('fetches only preview data when the selected mod changes', async () => {
     const { rerender, result } = renderHook(
-      () => ({ structure: useWorkspaceStructure(), preview: useWorkspacePreview() }),
+      () => ({ structure: useWorkspaceViewModel(), preview: useWorkspacePreview() }),
       { wrapper: createWrapper },
     );
 
@@ -143,6 +145,7 @@ describe('workspace split read models', () => {
         meta_filters: null,
         sort_by: null,
         status_filter: null,
+        has_updates_only: null,
       },
       selected_object_folder_path: 'Characters/Amber',
       explorer_sub_path: 'Characters/Amber',
@@ -160,5 +163,29 @@ describe('workspace split read models', () => {
       explorer_sub_path: 'Characters/Amber',
       selected_mod_path: 'E:/Mods/Characters/Amber/B',
     });
+  });
+
+  it('does not retain previous game structure as placeholderData across game switches', async () => {
+    const pendingGameTwo = new Promise<WorkspaceStructureViewModel>(() => {});
+    api.getWorkspaceStructure.mockImplementation((input: WorkspaceStructureInput) => {
+      if (input.filter.game_id === 'game-2') {
+        return pendingGameTwo;
+      }
+      return Promise.resolve(structureFixture());
+    });
+
+    const { rerender, result } = renderHook(() => useWorkspaceViewModel(), {
+      wrapper: createWrapper,
+    });
+
+    await waitFor(() => {
+      expect(result.current.data?.runtime.game_id).toBe('game-1');
+    });
+
+    state.activeGameId = 'game-2';
+    rerender();
+
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.isPlaceholderData).toBe(false);
   });
 });

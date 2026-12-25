@@ -146,4 +146,49 @@ describe('useBackgroundIndexingStatus', () => {
     expect(result.current.sessions).toHaveLength(0);
     expect(result.current.snapshotProgressByGame.has('game-1')).toBe(false);
   });
+
+  it('does not let a late event from an older session clobber a newer session for the same game', async () => {
+    getStatus
+      .mockResolvedValueOnce([
+        {
+          session_id: 'session-1',
+          completed_games: 0,
+          total_games: 1,
+          games: [{ game_id: 'game-1', phase: 'Preparing' }],
+        },
+        {
+          session_id: 'session-2',
+          completed_games: 1,
+          total_games: 1,
+          games: [{ game_id: 'game-1', phase: 'Ready' }],
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          session_id: 'session-2',
+          completed_games: 1,
+          total_games: 1,
+          games: [{ game_id: 'game-1', phase: 'Ready' }],
+        },
+      ]);
+
+    const { result } = renderHook(() => useBackgroundIndexingStatus());
+    await waitFor(() => expect(result.current.gamesById.get('game-1')?.phase).toBe('Ready'));
+
+    emit<OnboardingIndexingBackgroundStatus>('onboarding_indexing:background_status', {
+      session_id: 'session-1',
+      completed_games: 0,
+      total_games: 1,
+      games: [{ game_id: 'game-1', phase: 'Preparing' }],
+    });
+
+    expect(result.current.gamesById.get('game-1')?.phase).toBe('Ready');
+
+    await act(async () => {
+      await result.current.refresh();
+    });
+
+    expect(result.current.sessions.map((session) => session.session_id)).toEqual(['session-2']);
+    expect(result.current.gamesById.get('game-1')?.phase).toBe('Ready');
+  });
 });

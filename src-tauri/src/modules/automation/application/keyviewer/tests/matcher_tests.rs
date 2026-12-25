@@ -3,9 +3,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::modules::automation::application::keyviewer::matcher::{
-    match_objects, KvObjectEntry, RuntimeSentinel, SentinelIdentity,
+    match_objects, KvObjectEntry, MatchConfidence, RuntimeSentinel, SentinelIdentity,
 };
-use crate::modules::matching::application::deep_matcher::models::types::{
+use crate::modules::matching::api::deep_matcher::models::types::{
     RuntimeResourceKind, RuntimeTarget, RuntimeTargetProvenance,
 };
 
@@ -212,4 +212,32 @@ fn matching_requires_the_observed_resource_kind_and_slot() {
         );
         assert_eq!(results.len(), expected_count);
     }
+}
+
+#[test]
+fn position_vb_match_outranks_multiple_texture_only_matches() {
+    let entries = vec![
+        entry(
+            "TexOnly",
+            vec![
+                target("22222222", RuntimeResourceKind::Texture, Some("ps-t0")),
+                target("33333333", RuntimeResourceKind::Texture, Some("ps-t0")),
+                target("44444444", RuntimeResourceKind::Texture, Some("ps-t0")),
+            ],
+        ),
+        entry(
+            "GeomVerified",
+            vec![target(
+                "11111111",
+                RuntimeResourceKind::PositionVb,
+                Some("vb0"),
+            )],
+        ),
+    ];
+    let active_targets = active(&entries, &["11111111", "22222222", "33333333", "44444444"]);
+    let results = match_objects(&entries, &active_targets);
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0].object_name, "GeomVerified");
+    assert_eq!(results[0].confidence, MatchConfidence::Excellent);
+    assert!(results[0].score > results[1].score);
 }

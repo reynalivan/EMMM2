@@ -1,0 +1,149 @@
+{
+  "title": "履歴と復元",
+  "subtitle": "変更の確認、操作の安全な取り消し、ごみ箱からの復元、チェックポイントの管理ができます。",
+  "tabs": {
+    "activity": "アクティビティ",
+    "recovery": "復元"
+  },
+  "filters": {
+    "search_placeholder": "操作を検索...",
+    "only_undoable": "元に戻せる操作のみ",
+    "all_logs": "すべてのログ",
+    "all": "すべて",
+    "move": "移動",
+    "toggle": "有効/無効",
+    "collection": "プリセット",
+    "classification": "分類",
+    "import": "インポート",
+    "delete": "削除",
+    "rename": "名前変更",
+    "tooling": "ツールと修正",
+    "backup": "バックアップ"
+  },
+  "groups": {
+    "today": "今日",
+    "yesterday": "昨日",
+    "earlier": "それ以前"
+  },
+  "status": {
+    "undoable": "元に戻せる",
+    "undone": "取り消し済み",
+    "superseded": "上書き済み",
+    "unavailable": "利用不可",
+    "info_only": "情報",
+    "failed": "失敗"
+  },
+  "step_status": {
+    "applied": "完了",
+    "undone": "元に戻した",
+    "skipped": "スキップ",
+    "recycle_bin_missing": "ごみ箱に見つかりません",
+    "missing": "見つかりません",
+    "blocked": "ブロック済み"
+  },
+  "revision_kinds": {
+    "pre_apply": "適用前",
+    "pre_save": "保存前",
+    "pre_replace": "置換前",
+    "pre_delete": "削除前",
+    "manual": "保存済み"
+  },
+  "actions": {
+    "undo": "元に戻す",
+    "restore": "復元",
+    "delete": "削除",
+    "refresh": "更新",
+    "cancel": "キャンセル",
+    "confirm_undo": "元に戻すのを確定",
+    "confirm_restore": "復元を確定",
+    "open_recycle_bin": "ごみ箱を開く",
+    "create_checkpoint": "復元ポイントを作成",
+    "new_checkpoint": "復元ポイント作成",
+    "snapshot_now": "今すぐスナップショット",
+    "restore_keyviewer": "KeyViewerバックアップを復元",
+    "skip_missing_recycle": "ごみ箱にない項目をスキップ",
+    "allow_partial": "ブロックされていない項目のみ戻す",
+    "more_options": "その他のオプション",
+    "back": "戻る",
+    "redo": "やり直し",
+    "pin": "ピン留め",
+    "unpin": "ピン解除"
+  },
+  "checkpoints": {
+    "title": "復元ポイント",
+    "desc": "いつでも戻せるように現在のModの状態を保存します。",
+    "label_placeholder": "復元ポイント名（例: 一括整理の前）",
+    "default_label": "復元ポイント · {{date}}",
+    "empty": "このゲームのチェックポイントはまだ記録されていません。",
+    "pinned": "ピン留め済み",
+    "meta": "{{mods}} 件の Mod",
+    "meta_detail": "Mod {{mods}}件 · オブジェクト {{objects}}件 · プリセット {{collections}}件 · {{size}}",
+    "created": "復元ポイントを作成しました: {{label}}",
+    "restored": "チェックポイントを復元しました（切り替え: {{toggled}}、オブジェクト: {{objects}}、コレクション: {{collections}}）。",
+    "deleted": "チェックポイントを削除しました。",
+    "restore_mod_states": "MODの有効/無効状態を復元",
+    "restore_object_metadata": "オブジェクトの分類とメタデータを復元",
+    "restore_collections": "ロックされていないコレクションを復元",
+    "pinned_toast": "復元ポイントをピン留めしました。",
+    "unpinned_toast": "復元ポイントのピン留めを解除しました。"
+  },
+  "revisions": {
+    "title": "プリセット履歴",
+    "desc": "プリセット変更時に自動保存された以前のバージョンです。",
+    "empty": "保存されたコレクション履歴はまだありません。",
+    "locked": "ロック中",
+    "unlock_hint": "この履歴を復元する前にコレクションのロックを解除してください。",
+    "restored": "{{name}}の履歴を復元しました。"
+  },
+  "backups": {
+    "quick_title": "クイック復元ツール",
+    "quick_desc": "プロファイルのスナップショットを即座に作成したり、Windowsのごみ箱を開いたり、KeyViewerのバックアップを復元できます。",
+    "open_settings": "設定のバックアップと移行を開く",
+    "snapshot_created": "スナップショット {{filename}} を作成しました。",
+    "keyviewer_restored": "KeyViewer.iniのバックアップを復元しました。"
+  },
+  "preview": {
+    "undo_title": "元に戻す内容のプレビュー",
+    "checkpoint_title": "チェックポイント復元のプレビュー",
+    "loading": "ディスク状態、ロック、ごみ箱を確認中...",
+    "blockers": "ブロッカー",
+    "warnings": "警告",
+    "steps": "予定された手順",
+    "safe_mode_masked": "非表示の項目（セーフモード）",
+    "mods_to_enable": "有効化: {{count}}",
+    "mods_to_disable": "無効化: {{count}}",
+    "objects_to_revert": "戻すオブジェクト: {{count}}",
+    "collections_to_restore": "復元するコレクション: {{count}}",
+    "missing_mods": "ディスク上に見つからない項目: {{count}}",
+    "cold_skipped": "スキップ（コールドストレージ）: {{count}}",
+    "locked_skipped": "スキップ（ロック中）: {{count}}",
+    "safe_excluded": "セーフモードにより除外: {{count}}",
+    "safe_mode_blocked": "セーフモードによりブロック: {{count}}",
+    "no_changes": "変更は必要ありません。現在の構成と一致しています。"
+  },
+  "activity": {
+    "empty": "このフィルターに一致するアクティビティ記録はありません。",
+    "empty_hint": "細かな記録、リンク、ツール操作を見るには「すべてのログ」に切り替えてください。",
+    "no_game": "履歴と復元ポイントを確認するにはゲームを選択してください。",
+    "items_count": "{{count}}件",
+    "undo_success": "{{count}}件を元に戻しました。",
+    "undo_failed": "元に戻せませんでした: {{error}}",
+    "undo_needs_review": "元に戻す前に、履歴で直前の操作を確認する必要があります。",
+    "renamed_toast": "MODフォルダ名を変更しました。",
+    "deleted_toast": "MODをごみ箱に移動しました。",
+    "moved_toast": "{{count}}個のMODを移動しました。",
+    "toggled_toast": "{{count}}件のModを切り替えました。",
+    "details_toggle": "詳細",
+    "details_loading": "手順を読み込み中...",
+    "details_empty": "この項目の手順詳細は記録されていません。",
+    "load_more": "以前の変更を表示",
+    "redo_success": "{{count}} 件の項目をやり直しました。",
+    "redo_failed": "やり直せませんでした: {{error}}",
+    "redo_needs_review": "この取り消した操作は自動でやり直せません。"
+  },
+  "popover": {
+    "title": "最近の変更",
+    "empty": "元に戻せる最近の変更はありません。",
+    "see_all": "履歴と復元を開く"
+  }
+}

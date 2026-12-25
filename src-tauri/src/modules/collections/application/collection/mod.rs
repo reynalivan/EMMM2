@@ -4,14 +4,15 @@
 
 mod apply;
 mod crud;
-mod current_state;
+pub mod current_state;
+pub mod ini_sync;
 mod live_state;
 mod path_transition;
 mod preview;
 mod projection;
 mod references;
 mod references_transitions;
-mod runtime;
+pub(in crate::modules::collections) mod runtime;
 mod safe_mode;
 mod safe_mode_references;
 mod safe_target;
@@ -19,6 +20,7 @@ mod safe_target;
 pub use apply::*;
 pub use crud::*;
 pub use current_state::*;
+pub use ini_sync::*;
 pub(crate) use live_state::*;
 pub(crate) use path_transition::*;
 pub use preview::*;
@@ -31,4 +33,5 @@ pub(crate) use safe_target::*;
 #[cfg(test)]
 mod tests;
 
+pub mod preset_diff;
 pub mod preview_tree;

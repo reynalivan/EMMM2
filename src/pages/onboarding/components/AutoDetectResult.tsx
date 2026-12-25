@@ -3,17 +3,21 @@ import { useTranslation } from 'react-i18next';
 import { motion } from 'motion/react';
 import { ArrowLeft, Trash2, AlertTriangle, Plus, Check } from 'lucide-react';
 import { getGameTypeKey as getGameKey, type GameConfig } from '@/entities/game';
+import type { GameExecutableCandidate } from '@/shared/api/tauri/bindings';
 import {
   GameExecutableField,
+  XxmiInstallCard,
   useGameExecutableDiscovery,
   validateSelectedGameExecutables,
 } from '@/features/game-executable-detection';
 import { formatAppError } from '@/shared/lib/appError';
 import { formatWindowsPath } from '@/shared/lib/windowsPath';
+import { WindowDragBar } from '@/shared/ui/window/WindowDragBar';
 
 interface AutoDetectResultProps {
   games: GameConfig[];
   xxmiRoot?: string;
+  externalError?: string | null;
   onBack: () => void;
   onAddMore: () => void;
   onConfirm: (games: GameConfig[]) => void | Promise<void>;
@@ -25,6 +29,7 @@ interface AutoDetectResultProps {
 export function AutoDetectResult({
   games,
   xxmiRoot,
+  externalError = null,
   onBack,
   onAddMore,
   onConfirm,
@@ -40,6 +45,7 @@ export function AutoDetectResult({
   const confirmationRef = useRef(0);
   const confirmingRef = useRef(false);
   const autoAppliedGameIds = useRef(new Set<string>());
+  const pendingCandidateByGame = useRef(new Map<string, GameExecutableCandidate>());
   const [lookup] = useState(() => ({
     roots: [
       ...new Set(
@@ -89,11 +95,23 @@ export function AutoDetectResult({
         return game;
       }
       if (autoAppliedGameIds.current.has(game.id) || candidates.length !== 1) return game;
-      const executable = formatWindowsPath(candidates[0].executable_path);
+      const candidate = candidates[0];
+      const executable = formatWindowsPath(candidate.executable_path);
       autoAppliedGameIds.current.add(game.id);
       selected.set(game.id, executable);
       changed = true;
-      return { ...game, game_exe: executable };
+      return {
+        ...game,
+        game_exe: executable,
+        mod_path:
+          !game.mod_path?.trim() && candidate.suggested_mods_path
+            ? formatWindowsPath(candidate.suggested_mods_path)
+            : game.mod_path,
+        xxmi_launcher_exe:
+          !game.xxmi_launcher_exe?.trim() && candidate.xxmi_launcher_exe
+            ? formatWindowsPath(candidate.xxmi_launcher_exe)
+            : game.xxmi_launcher_exe,
+      };
     });
 
     if (changed) updateDraft(nextGames, selected);
@@ -150,7 +168,8 @@ export function AutoDetectResult({
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center bg-base-100 px-6 py-8">
+    <div className="relative flex min-h-screen flex-col items-center bg-base-100 px-6 pt-12 pb-8">
+      <WindowDragBar />
       <div className="mb-6 flex w-full max-w-3xl items-center">
         <button
           onClick={() => leave(onBack)}
@@ -177,9 +196,9 @@ export function AutoDetectResult({
         </div>
       </motion.div>
 
-      {confirmError && (
+      {(externalError || confirmError) && (
         <div role="alert" className="alert alert-error mb-4 w-full max-w-3xl">
-          {confirmError}
+          {externalError || confirmError}
         </div>
       )}
 
@@ -230,15 +249,35 @@ export function AutoDetectResult({
                 disabled={isConfirming}
                 compact
                 hideResultsWhenValueSet
+                onCandidateSelected={(candidate) => {
+                  pendingCandidateByGame.current.set(game.id, candidate);
+                }}
                 onChange={(value, detected) => {
                   autoAppliedGameIds.current.add(game.id);
+                  const candidate = detected
+                    ? pendingCandidateByGame.current.get(game.id)
+                    : undefined;
+                  pendingCandidateByGame.current.delete(game.id);
                   const path = formatWindowsPath(value);
                   const selected = new Map(selectedPaths);
                   if (detected) selected.set(game.id, path);
                   else selected.delete(game.id);
                   updateDraft(
                     confirmedGames.map((entry) =>
-                      entry.id === game.id ? { ...entry, game_exe: path.trim() || null } : entry,
+                      entry.id === game.id
+                        ? {
+                            ...entry,
+                            game_exe: path.trim() || null,
+                            mod_path:
+                              !entry.mod_path?.trim() && candidate?.suggested_mods_path
+                                ? formatWindowsPath(candidate.suggested_mods_path)
+                                : entry.mod_path,
+                            xxmi_launcher_exe:
+                              !entry.xxmi_launcher_exe?.trim() && candidate?.xxmi_launcher_exe
+                                ? formatWindowsPath(candidate.xxmi_launcher_exe)
+                                : entry.xxmi_launcher_exe,
+                          }
+                        : entry,
                     ),
                     selected,
                   );
@@ -266,13 +305,34 @@ export function AutoDetectResult({
         </div>
       </div>
 
-      <div className="mt-6 flex w-full max-w-3xl flex-col-reverse gap-3 sm:flex-row">
-        <button className="btn btn-outline min-h-11 flex-1 gap-2" onClick={() => leave(onAddMore)}>
+      {confirmedGames.some((g) => !g.xxmi_launcher_exe?.trim()) && (
+        <XxmiInstallCard
+          className="mt-4 w-full max-w-3xl"
+          onInstalled={(launcherExe) => {
+            const normalized = formatWindowsPath(launcherExe);
+            updateDraft(
+              confirmedGames.map((entry) =>
+                entry.xxmi_launcher_exe?.trim()
+                  ? entry
+                  : {
+                      ...entry,
+                      xxmi_launcher_exe: normalized,
+                      launch_mode: entry.loader_exe?.trim() ? entry.launch_mode : 'xxmi_managed',
+                    },
+              ),
+              selectedPaths,
+            );
+          }}
+        />
+      )}
+
+      <div className="mt-6 flex w-full max-w-3xl flex-col-reverse gap-3 sm:flex-row sm:justify-between">
+        <button className="btn btn-outline min-h-11 gap-2" onClick={() => leave(onAddMore)}>
           <Plus className="size-4" />
           {t('result.add_another')}
         </button>
         <button
-          className="btn btn-primary min-h-11 flex-1 gap-2 px-6 shadow-none transition-colors duration-150"
+          className="btn btn-primary min-h-11 flex-1 gap-2 px-6 shadow-none transition-colors duration-150 sm:flex-initial sm:min-w-48"
           disabled={isConfirming || confirmedGames.length === 0}
           onClick={() => {
             void handleConfirm();

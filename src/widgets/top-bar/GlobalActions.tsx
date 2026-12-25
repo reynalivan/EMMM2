@@ -8,7 +8,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/app/store';
 import { commands } from '@/shared/api/tauri/bindings';
@@ -50,7 +50,7 @@ export default function GlobalActions({
   const [launchMenuTarget, setLaunchMenuTarget] = useState<HTMLLIElement | null>(null);
   const refreshInFlight = useRef(false);
 
-  const runFullReconcile = async () => {
+  const runFullReconcile = useCallback(async () => {
     if (!activeGame || refreshInFlight.current) {
       return;
     }
@@ -115,31 +115,25 @@ export default function GlobalActions({
       refreshInFlight.current = false;
       setIsRefreshing(false);
     }
-  };
+  }, [activeGame, queryClient, t]);
+
+  useEffect(() => {
+    const onSyncEvent = () => {
+      void runFullReconcile();
+    };
+    window.addEventListener('emmm:manual-sync-mods', onSyncEvent);
+    return () => window.removeEventListener('emmm:manual-sync-mods', onSyncEvent);
+  }, [runFullReconcile]);
 
   const refreshDisabled = !activeGame || isRefreshing || reconcileInProgress;
   const showSync = workspaceView === 'mods';
-  const showMobileMenu = workspaceView === 'mods';
+  const showMobileMenu = showSync || Boolean(activeGame);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   return (
     <div className="flex items-center gap-2 md:gap-3">
       {/* Desktop Tools */}
       <div className="hidden items-center gap-1 xl:flex">
-        {showSync && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm btn-square text-base-content/50 hover:text-primary hover:bg-base-content/10 disabled:text-base-content/20"
-            title={t('actions.refresh')}
-            aria-label={t('actions.refresh')}
-            disabled={refreshDisabled}
-            onClick={() => void runFullReconcile()}
-          >
-            <RefreshCw
-              size={18}
-              className={isRefreshing ? 'animate-spin motion-reduce:animate-none' : undefined}
-            />
-          </button>
-        )}
         {/* Launch Bar (Epic 10) */}
         <LaunchMenuTargetContext.Provider value={launchMenuTarget}>
           {launchBar}
@@ -148,7 +142,24 @@ export default function GlobalActions({
 
       {/* Mobile Menu Dropdown */}
       {showMobileMenu && (
-        <div className="dropdown dropdown-end xl:hidden">
+        <div
+          className="dropdown dropdown-end xl:hidden"
+          data-browser-overlay={isMobileMenuOpen ? 'true' : undefined}
+          onFocus={() => setIsMobileMenuOpen(true)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              setIsMobileMenuOpen(false);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              (document.activeElement as HTMLElement | null)?.blur();
+              setIsMobileMenuOpen(false);
+            }
+          }}
+        >
           <button
             type="button"
             className="btn btn-sm btn-ghost btn-square text-base-content/70"
@@ -218,7 +229,7 @@ export default function GlobalActions({
                 className="block w-full min-w-0 max-w-full empty:hidden"
               />
 
-              <li className="my-1 h-px bg-base-content/10" aria-hidden="true" />
+              {showSync && <li className="my-1 h-px bg-base-content/10" aria-hidden="true" />}
               {showSync && (
                 <li>
                   <button
@@ -260,7 +271,9 @@ export default function GlobalActions({
         </div>
       )}
 
-      <div className="mx-1 hidden h-6 w-px bg-base-content/10 xl:block" />
+      {workspaceView === 'mods' && (
+        <div className="mx-1 hidden h-6 w-px bg-base-content/10 xl:block" />
+      )}
 
       {/* Desktop Toggle Preview */}
       {workspaceView === 'mods' && (

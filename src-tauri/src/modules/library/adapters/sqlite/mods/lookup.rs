@@ -1,9 +1,21 @@
 //! Single-row lookups addressed by folder path or object id.
 
 use super::paths::get_game_mod_path;
-use crate::modules::system::domain::mod_path::ModFolderPath;
+use crate::modules::system::api::domain::mod_path::ModFolderPath;
 use crate::shared::path_key::folder_path_key;
 use sqlx::{Row, SqlitePool};
+
+pub async fn get_mod_folder_and_object_by_id(
+    pool: &SqlitePool,
+    game_id: &str,
+    mod_id: &str,
+) -> Result<Option<(String, Option<String>)>, sqlx::Error> {
+    sqlx::query_as("SELECT folder_path, object_id FROM mods WHERE game_id = ? AND id = ?")
+        .bind(game_id)
+        .bind(mod_id)
+        .fetch_optional(pool)
+        .await
+}
 
 pub async fn get_mod_by_object_id(
     pool: &SqlitePool,
@@ -45,6 +57,39 @@ pub async fn get_mod_id_and_status_by_path_tx(
     .bind(game_id)
     .fetch_optional(conn)
     .await
+}
+
+pub async fn find_object_thumbnail_by_mod_or_object_key(
+    pool: &SqlitePool,
+    game_id: &str,
+    folder_path_key: &str,
+) -> Result<(Option<String>, Option<String>), sqlx::Error> {
+    let mod_object_thumb: Option<String> = sqlx::query_scalar(
+        "SELECT o.thumbnail_path
+         FROM mods m
+         JOIN objects o ON o.id = m.object_id
+         WHERE m.game_id = ? AND m.folder_path_key = ?
+           AND o.thumbnail_path IS NOT NULL AND TRIM(o.thumbnail_path) != ''
+         LIMIT 1",
+    )
+    .bind(game_id)
+    .bind(folder_path_key)
+    .fetch_optional(pool)
+    .await?;
+
+    let direct_object_thumb: Option<String> = sqlx::query_scalar(
+        "SELECT thumbnail_path
+         FROM objects
+         WHERE game_id = ? AND folder_path_key = ?
+           AND thumbnail_path IS NOT NULL AND TRIM(thumbnail_path) != ''
+         LIMIT 1",
+    )
+    .bind(game_id)
+    .bind(folder_path_key)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok((mod_object_thumb, direct_object_thumb))
 }
 
 /// Same row as [`get_mod_id_and_status_by_path`] without the status column.

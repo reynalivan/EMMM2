@@ -1,3 +1,5 @@
+#[cfg(test)]
+pub(crate) use super::adapters::sqlite;
 pub use super::adapters::sqlite::projection_receipts::ProjectionReceipt;
 pub(crate) use super::adapters::sqlite::projection_receipts::{
     delete as delete_projection_receipt, insert_tx as insert_projection_receipt_tx,

@@ -1,4 +1,5 @@
 {
+  "loading": "Memuat dasbor",
   "empty": {
     "title": "Selamat Datang di EMMM",
     "subtitle": "Mulai dengan menambahkan game pertama Anda untuk mengelola mod.",
@@ -24,6 +25,8 @@
     "settings": "Pengaturan",
     "discover": "Temukan",
     "discover_desc": "Cari mod dan alat",
+    "browser": "Browser",
+    "browser_desc": "Jelajahi situs mod",
     "downloads": "Unduhan",
     "downloads_desc": "Lihat file yang diunduh",
     "setup_executable": "Atur executable"
@@ -46,6 +49,9 @@
     "open_collections": "Lihat koleksi tersimpan",
     "hash_conflicts": "Konflik hash mod",
     "folder_conflicts": "Konflik folder",
+    "diagnostics_title": "Diagnostik",
+    "diagnostics_healthy": "Aman",
+    "diagnostics_issues": "{{count}} masalah",
     "storage_checking": "Memeriksa…",
     "storage_check_failed": "Perlu cek ulang",
     "open_report": "Buka laporan"
@@ -53,7 +59,7 @@
   "sections": {
     "mod_library": "Pustaka Mod",
     "manage_mods": "Kelola mod",
-    "discover": "Temukan mod"
+    "discover": "Explorer"
   },
   "conflict_pages": {
     "hash_page_description": "{{count}} konflik hash aktif untuk {{game}}.",
@@ -63,9 +69,12 @@
     "refresh": "Muat ulang",
     "loading": "Memuat konflik…",
     "load_failed": "Konflik mod tidak dapat dimuat.",
+    "ignored_load_failed": "Grup konflik yang diabaikan tidak dapat dimuat.",
     "retry": "Coba lagi",
     "folder_candidate_count": "{{count}} folder",
-    "empty_folder": "Tidak ada konflik folder."
+    "empty_folder": "Tidak ada konflik folder.",
+    "active_title": "Konflik Aktif",
+    "folder_title": "Konflik Folder"
   },
   "identity_suggestions": {
     "setup_title": "Siapkan katalog",
@@ -123,28 +132,39 @@
     "no_game": "Tidak ada game terpilih"
   },
   "keys": {
-    "loading": "Memuat pemetaan tombol aktif",
-    "load_error": "Pemetaan tombol tidak tersedia. Coba indexing ulang atau kembali ke Home untuk mencoba lagi.",
     "title": "Pemetaan Tombol",
     "keyviewer_hint": "Overlay KeyViewer",
+    "overlay_short": "Overlay",
     "keyviewer_toggle": "Aktifkan atau nonaktifkan overlay KeyViewer",
     "keyviewer_enabled": "Aktif",
     "keyviewer_disabled": "Nonaktif",
     "keyviewer_settings": "Buka pengaturan hotkey",
+    "keyviewer_preview": "Pratinjau overlay",
+    "keyviewer_status_ready": "Siap",
+    "keyviewer_status_reload": "Tekan {{binding}}",
+    "keyviewer_status_pending": "Sinkron",
+    "mode_all": "Semua",
+    "mode_cycles": "Multi-opsi",
+    "mode_conflicts": "Bersama ({{count}})",
+    "conflict_badge": "Dipakai bersama ({{count}} mod)",
+    "shared_same_target": "Target sama ({{count}} mod)",
+    "shared_hint_active": "Biasanya hanya mod yang sedang aktif di layar yang merespons.",
+    "shared_hint_same_target": "Beberapa mod aktif untuk target yang sama memakai tombol ini.",
+    "shared_more": "+{{count}} lainnya",
+    "shared_tab_tip": "Tombol dipakai bersama lintas mod ({{sameTarget}} di target yang sama)",
+    "loading": "Memuat pemetaan tombol aktif",
+    "load_error": "Pemetaan tombol tidak tersedia. Coba indexing ulang atau kembali ke Home untuk mencoba lagi.",
     "table_mod": "Info",
     "table_behavior": "Kontrol / Nilai siklus",
     "table_section": "Bagian",
     "table_key": "Tombol",
     "table_back": "Kembali",
+    "table_states": "Nilai / Status",
     "table_control": "Kontrol",
     "table_values": "Nilai siklus",
-    "control_kind": {
-      "key_binding": "Binding tombol",
-      "key_toggle": "Toggle tombol"
-    },
     "no_bindings": "Tidak ada pemetaan tombol ditemukan pada mod aktif",
     "search_label": "Cari pemetaan tombol aktif",
-    "search_placeholder": "Cari folder mod, klasifikasi, atau alias",
+    "search_placeholder": "Cari mod, tombol, section, atau siklus...",
     "filter_label": "Filter berdasarkan klasifikasi",
     "filter_all": "Semua klasifikasi",
     "filter_unclassified": "Tanpa klasifikasi",
@@ -155,9 +175,15 @@
     "group_count_other": "{{count}} pemetaan",
     "expand_group": "Buka pemetaan {{mod}}",
     "collapse_group": "Tutup pemetaan {{mod}}",
+    "expand_all": "Buka semua mod",
+    "collapse_all": "Tutup semua mod",
     "edit_title": "Edit pemetaan tombol",
     "edit_help": "Ubah binding tombol atau back yang sudah ada, atau rekam kombinasi dari keyboard.",
     "edit_field": "Edit {{field}} untuk {{mod}}",
+    "trigger_binding": "Picu {{binding}}",
+    "trigger_sent": "Memicu {{binding}}",
+    "trigger_focus_required": "Fokuskan jendela game sebelum memicu {{binding}}",
+    "trigger_failed": "Gagal memicu keybind: {{error}}",
     "edit_loading": "Memuat pemetaan INI…",
     "edit_missing": "Pemetaan ini tidak ditemukan lagi di INI mod. Muat ulang dashboard lalu coba lagi.",
     "edit_ambiguous": "Ada beberapa entri INI yang cocok. Buka mod di Preview untuk mengeditnya.",

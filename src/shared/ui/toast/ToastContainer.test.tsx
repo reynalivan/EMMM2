@@ -64,4 +64,29 @@ describe('ToastContainer', () => {
 
     expect(screen.queryByText('Permission denied')).not.toBeInTheDocument();
   });
+
+  it('pauses auto-dismiss while hovered and displays repeat count badge', () => {
+    render(<ToastContainer />);
+    act(() => {
+      toast.warning('Repeated warning', 3000);
+      toast.warning('Repeated warning', 3000);
+    });
+
+    expect(screen.getByText('×2')).toBeInTheDocument();
+    const alert = screen.getByRole('status');
+
+    act(() => {
+      vi.advanceTimersByTime(2000);
+      fireEvent.mouseEnter(alert);
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByText('Repeated warning')).toBeInTheDocument();
+
+    act(() => {
+      fireEvent.mouseLeave(alert);
+      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(160);
+    });
+    expect(screen.queryByText('Repeated warning')).not.toBeInTheDocument();
+  });
 });

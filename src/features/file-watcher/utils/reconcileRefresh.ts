@@ -10,6 +10,7 @@ export function publishDiskReconcileRefresh(
   queryClient: QueryClient,
   result: DiskReconcileResult,
   previewAffected: boolean,
+  skipExplorerPages = false,
 ): void {
   const thumbnailsChanged = result.thumbnail_roots.length > 0;
   const dashboardAffected =
@@ -27,7 +28,6 @@ export function publishDiskReconcileRefresh(
       'objectRows',
     ],
     [result.folders_changed, 'folderStructureOnly'],
-    [thumbnailsChanged && result.scan_scope === 'Full', 'thumbnailOnly'],
     [result.runtime_file_changed, 'folderMetadataPreview'],
     [result.collections_changed, 'collectionsCatalog'],
     [dashboardAffected, 'dashboardKeybindings'],
@@ -43,5 +43,7 @@ export function publishDiskReconcileRefresh(
     return;
   }
 
-  void publishRuntimeDescriptor(queryClient, buildRuntimeMutationDescriptor(active), 'active');
+  void publishRuntimeDescriptor(queryClient, buildRuntimeMutationDescriptor(active), 'active', {
+    skipExplorerPages,
+  });
 }

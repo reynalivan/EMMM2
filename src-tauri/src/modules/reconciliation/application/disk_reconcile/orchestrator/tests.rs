@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::modules::reconciliation::application::disk_reconcile::types::{
     DiskReconcileReason, DiskReconcileScanScope, DiskReconcileStatus,
 };
-use crate::modules::workspace::application::scanner::watcher::{
+use crate::modules::workspace::api::scanner::watcher::{
     ExpectedRenameEcho, ModWatchEvent, WatcherState, WatcherSuppressor,
 };
 use notify::event::{ModifyKind, RenameMode};
@@ -935,8 +935,8 @@ fn completed_watcher_result_is_superseded_when_its_session_was_replaced() {
     ));
 }
 
-use crate::modules::games::domain::models::{GameType, ItemStatus};
-use crate::modules::settings::application::config::ConfigService;
+use crate::modules::games::api::domain::models::{GameType, ItemStatus};
+use crate::modules::settings::api::config::ConfigService;
 use crate::platform::fs::operation_lock::OperationLock;
 use crate::test_utils::{
     init_test_db, insert_test_game, insert_test_mod, insert_test_object, TestGameFixture,
@@ -2000,8 +2000,8 @@ async fn reconcile_and_collection_apply_do_not_deadlock_on_inverted_locks() {
     let suppressor = Arc::new(WatcherSuppressor::new(false));
     let game_lock = state.game_lock("game-1");
     let mut apply_context =
-        crate::modules::collections::application::apply::apply_pipeline::ApplyContext::new(
-            crate::modules::collections::application::collection::ApplyCollectionRequest {
+        crate::modules::collections::api::apply::apply_pipeline::ApplyContext::new(
+            crate::modules::collections::api::collection::ApplyCollectionRequest {
                 pool: &ctx.pool,
                 game_id: "game-1",
                 collection_id: "collection-1",
@@ -2016,11 +2016,9 @@ async fn reconcile_and_collection_apply_do_not_deadlock_on_inverted_locks() {
         "Alice/Blue Dress",
         Some(&mods_path_text),
     )];
-    crate::modules::collections::application::apply::steps::batch_rename::prepare(
-        &mut apply_context,
-    )
-    .await
-    .expect("prepare collection rename");
+    crate::modules::collections::api::apply::steps::batch_rename::prepare(&mut apply_context)
+        .await
+        .expect("prepare collection rename");
 
     // Match the collection command boundary: it owns the operation lease
     // before the pipeline reaches its inline per-game reconcile.
@@ -2058,7 +2056,7 @@ async fn reconcile_and_collection_apply_do_not_deadlock_on_inverted_locks() {
             tokio::task::yield_now().await;
         }
 
-        let result = crate::modules::collections::application::apply::steps::batch_rename::rename(
+        let result = crate::modules::collections::api::apply::steps::batch_rename::rename(
             &mut apply_context,
         )
         .await;
@@ -2179,4 +2177,94 @@ async fn reconcile_under_mutation_lease_does_not_reacquire_or_release_either_loc
         .acquire()
         .await
         .expect("dropping the lease should release the operation lock");
+}
+
+#[test]
+fn mark_authority_reconciled_clears_dirty_roots_for_thumbnail_only_scope() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Mods");
+    let mod_dir = root.join("Alice/Skin");
+    std::fs::create_dir_all(&mod_dir).unwrap();
+    let state = DiskReconcileState::new();
+    let watcher = WatcherState::new();
+    let session = watcher.begin_session(&root);
+    let generation = state.mark_initial_recovery_pending("game-thumb");
+    state.begin_authority_session("game-thumb", &root, session.generation());
+    let mut baseline = applied_result("game-thumb");
+    state.record_result("game-thumb", &mut baseline);
+    assert!(state.mark_authority_reconciled(
+        "game-thumb",
+        &root,
+        session.generation(),
+        0,
+        &baseline,
+        &[],
+    ));
+    state.finish_initial_recovery(
+        "game-thumb",
+        generation,
+        InitialRecoveryOutcome::Completed(Box::new(baseline)),
+    );
+
+    let thumb_path = mod_dir.join("preview.png");
+    state.observe_authority_event(
+        "game-thumb",
+        session.generation(),
+        &root,
+        std::slice::from_ref(&thumb_path),
+        false,
+    );
+    assert!(
+        state.ensure_core_ready_for_mutation("game-thumb").is_err(),
+        "dirty thumbnail root must block authority-dependent mutations until reconciled"
+    );
+
+    let observed_gen = state
+        .authority_event_generation("game-thumb", session.generation())
+        .expect("authority event generation");
+    let mut thumb_result = applied_result("game-thumb");
+    thumb_result.scan_scope = DiskReconcileScanScope::ThumbnailOnly;
+    thumb_result.thumbnail_roots = vec!["Alice".to_string()];
+    state.record_result("game-thumb", &mut thumb_result);
+
+    let changed = vec![thumb_path.to_string_lossy().into_owned()];
+    assert!(state.mark_authority_reconciled(
+        "game-thumb",
+        &root,
+        session.generation(),
+        observed_gen,
+        &thumb_result,
+        &changed,
+    ));
+    state
+        .ensure_core_ready_for_mutation("game-thumb")
+        .expect("ThumbnailOnly reconcile must clear dirty root on authority");
+}
+
+#[test]
+fn authority_catch_up_keeps_dirty_paths_scoped_when_within_limit() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mods_root = temp.path().join("Mods");
+    std::fs::create_dir_all(mods_root.join("Alice/Skin")).expect("mod dir");
+    let state = DiskReconcileState::new();
+    state.begin_authority_session("game-1", &mods_root, 1);
+    let mut baseline = applied_result("game-1");
+    state.record_result("game-1", &mut baseline);
+    assert!(state.mark_authority_reconciled("game-1", &mods_root, 1, 0, &baseline, &[]));
+
+    let changed = mods_root.join("Alice/Skin/mod.ini");
+    state.observe_authority_event(
+        "game-1",
+        1,
+        &mods_root,
+        std::slice::from_ref(&changed),
+        false,
+    );
+
+    match state.authority_catch_up("game-1", &mods_root, 1) {
+        AuthorityCatchUp::Scoped { changed_paths, .. } => {
+            assert_eq!(changed_paths.len(), 1);
+        }
+        other => panic!("expected scoped catch-up, got {other:?}"),
+    }
 }

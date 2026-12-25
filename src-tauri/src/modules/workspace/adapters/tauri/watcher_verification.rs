@@ -394,7 +394,7 @@ async fn wait_for_arm(app: &tauri::AppHandle) -> Result<(), String> {
             {
                 Ok(marker) if marker == probe.fixture.marker => return Ok(()),
                 Ok(_) => {
-                    return Err("Verification arm marker does not match fixture ownership".into())
+                    return Err("Verification arm marker does not match fixture ownership".into());
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     tokio::time::sleep(Duration::from_millis(50)).await

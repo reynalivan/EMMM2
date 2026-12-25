@@ -13,7 +13,7 @@ use crate::modules::collections::domain::collection::{
     CollectionMod, CollectionObject, CollectionSummary, CreateCollectionInput,
     CreateCollectionMode, UpdateCollectionInput,
 };
-use crate::modules::workspace::application::projected_state;
+use crate::modules::workspace::api::projected_state;
 use crate::shared::errors::CollectionError;
 use sqlx::SqlitePool;
 
@@ -59,8 +59,15 @@ pub async fn list_collections(
 
 pub async fn create_collection(
     pool: &SqlitePool,
-    input: CreateCollectionInput,
+    mut input: CreateCollectionInput,
 ) -> Result<CollectionSummary, CollectionError> {
+    let trimmed_name = input.name.trim().to_string();
+    if trimmed_name.is_empty() {
+        return Err(CollectionError::Validation(
+            "Collection name cannot be empty".to_string(),
+        ));
+    }
+    input.name = trimmed_name;
     let id = uuid::Uuid::new_v4().to_string();
     let mods_path = load_game_mods_path(pool, &input.game_id).await?;
     let save_mode = input.save_mode.unwrap_or({
@@ -185,16 +192,7 @@ pub async fn create_collection(
     }
     tx.commit().await?;
 
-    let collection = require_collection(pool, &id).await?;
-
-    let active_collection_id = collection::runtime::get(pool, &input.game_id)
-        .await?
-        .and_then(|state| state.active_collection_id);
-
-    Ok(collection::to_summary(
-        &collection,
-        active_collection_id.as_deref(),
-    ))
+    load_collection_summary(pool, &input.game_id, &id).await
 }
 
 /// Save the current live state without changing the active collection or draft.
@@ -309,13 +307,19 @@ async fn next_available_collection_name(
     unreachable!("usize suffix space is exhausted")
 }
 
-pub async fn delete_collection(pool: &SqlitePool, id: &str) -> Result<(), CollectionError> {
+pub async fn delete_collection(
+    pool: &SqlitePool,
+    game_id: &str,
+    id: &str,
+) -> Result<(), CollectionError> {
     let collection = require_collection(pool, id).await?;
+    require_game_match(&collection, game_id)?;
     if collection.is_draft {
         return Err(CollectionError::Validation(
             "Cannot delete the runtime unsaved snapshot directly".to_string(),
         ));
     }
+    ensure_unlocked(&collection)?;
     let mut tx = pool.begin().await?;
     super::runtime::ensure_rollback_collection_is_unreferenced(&mut tx, id).await?;
     collection::runtime::clear_collection_references_tx(&mut tx, id).await?;
@@ -331,14 +335,154 @@ pub async fn update_collection(
 ) -> Result<CollectionSummary, CollectionError> {
     let collection = require_collection(pool, &input.id).await?;
     require_game_match(&collection, &input.game_id)?;
-    if let Some(ref name) = input.name {
-        collection::rename(pool, &collection, name).await?;
+    if collection.is_draft {
+        return Err(CollectionError::Validation(
+            "Cannot modify the runtime unsaved snapshot directly".to_string(),
+        ));
     }
-    let collection = require_collection(pool, &input.id).await?;
-    let runtime = collection::runtime::get(pool, &collection.game_id).await?;
+    if input.name.is_some() || input.sync_ini_preferences.is_some() || input.swaplock_mode.is_some()
+    {
+        ensure_unlocked(&collection)?;
+    }
+    if let Some(ref name) = input.name {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(CollectionError::Validation(
+                "Collection name cannot be empty".to_string(),
+            ));
+        }
+        collection::rename(pool, &collection, trimmed).await?;
+    }
+    if let Some(sync_ini) = input.sync_ini_preferences {
+        collection::update_sync_ini_preferences(pool, &collection.id, sync_ini).await?;
+    }
+    if let Some(mode) = input.swaplock_mode {
+        collection::update_swaplock_mode(pool, &collection.id, mode).await?;
+    }
+    load_collection_summary(pool, &input.game_id, &input.id).await
+}
+
+pub(super) async fn load_collection_summary(
+    pool: &SqlitePool,
+    game_id: &str,
+    collection_id: &str,
+) -> Result<CollectionSummary, CollectionError> {
+    let mut updated = require_collection(pool, collection_id).await?;
+    let safety = collection::member_safety_summary(pool, game_id, &updated.id).await?;
+    updated.is_safe = !safety.contains_unsafe;
+    let runtime = collection::runtime::get(pool, game_id).await?;
     let active_id = runtime
         .as_ref()
         .and_then(|state| state.active_collection_id.as_deref());
+    let mut summary = collection::to_summary(&updated, active_id);
+    summary.is_safety_classified = safety.is_fully_classified;
+    Ok(summary)
+}
 
-    Ok(collection::to_summary(&collection, active_id))
+pub(super) fn ensure_unlocked(
+    collection: &crate::modules::collections::domain::collection::Collection,
+) -> Result<(), CollectionError> {
+    if collection.is_locked {
+        return Err(CollectionError::Validation(format!(
+            "Collection '{}' is locked; unlock it before editing or deleting",
+            collection.name
+        )));
+    }
+    Ok(())
+}
+
+pub async fn set_collection_locked(
+    pool: &SqlitePool,
+    game_id: &str,
+    collection_id: &str,
+    is_locked: bool,
+) -> Result<CollectionSummary, CollectionError> {
+    let collection = require_collection(pool, collection_id).await?;
+    require_game_match(&collection, game_id)?;
+    if collection.is_draft {
+        return Err(CollectionError::Validation(
+            "Cannot lock the runtime unsaved snapshot directly".to_string(),
+        ));
+    }
+    collection::set_locked(pool, &collection.id, is_locked).await?;
+    load_collection_summary(pool, game_id, collection_id).await
+}
+
+pub async fn replace_collection_mod_member(
+    pool: &SqlitePool,
+    game_id: &str,
+    collection_id: &str,
+    old_mod_path: &str,
+    new_mod_id: &str,
+) -> Result<CollectionSummary, CollectionError> {
+    let collection = require_collection(pool, collection_id).await?;
+    require_game_match(&collection, game_id)?;
+    if collection.is_draft {
+        return Err(CollectionError::Validation(
+            "Cannot modify the runtime unsaved snapshot directly".to_string(),
+        ));
+    }
+    ensure_unlocked(&collection)?;
+
+    type ReplacementRow = (String, String, Option<String>, i64, Option<String>);
+    let replacement: Option<ReplacementRow> = sqlx::query_as(
+        r#"SELECT id, folder_path, object_id, is_safe, safety_source
+               FROM mods
+               WHERE game_id = ? AND id = ?"#,
+    )
+    .bind(game_id)
+    .bind(new_mod_id)
+    .fetch_optional(pool)
+    .await?;
+    let (resolved_mod_id, new_folder_path, new_object_id, is_safe, safety_source) = replacement
+        .ok_or_else(|| {
+            CollectionError::Validation(format!(
+                "Replacement mod '{new_mod_id}' was not found for game '{game_id}'"
+            ))
+        })?;
+    let (logical_new_path, _, _) = collection::collection_path_keys(&new_folder_path);
+
+    let mut tx = pool.begin().await?;
+    let (_logical_new_path, replaced) = collection::replace_member_row_tx(
+        &mut tx,
+        game_id,
+        &collection.id,
+        old_mod_path,
+        &resolved_mod_id,
+        &logical_new_path,
+        new_object_id.as_deref(),
+        is_safe,
+        safety_source.as_deref(),
+    )
+    .await?;
+    if !replaced {
+        return Err(CollectionError::Validation(format!(
+            "Collection member '{old_mod_path}' was not found in '{}'",
+            collection.name
+        )));
+    }
+
+    let mods_path = collection::get_projection_context(&mut tx, &collection.id).await?;
+    let mods = collection::get_mods_tx(&mut tx, &collection.id).await?;
+    let objects = collection::get_objects_tx(&mut tx, &collection.id).await?;
+    let projected_state = crate::modules::workspace::api::projected_state::build_projected_state(
+        &mods,
+        &objects,
+        mods_path.as_deref(),
+    );
+    super::projection::persist_projected_state_tx(
+        &mut tx,
+        &collection.id,
+        &mods,
+        &objects,
+        &projected_state,
+    )
+    .await?;
+    let has_unsafe = mods
+        .iter()
+        .any(|m| m.safety_source.as_deref().unwrap_or("unknown") != "unknown" && !m.is_safe);
+    collection::update_safety_summary_tx(&mut tx, &collection.id, !has_unsafe).await?;
+    tx.commit().await?;
+
+    load_collection_summary(pool, game_id, collection_id).await
 }

@@ -4,10 +4,8 @@ use super::destination::{
 };
 use super::inspection::{inspect_source, inspect_source_with_content, InspectionRequest};
 use super::types::CanonicalIdentity;
-use crate::modules::ingestion::application::import_batch::types::{
-    DestinationKind, StableCategory,
-};
-use crate::modules::workspace::application::scanner::core::walker::scan_folder_content;
+use crate::modules::ingestion::api::import_batch::types::{DestinationKind, StableCategory};
+use crate::modules::workspace::api::scanner::core::walker::scan_folder_content;
 
 #[test]
 fn inspection_strips_disabled_and_limits_content_to_three_levels() {
@@ -206,12 +204,12 @@ fn create_folder_is_offered_only_for_canonical_identity() {
     let taxonomy = CanonicalIdentity {
         entry_key: "weapon".to_string(),
         name: "Weapon".to_string(),
-        entry_kind: crate::modules::matching::application::deep_matcher::EntryKind::Taxonomy,
+        entry_kind: crate::modules::matching::api::deep_matcher::EntryKind::Taxonomy,
     };
     let canonical = CanonicalIdentity {
         entry_key: "ayaka".to_string(),
         name: "Ayaka".to_string(),
-        entry_kind: crate::modules::matching::application::deep_matcher::EntryKind::Canonical,
+        entry_kind: crate::modules::matching::api::deep_matcher::EntryKind::Canonical,
     };
 
     let taxonomy_result = resolve_destination_candidates(DestinationContext {
@@ -316,4 +314,44 @@ fn specific_target_with_another_category_is_kept_with_an_explicit_warning() {
         .warning
         .as_deref()
         .is_some_and(|warning| warning.contains("differs")));
+}
+
+#[test]
+fn inspection_strips_variant_disabled_prefixes_consistently() {
+    assert_eq!(
+        super::inspection::source_display_name("DISABLED_라이덴"),
+        "라이덴"
+    );
+    assert_eq!(
+        super::inspection::normalized_match_name("Disabled  DISABLED Raiden"),
+        "raiden"
+    );
+}
+
+#[test]
+fn classify_source_uses_structural_fallback_for_ui_and_weapon_without_master_db() {
+    let root = tempfile::tempdir().unwrap();
+    let ui_dir = root.path().join("Clean HUD Pack");
+    std::fs::create_dir_all(&ui_dir).unwrap();
+    std::fs::write(ui_dir.join("mod.ini"), "[TextureOverrideUI]\n").unwrap();
+
+    let empty_db = crate::modules::matching::api::deep_matcher::MasterDb::new(vec![]);
+    let filters =
+        crate::modules::matching::api::deep_matcher::analysis::content::IniTokenizationConfig::default()
+            .prepare();
+
+    let ui_suggestions =
+        super::classification::classify_source(&ui_dir, "Clean HUD Pack", &empty_db, &filters);
+    assert_eq!(ui_suggestions[0].category, StableCategory::UI);
+    assert_eq!(ui_suggestions[0].confidence_percentage, 50);
+
+    let weapon_dir = root.path().join("Skyward Sword Alt");
+    std::fs::create_dir_all(&weapon_dir).unwrap();
+    let weapon_suggestions = super::classification::classify_source(
+        &weapon_dir,
+        "Skyward Sword Alt",
+        &empty_db,
+        &filters,
+    );
+    assert_eq!(weapon_suggestions[0].category, StableCategory::Weapon);
 }

@@ -3,6 +3,7 @@
  * Shows clickable path segments with overflow truncation.
  */
 
+import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import { Folder, Home, Search, Star } from 'lucide-react';
 import {
   useEffect,
@@ -27,6 +28,8 @@ interface BreadcrumbsProps {
   isLoadingMorePreviousFolders?: boolean;
   loadMorePreviousFolders?: () => Promise<unknown> | void;
   onNavigateToPreviousFolder?: (name: string) => void;
+  onPreviousFolderOpenChange?: (open: boolean) => void;
+  onPreviousFolderSearchChange?: (query: string) => void;
   onGoHome: () => void;
   isRootHidden?: boolean;
 }
@@ -45,20 +48,28 @@ const COMPACT_BREADCRUMB_WIDTH = 260;
 
 function PreviousFolderItem({ folder, onNavigate }: PreviousFolderItemProps) {
   const activeGameId = useAppStore((state) => state.activeGameId);
-  const { data: thumbnailSrc } = useThumbnail(activeGameId ?? '', folder.path);
+  const shouldFetch = Boolean(
+    folder.is_directory !== false &&
+    folder.display_mode !== 'internal_assets' &&
+    !folder.conflict_group_id,
+  );
+  const { data: thumbnailSrc } = useThumbnail(activeGameId ?? '', folder.path, shouldFetch);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   return (
     <button
       type="button"
-      onClick={() => onNavigate(folder.name)}
+      onClick={() => onNavigate(folder.folder_name || folder.name)}
       className="group flex min-w-0 items-center gap-3 rounded-lg border border-transparent px-2 py-2 text-left transition-[background-color,border-color] duration-150 hover:border-base-content/8 hover:bg-base-content/6 focus-visible:border-primary/50 focus-visible:bg-primary/8 focus-visible:outline-none"
     >
       <span className="grid size-10 shrink-0 overflow-hidden rounded-lg bg-base-300/70 ring-1 ring-base-content/6">
-        {thumbnailSrc ? (
+        {thumbnailSrc && failedSrc !== thumbnailSrc ? (
           <img
             src={thumbnailSrc}
             alt=""
+            decoding="async"
             className="size-full object-cover transition-opacity duration-150 group-hover:opacity-85"
+            onError={() => setFailedSrc(thumbnailSrc)}
           />
         ) : (
           <Folder size={16} className="m-auto text-base-content/35" aria-hidden="true" />
@@ -74,6 +85,115 @@ function PreviousFolderItem({ folder, onNavigate }: PreviousFolderItemProps) {
   );
 }
 
+interface PreviousFolderMenuProps {
+  label: string;
+  searchQuery: string;
+  onSearchChange: (query: string) => void;
+  previousFolders: WorkspaceExplorerNode[];
+  onNavigate: (name: string) => void;
+  onScroll: (event: UIEvent<HTMLDivElement>) => void;
+  searchInputRef: React.RefObject<HTMLInputElement | null>;
+}
+
+function PreviousFolderMenu({
+  label,
+  searchQuery,
+  onSearchChange,
+  previousFolders,
+  onNavigate,
+  onScroll,
+  searchInputRef,
+}: PreviousFolderMenuProps) {
+  'use no memo';
+
+  const { t } = useTranslation('folder_grid');
+  const listRef = useRef<HTMLDivElement>(null);
+  const rowCount = Math.ceil(previousFolders.length / 2);
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const rowVirtualizer = useVirtualizer({
+    count: rowCount,
+    getScrollElement: () => listRef.current,
+    estimateSize: () => 58,
+    overscan: 4,
+    initialRect: { width: 600, height: 288 },
+    observeElementRect: (instance, cb) =>
+      observeElementRect(instance, (rect) =>
+        cb(rect.height > 0 ? rect : { width: 600, height: 288 }),
+      ),
+  });
+
+  return (
+    <div className="absolute left-0 top-full z-50 pt-2">
+      <LiquidSurface
+        liquidRole="overlay"
+        className="w-[40rem] max-w-[calc(100vw-2rem)] animate-in fade-in-0 zoom-in-95 rounded-xl shadow-xl duration-150"
+      >
+        <div
+          id="breadcrumb-previous-folder-menu"
+          role="dialog"
+          aria-label={t('breadcrumbs.previous_folder_menu', { folder: label })}
+          className="p-3"
+        >
+          <label className="input input-sm flex h-10 items-center gap-2 rounded-lg border-base-content/8 bg-base-200/65 px-3 shadow-none">
+            <Search size={15} className="text-base-content/45" aria-hidden="true" />
+            <input
+              ref={searchInputRef}
+              type="search"
+              value={searchQuery}
+              onChange={(event) => onSearchChange(event.target.value)}
+              placeholder={t('breadcrumbs.search_previous_folder')}
+              aria-label={t('breadcrumbs.search_previous_folder')}
+              className="grow text-sm"
+            />
+          </label>
+
+          <div
+            ref={listRef}
+            data-testid="breadcrumb-previous-folder-list"
+            className="custom-scrollbar mt-3 max-h-72 overflow-y-auto pr-1"
+            onScroll={onScroll}
+          >
+            {rowCount > 0 && (
+              <div
+                className="relative w-full"
+                style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+              >
+                {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+                  const startIndex = virtualRow.index * 2;
+                  const rowItems = previousFolders.slice(startIndex, startIndex + 2);
+                  return (
+                    <div
+                      key={virtualRow.key}
+                      data-index={virtualRow.index}
+                      ref={rowVirtualizer.measureElement}
+                      className="absolute left-0 top-0 grid w-full grid-cols-2 gap-1.5 pb-1.5"
+                      style={{ transform: `translateY(${virtualRow.start}px)` }}
+                    >
+                      {rowItems.map((folder) => (
+                        <PreviousFolderItem
+                          key={folder.path}
+                          folder={folder}
+                          onNavigate={onNavigate}
+                        />
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {previousFolders.length === 0 && (
+            <p className="px-1 py-3 text-center text-xs text-base-content/50">
+              {t('breadcrumbs.no_previous_folder_results')}
+            </p>
+          )}
+        </div>
+      </LiquidSurface>
+    </div>
+  );
+}
+
 export default function ExplorerBreadcrumbs({
   path,
   onNavigate,
@@ -82,6 +202,8 @@ export default function ExplorerBreadcrumbs({
   isLoadingMorePreviousFolders = false,
   loadMorePreviousFolders,
   onNavigateToPreviousFolder,
+  onPreviousFolderOpenChange,
+  onPreviousFolderSearchChange,
   onGoHome,
   isRootHidden = false,
 }: BreadcrumbsProps) {
@@ -91,6 +213,15 @@ export default function ExplorerBreadcrumbs({
   const [isCompact, setIsCompact] = useState(false);
   const breadcrumbRef = useRef<HTMLDivElement>(null);
   const previousFolderButtonRef = useRef<HTMLButtonElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const isHoveredRef = useRef(false);
+  const focusSearchOnOpenRef = useRef(false);
+  const callbacksRef = useRef({ onPreviousFolderOpenChange, onPreviousFolderSearchChange });
+  useEffect(() => {
+    callbacksRef.current = { onPreviousFolderOpenChange, onPreviousFolderSearchChange };
+  });
+  const pathKey = path.join('\0');
+  const prevPathKeyRef = useRef(pathKey);
   const maxVisibleSegments = isCompact ? 2 : 4;
   const MAX_VISIBLE = maxVisibleSegments;
   const shouldTruncate = path.length > MAX_VISIBLE;
@@ -126,7 +257,37 @@ export default function ExplorerBreadcrumbs({
       });
   }, [isPreviousFolderOpen, previousFolderItems, previousFolderSearch]);
 
-  const closePreviousFolder = () => setIsPreviousFolderOpen(false);
+  const setPreviousFolderMenuOpen = (open: boolean, focusSearch = false) => {
+    focusSearchOnOpenRef.current = open && focusSearch;
+    setIsPreviousFolderOpen(open);
+    callbacksRef.current.onPreviousFolderOpenChange?.(open);
+    if (!open) {
+      setPreviousFolderSearch('');
+      callbacksRef.current.onPreviousFolderSearchChange?.('');
+    }
+  };
+
+  const closePreviousFolder = () => setPreviousFolderMenuOpen(false);
+
+  useEffect(() => {
+    if (prevPathKeyRef.current === pathKey) {
+      return;
+    }
+    prevPathKeyRef.current = pathKey;
+    focusSearchOnOpenRef.current = false;
+    setIsPreviousFolderOpen(false);
+    setPreviousFolderSearch('');
+    callbacksRef.current.onPreviousFolderOpenChange?.(false);
+    callbacksRef.current.onPreviousFolderSearchChange?.('');
+  }, [pathKey]);
+
+  useEffect(() => {
+    if (!isPreviousFolderOpen || !focusSearchOnOpenRef.current) {
+      return;
+    }
+    focusSearchOnOpenRef.current = false;
+    searchInputRef.current?.focus();
+  }, [isPreviousFolderOpen]);
 
   useEffect(() => {
     const element = breadcrumbRef.current;
@@ -196,9 +357,19 @@ export default function ExplorerBreadcrumbs({
               ) : isPreviousFolder ? (
                 <div
                   className="relative"
-                  onMouseEnter={() => setIsPreviousFolderOpen(true)}
-                  onMouseLeave={closePreviousFolder}
-                  onFocus={() => setIsPreviousFolderOpen(true)}
+                  onMouseEnter={() => {
+                    isHoveredRef.current = true;
+                    setPreviousFolderMenuOpen(true, false);
+                  }}
+                  onMouseLeave={() => {
+                    isHoveredRef.current = false;
+                    closePreviousFolder();
+                  }}
+                  onFocus={() => {
+                    if (!isPreviousFolderOpen && !isHoveredRef.current) {
+                      setPreviousFolderMenuOpen(true, true);
+                    }
+                  }}
                   onBlur={handlePreviousFolderBlur}
                   onKeyDown={handlePreviousFolderKeyDown}
                 >
@@ -215,52 +386,18 @@ export default function ExplorerBreadcrumbs({
                   </button>
 
                   {isPreviousFolderOpen && (
-                    <div className="absolute left-0 top-full z-50 pt-2">
-                      <LiquidSurface
-                        liquidRole="overlay"
-                        className="w-[40rem] max-w-[calc(100vw-2rem)] animate-in fade-in-0 zoom-in-95 rounded-xl shadow-xl duration-150"
-                      >
-                        <div
-                          id="breadcrumb-previous-folder-menu"
-                          role="dialog"
-                          aria-label={t('breadcrumbs.previous_folder_menu', { folder: label })}
-                          className="p-3"
-                        >
-                          <label className="input input-sm flex h-10 items-center gap-2 rounded-lg border-base-content/8 bg-base-200/65 px-3 shadow-none">
-                            <Search size={15} className="text-base-content/45" aria-hidden="true" />
-                            <input
-                              autoFocus
-                              type="search"
-                              value={previousFolderSearch}
-                              onChange={(event) => setPreviousFolderSearch(event.target.value)}
-                              placeholder={t('breadcrumbs.search_previous_folder')}
-                              aria-label={t('breadcrumbs.search_previous_folder')}
-                              className="grow text-sm"
-                            />
-                          </label>
-
-                          <div
-                            data-testid="breadcrumb-previous-folder-list"
-                            className="custom-scrollbar mt-3 grid max-h-72 grid-cols-2 gap-1.5 overflow-y-auto pr-1"
-                            onScroll={handlePreviousFolderScroll}
-                          >
-                            {previousFolders.map((folder) => (
-                              <PreviousFolderItem
-                                key={folder.path}
-                                folder={folder}
-                                onNavigate={onNavigateToPreviousFolder}
-                              />
-                            ))}
-                          </div>
-
-                          {previousFolders.length === 0 && (
-                            <p className="px-1 py-3 text-center text-xs text-base-content/50">
-                              {t('breadcrumbs.no_previous_folder_results')}
-                            </p>
-                          )}
-                        </div>
-                      </LiquidSurface>
-                    </div>
+                    <PreviousFolderMenu
+                      label={label}
+                      searchQuery={previousFolderSearch}
+                      onSearchChange={(nextValue) => {
+                        setPreviousFolderSearch(nextValue);
+                        callbacksRef.current.onPreviousFolderSearchChange?.(nextValue);
+                      }}
+                      previousFolders={previousFolders}
+                      onNavigate={onNavigateToPreviousFolder}
+                      onScroll={handlePreviousFolderScroll}
+                      searchInputRef={searchInputRef}
+                    />
                   )}
                 </div>
               ) : (

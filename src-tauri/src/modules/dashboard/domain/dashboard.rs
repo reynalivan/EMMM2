@@ -30,6 +30,7 @@ pub struct DashboardStats {
 pub struct ObjectModCount {
     pub object_name: String,
     pub thumbnail_path: Option<String>,
+    pub folder_path: Option<String>,
     #[specta(type = f64)]
     pub count: i64,
 }
@@ -44,6 +45,7 @@ pub struct CategorySlice {
 
 /// A single bar of the game distribution bar chart.
 #[derive(Debug, Clone, Serialize, serde::Deserialize, specta::Type)]
+#[allow(dead_code)]
 pub struct GameSlice {
     pub game_id: String,
     pub game_name: String,

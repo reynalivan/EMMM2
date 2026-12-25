@@ -1,8 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { Ellipsis, FilePenLine, FileText, FolderOpen, ListX, Trash2 } from 'lucide-react';
+import {
+  Ellipsis,
+  ExternalLink,
+  FilePenLine,
+  FileText,
+  FolderOpen,
+  ListX,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
 import type { BrowserDownloadItem } from '../types';
+import { isDownloadFileMissing } from '../downloadPresentation';
 import ConfirmDialog from '@/shared/ui/components/ui/ConfirmDialog';
 
 interface DownloadItemActionsProps {
@@ -12,6 +22,8 @@ interface DownloadItemActionsProps {
   onRename: (filename: string) => Promise<unknown>;
   onOpenFile: () => void;
   onOpenLocation: () => void;
+  onRefreshLink?: () => void;
+  onOpenSource?: () => void;
 }
 
 const terminalStatuses = new Set<BrowserDownloadItem['status']>([
@@ -36,6 +48,8 @@ export function DownloadItemActions({
   onRename,
   onOpenFile,
   onOpenLocation,
+  onRefreshLink,
+  onOpenSource,
 }: DownloadItemActionsProps) {
   const { t } = useTranslation(['browser', 'common']);
   const actionRootRef = useRef<HTMLDivElement>(null);
@@ -49,7 +63,8 @@ export function DownloadItemActions({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const isTerminal = terminalStatuses.has(item.status) && !item.can_resume;
-  const hasLocalFile = isTerminal && Boolean(item.file_path?.trim());
+  const fileMissing = isDownloadFileMissing(item);
+  const hasLocalFile = isTerminal && !fileMissing && Boolean(item.file_path?.trim());
   const menuId = `download-actions-${item.id}`;
   const renameDialogId = `download-rename-${item.id}`;
 
@@ -198,8 +213,9 @@ export function DownloadItemActions({
             ref={menuRef}
             id={menuId}
             role="menu"
+            data-browser-overlay="true"
             aria-label={t('downloads.actions_menu')}
-            className="fixed z-50 w-56 rounded-box border border-base-300 bg-base-100 p-1 shadow-xl"
+            className="fixed z-[var(--workspace-layer-popover)] w-56 rounded-box border border-base-300 bg-base-100 p-1 shadow-xl"
             style={
               menuPosition
                 ? { left: menuPosition.left, top: menuPosition.top }
@@ -215,69 +231,92 @@ export function DownloadItemActions({
                 setRenameOpen(true);
               })}
             {hasLocalFile && <div className="my-1 border-t border-base-300" role="separator" />}
+            {item.status === 'failed' &&
+              !item.can_resume &&
+              Boolean(item.tab_label) &&
+              onRefreshLink &&
+              renderMenuItem(t('downloads.refresh_link_title'), RefreshCw, onRefreshLink)}
+            {((item.status === 'failed' && !item.can_resume) || fileMissing) &&
+              Boolean(item.source_url) &&
+              onOpenSource &&
+              renderMenuItem(t('downloads.open_source_title'), ExternalLink, onOpenSource)}
             {renderMenuItem(t('downloads.remove_from_list'), ListX, onRemoveFromList)}
-            {renderMenuItem(
-              t('downloads.delete_file'),
-              Trash2,
-              () => setDeleteConfirmOpen(true),
-              'text-error hover:text-error',
-            )}
+            {!fileMissing &&
+              renderMenuItem(
+                t('downloads.delete_file'),
+                Trash2,
+                () => setDeleteConfirmOpen(true),
+                'text-error hover:text-error',
+              )}
           </div>,
           document.body,
         )}
 
-      {renameOpen && (
-        <dialog
-          open
-          className="modal modal-bottom sm:modal-middle bg-overlay-mask z-[100]"
-          aria-labelledby={`${renameDialogId}-title`}
-          onCancel={() => setRenameOpen(false)}
-        >
-          <div className="modal-box max-w-md border border-base-content/10 bg-base-100 shadow-none">
-            <form onSubmit={handleRename}>
-              <h2 id={`${renameDialogId}-title`} className="text-base font-semibold">
-                {t('downloads.rename_title')}
-              </h2>
-              <p className="mt-1 text-sm text-base-content/65">
-                {t('downloads.rename_description')}
-              </p>
-              <label className="form-control mt-4 gap-1.5">
-                <span className="label-text text-sm">{t('downloads.filename')}</span>
-                <input
-                  className="input input-bordered w-full"
-                  value={filename}
-                  onChange={(event) => setFilename(event.target.value)}
-                  autoComplete="off"
-                  autoFocus
-                  disabled={isRenaming}
-                />
-              </label>
-              <div className="modal-action">
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => setRenameOpen(false)}
-                  disabled={isRenaming}
-                >
-                  {t('common:actions.cancel')}
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={isRenaming || !filename.trim()}
-                >
-                  {isRenaming ? t('downloads.renaming') : t('downloads.save_rename')}
-                </button>
-              </div>
+      {renameOpen &&
+        createPortal(
+          <dialog
+            open
+            aria-modal="true"
+            data-browser-overlay="true"
+            className="modal modal-open modal-bottom sm:modal-middle bg-overlay-mask z-[var(--workspace-layer-modal)]"
+            aria-labelledby={`${renameDialogId}-title`}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && !isRenaming) {
+                event.preventDefault();
+                setRenameOpen(false);
+              }
+            }}
+            onCancel={(event) => {
+              event.preventDefault();
+              if (!isRenaming) setRenameOpen(false);
+            }}
+          >
+            <div className="modal-box max-w-md border border-base-content/10 bg-base-100 shadow-none">
+              <form onSubmit={handleRename}>
+                <h2 id={`${renameDialogId}-title`} className="text-base font-semibold">
+                  {t('downloads.rename_title')}
+                </h2>
+                <p className="mt-1 text-sm text-base-content/65">
+                  {t('downloads.rename_description')}
+                </p>
+                <label className="form-control mt-4 gap-1.5">
+                  <span className="label-text text-sm">{t('downloads.filename')}</span>
+                  <input
+                    className="input input-bordered w-full"
+                    value={filename}
+                    onChange={(event) => setFilename(event.target.value)}
+                    autoComplete="off"
+                    autoFocus
+                    disabled={isRenaming}
+                  />
+                </label>
+                <div className="modal-action">
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setRenameOpen(false)}
+                    disabled={isRenaming}
+                  >
+                    {t('common:actions.cancel')}
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={isRenaming || !filename.trim()}
+                  >
+                    {isRenaming ? t('downloads.renaming') : t('downloads.save_rename')}
+                  </button>
+                </div>
+              </form>
+            </div>
+            <form method="dialog" className="modal-backdrop">
+              <button type="button" onClick={() => setRenameOpen(false)}>
+                {t('common:actions.close')}
+              </button>
             </form>
-          </div>
-          <form method="dialog" className="modal-backdrop">
-            <button type="button" onClick={() => setRenameOpen(false)}>
-              {t('common:actions.close')}
-            </button>
-          </form>
-        </dialog>
-      )}
+          </dialog>,
+          document.body,
+        )}
 
       <ConfirmDialog
         open={deleteConfirmOpen}

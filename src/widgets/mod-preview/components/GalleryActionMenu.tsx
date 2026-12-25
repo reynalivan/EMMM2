@@ -1,17 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { ClipboardPaste, Ellipsis, Eye, EyeOff, ImagePlus } from 'lucide-react';
+import { Ellipsis } from 'lucide-react';
 import { LiquidSurface } from '@/shared/ui/liquid';
-
-export interface GalleryVisibilityProps {
-  showHiddenImages: boolean;
-  hasHiddenImages: boolean;
-  currentImageHidden: boolean;
-  hasVisibleImages: boolean;
-  onToggleShowHidden: () => void;
-  onRestoreCurrent: () => void;
-}
+import { buildGalleryMenuEntries, type GalleryVisibilityProps } from './galleryMenuItems';
 
 interface GalleryActionMenuProps extends GalleryVisibilityProps {
   canEdit: boolean;
@@ -24,6 +16,9 @@ interface GalleryActionMenuProps extends GalleryVisibilityProps {
   onImport: () => void;
   onRequestRemoveCurrent: () => void;
   onRequestClearAll: () => void;
+  onCropThumbnail?: () => void;
+  onBatchCrop?: () => void;
+  onConfigureCaptureDir?: () => void;
 }
 
 export function GalleryActionMenu({
@@ -43,6 +38,10 @@ export function GalleryActionMenu({
   hasVisibleImages,
   onToggleShowHidden,
   onRestoreCurrent,
+  onSetAsThumbnail,
+  onCropThumbnail,
+  onBatchCrop,
+  onConfigureCaptureDir,
 }: GalleryActionMenuProps) {
   const { t } = useTranslation(['preview']);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -54,6 +53,27 @@ export function GalleryActionMenu({
   };
   const actionClassName =
     'flex w-full items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm text-base-content transition-colors hover:bg-base-content/8 focus-visible:bg-base-content/8 disabled:pointer-events-none disabled:opacity-40';
+
+  const entries = buildGalleryMenuEntries(t, {
+    canEdit,
+    isMutating,
+    hasImages,
+    activePath,
+    onPaste,
+    onImport,
+    onRequestRemoveCurrent,
+    onRequestClearAll,
+    showHiddenImages,
+    hasHiddenImages,
+    currentImageHidden,
+    hasVisibleImages,
+    onToggleShowHidden,
+    onRestoreCurrent,
+    onSetAsThumbnail,
+    onCropThumbnail,
+    onBatchCrop,
+    onConfigureCaptureDir,
+  });
 
   useLayoutEffect(() => {
     if (!isOpen) return;
@@ -130,77 +150,33 @@ export function GalleryActionMenu({
                 className="menu w-full p-1"
                 aria-label={t('preview:gallery.actions_label')}
               >
-                <li>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={actionClassName}
-                    disabled={!canEdit || isMutating}
-                    onClick={() => runAction(onPaste)}
-                  >
-                    <ClipboardPaste size={16} className="text-base-content/70" />
-                    {t('preview:gallery.menu.paste')}
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={actionClassName}
-                    disabled={!canEdit || isMutating}
-                    onClick={() => runAction(onImport)}
-                  >
-                    <ImagePlus size={16} className="text-base-content/70" />
-                    {t('preview:gallery.menu.import')}
-                  </button>
-                </li>
-                <li className="my-1 h-px bg-base-content/10" role="separator" />
-                <li>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={actionClassName}
-                    disabled={!hasHiddenImages && !showHiddenImages}
-                    onClick={() => runAction(onToggleShowHidden)}
-                  >
-                    {showHiddenImages ? <EyeOff size={16} /> : <Eye size={16} />}
-                    {t(
-                      showHiddenImages
-                        ? 'preview:gallery.menu.hide_hidden'
-                        : 'preview:gallery.menu.show_hidden',
-                    )}
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={actionClassName}
-                    disabled={!canEdit || !activePath || isMutating}
-                    onClick={() =>
-                      runAction(currentImageHidden ? onRestoreCurrent : onRequestRemoveCurrent)
-                    }
-                  >
-                    {currentImageHidden ? <Eye size={16} /> : <EyeOff size={16} />}
-                    {t(
-                      currentImageHidden
-                        ? 'preview:gallery.menu.restore_current'
-                        : 'preview:gallery.menu.remove_current',
-                    )}
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={actionClassName}
-                    disabled={!canEdit || !hasImages || !hasVisibleImages || isMutating}
-                    onClick={() => runAction(onRequestClearAll)}
-                  >
-                    <EyeOff size={16} />
-                    {t('preview:gallery.menu.clear_all')}
-                  </button>
-                </li>
+                {entries.flatMap((entry) => {
+                  const Icon = entry.icon;
+                  const item = (
+                    <li key={entry.id}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={actionClassName}
+                        disabled={entry.disabled}
+                        onClick={() => runAction(entry.onSelect)}
+                      >
+                        <Icon size={16} className="text-base-content/70" />
+                        {entry.label}
+                      </button>
+                    </li>
+                  );
+                  return entry.separatorBefore
+                    ? [
+                        <li
+                          key={`${entry.id}-sep`}
+                          className="my-1 h-px bg-base-content/10"
+                          role="separator"
+                        />,
+                        item,
+                      ]
+                    : [item];
+                })}
               </ul>
             </LiquidSurface>
           </div>,

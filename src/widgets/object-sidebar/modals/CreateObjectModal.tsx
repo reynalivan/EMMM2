@@ -167,7 +167,7 @@ export default function CreateObjectModal({
     >
       <div className="modal-box relative w-11/12 max-w-md border border-base-content/10 bg-base-100 shadow-none">
         <button
-          className="btn btn-sm btn-circle absolute right-2 top-2"
+          className="btn btn-sm btn-circle btn-ghost absolute right-2 top-2"
           onClick={handleClose}
           aria-label={t('common:actions.close')}
         >

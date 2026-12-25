@@ -1,6 +1,9 @@
 use crate::modules::games::application::game::validator;
 use crate::modules::games::domain::models::{GameType, LaunchMode};
-use crate::modules::settings::application::config::{ConfigService, GameConfig};
+use crate::modules::settings::api::config::{ConfigService, GameConfig};
+use crate::platform::fs::file_utils::{
+    is_reparse_or_symlink as is_symlink_or_reparse, is_unc_or_device_path,
+};
 use crate::shared::errors::AppError;
 use crate::shared::path_key::folder_path_key;
 use std::path::{Path, PathBuf};
@@ -67,6 +70,7 @@ pub async fn auto_detect_games_inner(
                 .flatten(),
             xxmi_launcher_exe: detected.xxmi_launcher_exe.clone(),
             launch_args: None,
+            pre_launch: None,
             warnings: detected.warnings.clone(),
         };
 
@@ -140,6 +144,7 @@ pub async fn add_game_manual_inner(
         loader_exe: info.launcher_path.map(PathBuf::from),
         xxmi_launcher_exe: None,
         launch_args: None,
+        pre_launch: None,
         warnings,
     };
 
@@ -163,7 +168,7 @@ pub async fn add_game_manual_inner(
 pub async fn save_onboarding_games(
     app: tauri::AppHandle,
     state: tauri::State<'_, ConfigService>,
-    telemetry: tauri::State<'_, crate::modules::system::application::telemetry::TelemetryStore>,
+    telemetry: tauri::State<'_, crate::modules::system::api::telemetry::TelemetryStore>,
     games: Vec<GameConfig>,
 ) -> Result<(), AppError> {
     let diagnostics_enabled = state.get_settings().diagnostics.telemetry_enabled;
@@ -173,10 +178,10 @@ pub async fn save_onboarding_games(
         let _ = telemetry
             .record_rollup(
                 env!("CARGO_PKG_VERSION"),
-                crate::modules::system::application::telemetry::TelemetryEvent::new(
-                    crate::modules::system::application::telemetry::TelemetryOperation::Onboarding,
-                    crate::modules::system::application::telemetry::TelemetryOutcome::Started,
-                    crate::modules::system::application::telemetry::TelemetryErrorCode::None,
+                crate::modules::system::api::telemetry::TelemetryEvent::new(
+                    crate::modules::system::api::telemetry::TelemetryOperation::Onboarding,
+                    crate::modules::system::api::telemetry::TelemetryOutcome::Started,
+                    crate::modules::system::api::telemetry::TelemetryErrorCode::None,
                 ),
                 chrono::Utc::now(),
             )
@@ -198,10 +203,10 @@ pub async fn save_onboarding_games(
         crate::modules::system::api::sync_asset_protocol_scope(&app);
     }
     if diagnostics_enabled && result.is_ok() {
-        let event = crate::modules::system::application::telemetry::TelemetryEvent::new(
-            crate::modules::system::application::telemetry::TelemetryOperation::Onboarding,
-            crate::modules::system::application::telemetry::TelemetryOutcome::Success,
-            crate::modules::system::application::telemetry::TelemetryErrorCode::None,
+        let event = crate::modules::system::api::telemetry::TelemetryEvent::new(
+            crate::modules::system::api::telemetry::TelemetryOperation::Onboarding,
+            crate::modules::system::api::telemetry::TelemetryOutcome::Success,
+            crate::modules::system::api::telemetry::TelemetryErrorCode::None,
         )
         .with_duration(started_at.elapsed());
         let _ = telemetry
@@ -252,14 +257,53 @@ pub async fn get_games(
     Ok(state.get_settings().games)
 }
 
+/// Return IDs of configured games whose resolved process executable is currently running.
+#[specta::specta]
+#[tauri::command]
+pub async fn get_running_game_ids(
+    state: tauri::State<'_, ConfigService>,
+) -> Result<Vec<String>, AppError> {
+    let resolved_games: Vec<(String, Option<PathBuf>)> = state.with_settings(|settings| {
+        settings
+            .games
+            .iter()
+            .map(|g| {
+                (
+                    g.id.clone(),
+                    crate::modules::games::api::executable_profiles::resolve_process_executable(
+                        g.game_type,
+                        g.game_exe.as_deref(),
+                    ),
+                )
+            })
+            .collect()
+    });
+    let mut running_ids: Vec<String> = tokio::task::spawn_blocking(move || {
+        crate::modules::system::api::game_detector::running_game_ids(
+            resolved_games
+                .iter()
+                .map(|(id, exe)| (id.as_str(), exe.as_deref())),
+        )
+        .into_iter()
+        .collect()
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("Running game detection task failed: {error}")))?;
+    running_ids.sort();
+    Ok(running_ids)
+}
+
 /// Launch a game through its configured XXMI or standalone topology.
 #[specta::specta]
 #[tauri::command]
 pub async fn launch_game(
+    app: tauri::AppHandle,
     state: tauri::State<'_, ConfigService>,
-    telemetry: tauri::State<'_, crate::modules::system::application::telemetry::TelemetryStore>,
+    telemetry: tauri::State<'_, crate::modules::system::api::telemetry::TelemetryStore>,
     game_id: String,
 ) -> Result<(), AppError> {
+    use tauri::Emitter;
+
     let diagnostics_enabled = state.get_settings().diagnostics.telemetry_enabled;
     let telemetry = telemetry.capture();
     let started_at = Instant::now();
@@ -269,15 +313,38 @@ pub async fn launch_game(
         .find(|g| g.id == game_id)
         .ok_or_else(|| AppError::NotFound("Game config not found".to_string()))?;
 
+    let _ = app.emit("launch:phase", "starting");
+    if let Some(ref hook) = game.pre_launch {
+        if hook.enabled && !hook.executable_path.trim().is_empty() {
+            let _ = app.emit("launch:phase", "pre_launch_hook");
+            if let Err(err) = execute_pre_launch_hook(hook).await {
+                if hook.abort_launch_on_failure {
+                    let _ = app.emit("launch:phase", "failed");
+                    return Err(err);
+                }
+                log::warn!(
+                    "Pre-launch hook failed for '{}' (continuing launch): {}",
+                    game.name,
+                    err
+                );
+            }
+        }
+    }
+
+    let _ = app.emit("launch:phase", "launching_game");
     let result = match game.launch_mode {
         LaunchMode::XxmiManaged => launch_xxmi_managed_game(&game).await,
         LaunchMode::Standalone => launch_standalone_game(&game).await,
     };
+    let _ = app.emit(
+        "launch:phase",
+        if result.is_ok() { "done" } else { "failed" },
+    );
     if diagnostics_enabled && result.is_ok() {
-        let event = crate::modules::system::application::telemetry::TelemetryEvent::new(
-            crate::modules::system::application::telemetry::TelemetryOperation::Launch,
-            crate::modules::system::application::telemetry::TelemetryOutcome::Success,
-            crate::modules::system::application::telemetry::TelemetryErrorCode::None,
+        let event = crate::modules::system::api::telemetry::TelemetryEvent::new(
+            crate::modules::system::api::telemetry::TelemetryOperation::Launch,
+            crate::modules::system::api::telemetry::TelemetryOutcome::Success,
+            crate::modules::system::api::telemetry::TelemetryErrorCode::None,
         )
         .with_duration(started_at.elapsed());
         let _ = telemetry
@@ -285,6 +352,148 @@ pub async fn launch_game(
             .await;
     }
     result
+}
+
+pub(crate) async fn execute_pre_launch_hook(
+    hook: &crate::modules::games::domain::models::PreLaunchHookConfig,
+) -> Result<(), AppError> {
+    let hook = hook.clone().normalized();
+    if !hook.enabled {
+        return Ok(());
+    }
+    if hook.executable_path.is_empty() {
+        return Err(AppError::Validation(
+            "Pre-launch hook executable path cannot be empty.".to_string(),
+        ));
+    }
+
+    let exe_path = PathBuf::from(&hook.executable_path);
+    validate_pre_launch_executable(&exe_path)?;
+    if let Some(ref raw_args) = hook.args {
+        validate_launch_arguments(raw_args)?;
+    }
+
+    let working_dir = match hook.working_dir.as_deref() {
+        Some(dir) => {
+            let wd = PathBuf::from(dir);
+            let meta = std::fs::symlink_metadata(&wd).map_err(|_| {
+                AppError::NotFound(format!(
+                    "Pre-launch hook working directory not found: {}",
+                    wd.display()
+                ))
+            })?;
+            if is_symlink_or_reparse(&meta) || !meta.is_dir() || is_unc_or_device_path(&wd) {
+                return Err(AppError::Validation(
+                    "Pre-launch hook working directory must be a non-symlink local folder."
+                        .to_string(),
+                ));
+            }
+            wd
+        }
+        None => exe_path.parent().unwrap_or(&exe_path).to_path_buf(),
+    };
+
+    if hook.run_as_admin {
+        let exe_owned = exe_path.clone();
+        let wd_owned = working_dir.clone();
+        let args_owned = hook.args.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::platform::process::launch_elevated_with_raw_args(
+                &exe_owned,
+                &wd_owned,
+                args_owned.as_deref(),
+            )
+            .map_err(|error| {
+                AppError::Io(format!("Failed to start elevated pre-launch hook: {error}"))
+            })
+        })
+        .await
+        .map_err(|error| AppError::Internal(format!("Pre-launch hook task failed: {error}")))??;
+        return Ok(());
+    }
+
+    let mut command = tokio::process::Command::new(&exe_path);
+    command.current_dir(&working_dir);
+    if let Some(ref args_str) = hook.args {
+        apply_tokio_launch_arguments(&mut command, args_str);
+    }
+
+    let mut child = command.spawn().map_err(|error| {
+        AppError::Io(format!(
+            "Failed to spawn pre-launch hook '{}': {error}",
+            exe_path.display()
+        ))
+    })?;
+
+    if !hook.wait_for_exit {
+        return Ok(());
+    }
+
+    let timeout = std::time::Duration::from_secs(u64::from(hook.timeout_secs));
+    match tokio::time::timeout(timeout, child.wait()).await {
+        Ok(Ok(status)) if status.success() => Ok(()),
+        Ok(Ok(status)) => Err(AppError::Io(format!(
+            "Pre-launch hook exited with status {status}"
+        ))),
+        Ok(Err(error)) => Err(AppError::Io(format!(
+            "Failed waiting for pre-launch hook: {error}"
+        ))),
+        Err(_) => {
+            let _ = child.kill().await;
+            Err(AppError::Io(format!(
+                "Pre-launch hook timed out after {} seconds",
+                hook.timeout_secs
+            )))
+        }
+    }
+}
+
+pub(crate) fn validate_pre_launch_executable(path: &Path) -> Result<(), AppError> {
+    if !path.is_absolute() || is_unc_or_device_path(path) {
+        return Err(AppError::Validation(
+            "Pre-launch hook must use a local absolute executable path.".to_string(),
+        ));
+    }
+    let meta = std::fs::symlink_metadata(path).map_err(|_| {
+        AppError::NotFound(format!(
+            "Pre-launch hook executable not found: {}",
+            path.display()
+        ))
+    })?;
+    if is_symlink_or_reparse(&meta) || !meta.is_file() {
+        return Err(AppError::Validation(
+            "Pre-launch hook must point to a regular, non-symlink executable file.".to_string(),
+        ));
+    }
+    let is_exe = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+    if !is_exe {
+        return Err(AppError::Validation(
+            "Pre-launch hook must be a direct .exe binary (batch scripts and shells are disabled)."
+                .to_string(),
+        ));
+    }
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("cmd.exe"))
+    {
+        return Err(AppError::Validation(
+            "Direct invocation of cmd.exe as a pre-launch hook is forbidden.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn apply_tokio_launch_arguments(command: &mut tokio::process::Command, arguments: &str) {
+    #[cfg(windows)]
+    {
+        command.raw_arg(arguments);
+    }
+    #[cfg(not(windows))]
+    command.args(arguments.split_whitespace());
 }
 
 async fn launch_xxmi_managed_game(game: &GameConfig) -> Result<(), AppError> {
@@ -295,16 +504,37 @@ async fn launch_xxmi_managed_game(game: &GameConfig) -> Result<(), AppError> {
             AppError::Validation("XXMI launcher is not configured for this game.".to_string())
         })?
         .clone();
-    ensure_executable_file(&launcher_path, "XXMI launcher")?;
+    ensure_executable_file(&launcher_path, "XXMI launcher", false)?;
 
     let launcher_dir = launcher_path
         .parent()
         .unwrap_or(&launcher_path)
         .to_path_buf();
-    let args = xxmi_launch_args(game.game_type);
+    let custom_args = game
+        .launch_args
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    if let Some(ref raw_args) = custom_args {
+        validate_launch_arguments(raw_args)?;
+    }
+    let default_args = xxmi_launch_args(game.game_type);
     tokio::task::spawn_blocking(move || {
-        crate::platform::process::launch_elevated_with_args(&launcher_path, &launcher_dir, &args)
-            .map_err(|error| AppError::Io(format!("Failed to start XXMI launcher: {error}")))
+        if let Some(raw_args) = custom_args {
+            crate::platform::process::launch_elevated_with_raw_args(
+                &launcher_path,
+                &launcher_dir,
+                Some(&raw_args),
+            )
+        } else {
+            crate::platform::process::launch_elevated_with_args(
+                &launcher_path,
+                &launcher_dir,
+                &default_args,
+            )
+        }
+        .map_err(|error| AppError::Io(format!("Failed to start XXMI launcher: {error}")))
     })
     .await
     .map_err(|error| AppError::Internal(format!("Launch task failed: {error}")))??;
@@ -329,10 +559,10 @@ async fn launch_standalone_game(game: &GameConfig) -> Result<(), AppError> {
                 .to_string(),
         )
     })?;
-    ensure_executable_file(game_path, "Game executable")?;
+    ensure_executable_file(game_path, "Game executable", true)?;
 
     if let Some(launcher_path) = &game.loader_exe {
-        ensure_executable_file(launcher_path, "Loader")?;
+        ensure_executable_file(launcher_path, "Loader", false)?;
 
         let probe_path = launcher_path.clone();
         let is_loader_running = tokio::task::spawn_blocking(move || {
@@ -376,7 +606,7 @@ async fn launch_standalone_game(game: &GameConfig) -> Result<(), AppError> {
                     .map_err(|error| AppError::Io(format!("Failed to start loader: {error}")))?;
             }
 
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            wait_for_loader_startup(launcher_path).await;
         }
     }
 
@@ -384,22 +614,82 @@ async fn launch_standalone_game(game: &GameConfig) -> Result<(), AppError> {
     log::info!("Starting Game: {}", normalized_game_path.display());
     let game_dir = normalized_game_path
         .parent()
-        .unwrap_or(&normalized_game_path);
+        .unwrap_or(&normalized_game_path)
+        .to_path_buf();
+
+    let is_script = normalized_game_path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("bat") || ext.eq_ignore_ascii_case("cmd"));
+    let custom_args = game
+        .launch_args
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(args_str) = custom_args {
+        validate_launch_arguments_for_target(args_str, is_script)?;
+    }
+
+    if normalized_game_path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+    {
+        if custom_args.is_some() {
+            return Err(AppError::Validation(
+                "Custom launch arguments are not supported for .lnk game shortcuts.".to_string(),
+            ));
+        }
+        tokio::task::spawn_blocking(move || {
+            crate::platform::process::open_path(&normalized_game_path)
+                .map_err(|e| AppError::Io(format!("Failed to start game shortcut: {e}")))
+        })
+        .await
+        .map_err(|error| AppError::Internal(format!("Launch task failed: {error}")))??;
+        return Ok(());
+    }
 
     let mut cmd = std::process::Command::new(&normalized_game_path);
-    cmd.current_dir(game_dir);
+    cmd.current_dir(&game_dir);
 
     // Apply args
-    if let Some(args_str) = &game.launch_args {
-        if !args_str.trim().is_empty() {
-            apply_launch_arguments(&mut cmd, args_str);
-        }
+    if let Some(trimmed) = custom_args {
+        apply_launch_arguments(&mut cmd, trimmed);
     }
 
     cmd.spawn()
         .map_err(|e| AppError::Io(format!("Failed to start game: {e}")))?;
 
     Ok(())
+}
+
+async fn wait_for_loader_startup(launcher_path: &Path) {
+    use sysinfo::System;
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(2500);
+    while tokio::time::Instant::now() < deadline {
+        let probe_path = launcher_path.to_path_buf();
+        let running = tokio::task::spawn_blocking(move || {
+            let mut sys = System::new();
+            sys.refresh_processes_specifics(
+                sysinfo::ProcessesToUpdate::All,
+                true,
+                sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::OnlyIfNotSet),
+            );
+            configured_loader_is_running(
+                &probe_path,
+                sys.processes().values().filter_map(|process| process.exe()),
+            )
+            .unwrap_or(false)
+        })
+        .await
+        .unwrap_or(false);
+
+        if running {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
 }
 
 fn configured_loader_is_running<'a>(
@@ -413,6 +703,33 @@ fn configured_loader_is_running<'a>(
     }))
 }
 
+fn validate_launch_arguments(arguments: &str) -> Result<(), AppError> {
+    validate_launch_arguments_for_target(arguments, false)
+}
+
+fn validate_launch_arguments_for_target(arguments: &str, is_script: bool) -> Result<(), AppError> {
+    if arguments.chars().any(char::is_control) {
+        return Err(AppError::Validation(
+            "Launch arguments cannot contain control characters, newlines, or NUL bytes."
+                .to_string(),
+        ));
+    }
+    if is_script
+        && arguments.chars().any(|ch| {
+            matches!(
+                ch,
+                '&' | '|' | ';' | '<' | '>' | '^' | '%' | '`' | '$' | '(' | ')'
+            )
+        })
+    {
+        return Err(AppError::Validation(
+            "Launch arguments for .bat/.cmd targets cannot contain shell metacharacters."
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
 fn apply_launch_arguments(command: &mut std::process::Command, arguments: &str) {
     #[cfg(windows)]
     {
@@ -423,21 +740,47 @@ fn apply_launch_arguments(command: &mut std::process::Command, arguments: &str) 
     command.args(arguments.split_whitespace());
 }
 
-fn ensure_executable_file(path: &Path, label: &str) -> Result<(), AppError> {
-    if !path.is_file() {
-        return Err(AppError::NotFound(format!(
-            "{label} executable not found at: {}",
+fn ensure_executable_file(path: &Path, label: &str, allow_scripts: bool) -> Result<(), AppError> {
+    if is_unc_or_device_path(path) {
+        return Err(AppError::Validation(format!(
+            "{label} must be a local path, not a UNC or device path: {}",
             path.display()
         )));
     }
-    if !path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
-    {
+    let meta = std::fs::symlink_metadata(path).map_err(|_| {
+        AppError::NotFound(format!(
+            "{label} executable not found at: {}",
+            path.display()
+        ))
+    })?;
+    if is_symlink_or_reparse(&meta) || !meta.is_file() {
         return Err(AppError::Validation(format!(
-            "{label} must be a .exe file: {}",
+            "{label} must point to a regular, non-symlink file: {}",
             path.display()
         )));
+    }
+    let valid_ext = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("exe")
+                || (allow_scripts
+                    && (ext.eq_ignore_ascii_case("lnk")
+                        || ext.eq_ignore_ascii_case("bat")
+                        || ext.eq_ignore_ascii_case("cmd")))
+        });
+    if !valid_ext {
+        return Err(AppError::Validation(if allow_scripts {
+            format!(
+                "{label} must be a .exe, .lnk, .bat, or .cmd file: {}",
+                path.display()
+            )
+        } else {
+            format!(
+                "{label} must be a .exe file for elevated launch: {}",
+                path.display()
+            )
+        }));
     }
 
     Ok(())

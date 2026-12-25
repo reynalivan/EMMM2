@@ -259,7 +259,7 @@ async fn apply_collection_converges_mixed_parent_and_child_state_to_clean() {
     assert_eq!(runtime.current_signature, target.signature.unwrap());
     assert_eq!(
         runtime.runtime_status,
-        crate::modules::workspace::domain::runtime_state::RuntimeStatus::Clean
+        crate::modules::workspace::api::domain::runtime_state::RuntimeStatus::Clean
     );
 }
 
@@ -317,7 +317,7 @@ async fn active_pointer_failure_keeps_the_apply_task_pending_for_recovery() {
     .expect_err("injected active pointer write must fail");
 
     let tasks =
-        crate::modules::workspace::adapters::sqlite::task::get_all_pending_tasks_global(&ctx.pool)
+        crate::modules::workspace::api::sqlite::task::get_all_pending_tasks_global(&ctx.pool)
             .await
             .expect("load pending recovery tasks");
     let task = tasks
@@ -394,7 +394,7 @@ async fn pending_apply_rejects_another_apply_before_draft_capture() {
         .expect("load draft")
         .expect("draft exists")
         .signature;
-    crate::modules::workspace::adapters::sqlite::task::create_task(
+    crate::modules::workspace::api::sqlite::task::create_task(
         &ctx.pool,
         "existing-apply",
         "game-open-apply",

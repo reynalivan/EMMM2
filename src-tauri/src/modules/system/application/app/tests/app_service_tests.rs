@@ -1,7 +1,8 @@
-use crate::modules::games::domain::models::ConfigStatus;
-use crate::modules::games::domain::models::GameType;
+use crate::modules::games::api::domain::models::ConfigStatus;
+use crate::modules::games::api::domain::models::GameType;
 use crate::modules::system::application::app::app_service::{
-    check_config_status, database_is_corrupt, quarantine_database_files, reset_database_service,
+    check_config_status, database_is_corrupt, is_sqlite_corruption_error,
+    quarantine_database_files, reset_database_service, unique_quarantine_backup_path,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use std::fs;
@@ -168,4 +169,30 @@ async fn healthy_database_is_not_classified_as_corrupt() {
     pool.close().await;
 
     assert!(!database_is_corrupt(&database).await);
+}
+
+#[tokio::test]
+async fn corrupt_database_header_and_backup_collision_are_handled() {
+    let temp = TempDir::new().expect("temporary database root should create");
+    let database = temp.path().join("app.db");
+    std::fs::write(&database, b"corrupted non-sqlite header bytes").expect("write corrupt header");
+
+    assert!(database_is_corrupt(&database).await);
+
+    let err = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&database)
+            .read_only(true),
+    )
+    .await
+    .err();
+    if let Some(sqlx_err) = err {
+        let _ = is_sqlite_corruption_error(&sqlx_err);
+    }
+
+    let ts = 1700000000;
+    let first = unique_quarantine_backup_path(temp.path(), ts);
+    std::fs::write(&first, b"existing").expect("seed existing quarantine file");
+    let second = unique_quarantine_backup_path(temp.path(), ts);
+    assert_ne!(first, second);
 }

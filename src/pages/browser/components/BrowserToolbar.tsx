@@ -1,11 +1,12 @@
 import {
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Cookie,
   ExternalLink,
   History,
+  Home,
   LockKeyhole,
-  LoaderCircle,
   MoreHorizontal,
   Plus,
   RotateCcw,
@@ -34,9 +35,15 @@ interface BrowserToolbarProps {
   isRefreshing: boolean;
   isMoreMenuOpen: boolean;
   onMoreMenuOpenChange: (isOpen: boolean) => void;
+  isSiteInfoOpen?: boolean;
+  onSiteInfoOpenChange?: (isOpen: boolean) => void;
+  existingPageDownloadStatus?: 'finished' | 'imported' | null;
+  onOpenDownloads?: () => void;
   onGoBack: () => void;
   onGoForward: () => void;
   onReload: () => void;
+  onGoHome?: () => void;
+  hasHomepage?: boolean;
   onToggleBookmark: () => void;
 }
 
@@ -48,13 +55,18 @@ export function BrowserToolbar({
   activeTabUrl,
   isNewTab,
   isBookmarked,
-  isNavigating,
   isRefreshing,
   isMoreMenuOpen,
   onMoreMenuOpenChange,
+  isSiteInfoOpen = false,
+  onSiteInfoOpenChange,
+  existingPageDownloadStatus = null,
+  onOpenDownloads,
   onGoBack,
   onGoForward,
   onReload,
+  onGoHome,
+  hasHomepage = false,
   onToggleBookmark,
 }: BrowserToolbarProps) {
   const { t } = useTranslation(['browser']);
@@ -108,39 +120,51 @@ export function BrowserToolbar({
         >
           <RotateCcw size={16} className={isRefreshing ? 'animate-spin' : ''} />
         </button>
+        <button
+          id="browser-home-btn"
+          type="button"
+          className="btn btn-ghost btn-sm btn-square relative"
+          title={t('tabs.home')}
+          aria-label={t('tabs.home')}
+          onClick={onGoHome}
+          disabled={!hasHomepage}
+        >
+          <Home size={16} />
+        </button>
       </div>
 
       <form
         onSubmit={onUrlSubmit}
-        className="order-3 flex basis-full sm:order-none sm:basis-auto sm:flex-1"
+        className="order-3 flex min-w-0 basis-full sm:order-none sm:basis-auto sm:flex-1"
       >
         <div className="relative min-w-0 flex-1">
           {security && (
-            <span
-              className="pointer-events-none absolute inset-y-0 left-3 z-10 flex items-center"
-              title={security.domain}
+            <button
+              id="browser-site-info-trigger"
+              type="button"
+              className="btn btn-ghost btn-xs btn-square absolute inset-y-0 left-1 z-10 my-auto"
+              title={security.domain || t('tabs.site_info')}
               aria-label={
                 security.secure ? t('tabs.secure_connection') : t('tabs.insecure_connection')
               }
+              aria-expanded={isSiteInfoOpen}
+              disabled={!hasActiveWebview || !onSiteInfoOpenChange}
+              onClick={() => onSiteInfoOpenChange?.(!isSiteInfoOpen)}
             >
-              {isNavigating ? (
-                <LoaderCircle
-                  size={14}
-                  className="animate-spin text-primary"
-                  aria-label={t('tabs.loading')}
-                />
-              ) : security.secure ? (
+              {security.secure ? (
                 <LockKeyhole size={14} className="text-success" />
               ) : (
                 <TriangleAlert size={14} className="text-warning" />
               )}
-            </span>
+            </button>
           )}
           {formattedAddress && !isEditingAddress ? (
             <button
               id="browser-url-input"
               type="button"
-              className="input input-sm input-bordered flex w-full items-center gap-0 overflow-hidden pl-9 pr-10 text-left"
+              className={`input input-sm input-bordered flex w-full items-center gap-0 overflow-hidden pl-9 text-left ${
+                existingPageDownloadStatus && hasActiveWebview ? 'pr-32' : 'pr-10'
+              }`}
               aria-label={urlInput}
               title={urlInput}
               onFocus={startEditingAddress}
@@ -158,27 +182,55 @@ export function BrowserToolbar({
               ref={addressInputRef}
               id="browser-url-input"
               type="text"
-              className="input input-sm input-bordered w-full pl-9 pr-10 font-mono text-sm"
+              className={`input input-sm input-bordered w-full pl-9 font-mono text-sm ${
+                existingPageDownloadStatus && hasActiveWebview ? 'pr-32' : 'pr-10'
+              }`}
               placeholder={t('tabs.url_placeholder')}
               value={urlInput}
               onFocus={startEditingAddress}
               onBlur={() => setIsEditingAddress(false)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onUrlInputChange(activeTabUrl ?? '');
+                  setIsEditingAddress(false);
+                  event.currentTarget.blur();
+                }
+              }}
               onChange={(event) => onUrlInputChange(event.target.value)}
             />
           )}
-          <button
-            type="button"
-            className={`btn btn-ghost btn-xs btn-square absolute inset-y-0 right-1 my-auto ${
-              isBookmarked ? 'text-primary' : 'text-base-content/55'
-            }`}
-            title={t(isBookmarked ? 'tabs.remove_bookmark' : 'tabs.add_bookmark')}
-            aria-label={t(isBookmarked ? 'tabs.remove_bookmark' : 'tabs.add_bookmark')}
-            aria-pressed={isBookmarked}
-            disabled={!hasActiveWebview}
-            onClick={onToggleBookmark}
-          >
-            <Star size={16} className={isBookmarked ? 'fill-current' : ''} />
-          </button>
+          <div className="absolute inset-y-0 right-1 flex items-center gap-0.5">
+            {existingPageDownloadStatus && hasActiveWebview && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs gap-1 px-1.5 text-[11px] font-medium text-success"
+                onClick={onOpenDownloads}
+                title={t('tabs.open_downloads')}
+              >
+                <CheckCircle2 size={12} />
+                <span className="hidden md:inline">
+                  {existingPageDownloadStatus === 'imported'
+                    ? t('tabs.already_imported')
+                    : t('tabs.already_downloaded')}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              className={`btn btn-ghost btn-xs btn-square ${
+                isBookmarked ? 'text-primary' : 'text-base-content/55'
+              }`}
+              title={t(isBookmarked ? 'tabs.remove_bookmark' : 'tabs.add_bookmark')}
+              aria-label={t(isBookmarked ? 'tabs.remove_bookmark' : 'tabs.add_bookmark')}
+              aria-pressed={isBookmarked}
+              disabled={!hasActiveWebview}
+              onClick={onToggleBookmark}
+            >
+              <Star size={16} className={isBookmarked ? 'fill-current' : ''} />
+            </button>
+          </div>
         </div>
       </form>
 

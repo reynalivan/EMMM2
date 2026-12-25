@@ -17,7 +17,7 @@ vi.mock('../state/workspaceDialogs', () => ({ openWorkspaceFileInUseDialog: mock
 vi.mock('@/app/store', () => ({
   useAppStore: { getState: () => ({ activeGameId: mocks.activeGameId }) },
 }));
-vi.mock('@/shared/lib/i18n', () => ({ default: { t: (key: string) => key } }));
+vi.mock('@/shared/i18n/config', () => ({ default: { t: (key: string) => key } }));
 
 const lockError = (path: string, id: string) => ({
   type: 'FileLock',
@@ -164,5 +164,44 @@ describe('file lock replay ownership', () => {
     expect(last).not.toHaveBeenCalled();
     await expect(dialog.onRetry('B')).rejects.toBeInstanceOf(FileLockRecoveryCancelled);
     expect(blocked).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves non-lock failed paths when keeping the bulk recovery dialog open', async () => {
+    const variables = { paths: ['C:/Mods/A', 'C:/Mods/B'], gameId: 'game' };
+    const retry = vi
+      .fn()
+      .mockResolvedValueOnce({
+        success: [],
+        failures: [
+          { path: 'C:/Mods/A', error: new Error('Permission denied') },
+          { path: 'C:/Mods/B', error: lockError('C:/Mods/B', 'new-B') },
+        ],
+      })
+      .mockResolvedValueOnce({
+        success: ['C:/Mods/A', 'C:/Mods/B'],
+        failures: [],
+      });
+
+    openBulkFileInUseRetryDialog(
+      {
+        success: [],
+        failures: [
+          { path: 'C:/Mods/A', error: lockError('C:/Mods/A', 'A') },
+          { path: 'C:/Mods/B', error: lockError('C:/Mods/B', 'B') },
+        ],
+      },
+      variables,
+      retry,
+    );
+
+    const onRetry = mocks.open.mock.calls[0][0].onRetry;
+    await expect(onRetry('A')).rejects.toEqual(lockError('C:/Mods/B', 'new-B'));
+    await onRetry('new-B');
+
+    expect(retry).toHaveBeenNthCalledWith(2, {
+      ...variables,
+      paths: ['C:/Mods/A', 'C:/Mods/B'],
+      recoveryIds: ['new-B'],
+    });
   });
 });

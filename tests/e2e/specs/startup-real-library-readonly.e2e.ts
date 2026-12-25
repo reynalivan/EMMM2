@@ -45,6 +45,7 @@ async function observeCoreReady() {
             meta_filters: null,
             sort_by: null,
             status_filter: null,
+            has_updates_only: null,
           },
           selected_object_folder_path: null,
           explorer_sub_path: null,

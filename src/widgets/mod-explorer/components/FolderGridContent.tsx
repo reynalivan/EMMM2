@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { CheckSquare, FolderOpen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import FolderCard from './FolderCard';
+import { FolderCard3d, FolderCard3dMediaLayer } from './FolderCard3d';
 import FolderListRow from './FolderListRow';
 import { cn } from '../../../shared/lib/utils';
 import {
@@ -9,6 +11,7 @@ import {
   ContextMenuSeparator,
 } from '../../../shared/ui/components/ui/ContextMenu';
 import { isFolderConflictProtected, normalizeWorkspacePath } from '@/features/workspace-runtime';
+import type { WorkspaceExplorerNode } from '@/entities/workspace';
 import type { useFolderGrid } from '../hooks/useFolderGrid';
 
 type FolderGridModel = ReturnType<typeof useFolderGrid>;
@@ -17,22 +20,39 @@ interface FolderGridContentProps {
   model: FolderGridModel;
   visibleFolders: FolderGridModel['sortedFolders'];
   conflictPathSet: Set<string>;
+  updatePathSet?: Set<string>;
   folderConflictScopes: string[];
   mutationsDisabled: boolean;
   switchDisabled: boolean;
-  onSelectAll: () => void;
+  onSelectAll?: () => void;
+  onToggleEnabled?: (folder: WorkspaceExplorerNode) => void;
+  onInspectConflicts?: (folder: WorkspaceExplorerNode) => void;
+  safeModeActive?: boolean;
+  webGpuAvailable?: boolean;
+  snapshotUrls?: Record<string, string>;
+  renderLiveCard3d?: (folder: WorkspaceExplorerNode) => React.ReactNode;
+  onOpenStudio?: (folder: WorkspaceExplorerNode) => void;
 }
 
 export default function FolderGridContent({
   model,
   visibleFolders,
   conflictPathSet,
+  updatePathSet,
   folderConflictScopes,
   mutationsDisabled,
   switchDisabled,
   onSelectAll,
+  onToggleEnabled,
+  onInspectConflicts,
+  safeModeActive = false,
+  webGpuAvailable = false,
+  snapshotUrls,
+  renderLiveCard3d,
+  onOpenStudio,
 }: FolderGridContentProps) {
   const { t } = useTranslation(['grid']);
+  const [liveCard3dPath, setLiveCard3dPath] = useState<string | null>(null);
   const {
     parentRef,
     virtualItems,
@@ -40,6 +60,10 @@ export default function FolderGridContent({
     columnCount,
     cardWidth,
     isGridView,
+    isCompactView,
+    isCards3dView,
+    hoveredImageTargetPath,
+    handleDropCoverImageUrl,
     isPlaceholderData,
     isLoading,
     isError,
@@ -82,7 +106,7 @@ export default function FolderGridContent({
           <ContextMenuItem
             icon={CheckSquare}
             onClick={onSelectAll}
-            disabled={visibleFolders.length === 0}
+            disabled={!onSelectAll || visibleFolders.length === 0}
           >
             {t('context.select_all')}
           </ContextMenuItem>
@@ -114,6 +138,49 @@ export default function FolderGridContent({
           style={{ height: `${totalSize}px` }}
         >
           {virtualItems.map((virtualRow) => {
+            const sharedItemProps = (folder: WorkspaceExplorerNode) => {
+              const protectedByConflict = isFolderConflictProtected(
+                folder.path,
+                folderConflictScopes,
+              );
+              const isSelected = isPathSelected(folder.path);
+              return {
+                protectedByConflict,
+                itemProps: {
+                  isSelected,
+                  isActive: selectedModPath === folder.path,
+                  onNavigate: handleNavigate,
+                  onActivate: activateGridItem,
+                  toggleSelection: toggleGridSelection,
+                  onToggleEnabled: onToggleEnabled ?? handleToggleEnabledGuarded,
+                  onToggleFavorite: handleToggleFavorite,
+                  onEnableOnlyThis: handleEnableOnlyThis,
+                  onRename: handleRenameRequest,
+                  onDelete: handleDeleteRequest,
+                  selectionSize: isSelected ? selectedCount : 0,
+                  onBulkToggle: handleBulkToggle,
+                  onBulkDelete: handleBulkDeleteRequest,
+                  onBulkTag: handleBulkTagRequest,
+                  onBulkFavorite: handleBulkFavorite,
+                  onBulkSafe: handleBulkSafe,
+                  onBulkPin: handleBulkPin,
+                  onBulkMoveToObject: handleBulkMoveToObject,
+                  onOpenMoveDialog: openMoveDialog,
+                  onToggleSafe: handleToggleSafeRequest,
+                  onSyncWithDb: handleSyncWithDb,
+                  onInspectConflicts,
+                  hasConflict: conflictPathSet.has(normalizeWorkspacePath(folder.path)),
+                  hasUpdate: updatePathSet?.has(normalizeWorkspacePath(folder.path)) ?? false,
+                  hasFolderNameConflict: protectedByConflict,
+                  isLockedByParent: !!ancestorDisabledBy,
+                  switchDisabled: switchDisabled || protectedByConflict,
+                  pendingDesiredEnabled: getFolderPendingDesiredEnabled(folder),
+                  isSwitchBusy: isFolderSwitchPending(folder),
+                  mutationsDisabled: mutationsDisabled || protectedByConflict,
+                },
+              };
+            };
+
             if (isGridView) {
               const fromIndex = virtualRow.index * columnCount;
               const toIndex = Math.min(fromIndex + columnCount, visibleFolders.length);
@@ -130,49 +197,51 @@ export default function FolderGridContent({
                   }}
                 >
                   {rowItems.map((folder) => {
-                    const protectedByConflict = isFolderConflictProtected(
-                      folder.path,
-                      folderConflictScopes,
+                    const { itemProps } = sharedItemProps(folder);
+                    const isLiveTarget = isCards3dView && liveCard3dPath === folder.path;
+                    const cardElement = (
+                      <FolderCard
+                        folder={folder}
+                        {...itemProps}
+                        isRenaming={renamingId === folder.path}
+                        onRenameSubmit={handleRenameSubmit}
+                        onRenameCancel={handleRenameCancel}
+                        isFocused={focusedId === folder.path}
+                        compact={isCompactView}
+                        isImageDropTarget={hoveredImageTargetPath === folder.path}
+                        onDropImageUrl={handleDropCoverImageUrl}
+                        mediaOverlay={
+                          isCards3dView ? (
+                            <FolderCard3dMediaLayer
+                              snapshotUrl={snapshotUrls?.[folder.path]}
+                              isLiveTarget={isLiveTarget}
+                              safeModeActive={safeModeActive}
+                              liveViewportSlot={
+                                isLiveTarget && renderLiveCard3d
+                                  ? renderLiveCard3d(folder)
+                                  : undefined
+                              }
+                            />
+                          ) : undefined
+                        }
+                      />
                     );
-                    const folderMutationsDisabled = mutationsDisabled || protectedByConflict;
-                    const isSelected = isPathSelected(folder.path);
                     return (
                       <div key={folder.path} className="h-full min-w-0">
-                        <FolderCard
-                          folder={folder}
-                          isSelected={isSelected}
-                          isActive={selectedModPath === folder.path}
-                          onNavigate={handleNavigate}
-                          onActivate={activateGridItem}
-                          toggleSelection={toggleGridSelection}
-                          onToggleEnabled={handleToggleEnabledGuarded}
-                          onToggleFavorite={handleToggleFavorite}
-                          onEnableOnlyThis={handleEnableOnlyThis}
-                          isRenaming={renamingId === folder.path}
-                          onRenameSubmit={handleRenameSubmit}
-                          onRenameCancel={handleRenameCancel}
-                          onRename={handleRenameRequest}
-                          onDelete={handleDeleteRequest}
-                          isFocused={focusedId === folder.path}
-                          selectionSize={isSelected ? selectedCount : 0}
-                          onBulkToggle={handleBulkToggle}
-                          onBulkDelete={handleBulkDeleteRequest}
-                          onBulkTag={handleBulkTagRequest}
-                          onBulkFavorite={handleBulkFavorite}
-                          onBulkSafe={handleBulkSafe}
-                          onBulkPin={handleBulkPin}
-                          onBulkMoveToObject={handleBulkMoveToObject}
-                          onOpenMoveDialog={openMoveDialog}
-                          onToggleSafe={handleToggleSafeRequest}
-                          onSyncWithDb={handleSyncWithDb}
-                          hasConflict={conflictPathSet.has(normalizeWorkspacePath(folder.path))}
-                          hasFolderNameConflict={protectedByConflict}
-                          isLockedByParent={!!ancestorDisabledBy}
-                          switchDisabled={switchDisabled || protectedByConflict}
-                          pendingDesiredEnabled={getFolderPendingDesiredEnabled(folder)}
-                          isSwitchBusy={isFolderSwitchPending(folder)}
-                          mutationsDisabled={folderMutationsDisabled}
-                        />
+                        {isCards3dView ? (
+                          <FolderCard3d
+                            folder={folder}
+                            isLiveTarget={isLiveTarget}
+                            safeModeActive={safeModeActive}
+                            webGpuAvailable={webGpuAvailable}
+                            onRequestLive={setLiveCard3dPath}
+                            onOpenStudio={(target) => onOpenStudio?.(target)}
+                          >
+                            {cardElement}
+                          </FolderCard3d>
+                        ) : (
+                          cardElement
+                        )}
                       </div>
                     );
                   })}
@@ -185,12 +254,7 @@ export default function FolderGridContent({
               return null;
             }
 
-            const protectedByConflict = isFolderConflictProtected(
-              folder.path,
-              folderConflictScopes,
-            );
-            const folderMutationsDisabled = mutationsDisabled || protectedByConflict;
-            const isSelected = isPathSelected(folder.path);
+            const { itemProps } = sharedItemProps(folder);
             return (
               <div
                 key={folder.path}
@@ -200,35 +264,7 @@ export default function FolderGridContent({
                   transform: `translateY(${virtualRow.start}px)`,
                 }}
               >
-                <FolderListRow
-                  item={folder}
-                  isSelected={isSelected}
-                  isActive={selectedModPath === folder.path}
-                  onActivate={activateGridItem}
-                  toggleSelection={toggleGridSelection}
-                  onToggleEnabled={handleToggleEnabledGuarded}
-                  selectionSize={isSelected ? selectedCount : 0}
-                  onBulkToggle={handleBulkToggle}
-                  onBulkDelete={handleBulkDeleteRequest}
-                  onBulkTag={handleBulkTagRequest}
-                  onBulkFavorite={handleBulkFavorite}
-                  onBulkSafe={handleBulkSafe}
-                  onBulkPin={handleBulkPin}
-                  onBulkMoveToObject={handleBulkMoveToObject}
-                  onRename={handleRenameRequest}
-                  onDelete={handleDeleteRequest}
-                  onToggleFavorite={handleToggleFavorite}
-                  onEnableOnlyThis={handleEnableOnlyThis}
-                  onOpenMoveDialog={openMoveDialog}
-                  onToggleSafe={handleToggleSafeRequest}
-                  onSyncWithDb={handleSyncWithDb}
-                  hasConflict={conflictPathSet.has(normalizeWorkspacePath(folder.path))}
-                  hasFolderNameConflict={protectedByConflict}
-                  switchDisabled={switchDisabled || protectedByConflict}
-                  pendingDesiredEnabled={getFolderPendingDesiredEnabled(folder)}
-                  isSwitchBusy={isFolderSwitchPending(folder)}
-                  mutationsDisabled={folderMutationsDisabled}
-                />
+                <FolderListRow item={folder} {...itemProps} />
               </div>
             );
           })}

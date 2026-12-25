@@ -1,7 +1,6 @@
 {
   "title": "Set up your mod library",
   "subtitle": "Manage mods for 3DMigoto games",
-  "get_started": "Get Started",
   "demo": {
     "aria_label": "Example mod workspace",
     "pause": "Pause demo",

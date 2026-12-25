@@ -15,10 +15,13 @@ import scannerEn from '../shared/i18n/locales/en/scanner.json';
 import settingsEn from '../shared/i18n/locales/en/settings.json';
 import welcomeEn from '../shared/i18n/locales/en/welcome.json';
 import modInboxEn from '../shared/i18n/locales/en/mod_inbox.json';
+import discoverEn from '../shared/i18n/locales/en/discover.json';
+import historyEn from '../shared/i18n/locales/en/history.json';
 
 // Mock Tauri API globally
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
+  convertFileSrc: vi.fn((path: string) => path),
 }));
 
 vi.mock('@tauri-apps/api/event', () => ({
@@ -26,10 +29,9 @@ vi.mock('@tauri-apps/api/event', () => ({
   emit: vi.fn(),
 }));
 
-// NOTE: there is deliberately no global mock of `src/lib/bindings` here. The
-// project has no `@/` path alias, so tests that need `commands` stubbed mock
-// the module by its relative path themselves — keep it that way, a global stub
-// would silently absorb calls the test meant to assert on.
+// NOTE: there is deliberately no global mock of `src/shared/api/tauri/bindings`
+// here. Tests that need `commands` stubbed mock `@/shared/api/tauri/bindings`
+// themselves — a global stub would silently absorb calls the test meant to assert on.
 
 // Mock lucide-react dynamically
 vi.mock('lucide-react', async (importOriginal) => {
@@ -43,18 +45,6 @@ vi.mock('lucide-react', async (importOriginal) => {
   return mockExports;
 });
 
-vi.mock('@tanstack/react-query', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@tanstack/react-query')>();
-  return {
-    ...actual,
-    useQuery: vi.fn().mockReturnValue({ data: null, isLoading: false, error: null }),
-    useMutation: vi
-      .fn()
-      .mockReturnValue({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
-    useQueryClient: vi.fn().mockReturnValue({ invalidateQueries: vi.fn(), setQueryData: vi.fn() }),
-  };
-});
-
 vi.mock('@tauri-apps/plugin-log', () => ({
   info: vi.fn(),
   warn: vi.fn(),
@@ -62,13 +52,6 @@ vi.mock('@tauri-apps/plugin-log', () => ({
   trace: vi.fn(),
   debug: vi.fn(),
   attachConsole: vi.fn(),
-}));
-
-vi.mock('@tauri-apps/plugin-fs', () => ({
-  exists: vi.fn().mockResolvedValue(true),
-  mkdir: vi.fn().mockResolvedValue(undefined),
-  readFile: vi.fn().mockResolvedValue(new Uint8Array()),
-  writeFile: vi.fn().mockResolvedValue(undefined),
 }));
 
 // Mock ResizeObserver for JSDOM
@@ -121,6 +104,7 @@ type NamespaceInput = string | readonly string[] | undefined;
 
 const englishResources: Record<string, TranslationNode> = {
   browser: browserEn,
+  discover: discoverEn,
   collections: collectionsEn,
   common: commonEn,
   dashboard: dashboardEn,
@@ -134,6 +118,7 @@ const englishResources: Record<string, TranslationNode> = {
   settings: settingsEn,
   welcome: welcomeEn,
   mod_inbox: modInboxEn,
+  history: historyEn,
 };
 
 function normalizeNamespaces(namespace: NamespaceInput): string[] {
@@ -264,6 +249,7 @@ function createMockMotionElement(tag: string) {
 vi.mock('motion/react', () => ({
   motion: {
     div: createMockMotionElement('div'),
+    aside: createMockMotionElement('aside'),
     button: createMockMotionElement('button'),
     label: createMockMotionElement('label'),
     span: createMockMotionElement('span'),

@@ -46,7 +46,23 @@ export async function mountHotkeyNoticeRenderer(
     const panel = document.createElement('section');
     panel.className = 'game-hotkey-notice';
     panel.setAttribute('role', 'status');
-    panel.append(text('p', 'notice-title', `${candidate.game_name} · ${view.title}`));
+    const header = document.createElement('div');
+    header.className = 'notice-header';
+    header.append(text('p', 'notice-title', `${candidate.game_name} · ${view.title}`));
+    const pillClass =
+      candidate.kind === 'failed'
+        ? 'notice-pill notice-pill-error'
+        : candidate.safe_mode
+          ? 'notice-pill notice-pill-warn'
+          : 'notice-pill';
+    header.append(
+      text(
+        'span',
+        pillClass,
+        candidate.safe_mode ? 'SAFE MODE' : candidate.kind === 'failed' ? 'ERROR' : 'LIVE',
+      ),
+    );
+    panel.append(header);
     panel.append(text('p', 'notice-primary', view.primary));
     if (view.origin) panel.append(text('p', 'notice-origin', view.origin));
     panel.append(text('p', 'notice-detail', view.detail));

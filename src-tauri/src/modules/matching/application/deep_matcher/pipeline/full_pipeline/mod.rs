@@ -1,10 +1,8 @@
 //! Full-scoring pipeline, split by concern. Public API is unchanged.
 
-mod forced;
 mod full_match;
-mod scoring_stages;
+pub(super) mod scoring_stages;
 
-pub use forced::*;
 pub use full_match::*;
 
 #[cfg(test)]

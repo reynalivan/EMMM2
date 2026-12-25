@@ -208,12 +208,12 @@ async fn typed_event_for(receiver: &mut WatchEventReceiver, paths: &[&Path]) {
                 ModWatchEvent::Renamed { from, to }
                     if keys.contains(&from) || keys.contains(&to) =>
                 {
-                    break
+                    break;
                 }
                 ModWatchEvent::Created(path) | ModWatchEvent::Removed(path)
                     if keys.contains(&path) =>
                 {
-                    break
+                    break;
                 }
                 ModWatchEvent::Error(_) => break,
                 _ => {}

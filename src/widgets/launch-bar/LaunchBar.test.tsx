@@ -7,6 +7,7 @@ import { LaunchMenuTargetContext } from '@/shared/ui/components/layout/LaunchMen
 
 const launchConfiguredGame = vi.fn();
 const toastError = vi.fn();
+const openConflictModal = vi.fn();
 let activeConflicts: ConflictInfo[] = [];
 let ignoredConflictGroupKeys: string[] = [];
 let workspaceView = 'mods';
@@ -18,8 +19,16 @@ let activeGame: Pick<GameConfig, 'id' | 'game_exe' | 'launch_mode'> | null = {
   launch_mode: 'standalone',
 };
 
+vi.mock('@/entities/settings', () => ({
+  useSettings: () => ({ settings: { external_tools: { custom_tools: [] } } }),
+}));
 vi.mock('@/entities/game', () => ({
   useActiveGame: vi.fn(() => ({ activeGame })),
+  useRunningGameIds: vi.fn(() => ({
+    runningGameIds: new Set<string>(),
+    isGameRunning: () => false,
+    isLoading: false,
+  })),
   launchConfiguredGame: (...args: unknown[]) => launchConfiguredGame(...args),
   requiresGameExecutable: (game: Pick<GameConfig, 'game_exe' | 'launch_mode'>) =>
     game.launch_mode !== 'xxmi_managed' && !game.game_exe?.trim(),
@@ -57,7 +66,13 @@ vi.mock('@/app/store', () => ({
 }));
 vi.mock('@/shared/ui/toast', () => ({
   toast: { error: (...args: unknown[]) => toastError(...args) },
-  useToastStore: { getState: vi.fn() },
+  useToastStore: Object.assign(
+    vi.fn((selector?: (state: { addToast: ReturnType<typeof vi.fn> }) => unknown) => {
+      const state = { addToast: vi.fn() };
+      return selector ? selector(state) : state;
+    }),
+    { getState: vi.fn(() => ({ addToast: vi.fn() })) },
+  ),
 }));
 vi.mock('@tanstack/react-query', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-query')>()),
@@ -84,8 +99,7 @@ vi.mock('@/features/randomizer', () => ({
   RandomizerModal: () => <div data-testid="randomizer-modal"></div>,
 }));
 vi.mock('@/features/conflict-report', () => ({
-  ConflictModal: ({ open }: { open: boolean }) =>
-    open ? <div data-testid="conflict-modal"></div> : null,
+  openConflictModal: (...args: unknown[]) => openConflictModal(...args),
   buildConflictModSetKey: (modPaths: string[]) => JSON.stringify([...modPaths].sort()),
 }));
 function conflict(hash: string): ConflictInfo {
@@ -113,6 +127,7 @@ describe('LaunchBar', () => {
     };
     launchConfiguredGame.mockReset();
     toastError.mockReset();
+    openConflictModal.mockReset();
     setWorkspaceView.mockReset();
     setSettingsTab.mockReset();
   });
@@ -193,7 +208,7 @@ describe('LaunchBar', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Shared hashes: 0' }));
 
-    expect(screen.getByTestId('conflict-modal')).toBeInTheDocument();
+    expect(openConflictModal).toHaveBeenCalledTimes(1);
   });
 
   it('keeps ignored conflicts reachable from the compact menu', () => {
@@ -209,7 +224,7 @@ describe('LaunchBar', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^Conflicts\s*0$/ }));
 
-    expect(screen.getByTestId('conflict-modal')).toBeInTheDocument();
+    expect(openConflictModal).toHaveBeenCalledTimes(1);
     view.unmount();
     menuTarget.remove();
   });
@@ -232,10 +247,30 @@ describe('LaunchBar', () => {
     expect(screen.queryByRole('button', { name: /shared hashes/i })).not.toBeInTheDocument();
   });
 
-  it('hides the randomizer outside Mods Manager', () => {
+  it('hides the randomizer outside Mods Manager and renders direct Reload button when only 1 action exists', () => {
     workspaceView = 'dashboard';
     render(<LaunchBar />);
 
     expect(screen.queryByTitle('Randomizer')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Actions' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /reload_now_btn|Reload/i })).toBeInTheDocument();
+  });
+
+  it('asks for confirmation before launching when unresolved conflicts exist on Dashboard', async () => {
+    workspaceView = 'dashboard';
+    activeConflicts = [conflict('aaaaaaaa')];
+    render(<LaunchBar />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    expect(launchConfiguredGame).not.toHaveBeenCalled();
+
+    const confirmBtn = await screen.findByRole('button', {
+      name: 'layout:launch_bar.conflict_confirm_play',
+    });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(launchConfiguredGame).toHaveBeenCalledWith('game-1', true);
+    });
   });
 });

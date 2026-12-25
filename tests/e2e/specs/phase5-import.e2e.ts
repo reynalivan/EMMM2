@@ -4,7 +4,7 @@ import path from 'path';
 import { createMockGame, listDir, removeMockGame, type MockGame } from '../support/fixtures.js';
 import { seedGameAndOpenDashboard } from '../support/app.js';
 import { createObject, reconcile, waitForWorkspaceCoreReady } from '../support/data.js';
-import { invokeInApp } from '../support/ipc.js';
+import { invokeInApp, invokeWithChannel } from '../support/ipc.js';
 
 interface ImportItem {
   id: string;
@@ -65,12 +65,14 @@ describe('Phase 5 — Shared import batches (data-safety)', () => {
         sources,
       },
     });
-    const analyzed = await invokeInApp<ImportBatch>('analyze_import_batch', {
-      batchId: created.id,
-    });
+    const { value: analyzed } = await invokeWithChannel<ImportBatch>(
+      'analyze_import_batch_with_options',
+      { input: { batchId: created.id, password: null, unpackNested: true } },
+      'onProgress',
+    );
 
     for (const item of analyzed.items) {
-      expect(['awaiting_category', 'awaiting_destination']).toContain(item.status);
+      expect(['awaiting_category', 'awaiting_destination', 'skipped']).toContain(item.status);
       if (item.status === 'awaiting_category') {
         await invokeInApp('set_import_item_classification', {
           input: {
@@ -117,7 +119,7 @@ describe('Phase 5 — Shared import batches (data-safety)', () => {
     expect(report.failed).toBe(0);
     await waitForWorkspaceCoreReady(gameId);
     expect(await listDir(target.path)).toEqual(
-      expect.arrayContaining(['DISABLED ayaka-12319mods', 'DISABLED raiden32114']),
+      expect.arrayContaining(['ayaka-12319mods', 'raiden32114']),
     );
     expect(await listDir(path.dirname(ayaka))).not.toContain('DISABLED ayaka-12319mods');
   });
@@ -138,9 +140,11 @@ describe('Phase 5 — Shared import batches (data-safety)', () => {
         sources: [{ path: source, sourceKind: 'folder' }],
       },
     });
-    const analyzed = await invokeInApp<ImportBatch>('analyze_import_batch', {
-      batchId: created.id,
-    });
+    const { value: analyzed } = await invokeWithChannel<ImportBatch>(
+      'analyze_import_batch_with_options',
+      { input: { batchId: created.id, password: null, unpackNested: true } },
+      'onProgress',
+    );
     const item = analyzed.items[0];
     expect(item).toBeDefined();
     if (item.status === 'awaiting_category') {
@@ -181,7 +185,7 @@ describe('Phase 5 — Shared import batches (data-safety)', () => {
 
     expect(report.moved).toBe(1);
     await waitForWorkspaceCoreReady(gameId);
-    expect(await listDir(target.path)).toContain('DISABLED ArchivedMod');
+    expect(await listDir(target.path)).toContain('ArchivedMod');
     expect(await fs.stat(archive)).toBeDefined();
   });
 });

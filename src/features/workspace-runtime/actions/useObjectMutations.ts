@@ -19,7 +19,8 @@ function useObjectListMutation<TVariables, TData>(
   const mutation = useMutation({
     mutationFn,
     onMutate: () => ({ gameId: useAppStore.getState().activeGameId }),
-    onSuccess: async () => {
+    onSuccess: async (_data, _variables, context) => {
+      if (context?.gameId !== useAppStore.getState().activeGameId) return;
       if (options.publishOnSuccess === false) return;
       await publishRuntimeDescriptor(queryClient, buildObjectListRefreshDescriptor({}), 'active');
     },

@@ -1,8 +1,8 @@
 use super::authority_observer;
-use crate::modules::reconciliation::application::disk_reconcile::orchestrator::{
+use crate::modules::reconciliation::api::disk_reconcile::orchestrator::{
     AuthorityCatchUp, DiskReconcileContext, DiskReconcileState, InitialRecoveryReadiness,
 };
-use crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason;
+use crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileReason;
 use crate::modules::workspace::application::scanner::watcher::lifecycle::{
     accept_prewarm_result, clean_cached_activation_result, install_scope_matches_selection,
     prepare_inactive_authority, PrewarmAcceptance, WatcherInstallScope,
@@ -86,7 +86,7 @@ pub(crate) async fn start_inactive_watcher_with_activation_guard(
     let reconcile_state = app.state::<DiskReconcileState>();
     if !install_scope_matches_selection(
         scope,
-        app.state::<crate::modules::settings::application::config::ConfigService>()
+        app.state::<crate::modules::settings::api::config::ConfigService>()
             .get_settings()
             .active_game_id
             .as_deref(),
@@ -194,14 +194,14 @@ pub(super) fn prewarm_inactive_games(
     let active_game_id = active_game_id.to_string();
     tokio::spawn(async move {
         let games = app
-            .state::<crate::modules::settings::application::config::ConfigService>()
+            .state::<crate::modules::settings::api::config::ConfigService>()
             .get_settings()
             .games;
         for game in games {
             if game.id == active_game_id {
                 continue;
             }
-            if app.state::<crate::modules::reconciliation::application::disk_reconcile::onboarding_session::OnboardingIndexingSessionStore>()
+            if app.state::<crate::modules::reconciliation::api::disk_reconcile::onboarding_session::OnboardingIndexingSessionStore>()
                 .has_unfinished_game(&game.id)
             {
                 continue;
@@ -252,15 +252,14 @@ pub(super) fn prewarm_inactive_games(
                 } => (Vec::new(), true, observed_generation),
             };
             let pool = app.state::<sqlx::SqlitePool>();
-            let config =
-                app.state::<crate::modules::settings::application::config::ConfigService>();
+            let config = app.state::<crate::modules::settings::api::config::ConfigService>();
             let operation_lock =
                 app.state::<crate::modules::mutation::coordinator::MutationCoordinator>();
             let result = prewarm_without_activation_guard(
                 activation_guard,
                 tokio::time::timeout(
                     INACTIVE_PREWARM_BUDGET,
-                    crate::modules::reconciliation::application::disk_reconcile::orchestrator::try_reconcile_disk_state_for_prewarm(
+                    crate::modules::reconciliation::api::disk_reconcile::orchestrator::try_reconcile_disk_state_for_prewarm(
                         DiskReconcileContext {
                             pool: pool.inner(),
                             config: config.inner(),
@@ -269,7 +268,7 @@ pub(super) fn prewarm_inactive_games(
                             operation_lock: operation_lock.inner_lock(),
                             progress_reporter: None,
                         },
-                        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileRequest::manual(
+                        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileRequest::manual(
                             game.id.clone(),
                             DiskReconcileReason::StartupBoot,
                             changed_paths.clone(),

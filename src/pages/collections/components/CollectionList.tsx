@@ -6,9 +6,25 @@
  */
 
 import ListStateView from '../../../shared/ui/components/ui/ListStateView';
-import { Layers, Trash2, Edit2, Check, X, PlayCircle, Loader2, Save } from 'lucide-react';
-import { useState } from 'react';
+import {
+  Layers,
+  Trash2,
+  Edit2,
+  Check,
+  X,
+  PlayCircle,
+  Loader2,
+  Save,
+  Lock,
+  Unlock,
+  Keyboard,
+  RotateCcw,
+  MoreHorizontal,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useAppStore } from '@/app/store';
+import type { PresetHotkeyBinding } from '@/shared/api/tauri/bindings';
 import type { CollectionListRow, CollectionSaveRequest } from '../types';
 import { DeleteCollectionModal } from './DeleteCollectionModal';
 
@@ -24,10 +40,14 @@ interface CollectionListProps {
   onRename: (id: string, newName: string) => void;
   onSave?: (request: CollectionSaveRequest) => void;
   onSaveChanges?: (collectionId: string) => void;
+  onToggleLock?: (collectionId: string, nextLocked: boolean) => void;
+  onEditShortcut?: (collectionId: string, collectionName: string) => void;
   activeCollectionId?: string | null;
   runtimeStatus?: 'clean' | 'modified' | 'unsaved';
+  presetShortcuts?: PresetHotkeyBinding[];
   isApplying: boolean;
   isDeleting: boolean;
+  isSavingChanges?: boolean;
 }
 
 export function CollectionList({
@@ -42,17 +62,48 @@ export function CollectionList({
   onRename,
   onSave,
   onSaveChanges,
+  onToggleLock,
+  onEditShortcut,
   activeCollectionId = null,
   runtimeStatus = 'unsaved',
+  presetShortcuts = [],
   isApplying,
   isDeleting,
+  isSavingChanges = false,
 }: CollectionListProps) {
   const { t } = useTranslation('collections');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [collectionToDelete, setCollectionToDelete] = useState<{ id: string; name: string } | null>(
     null,
   );
+  useEffect(() => {
+    if (!openMenuId) return;
+    const handleOutside = () => setOpenMenuId(null);
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenMenuId(null);
+    };
+    window.addEventListener('pointerdown', handleOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenuId]);
+  const presetShortcutsByCollectionId = useMemo(() => {
+    const map = new Map<string, PresetHotkeyBinding[]>();
+    for (const hk of presetShortcuts) {
+      if (!(hk.enabled ?? true)) continue;
+      const existing = map.get(hk.collection_id);
+      if (existing) {
+        existing.push(hk);
+      } else {
+        map.set(hk.collection_id, [hk]);
+      }
+    }
+    return map;
+  }, [presetShortcuts]);
 
   const startEdit = (collectionId: string, name: string) => {
     setEditingId(collectionId);
@@ -105,12 +156,12 @@ export function CollectionList({
 
   return (
     <>
-      <table className="table table-auto min-w-[40rem] w-full">
+      <table className="table table-auto min-w-[46rem] w-full">
         <thead className="sticky top-0 z-10 border-b border-base-content/5 bg-base-200 shadow-sm">
           <tr className="border-none text-base-content/50">
-            <th className="w-1/2">{t('list.table.name')}</th>
-            <th>{t('list.table.mods')}</th>
-            <th className="text-right pr-6">{t('list.table.actions')}</th>
+            <th className="min-w-[14rem]">{t('list.table.name')}</th>
+            <th className="w-24 whitespace-nowrap">{t('list.table.mods')}</th>
+            <th className="w-[1%] whitespace-nowrap text-right pr-4">{t('list.table.actions')}</th>
           </tr>
         </thead>
         <tbody>
@@ -143,7 +194,7 @@ export function CollectionList({
                     <div className="flex items-center gap-2">
                       <input
                         type="text"
-                        className="input input-sm input-bordered w-full max-w-30"
+                        className="input input-sm input-bordered w-full min-w-0 max-w-full"
                         value={editName}
                         onChange={(e) => setEditName(e.target.value)}
                         onClick={(e) => e.stopPropagation()}
@@ -174,7 +225,7 @@ export function CollectionList({
                     </div>
                   ) : (
                     <div className="font-medium text-[15px] flex items-center gap-2">
-                      <span className="truncate max-w-30 2xl:max-w-50">{label}</span>
+                      <span className="truncate min-w-0 max-w-full">{label}</span>
                       {isRunningState && (
                         <span className="badge badge-sm badge-success opacity-90 text-[10px] py-0 h-4 font-medium shrink-0">
                           {t('list.item.active')}
@@ -186,7 +237,7 @@ export function CollectionList({
                         </span>
                       )}
                       {isActiveBaseline && runtimeStatus === 'modified' && (
-                        <span className="badge badge-sm badge-ghost opacity-80 text-[10px] py-0 h-4 font-medium shrink-0">
+                        <span className="badge badge-sm badge-warning badge-outline text-[10px] py-0 h-4 font-medium shrink-0">
                           {t('list.item.modified')}
                         </span>
                       )}
@@ -201,14 +252,58 @@ export function CollectionList({
                           {collection.is_safe ? t('tab.safe', 'SAFE') : t('tab.unsafe', 'UNSAFE')}
                         </span>
                       )}
+                      {collection &&
+                        presetShortcutsByCollectionId.get(collection.id)?.map((hk) => (
+                          <button
+                            key={hk.id}
+                            type="button"
+                            className="kbd kbd-xs font-mono text-[10px] text-info shrink-0 cursor-pointer hover:border-info"
+                            title={t('list.item.shortcut_hint', {
+                              key: hk.shortcut,
+                              defaultValue: `Preset shortcut: ${hk.shortcut} (click to edit)`,
+                            })}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (onEditShortcut) {
+                                onEditShortcut(collection.id, collection.name);
+                                return;
+                              }
+                              const store = useAppStore.getState();
+                              store.setSettingsTab('hotkeys');
+                              store.setWorkspaceView('settings');
+                            }}
+                          >
+                            {hk.shortcut}
+                          </button>
+                        ))}
+                      {collection && collection.is_locked && (
+                        <span
+                          className="badge badge-sm badge-warning badge-outline opacity-90 text-[10px] py-0 h-4 gap-1 font-medium shrink-0"
+                          title={t(
+                            'preview.locked_hint',
+                            'Read-only collection: unlock before editing, replacing, or deleting',
+                          )}
+                        >
+                          <Lock size={10} aria-hidden="true" />
+                          {t('preview.locked_badge', 'Locked')}
+                        </span>
+                      )}
                       {collection && (
                         <button
                           className="btn btn-xs btn-square btn-ghost shrink-0 text-base-content/40 opacity-100 transition-opacity hover:text-base-content sm:opacity-0 sm:group-hover:opacity-100"
+                          disabled={collection.is_locked}
                           onClick={(e) => {
                             e.stopPropagation();
                             startEdit(collection.id, collection.name);
                           }}
-                          title={t('list.item.rename')}
+                          title={
+                            collection.is_locked
+                              ? t(
+                                  'preview.locked_hint',
+                                  'Read-only collection: unlock before editing, replacing, or deleting',
+                                )
+                              : t('list.item.rename')
+                          }
                         >
                           <Edit2 size={12} />
                         </button>
@@ -216,17 +311,17 @@ export function CollectionList({
                     </div>
                   )}
                 </td>
-                <td>
-                  <span className="badge badge-sm badge-ghost opacity-70 shrink-0">
+                <td className="whitespace-nowrap">
+                  <span className="text-xs font-medium text-base-content/55 tabular-nums whitespace-nowrap">
                     {t('list.item.mod_count', { count: modCount })}
                   </span>
                 </td>
-                <td className="text-right pr-4">
-                  <div className="flex items-center justify-end gap-2">
+                <td className="whitespace-nowrap text-right pr-4">
+                  <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                     {isCurrentRuntime ? (
                       onSave ? (
                         <button
-                          className="btn btn-sm btn-secondary"
+                          className="btn btn-sm btn-outline border-base-content/15 bg-transparent hover:bg-base-content/5 hover:border-base-content/25 shrink-0 whitespace-nowrap"
                           onClick={(e) => {
                             e.stopPropagation();
                             onSave({
@@ -240,21 +335,54 @@ export function CollectionList({
                         </button>
                       ) : null
                     ) : isActiveBaseline ? (
-                      runtimeStatus === 'modified' && onSaveChanges ? (
-                        <button
-                          className="btn btn-sm btn-secondary"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            onSaveChanges(rowId);
-                          }}
-                        >
-                          <Save size={14} />
-                          {t('list.item.save_changes', 'Save changes')}
-                        </button>
+                      runtimeStatus === 'modified' && (onSaveChanges || collection) ? (
+                        <div className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+                          {collection && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost text-base-content/65 hover:text-base-content shrink-0 whitespace-nowrap"
+                              title={t(
+                                'list.item.reset_modified_hint',
+                                'Revert active mods back to this saved collection',
+                              )}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onApply(collection.id, collection.name);
+                              }}
+                              disabled={isApplying || collection.mod_count === 0}
+                            >
+                              {isApplying ? (
+                                <Loader2 size={14} className="animate-spin" />
+                              ) : (
+                                <>
+                                  <RotateCcw size={14} />
+                                  {t('list.item.reset_modified', 'Reset')}
+                                </>
+                              )}
+                            </button>
+                          )}
+                          {onSaveChanges && (
+                            <button
+                              className="btn btn-sm btn-primary shrink-0 whitespace-nowrap"
+                              disabled={Boolean(collection?.is_locked) || isSavingChanges}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onSaveChanges(rowId);
+                              }}
+                            >
+                              {isSavingChanges ? (
+                                <Loader2 size={14} className="animate-spin" />
+                              ) : (
+                                <Save size={14} />
+                              )}
+                              {t('list.item.save_changes', 'Save changes')}
+                            </button>
+                          )}
+                        </div>
                       ) : null
                     ) : (
                       <button
-                        className="btn btn-sm btn-primary"
+                        className="btn btn-sm btn-primary shrink-0 whitespace-nowrap"
                         onClick={(e) => {
                           e.stopPropagation();
                           if (!collection) {
@@ -280,17 +408,90 @@ export function CollectionList({
                       </button>
                     )}
                     {collection && (
-                      <button
-                        className="btn btn-sm btn-square btn-ghost text-error/70 hover:text-error hover:bg-error/10 shrink-0"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setCollectionToDelete({ id: collection.id, name: collection.name });
-                        }}
-                        disabled={isDeleting}
-                        title={t('list.item.delete')}
+                      <div
+                        className={`dropdown dropdown-end ${openMenuId === collection.id ? 'dropdown-open' : ''}`}
+                        onClick={(e) => e.stopPropagation()}
+                        onPointerDown={(e) => e.stopPropagation()}
                       >
-                        <Trash2 size={16} />
-                      </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-square btn-ghost shrink-0 text-base-content/45 hover:text-base-content"
+                          aria-label={t('list.table.actions', 'Actions')}
+                          aria-expanded={openMenuId === collection.id}
+                          onClick={() =>
+                            setOpenMenuId((current) =>
+                              current === collection.id ? null : collection.id,
+                            )
+                          }
+                        >
+                          <MoreHorizontal size={16} aria-hidden="true" />
+                        </button>
+                        {openMenuId === collection.id && (
+                          <ul className="dropdown-content menu menu-sm z-30 mt-1 w-44 rounded-lg border border-base-content/10 bg-base-100 p-1 shadow-lg">
+                            {onEditShortcut && (
+                              <li>
+                                <button
+                                  type="button"
+                                  className="gap-2"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    onEditShortcut(collection.id, collection.name);
+                                  }}
+                                >
+                                  <Keyboard size={14} aria-hidden="true" />
+                                  {t('list.item.set_shortcut', 'Set shortcut')}
+                                </button>
+                              </li>
+                            )}
+                            {onToggleLock && (
+                              <li>
+                                <button
+                                  type="button"
+                                  className="gap-2"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    onToggleLock(collection.id, !collection.is_locked);
+                                  }}
+                                >
+                                  {collection.is_locked ? (
+                                    <Unlock size={14} aria-hidden="true" />
+                                  ) : (
+                                    <Lock size={14} aria-hidden="true" />
+                                  )}
+                                  {collection.is_locked
+                                    ? t('preview.unlock_collection', 'Unlock')
+                                    : t('preview.lock_collection', 'Lock')}
+                                </button>
+                              </li>
+                            )}
+                            <li>
+                              <button
+                                type="button"
+                                className="gap-2 text-error hover:bg-error/10"
+                                disabled={isDeleting || collection.is_locked}
+                                title={
+                                  collection.is_locked
+                                    ? t(
+                                        'preview.locked_hint',
+                                        'Read-only collection: unlock before editing, replacing, or deleting',
+                                      )
+                                    : t('list.item.delete')
+                                }
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  setCollectionToDelete({
+                                    id: collection.id,
+                                    name: collection.name,
+                                  });
+                                }}
+                              >
+                                <Trash2 size={14} aria-hidden="true" />
+                                {t('list.item.delete', 'Delete collection')}
+                              </button>
+                            </li>
+                          </ul>
+                        )}
+                      </div>
                     )}
                   </div>
                 </td>

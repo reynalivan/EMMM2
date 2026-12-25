@@ -1,6 +1,6 @@
 use super::{
-    find_gamebanana_provenance_for_source_path, insert_download, store_gamebanana_content_hash,
-    update_status, NewDownloadRow,
+    find_gamebanana_provenance_for_source_path, insert_download, mark_downloaded_sources_imported,
+    store_gamebanana_content_hash, update_status, NewDownloadRow,
 };
 
 #[tokio::test]
@@ -22,6 +22,7 @@ async fn provenance_requires_a_finished_download_with_matching_signature() {
             origin_page_url: Some("https://gamebanana.com/mods/528562"),
             gamebanana_item_type: Some("Mod"),
             gamebanana_item_id: Some(528562),
+            discover_meta_json: None,
         },
     )
     .await
@@ -87,4 +88,19 @@ async fn provenance_requires_a_finished_download_with_matching_signature() {
         .map(|provenance| provenance.item_id),
         Some(528562)
     );
+
+    let updated = mark_downloaded_sources_imported(
+        &context.pool,
+        &["C:\\Games\\Genshin\\Mods\\.mod-inbox\\ayaka.zip".to_string()],
+    )
+    .await
+    .expect("mark finished download imported");
+    assert_eq!(
+        updated,
+        vec![("gamebanana-download".to_string(), "gimi".to_string())]
+    );
+    let updated_again = mark_downloaded_sources_imported(&context.pool, &[source_path.to_string()])
+        .await
+        .expect("idempotent re-mark");
+    assert!(updated_again.is_empty());
 }

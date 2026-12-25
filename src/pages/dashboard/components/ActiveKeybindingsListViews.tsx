@@ -1,6 +1,7 @@
 import { Fragment, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ActiveKeyBinding } from '@/entities/settings';
+import type { SharedKeyInfo } from '@/shared/lib/keybindingDisplay';
 import VirtualList from '@/shared/ui/components/ui/VirtualList';
 import {
   ActiveKeybindingDesktopRow,
@@ -10,14 +11,12 @@ import {
 } from './ActiveKeybindingsRows';
 import {
   getEditingField,
+  KEYBINDING_DESKTOP_GRID,
   keybindingKey,
   type EditableFieldName,
   type KeybindingGroup,
   type KeybindingListItem,
 } from './activeKeybindingsModel';
-
-const KEYBINDING_DESKTOP_GRID =
-  'grid grid-cols-[minmax(8rem,1.05fr)_minmax(9rem,1.15fr)_minmax(5.5rem,.85fr)_minmax(9rem,1.35fr)_minmax(8rem,1.15fr)] items-center gap-1.5 pl-3';
 
 function keybindingListItemKey(item: KeybindingListItem): string {
   return item.type === 'group'
@@ -42,6 +41,8 @@ interface ActiveKeybindingsListViewsProps {
   scrollbarWidth: number;
   stickyToolbarHeight: number;
   stickyGroupOffset: number;
+  sharedKeys: ReadonlyMap<string, SharedKeyInfo>;
+  showSharedCount: boolean;
   onToggleGroup: (folderPath: string) => void;
   onEditField: (keybinding: ActiveKeyBinding, field: EditableFieldName) => void;
   onCancelEdit: () => void;
@@ -60,11 +61,34 @@ export function ActiveKeybindingsListViews({
   scrollbarWidth,
   stickyToolbarHeight,
   stickyGroupOffset,
+  sharedKeys,
+  showSharedCount,
   onToggleGroup,
   onEditField,
   onCancelEdit,
 }: ActiveKeybindingsListViewsProps) {
   const { t } = useTranslation(['dashboard']);
+
+  const renderGroupHeader = (group: KeybindingGroup, variant: 'desktop' | 'mobile' | 'table') => (
+    <KeybindingGroupHeader
+      gameId={gameId}
+      group={group}
+      collapsed={collapsedGroups.has(group.folderPath)}
+      onToggle={() => onToggleGroup(group.folderPath)}
+      variant={variant}
+    />
+  );
+
+  const rowPropsFor = (keybinding: ActiveKeyBinding) => ({
+    gameId,
+    keybinding,
+    canEdit,
+    sharedKeys,
+    showSharedCount,
+    onEditField: (field: EditableFieldName) => onEditField(keybinding, field),
+    editingField: getEditingField(editingTarget, gameId, keybinding),
+    onCancelEdit,
+  });
 
   return (
     <>
@@ -79,45 +103,21 @@ export function ActiveKeybindingsListViews({
             items={visibleListItems}
             renderItem={(item) =>
               item.type === 'group' ? (
-                <KeybindingGroupHeader
-                  gameId={gameId}
-                  group={item.group}
-                  collapsed={collapsedGroups.has(item.group.folderPath)}
-                  onToggle={() => onToggleGroup(item.group.folderPath)}
-                  variant="mobile"
-                />
+                renderGroupHeader(item.group, 'mobile')
               ) : (
-                <ActiveKeybindingMobileCard
-                  gameId={gameId}
-                  keybinding={item.keybinding}
-                  canEdit={canEdit}
-                  onEditField={(field) => onEditField(item.keybinding, field)}
-                  editingField={getEditingField(editingTarget, gameId, item.keybinding)}
-                  onCancelEdit={onCancelEdit}
-                />
+                <ActiveKeybindingMobileCard {...rowPropsFor(item.keybinding)} />
               )
             }
           />
         ) : (
           groups.map((group) => (
             <section key={group.folderPath} className="space-y-2">
-              <KeybindingGroupHeader
-                gameId={gameId}
-                group={group}
-                collapsed={collapsedGroups.has(group.folderPath)}
-                onToggle={() => onToggleGroup(group.folderPath)}
-                variant="mobile"
-              />
+              {renderGroupHeader(group, 'mobile')}
               {!collapsedGroups.has(group.folderPath) &&
                 group.keybindings.map((keybinding) => (
                   <ActiveKeybindingMobileCard
-                    gameId={gameId}
                     key={keybindingKey(keybinding)}
-                    keybinding={keybinding}
-                    canEdit={canEdit}
-                    onEditField={(field) => onEditField(keybinding, field)}
-                    editingField={getEditingField(editingTarget, gameId, keybinding)}
-                    onCancelEdit={onCancelEdit}
+                    {...rowPropsFor(keybinding)}
                   />
                 ))}
             </section>
@@ -132,17 +132,14 @@ export function ActiveKeybindingsListViews({
           >
             <div
               ref={virtualizedTableHeaderRef}
-              className={`${KEYBINDING_DESKTOP_GRID} sticky z-50 shrink-0 rounded-t-lg border-b border-base-300 bg-base-200 py-2 text-xs font-medium text-base-content/65`}
+              className={`${KEYBINDING_DESKTOP_GRID} sticky z-30 shrink-0 rounded-t-lg border-b border-base-300 bg-base-200 py-2 text-xs font-medium text-base-content/65`}
               style={{
                 paddingRight: `calc(0.75rem + ${scrollbarWidth}px)`,
                 top: `calc(var(--workspace-topbar-height) + ${stickyToolbarHeight}px - 1px)`,
               }}
             >
-              <span>{t('keys.table_mod')}</span>
-              <span>{t('keys.table_behavior')}</span>
-              <span>{t('keys.table_section')}</span>
+              <span className="pl-6">{t('keys.table_section')}</span>
               <span>{t('keys.table_key')}</span>
-              <span>{t('keys.table_back')}</span>
             </div>
             <VirtualList
               ariaLabel={t('keys.title')}
@@ -167,34 +164,15 @@ export function ActiveKeybindingsListViews({
 
                 return (
                   <div className="border-b border-base-300 bg-base-200 shadow-sm">
-                    <KeybindingGroupHeader
-                      gameId={gameId}
-                      group={group}
-                      collapsed={collapsedGroups.has(group.folderPath)}
-                      onToggle={() => onToggleGroup(group.folderPath)}
-                      variant="desktop"
-                    />
+                    {renderGroupHeader(group, 'desktop')}
                   </div>
                 );
               }}
               renderItem={(item) =>
                 item.type === 'group' ? (
-                  <KeybindingGroupHeader
-                    gameId={gameId}
-                    group={item.group}
-                    collapsed={collapsedGroups.has(item.group.folderPath)}
-                    onToggle={() => onToggleGroup(item.group.folderPath)}
-                    variant="desktop"
-                  />
+                  renderGroupHeader(item.group, 'desktop')
                 ) : (
-                  <ActiveKeybindingDesktopRow
-                    gameId={gameId}
-                    keybinding={item.keybinding}
-                    canEdit={canEdit}
-                    onEditField={(field) => onEditField(item.keybinding, field)}
-                    editingField={getEditingField(editingTarget, gameId, item.keybinding)}
-                    onCancelEdit={onCancelEdit}
-                  />
+                  <ActiveKeybindingDesktopRow {...rowPropsFor(item.keybinding)} />
                 )
               }
             />
@@ -204,37 +182,23 @@ export function ActiveKeybindingsListViews({
             <table className="table table-xs table-zebra">
               <thead className="sticky top-0 z-20 bg-base-200">
                 <tr>
-                  <th>{t('keys.table_mod')}</th>
-                  <th>{t('keys.table_behavior')}</th>
-                  <th>{t('keys.table_section')}</th>
+                  <th className="pl-8">{t('keys.table_section')}</th>
                   <th>{t('keys.table_key')}</th>
-                  <th>{t('keys.table_back')}</th>
                 </tr>
               </thead>
               <tbody>
                 {groups.map((group) => (
                   <Fragment key={group.folderPath}>
                     <tr>
-                      <th colSpan={5} className="sticky top-6 z-10 bg-base-200/95 p-0">
-                        <KeybindingGroupHeader
-                          gameId={gameId}
-                          group={group}
-                          collapsed={collapsedGroups.has(group.folderPath)}
-                          onToggle={() => onToggleGroup(group.folderPath)}
-                          variant="table"
-                        />
+                      <th colSpan={2} className="sticky top-6 z-10 bg-base-200/95 p-0">
+                        {renderGroupHeader(group, 'table')}
                       </th>
                     </tr>
                     {!collapsedGroups.has(group.folderPath) &&
                       group.keybindings.map((keybinding) => (
                         <ActiveKeybindingTableRow
-                          gameId={gameId}
                           key={keybindingKey(keybinding)}
-                          keybinding={keybinding}
-                          canEdit={canEdit}
-                          onEditField={(field) => onEditField(keybinding, field)}
-                          editingField={getEditingField(editingTarget, gameId, keybinding)}
-                          onCancelEdit={onCancelEdit}
+                          {...rowPropsFor(keybinding)}
                         />
                       ))}
                   </Fragment>

@@ -27,6 +27,7 @@ import {
   useWorkspaceRuntimeSelector,
 } from '../state/workspaceStoreBridge';
 import { useWorkspaceSwitchActions } from './useWorkspaceSwitchActions';
+import { isWorkspaceGameCurrent } from './workspaceSwitchOps';
 
 interface SharedObjectActionsOptions {
   objects: WorkspaceObjectNode[];
@@ -44,19 +45,17 @@ export function useSharedObjectActions(options: SharedObjectActionsOptions) {
 
   const state = useMemo(() => buildSharedObjectActionState(dialogState), [dialogState]);
 
-  const dispatch = useCallback(
-    (action: SharedObjectAction) => {
-      const reduced = sharedObjectActionsReducer(
-        buildSharedObjectActionState(getWorkspaceRuntimeState().dialogState),
-        action,
-      );
-      const event = buildSharedObjectDialogEvent(reduced, dialogState.kind);
-      if (event) {
-        dispatchWorkspaceRuntimeEvent(event);
-      }
-    },
-    [dialogState],
-  );
+  const dispatch = useCallback((action: SharedObjectAction) => {
+    const currentDialogState = getWorkspaceRuntimeState().dialogState;
+    const reduced = sharedObjectActionsReducer(
+      buildSharedObjectActionState(currentDialogState),
+      action,
+    );
+    const event = buildSharedObjectDialogEvent(reduced, currentDialogState.kind);
+    if (event) {
+      dispatchWorkspaceRuntimeEvent(event);
+    }
+  }, []);
 
   const categoryNames = useMemo(
     () =>
@@ -124,18 +123,22 @@ export function useSharedObjectActions(options: SharedObjectActionsOptions) {
 
   const confirmDeleteObject = useCallback(async () => {
     const { id, name } = state.deleteObjectDialog;
+    const gameId = activeGame?.id;
+    const closeMatchingDeleteDialog = () => {
+      const currentDialog = getWorkspaceRuntimeState().dialogState;
+      if (currentDialog.kind === 'objectDelete' && currentDialog.id === id) {
+        dispatch({ type: 'closeDelete' });
+      }
+    };
 
     try {
       await deleteObjectMutation.mutateAsync({ id, force: false });
-      dispatch({ type: 'closeDelete' });
-      await publishRuntimeDescriptor(
-        queryClient,
-        buildRuntimeMutationDescriptor('objectRows'),
-        'active',
-      );
+      closeMatchingDeleteDialog();
+      if (gameId && !isWorkspaceGameCurrent(gameId)) return;
       toast.success(t('toasts.delete_success', { name }));
     } catch (error) {
-      dispatch({ type: 'closeDelete' });
+      closeMatchingDeleteDialog();
+      if (gameId && !isWorkspaceGameCurrent(gameId)) return;
       if (extractFileInUsePayload(error)) return;
       const count = parseObjectHasModsError(error);
       if (count !== null) {
@@ -146,7 +149,7 @@ export function useSharedObjectActions(options: SharedObjectActionsOptions) {
       console.error('Failed to delete object:', error);
       toast.error(t('create_modal.error_message', { error: describeObjectMutationError(error) }));
     }
-  }, [deleteObjectMutation, dispatch, queryClient, state.deleteObjectDialog, t]);
+  }, [activeGame?.id, deleteObjectMutation, dispatch, state.deleteObjectDialog, t]);
 
   const confirmForceDeleteObject = useCallback(async () => {
     const { id, name } = state.forceDeleteObjectDialog;
@@ -154,18 +157,13 @@ export function useSharedObjectActions(options: SharedObjectActionsOptions) {
 
     try {
       await deleteObjectMutation.mutateAsync({ id, force: true });
-      await publishRuntimeDescriptor(
-        queryClient,
-        buildRuntimeMutationDescriptor('objectRows'),
-        'active',
-      );
       toast.success(t('toasts.delete_success', { name }));
     } catch (error) {
       if (extractFileInUsePayload(error)) return;
       console.error('Failed to force delete object:', error);
       toast.error(t('create_modal.error_message', { error: describeObjectMutationError(error) }));
     }
-  }, [deleteObjectMutation, dispatch, queryClient, state.forceDeleteObjectDialog, t]);
+  }, [deleteObjectMutation, dispatch, state.forceDeleteObjectDialog, t]);
 
   const handleEdit = useCallback(
     (id: string) => {
@@ -185,6 +183,7 @@ export function useSharedObjectActions(options: SharedObjectActionsOptions) {
       if (!object) {
         return;
       }
+      const gameId = activeGame?.id;
 
       try {
         await runObjectBatchMutation({
@@ -194,15 +193,17 @@ export function useSharedObjectActions(options: SharedObjectActionsOptions) {
           },
         });
 
+        if (gameId && !isWorkspaceGameCurrent(gameId)) return;
         toast.success(
           t(object.is_pinned ? 'toasts.pin_removed_one' : 'toasts.pin_added_one', { count: 1 }),
         );
       } catch (error) {
+        if (gameId && !isWorkspaceGameCurrent(gameId)) return;
         console.error('Failed to pin object:', error);
         toast.error(t('create_modal.error_message', { error: describeObjectMutationError(error) }));
       }
     },
-    [options.objects, queryClient, t],
+    [activeGame?.id, options.objects, queryClient, t],
   );
 
   const handleMoveCategory = useCallback(
@@ -248,6 +249,37 @@ export function useSharedObjectActions(options: SharedObjectActionsOptions) {
   const handleDisableObject = useCallback(
     (objectId: string) => toggleObjectMods(objectId, false),
     [toggleObjectMods],
+  );
+
+  const handleDisableObjectMods = useCallback(
+    async (objectId: string) => {
+      if (!activeGame) {
+        return;
+      }
+      const gameId = activeGame.id;
+
+      try {
+        const result = await commands.disableObjectMods(gameId, objectId);
+        if (!isWorkspaceGameCurrent(gameId)) return;
+        if (result.success.length > 0) {
+          toast.success(t('toasts.disabled_mods', { count: result.success.length }));
+        } else if (result.failures.length === 0) {
+          toast.info(t('toasts.no_enabled_mods'));
+        }
+        if (result.failures.length > 0) {
+          toast.error(describeObjectMutationError(result.failures[0].error));
+        }
+        void publishRuntimeDescriptor(
+          queryClient,
+          buildRuntimeMutationDescriptor(['objectSwitch', 'folderSwitch']),
+          'active',
+        );
+      } catch (error) {
+        if (!isWorkspaceGameCurrent(gameId)) return;
+        toast.error(describeObjectMutationError(error));
+      }
+    },
+    [activeGame, queryClient, t],
   );
 
   const handleRevealInExplorer = useCallback(
@@ -296,6 +328,7 @@ export function useSharedObjectActions(options: SharedObjectActionsOptions) {
     toggleObjectMods,
     handleEnableObject,
     handleDisableObject,
+    handleDisableObjectMods,
     handleRevealInExplorer,
     handleSyncWithDb: syncActions.handleSyncWithDb,
   };

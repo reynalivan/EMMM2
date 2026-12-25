@@ -22,6 +22,8 @@ async fn collection_regression_rename_reports_actual_active_status() {
                 id: "renamed".to_string(),
                 game_id: "game-1".to_string(),
                 name: Some("Renamed".to_string()),
+                sync_ini_preferences: None,
+                swaplock_mode: None,
             },
         )
         .await
@@ -64,6 +66,8 @@ async fn update_collection_rejects_collection_from_another_game() {
             id: collection.id.clone(),
             game_id: "game-2".to_string(),
             name: Some("Cross-game rename".to_string()),
+            sync_ini_preferences: None,
+            swaplock_mode: None,
         },
     )
     .await
@@ -92,6 +96,8 @@ async fn rename_updates_name_key_and_preserves_duplicate_invariant() {
             id: collection.id.clone(),
             game_id: "game-1".to_string(),
             name: Some("Renamed Preset".to_string()),
+            sync_ini_preferences: None,
+            swaplock_mode: None,
         },
     )
     .await
@@ -168,6 +174,8 @@ async fn collection_names_are_unique_per_game_across_safety_classifications() {
             id: other.id,
             game_id: "game-1".to_string(),
             name: Some("SHARED NAME".to_string()),
+            sync_ini_preferences: None,
+            swaplock_mode: None,
         },
     )
     .await

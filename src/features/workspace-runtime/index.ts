@@ -1,5 +1,6 @@
 export * from './actions/collectionReferenceImpact';
 export * from './actions/fileInUseRetry';
+export * from './actions/folderConflictError';
 export * from './actions/objectMutationCache';
 export * from './actions/sharedRuntimeResultMapper';
 export * from './actions/useGameSwitch';
@@ -17,7 +18,6 @@ export {
   nextWorkspaceIntentRevision,
   parseRenameConflict,
   showWorkspaceRenameConflictDialog,
-  waitForWorkspaceProjection,
   scheduleWorkspaceSwitchRefresh,
 } from './actions/workspaceSwitchOps';
 export * from './components/WorkspaceSwitchControl';
@@ -27,6 +27,10 @@ export * from './hooks/useWorkspaceViewModel';
 export * from './hooks/useBackgroundIndexingStatus';
 export * from './hooks/useWorkspaceExplorerPages';
 export * from './optimistic/applyOptimisticEffects';
+export {
+  markPatchedToggleRewritesHandled,
+  patchExplorerPagesForToggleRewrites,
+} from './optimistic/explorerPageRewrite';
 export * from './optimistic/descriptor';
 export * from './optimistic/descriptorBuilders';
 export * from './state/workspaceDialogs';

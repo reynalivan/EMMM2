@@ -1,55 +1,52 @@
 {
   "title": "Match Wizard",
-  "review_title": "Review matches",
+  "review_title": "Review imports",
   "importing": "Importing mods…",
   "result": {
     "success": "Import complete",
     "partial": "Import needs attention",
-    "review_remaining": "Review remaining"
+    "review_remaining": "Review remaining",
+    "imported_one": "{{count}} mod imported",
+    "imported_other": "{{count}} mods imported",
+    "skipped": "{{count}} skipped",
+    "collisions": "{{count}} name conflict(s)",
+    "pending": "{{count}} still finishing",
+    "failed": "{{count}} failed"
   },
-  "review_summary": "{{count}} mods · {{ready}} proceed · {{skipped}} skipped · {{errors}} errors",
   "search_placeholder": "Search source mods…",
   "no_filtered_items": "No import items match this filter.",
-  "resume_import": "Resume import ({{count}} item(s))",
-  "classification_title": "Set up existing mod objects",
-  "classification_no_move": "Find an object in the catalog, or set its type yourself. Mod folders stay where they are.",
-  "classification_disable_after_apply": "Disable folders after applying",
-  "classification_disable_help": "Turn this on only if you want to disable these mods after they are set up.",
-  "classification_after_category": "Choose an object from the catalog, or set its type yourself.",
-  "classification_match_objects": "Find catalog objects",
-  "classification_apply": "Apply changes",
-  "classification_apply_selected": "Apply changes ({{count}})",
-  "classification_confidence_tier": "{{score}}% match · {{tier}}",
-  "classification_no_catalog_match": "No matching object found. Try another name or set its type yourself.",
-  "classification_applied": "Applied {{count}} classification(s) and updated {{mods}} child mod(s).",
+  "resume_import_one": "Resume import ({{count}} mod)",
+  "resume_import_other": "Resume import ({{count}} mods)",
+  "classification_title": "Match existing mod folders",
+  "classification_no_move": "Pick a character or set the type yourself. Your folders stay right where they are.",
+  "classification_disable_after_apply": "Turn off these folders after saving",
+  "classification_disable_help": "Only turn this on if you want these mods disabled after matching.",
+  "classification_apply": "Save changes",
+  "classification_apply_selected": "Save changes ({{count}})",
+  "classification_confidence_tier": "{{tier}} · {{score}}%",
+  "classification_no_catalog_match": "No match found. Try another name or set its type yourself.",
+  "classification_applied": "Saved {{count}} match(es) and updated {{mods}} mod(s).",
   "classification_select": "Select",
-  "classification_select_row": "Select {{name}} to apply changes",
-  "classification_select_high_confidence": "Select all strong matches",
-  "classification_ignore_suggestion": "Ignore this suggestion",
-  "classification_manual": "Set type manually",
-  "classification_use_catalog": "Back to catalog search",
-  "classification_subcategory": "Additional details",
-  "classification_why_suggested": "Why this suggestion?",
-  "classification_object_type": "Object type",
-  "classification_catalog_search_label": "Search catalog",
-  "classification_catalog_search_placeholder": "Search character, weapon, or alias",
-  "classification_catalog_manual_hint": "Not in the catalog?",
-  "classification_footer_pending": "Choose an object or set its type to continue.",
-  "classification_footer_ready_one": "1 object ready to apply.",
-  "classification_footer_ready_other": "{{count}} objects ready to apply.",
+  "classification_select_row": "Select {{name}} to save",
+  "classification_select_high_confidence": "Select strong matches",
+  "classification_ignore_suggestion": "Dismiss",
+  "classification_manual": "Set manually",
+  "classification_use_catalog": "Back to search",
+  "classification_subcategory": "Type details",
+  "classification_why_suggested": "Why?",
+  "classification_object_type": "Mod type",
+  "classification_catalog_search_label": "Search library",
+  "classification_catalog_search_placeholder": "Search character or weapon…",
+  "classification_catalog_manual_hint": "Not listed?",
+  "classification_footer_pending": "Pick a match or set the type to continue.",
+  "classification_footer_ready_one": "1 folder ready to save.",
+  "classification_footer_ready_other": "{{count}} folders ready to save.",
   "library_preflight": {
     "title": "{{count}} identifications found",
     "summary": "{{high}} high confidence · {{medium}} medium confidence",
     "later": "Remind me in 24h",
     "review": "Review {{count}}",
     "refresh_failed": "Object Library was updated, but import matches could not be refreshed: {{error}}"
-  },
-  "batch_summary": "{{count}} item(s) · {{flow}}",
-  "flows": {
-    "auto_import": "Automatic import",
-    "specific_import": "Import to selected target",
-    "browser": "Browser import",
-    "ready_to_move": "Ready to move"
   },
   "analyzing": "Inspecting sources and building category evidence…",
   "checking_library": "Checking Object Library readiness…",
@@ -66,11 +63,16 @@
   },
   "summary": {
     "label": "Batch status",
-    "items": "{{count}} mods",
-    "needs_review": "{{count}} need review",
+    "single_needs_review": "1 mod needs your confirmation",
+    "items_one": "{{count}} mod",
+    "items_other": "{{count}} mods",
+    "needs_review_one": "{{count}} needs review",
+    "needs_review_other": "{{count}} need review",
     "ready": "{{count}} ready",
     "skipped": "{{count}} skipped",
-    "completed": "{{count}} completed"
+    "errors_one": "{{count}} issue",
+    "errors_other": "{{count}} issues",
+    "completed": "{{count}} done"
   },
   "bulk": {
     "title": "Quick review",
@@ -78,17 +80,17 @@
   },
   "filters": {
     "all": "All",
-    "high": "High",
-    "medium": "Medium",
-    "low": "Low",
+    "high": "Strong",
+    "medium": "Check",
+    "low": "Unsure",
     "no_match": "No match",
-    "errors": "Errors"
+    "errors": "Issues"
   },
   "sort": {
-    "label": "Sort import matches",
-    "review": "Needs review first",
-    "confidence_desc": "Highest confidence",
-    "name": "Source name"
+    "label": "Sort mods",
+    "review": "Needs check first",
+    "confidence_desc": "Best match first",
+    "name": "Mod name"
   },
   "selection": {
     "all": "Select all",
@@ -118,7 +120,7 @@
     "category": "Category",
     "subcategory": "Subcategory",
     "optional": "Optional",
-    "canonical": "Canonical object",
+    "canonical": "Catalog match",
     "manual_target": "Choose manually",
     "selected_target": "Selected target",
     "decision": "Decision",
@@ -132,29 +134,28 @@
     "unknown": "Not classified"
   },
   "confidence": {
-    "high": "High",
-    "medium": "Medium",
-    "low": "Low",
+    "high": "Strong",
+    "medium": "Check",
+    "low": "Unsure",
     "no_match": "No match"
   },
-  "confidence_value": "{{value}}% · {{label}}",
+  "confidence_value": "{{label}} · {{value}}%",
   "decisions": {
     "pending": "Pending",
     "confirm": "Confirmed",
     "keep_specific_target": "Keep target",
     "reallocate": "Reallocate",
-    "create_canonical": "Create canonical",
+    "create_canonical": "Create new entry",
     "keep_separate": "Keep separately",
     "skip": "Skipped"
   },
-  "destination_hint": "Choose a suggested destination or select an existing target manually.",
   "columns": {
     "source": "Source mod",
     "category": "Category",
-    "canonical": "Canonical object",
-    "destination": "Destination",
+    "canonical": "Catalog match",
+    "destination": "Save to",
     "confidence": "Confidence / evidence",
-    "decision": "Decision",
+    "decision": "Action",
     "actions": "Actions"
   },
   "actions": {
@@ -165,27 +166,33 @@
     "save_name": "Save name",
     "use_target": "Use this target",
     "skip": "Skip",
-    "proceed": "Proceed",
+    "proceed": "Import",
     "keep_separate": "Keep separately as {{name}}",
-    "set_proceed": "Set Proceed",
-    "set_skip": "Set Skip",
+    "set_proceed": "Import selected",
+    "set_skip": "Skip selected",
+    "skip_failed": "Skip {{count}} failed",
     "view_destination": "View destination",
-    "retry": "Retry suggestions",
+    "retry": "Refresh match",
     "resume": "Resume import",
-    "open": "Open in Explorer",
+    "open": "Open file location",
     "more": "More actions",
-    "import": "Import {{count}} item(s)"
+    "import_none": "Import",
+    "import_one": "Import {{count}} mod",
+    "import_other": "Import {{count}} mods"
   },
   "footer": {
-    "finished": "This batch is complete.",
-    "resolve_first": "{{count}} need a decision",
-    "ready": "{{count}} ready to import",
-    "recovery": "{{count}} need metadata recovery",
-    "no_items": "No items to import"
+    "finished": "All done.",
+    "resolve_first_one": "Choose Import or Skip for {{count}} mod",
+    "resolve_first_other": "Choose Import or Skip for {{count}} mods",
+    "ready_one": "{{count}} mod ready to import",
+    "ready_other": "{{count}} mods ready to import",
+    "recovery_one": "{{count}} mod needs repair",
+    "recovery_other": "{{count}} mods need repair",
+    "no_items": "No mods selected to import",
+    "relink_collections": "Update saved Collections",
+    "relink_collections_hint": "Relink unlocked collections referencing replaced mods to the imported update"
   },
-  "choose_existing": "Choose existing target…",
-  "specific_warning": "target does not strongly match; explicit confirmation required",
-  "no_match": "No canonical match",
+  "no_match": "No catalog match",
   "no_destination": "No destination selected",
   "target_comparison": {
     "already_installed": "Already installed: every source file has the same content.",
@@ -194,16 +201,16 @@
     "incomplete": "The existing target could not be fully verified. It will not be merged; choose another destination or keep this import separate."
   },
   "review_reasons": {
-    "identity_needs_confirmation": "Character identity needs an explicit decision.",
-    "identity_no_match": "No reliable character identity was found. Choose a destination manually to continue.",
-    "package_bundle": "Package roots may depend on each other and are kept together.",
-    "incomplete_inspection": "Package inspection is incomplete; review the source evidence.",
-    "utility_requires_destination": "Utility packages need an explicit destination.",
-    "patch_requires_review": "Patches are identified but cannot be installed by Mod Inbox.",
-    "foreign_game_package": "This package appears to belong to a different game.",
-    "target_has_additional_files": "The matching target has additional files.",
-    "target_name_conflict": "A same-name target has different content.",
-    "target_comparison_incomplete": "The existing target could not be compared safely. Choose another destination or keep this import separate."
+    "identity_needs_confirmation": "Please confirm which character this mod belongs to.",
+    "identity_no_match": "Couldn't tell which character this mod is for. Pick one manually to continue.",
+    "package_bundle": "These folders may depend on each other, so they stay together.",
+    "incomplete_inspection": "Couldn't finish scanning this package. Please check the file details.",
+    "utility_requires_destination": "Choose where to save this utility mod.",
+    "patch_requires_review": "Patches can't be installed automatically from Mod Inbox.",
+    "foreign_game_package": "This mod looks like it belongs to a different game.",
+    "target_has_additional_files": "The destination folder already has extra files.",
+    "target_name_conflict": "A mod with the same name already exists with different files.",
+    "target_comparison_incomplete": "Couldn't safely compare with the existing mod. Pick another folder or keep it separate."
   },
   "content_kind": {
     "skin": "Skin mod",
@@ -213,9 +220,15 @@
     "unknown": "Unknown content"
   },
   "package_shape": {
-    "single": "Single package",
+    "single": "Single mod",
     "composite": "Composite package",
     "bundle": "Bundle"
+  },
+  "framework": {
+    "shared": "Shared Framework",
+    "shared_hint": "Referenced by installed mods — keep enabled as a shared library",
+    "candidate": "Framework Candidate",
+    "candidate_hint": "Contains shared INI namespaces/globals without standalone assets"
   },
   "diagnostics": {
     "root_too_deep": "The mod root is deeper than the supported search depth. Unwrap wrapper folders and retry.",
@@ -231,14 +244,14 @@
     "ini_decode_incomplete": "Some INI files could not be decoded completely. Confirm the package manually."
   },
   "evidence": "Evidence",
-  "evidence_none": "No match evidence",
-  "match_column": "Match",
-  "import_as_column": "Source",
+  "import_as_column": "Mod",
   "review": {
-    "required": "Review",
-    "fix_source": "Fix source",
-    "details": "Details ({{count}})",
-    "duplicate": "Duplicate"
+    "required": "Check",
+    "fix_source": "Needs fix",
+    "details": "Check details ({{count}})",
+    "duplicate": "Duplicate",
+    "more": "+{{count}} more",
+    "less": "Show less"
   },
   "source": {
     "identified": "Identified as {{name}} · {{score}}%",
@@ -247,48 +260,31 @@
     "duplicate_of": "Duplicate of {{name}}; it will be skipped",
     "edit_name": "Edit imported folder name",
     "destination_preview": "Will be placed in: {{destination}}/{{name}}",
-    "source_unchanged": "The source archive or folder will remain unchanged"
+    "source_unchanged": "The source archive or folder will remain unchanged",
+    "open_folder": "Open folder"
   },
   "match_methods": {
-    "canonical_identity": "Canonical",
-    "exact_name": "Exact name",
-    "exact_alias": "Exact alias",
-    "name_substring": "Name contains",
-    "alias_substring": "Alias contains",
-    "token_substring": "Name token",
-    "fuzzy_name": "Similar name",
-    "no_name_match": "No name match"
+    "canonical_identity": "exact match",
+    "exact_name": "exact name",
+    "exact_alias": "alias match",
+    "name_substring": "by name",
+    "alias_substring": "by alias",
+    "token_substring": "by name",
+    "fuzzy_name": "similar name",
+    "no_name_match": "no match"
   },
   "match_tooltip": {
-    "manual": "Selected manually",
+    "manual": "Chosen by you",
     "category_warning": "Destination type differs from the detected source type",
     "score": "Match score"
-  },
-  "evidence_sources": {
-    "deep_matcher": "Content analysis",
-    "manual": "Manual destination",
-    "other": "Match signal"
-  },
-  "evidence_messages": {
-    "hash_overlap": "{{overlap}} shared hashes ({{unique}} unique)",
-    "alias": "Alias '{{value}}' matches exactly",
-    "name": "Name contains '{{value}}'",
-    "similarity": "Name similarity {{percent}}%",
-    "deep_name": "Found '{{value}}' in a file or folder name",
-    "ini_section": "Found '{{value}}' in an INI section",
-    "ini_content": "Found '{{value}}' in INI content",
-    "ai_score": "AI relevance {{percent}}%",
-    "conflict": "{{count}} conflicting strong signals",
-    "substring": "Found '{{value}}' in {{source}}",
-    "folder_name": "Folder name contains '{{value}}'",
-    "fuzzy_name": "Folder name resembles '{{value}}' ({{percent}}%)",
-    "manual_selected": "Selected '{{name}}' manually"
   },
   "result_summary": "Moved {{moved}}, reallocated {{reallocated}}, created {{created}}, skipped {{skipped}}, collisions {{collisions}}, metadata pending {{pending}}, failed {{failed}}.",
   "errors": {
     "archive": {
       "dictionary_too_large": "This archive uses a compression dictionary that is too large to extract safely. Recompress it with standard settings, or extract it manually and import the folder.",
-      "unsupported_compression": "This archive uses unsupported compression settings. Recompress it with standard ZIP, 7Z, or RAR settings, or extract it manually and import the folder."
+      "unsupported_compression": "This archive uses unsupported compression settings. Recompress it with standard ZIP, 7Z, or RAR settings, or extract it manually and import the folder.",
+      "password_required": "This archive requires a password.",
+      "password_incorrect": "The archive password is incorrect."
     },
     "launch": "Could not open Match Wizard: {{error}}",
     "update": "Could not update the item: {{error}}",

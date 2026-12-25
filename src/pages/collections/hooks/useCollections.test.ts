@@ -64,6 +64,7 @@ describe('useCollections', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useAppStore.setState({
+      activeGameId: 'g-1',
       workspaceDialogState: { kind: 'none' },
     });
   });

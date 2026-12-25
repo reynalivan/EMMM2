@@ -35,7 +35,7 @@ export default function ActiveModContextDialog({
       className={`modal modal-middle z-[100] ${open ? 'modal-open' : ''} bg-overlay-mask`}
       aria-labelledby="active-mod-context-dialog-title"
     >
-      <div className="modal-box relative w-full max-w-md overflow-hidden border border-base-content/10 bg-base-100 shadow-none">
+      <div className="modal-box relative flex max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-md flex-col overflow-hidden border border-base-content/10 bg-base-100 shadow-none">
         {isProcessing && (
           <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-base-100/95">
             <Loader2
@@ -46,37 +46,39 @@ export default function ActiveModContextDialog({
           </div>
         )}
 
-        <h3 className="mb-4 flex items-center gap-2 text-base font-medium text-base-content">
-          <ShieldAlert size={18} className="text-warning" />
-          <span id="active-mod-context-dialog-title">{t('context_dialog.title')}</span>
-        </h3>
+        <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+          <h3 className="mb-4 flex items-center gap-2 text-base font-medium text-base-content">
+            <ShieldAlert size={18} className="text-warning" />
+            <span id="active-mod-context-dialog-title">{t('context_dialog.title')}</span>
+          </h3>
 
-        <div className="mb-4 rounded-md bg-base-200 p-4">
-          <p className="text-sm mb-2">
-            {t('context_dialog.move_message', {
-              modName,
-              target: targetSafeStatus
-                ? t('context_dialog.target_safe')
-                : t('context_dialog.target_unsafe'),
-            })}
-          </p>
-          <p className="text-sm text-base-content/70">{t('context_dialog.active_warning')}</p>
+          <div className="mb-4 rounded-md bg-base-200 p-4">
+            <p className="text-sm mb-2">
+              {t('context_dialog.move_message', {
+                modName,
+                target: targetSafeStatus
+                  ? t('context_dialog.target_safe')
+                  : t('context_dialog.target_unsafe'),
+              })}
+            </p>
+            <p className="text-sm text-base-content/70">{t('context_dialog.active_warning')}</p>
+          </div>
+
+          <label className="label cursor-pointer justify-start gap-3 rounded-md border border-base-content/10 px-3 py-2.5 transition-colors hover:bg-base-200">
+            <input
+              type="checkbox"
+              className="checkbox checkbox-primary"
+              checked={isChecked}
+              onChange={(e) => setIsChecked(e.target.checked)}
+              disabled={isProcessing}
+            />
+            <span className="label-text font-medium text-sm">
+              {t('context_dialog.confirm_checkbox')}
+            </span>
+          </label>
         </div>
 
-        <label className="label cursor-pointer justify-start gap-3 rounded-md border border-base-content/10 px-3 py-2.5 transition-colors hover:bg-base-200">
-          <input
-            type="checkbox"
-            className="checkbox checkbox-primary"
-            checked={isChecked}
-            onChange={(e) => setIsChecked(e.target.checked)}
-            disabled={isProcessing}
-          />
-          <span className="label-text font-medium text-sm">
-            {t('context_dialog.confirm_checkbox')}
-          </span>
-        </label>
-
-        <div className="modal-action mt-5 gap-2">
+        <div className="modal-action mt-4 shrink-0 gap-2">
           <button className="btn btn-ghost" onClick={onCancel} disabled={isProcessing}>
             {t('common:actions.cancel')}
           </button>

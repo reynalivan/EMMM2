@@ -11,6 +11,8 @@ const LEGACY_DATABASE_DEFAULT_RETENTION_DAYS: i64 = 3;
 const MIN_RETENTION_DAYS: i64 = 1;
 const MAX_RETENTION_DAYS: i64 = 365;
 const RETENTION_MIGRATION_MARKER: &str = "retention_days_migration_v1";
+const MAX_CACHE_SIZE_GB_KEY: &str = "max_cache_size_gb";
+const MAX_CACHE_SIZE_GB_LIMIT: u32 = 500;
 
 /// Fetch the configured homepage URL for one game.
 /// Falls back to `https://www.google.com` if not set.
@@ -94,6 +96,26 @@ fn is_valid_retention_days(days: i64) -> bool {
     (MIN_RETENTION_DAYS..=MAX_RETENTION_DAYS).contains(&days)
 }
 
+/// Read the opt-in download cache size limit in GiB (`0` = unlimited).
+pub async fn get_max_cache_size_gb(db: &SqlitePool) -> Result<u32, BrowserError> {
+    let raw = browser::get_setting(db, MAX_CACHE_SIZE_GB_KEY).await?;
+    Ok(raw
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .filter(|gb| *gb <= MAX_CACHE_SIZE_GB_LIMIT)
+        .unwrap_or(0))
+}
+
+/// Persist the opt-in download cache size limit in GiB (`0` = unlimited).
+pub async fn set_max_cache_size_gb(db: &SqlitePool, max_gb: u32) -> Result<u32, BrowserError> {
+    if max_gb > MAX_CACHE_SIZE_GB_LIMIT {
+        return Err(BrowserError::InvalidSetting(format!(
+            "cache size limit must be between 0 and {MAX_CACHE_SIZE_GB_LIMIT} GB"
+        )));
+    }
+    browser::set_setting(db, MAX_CACHE_SIZE_GB_KEY, &max_gb.to_string()).await?;
+    Ok(max_gb)
+}
+
 /// Validate that URL is http or https only with a valid host.
 pub fn validate_http_url(url: &str) -> Result<(), BrowserError> {
     let trimmed = url.trim();
@@ -108,6 +130,39 @@ pub fn validate_http_url(url: &str) -> Result<(), BrowserError> {
     Err(BrowserError::InvalidUrl(format!(
         "only http:// and https:// are allowed, got '{url}'"
     )))
+}
+
+/// Validate a backend-fetched download URL (or redirect hop) against SSRF targets.
+pub fn validate_public_download_url(url: &str) -> Result<tauri::Url, BrowserError> {
+    validate_http_url(url)?;
+    let parsed = tauri::Url::parse(url.trim())
+        .map_err(|_| BrowserError::Download("download.blocked_redirect".to_string()))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(BrowserError::Download(
+            "download.blocked_redirect".to_string(),
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| BrowserError::Download("download.blocked_redirect".to_string()))?;
+    let host_lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if host_lower == "localhost"
+        || host_lower.ends_with(".localhost")
+        || host_lower.ends_with(".local")
+    {
+        return Err(BrowserError::Download(
+            "download.blocked_redirect".to_string(),
+        ));
+    }
+    let host_unbracketed = host_lower.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = host_unbracketed.parse::<std::net::IpAddr>() {
+        if crate::modules::discover::api::is_disallowed_ip(ip) {
+            return Err(BrowserError::Download(
+                "download.blocked_redirect".to_string(),
+            ));
+        }
+    }
+    Ok(parsed)
 }
 
 /// Auto-prepend https:// if user typed a URL without a scheme.

@@ -36,6 +36,7 @@ vi.mock('@/app/store', () => {
     renameConfirmationsByGame: {},
     setDiskReconcileTimestamp: vi.fn(),
     setDiskReconcileProgress: vi.fn(),
+    setDiskReconcileWarnings: vi.fn(),
     markDiskReconcilePending: vi.fn(),
     setDiskSourceUnavailable: vi.fn(),
     setFolderConflicts: vi.fn(),
@@ -95,6 +96,7 @@ vi.mock('@/shared/ui/toast', () => ({
   toast: {
     info: vi.fn(),
     warning: vi.fn(),
+    upsert: vi.fn(),
   },
 }));
 
@@ -736,7 +738,9 @@ describe('applyDiskReconcileResult', () => {
       },
     );
 
-    expect(toast.info).toHaveBeenCalledWith(
+    expect(toast.upsert).toHaveBeenCalledWith(
+      'watcher-external-changes:game-1',
+      'info',
       expect.stringContaining('Updated references in 1 collection: Preset A'),
       5000,
     );
@@ -769,10 +773,18 @@ describe('applyDiskReconcileResult', () => {
       createActiveGame(),
     );
 
-    expect(toast.warning).toHaveBeenCalledWith(
+    expect(toast.upsert).toHaveBeenCalledWith(
+      'reconcile-warning:game-1',
+      'warning',
       'Disk changes were applied, but runtime refresh is still pending.',
+      5000,
+      expect.objectContaining({ label: 'View' }),
     );
-    expect(toast.warning).toHaveBeenCalledTimes(1);
+    expect(toast.upsert).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().setDiskReconcileWarnings).toHaveBeenCalledWith(
+      'game-1',
+      result.warnings,
+    );
   });
 
   it('reports pending indexing validation after an applied disk mutation', async () => {
@@ -790,8 +802,12 @@ describe('applyDiskReconcileResult', () => {
       createActiveGame(),
     );
 
-    expect(toast.warning).toHaveBeenCalledWith(
+    expect(toast.upsert).toHaveBeenCalledWith(
+      'reconcile-warning:game-1',
+      'warning',
       'Disk changes were applied, but indexing validation is still pending.',
+      5000,
+      expect.objectContaining({ label: 'View' }),
     );
   });
 });
@@ -1279,7 +1295,14 @@ describe('useDiskReconcileCoordinator', () => {
       expect(state.setDiskReconcileProgress).toHaveBeenCalledWith('game-1', null),
     );
     expect(state.markDiskReconcilePending).toHaveBeenLastCalledWith('game-1', true);
-    expect(toast.warning).toHaveBeenCalledTimes(1);
+    expect(toast.upsert).toHaveBeenCalledTimes(1);
+    expect(toast.upsert).toHaveBeenCalledWith(
+      'disk-sync-failed:game-1',
+      'warning',
+      expect.any(String),
+      6000,
+      expect.objectContaining({ label: 'Retry' }),
+    );
 
     act(() => {
       eventHandlers['tauri://focus']({ payload: null });
@@ -1290,7 +1313,7 @@ describe('useDiskReconcileCoordinator', () => {
     consoleError.mockRestore();
   });
 
-  it('deduplicates identical watcher errors for the same game and path for three seconds', async () => {
+  it('deduplicates identical watcher errors for the same game and path for twenty seconds', async () => {
     const eventHandlers: Record<string, MockEventHandler> = {};
     (listen as unknown as ReturnType<typeof vi.fn>).mockImplementation(
       (event: string, callback: MockEventHandler) => {
@@ -1317,7 +1340,15 @@ describe('useDiskReconcileCoordinator', () => {
     });
     expect(toast.warning).toHaveBeenCalledTimes(1);
 
-    now.mockReturnValue(4_001);
+    now.mockReturnValue(15_000);
+    act(() => {
+      eventHandlers['mod_watch:event']({
+        payload: { type: 'Error', game_id: 'game-1', path: 'E:/Mods', error: 'overflow' },
+      });
+    });
+    expect(toast.warning).toHaveBeenCalledTimes(1);
+
+    now.mockReturnValue(36_001);
     act(() => {
       eventHandlers['mod_watch:event']({
         payload: { type: 'Error', game_id: 'game-1', path: 'E:/Mods', error: 'overflow' },
@@ -1508,5 +1539,109 @@ describe('useDiskReconcileCoordinator', () => {
         queryClient.clear();
       },
     );
+
+    it('scopes thumbnail and preview-images invalidation to matching game and thumbnail_roots', () => {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const spy = vi.spyOn(qc, 'invalidateQueries');
+      const result = createResult({
+        game_id: 'game-1',
+        scan_scope: 'Scoped',
+        thumbnail_roots: ['Raiden'],
+      });
+
+      applyDiskReconcileResult(result, qc, createActiveGame());
+
+      const thumbnailPredicate = spy.mock.calls
+        .map(([args]) =>
+          typeof args === 'object' && args !== null && 'predicate' in args
+            ? (args as { predicate: (query: { queryKey: readonly unknown[] }) => boolean })
+                .predicate
+            : undefined,
+        )
+        .filter((fn): fn is (query: { queryKey: readonly unknown[] }) => boolean => Boolean(fn))
+        .find((fn) => fn({ queryKey: ['thumbnails', 'e:/mods/raiden/mod1', 'game-1'] }));
+
+      expect(thumbnailPredicate).toBeDefined();
+      expect(
+        thumbnailPredicate!({ queryKey: ['thumbnails', 'e:/mods/raiden/mod1', 'game-2'] }),
+      ).toBe(false);
+      expect(
+        thumbnailPredicate!({ queryKey: ['details', 'preview-images', 'e:/mods/raiden/mod1'] }),
+      ).toBe(true);
+      expect(
+        thumbnailPredicate!({ queryKey: ['details', 'preview-images', 'e:/mods/ayaka/mod2'] }),
+      ).toBe(false);
+      qc.clear();
+    });
+
+    it('matches relative selectedObjectFolderPath in isPreviewAffected when object rewrites', () => {
+      const state = useAppStore.getState();
+      state.selectedModPath = 'E:/Mods/Alice/Blue';
+      state.selectedObjectFolderPath = 'Alice';
+
+      expect(
+        isPreviewAffected(
+          createResult({
+            path_updates: [{ kind: 'Object', from: 'Alice', to: 'DISABLED Alice' }],
+          }),
+          createActiveGame(),
+        ),
+      ).toBe(true);
+    });
+
+    it('triggers ModsViewEntered reconcile after gameActivation transitions from syncing to ready', async () => {
+      const reconcileDiskState = vi.mocked(commands.reconcileDiskStateCmd);
+      reconcileDiskState.mockResolvedValue(createResult({ reconcile_revision: 2 }));
+      const game = createActiveGame();
+      const state = useAppStore.getState();
+      state.workspaceView = 'mods';
+      state.gameActivationByGame = {
+        'game-1': { phase: 'syncing' } as unknown as GameActivationStatus,
+      };
+
+      const qc = new QueryClient();
+      const hook = renderHook(
+        ({ activeGame }: { activeGame: GameConfig }) => useDiskReconcileCoordinator(activeGame, qc),
+        { initialProps: { activeGame: game } },
+      );
+
+      await Promise.resolve();
+      expect(reconcileDiskState).not.toHaveBeenCalled();
+
+      state.gameActivationByGame = {
+        'game-1': {
+          phase: 'ready',
+          reconcile_revision: null,
+        } as unknown as GameActivationStatus,
+      };
+      hook.rerender({ activeGame: game });
+
+      await waitFor(() =>
+        expect(reconcileDiskState).toHaveBeenCalledWith('game-1', 'ModsViewEntered', null, true),
+      );
+      state.gameActivationByGame = {};
+      hook.unmount();
+      qc.clear();
+    });
+
+    it('records CorruptIniFile warnings without showing a toast notification', async () => {
+      const { toast } = await import('@/shared/ui/toast');
+      const state = useAppStore.getState();
+      vi.mocked(state.setDiskReconcileWarnings).mockClear();
+      vi.mocked(toast.upsert).mockClear();
+
+      const warnings = [
+        {
+          kind: 'CorruptIniFile' as const,
+          message: '#UI\\AvatarFix: [WARNING] Corrupt INI file: fix.ini (0 KB)',
+        },
+      ];
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      applyDiskReconcileResult(createResult({ warnings }), qc, createActiveGame());
+
+      expect(state.setDiskReconcileWarnings).toHaveBeenCalledWith('game-1', warnings);
+      expect(toast.upsert).not.toHaveBeenCalled();
+      qc.clear();
+    });
   });
 });

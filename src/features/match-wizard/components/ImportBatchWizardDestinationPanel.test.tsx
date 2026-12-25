@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen } from '@/tests/testing/test-utils';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type {
@@ -117,6 +117,7 @@ function object(id: string, name: string): ObjectSummary {
     safe_mod_count: 0,
     unsafe_mod_count: 0,
     unclassified_mod_count: 0,
+    available_update_count: 0,
     is_object_disabled: false,
     has_naming_conflict: false,
     active_mod_paths: null,

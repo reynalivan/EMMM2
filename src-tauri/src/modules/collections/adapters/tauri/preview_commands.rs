@@ -11,7 +11,7 @@ pub async fn get_collection_preview(
     app: AppHandle,
     op_lock: State<'_, MutationCoordinator>,
     pool: State<'_, SqlitePool>,
-    config: State<'_, crate::modules::settings::application::config::ConfigService>,
+    config: State<'_, crate::modules::settings::api::config::ConfigService>,
     collection_id: String,
     game_id: String,
 ) -> Result<CollectionPreview, AppError> {
@@ -47,7 +47,7 @@ pub async fn preview_apply_collection(
     app: AppHandle,
     op_lock: State<'_, MutationCoordinator>,
     pool: State<'_, SqlitePool>,
-    config: State<'_, crate::modules::settings::application::config::ConfigService>,
+    config: State<'_, crate::modules::settings::api::config::ConfigService>,
     game_id: String,
     collection_id: String,
 ) -> Result<ApplyPreview, AppError> {
@@ -70,4 +70,44 @@ pub async fn preview_apply_collection(
     )
     .await?;
     Ok(result)
+}
+
+/// Compare two saved collections directly (preset-to-preset diff of mod membership and states).
+#[tauri::command]
+#[specta::specta]
+pub async fn diff_collection_presets_cmd(
+    pool: State<'_, SqlitePool>,
+    source_collection_id: String,
+    target_collection_id: String,
+) -> Result<collection::preset_diff::CollectionPresetDiffDto, AppError> {
+    async fn load_entries(
+        pool: &SqlitePool,
+        collection_id: &str,
+    ) -> Result<Vec<collection::preset_diff::CollectionModStateEntry>, AppError> {
+        let rows =
+            crate::modules::collections::adapters::sqlite::list_collection_preset_diff_entries(
+                pool,
+                collection_id,
+            )
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(mod_key, mod_name)| collection::preset_diff::CollectionModStateEntry {
+                    mod_key,
+                    mod_name,
+                    enabled: true,
+                },
+            )
+            .collect())
+    }
+    let source_mods = load_entries(pool.inner(), &source_collection_id).await?;
+    let target_mods = load_entries(pool.inner(), &target_collection_id).await?;
+    let empty = std::collections::BTreeMap::new();
+    Ok(collection::preset_diff::diff_collection_presets(
+        &source_mods,
+        &target_mods,
+        &empty,
+        &empty,
+    ))
 }

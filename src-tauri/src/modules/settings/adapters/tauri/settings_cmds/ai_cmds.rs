@@ -26,36 +26,11 @@ pub(super) fn validate_ai_api_key(raw: &str) -> Result<&str, AppError> {
 pub(super) fn resolve_ai_models_url(
     configured_url: Option<&str>,
 ) -> Result<reqwest::Url, AppError> {
-    let configured_url = configured_url
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(DEFAULT_AI_BASE_URL);
-    let mut url = reqwest::Url::parse(configured_url)
-        .map_err(|_| AppError::Validation("AI base URL is invalid".to_string()))?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(AppError::Validation(
-            "AI base URL must use HTTP or HTTPS".to_string(),
-        ));
-    }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(AppError::Validation(
-            "AI base URL must not contain embedded credentials".to_string(),
-        ));
-    }
-    let host = url.host_str().unwrap_or_default();
-    let trimmed_host = host
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .unwrap_or(host);
-    let loopback_host = trimmed_host.eq_ignore_ascii_case("localhost")
-        || trimmed_host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback());
-    if url.scheme() == "http" && !loopback_host {
-        return Err(AppError::Validation(
-            "AI base URL must use HTTPS unless it targets localhost".to_string(),
-        ));
-    }
+    let (mut url, _is_loopback) = crate::platform::net::validate_ai_base_url(
+        configured_url,
+        DEFAULT_AI_BASE_URL,
+        "AI base URL",
+    )?;
     let base_path = url.path().trim_end_matches('/');
     let models_path = if let Some(prefix) = base_path.strip_suffix("/chat/completions") {
         format!("{prefix}/models")
@@ -105,6 +80,14 @@ pub async fn test_ai_connection(
 ) -> Result<(), AppError> {
     let settings = state.get_settings();
     let url = resolve_ai_models_url(settings.ai.base_url.as_deref())?;
+    let is_loopback = url
+        .host_str()
+        .map(crate::platform::net::normalize_host)
+        .is_some_and(|h| {
+            h == "localhost"
+                || h.parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        });
 
     let api_key = credentials.get_ai_api_key()?.ok_or_else(|| {
         AppError::Validation("Configure an AI API key before testing the connection".to_string())
@@ -116,11 +99,13 @@ pub async fn test_ai_connection(
     .map_err(|_| AppError::Validation("AI API key is not a valid HTTP header".to_string()))?;
     authorization.set_sensitive(true);
 
-    let client = reqwest::Client::builder()
-        .timeout(AI_CONNECTION_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| AppError::Internal("Could not initialize AI connection test".to_string()))?;
+    let client = crate::platform::net::build_ai_http_client(
+        &url,
+        is_loopback,
+        AI_CONNECTION_TIMEOUT,
+        concat!("EMMM/", env!("CARGO_PKG_VERSION")),
+    )
+    .await?;
     let response = client
         .get(url)
         .header(reqwest::header::AUTHORIZATION, authorization)

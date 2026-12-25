@@ -11,6 +11,7 @@ pub(crate) use super::adapters::tauri::toggle_projection::{
     complete_reconciled_toggle_projection, ensure_projection_epoch, projection_source_epoch,
     queue_toggle_projection,
 };
+pub(crate) use super::application::disk_reconcile::onboarding_session::update_onboarding_background_phase;
 pub(crate) use super::application::disk_reconcile::orchestrator::ActivationAuthority;
 pub use super::application::*;
 pub use crate::modules::system::api::app::post_apply::{

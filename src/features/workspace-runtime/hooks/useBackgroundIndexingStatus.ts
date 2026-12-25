@@ -53,9 +53,11 @@ export function useBackgroundIndexingStatus(): BackgroundIndexingStatusState {
       const sessionsById = new Map(
         (Array.isArray(statuses) ? statuses : []).map((status) => [status.session_id, status]),
       );
-      for (const { sequence, status } of latestEventsRef.current.values()) {
+      for (const [sessionId, { sequence, status }] of latestEventsRef.current) {
         if (sequence > eventSequenceAtStart) {
-          sessionsById.set(status.session_id, status);
+          sessionsById.set(sessionId, status);
+        } else {
+          latestEventsRef.current.delete(sessionId);
         }
       }
       setSessions([...sessionsById.values()]);
@@ -127,10 +129,15 @@ export function useBackgroundIndexingStatus(): BackgroundIndexingStatusState {
           status: payload,
         });
         setSessions((current) => {
-          const otherSessions = current.filter(
-            (session) => session.session_id !== payload.session_id,
+          const existingIndex = current.findIndex(
+            (session) => session.session_id === payload.session_id,
           );
-          return [...otherSessions, payload];
+          if (existingIndex === -1) {
+            return [...current, payload];
+          }
+          const next = [...current];
+          next[existingIndex] = payload;
+          return next;
         });
         setLoadError(false);
         setIsLoaded(true);

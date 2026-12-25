@@ -30,12 +30,7 @@ fn search_filters_nonempty_queries_and_includes_custom_skin_aliases() {
             {"name":"Hacker Weapon","object_type":"Weapon"}
         ]
     }"#);
-    let results = search_master_db_service(
-        &parsed,
-        std::path::Path::new("resources"),
-        "hacker",
-        Some("Character"),
-    );
+    let results = search_master_db_service(&parsed, "hacker", Some("Character"));
 
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].item.name, "Silver Wolf");
@@ -189,4 +184,41 @@ fn keyviewer_loader_rejects_invalid_runtime_target_hashes() {
 
     assert!(error.to_string().contains("catalog runtime target"));
     assert!(error.to_string().contains("exactly 8 hexadecimal"));
+}
+
+#[test]
+fn find_canonical_by_key_indexes_canonical_and_skips_taxonomy() {
+    use crate::modules::matching::api::deep_matcher::{DbEntry, EntryKind, MasterDb};
+
+    let db = MasterDb::new(vec![
+        DbEntry {
+            name: "Character".to_string(),
+            aliases: vec![],
+            object_type: "Character".to_string(),
+            entry_kind: EntryKind::Taxonomy,
+            custom_skins: vec![],
+            thumbnail_path: None,
+            metadata: None,
+            hash_db: Default::default(),
+            runtime_targets: vec![],
+        },
+        DbEntry {
+            name: "Ayaka".to_string(),
+            aliases: vec![],
+            object_type: "Character".to_string(),
+            entry_kind: EntryKind::Canonical,
+            custom_skins: vec![],
+            thumbnail_path: None,
+            metadata: None,
+            hash_db: Default::default(),
+            runtime_targets: vec![],
+        },
+    ]);
+
+    assert!(db.find_canonical_by_key("character").is_none());
+    assert_eq!(
+        db.find_canonical_by_key("ayaka")
+            .map(|entry| entry.name.as_str()),
+        Some("Ayaka")
+    );
 }

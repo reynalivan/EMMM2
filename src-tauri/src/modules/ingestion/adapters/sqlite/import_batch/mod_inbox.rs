@@ -102,7 +102,7 @@ pub async fn list_mod_inbox_history_rows(
          JOIN import_batches b ON b.id = j.batch_id
          LEFT JOIN mods m ON m.id = j.destination_mod_id
          LEFT JOIN objects o ON o.id = COALESCE(m.object_id, j.destination_object_id, j.match_object_id)
-         WHERE b.game_id = ? AND b.flow = 'ready_to_move'
+         WHERE j.game_id = ? AND b.game_id = j.game_id AND b.flow = 'ready_to_move'
            AND j.source_processed_at IS NOT NULL AND j.placed_path IS NOT NULL
          ORDER BY j.source_processed_at DESC, source_group_id, j.created_at, j.id",
     )
@@ -177,7 +177,7 @@ pub async fn list_active_mod_inbox_sources_for_paths(
              JOIN import_batches b ON b.id = j.batch_id
              WHERE b.game_id = ? AND b.flow = 'ready_to_move'
                AND b.status NOT IN ('done', 'failed', 'cancelled')
-               AND j.source_path IN ({placeholders})
+               AND j.source_path COLLATE NOCASE IN ({placeholders})
              GROUP BY j.source_path, b.id
              ORDER BY b.updated_at DESC"
         );
@@ -270,8 +270,8 @@ pub async fn get_mod_inbox_source_processing_state(
     .transpose()
 }
 
-pub async fn mark_mod_inbox_source_deleted(
-    db: &SqlitePool,
+pub async fn mark_mod_inbox_source_deleted_tx(
+    conn: &mut sqlx::SqliteConnection,
     game_id: &str,
     source_group_id: &str,
 ) -> Result<u64, sqlx::Error> {
@@ -279,13 +279,23 @@ pub async fn mark_mod_inbox_source_deleted(
         "UPDATE import_jobs
          SET source_deleted_at = COALESCE(source_deleted_at, CURRENT_TIMESTAMP),
              updated_at = CURRENT_TIMESTAMP
-         WHERE game_id = ? AND source_group_id = ?
+         WHERE COALESCE(source_group_id, id) = ?
            AND processed_source_path IS NOT NULL
-           AND batch_id IN (SELECT id FROM import_batches WHERE flow = 'ready_to_move')",
+           AND batch_id IN (SELECT id FROM import_batches WHERE game_id = ? AND flow = 'ready_to_move')",
     )
-    .bind(game_id)
     .bind(source_group_id)
-    .execute(db)
+    .bind(game_id)
+    .execute(conn)
     .await?;
     Ok(result.rows_affected())
+}
+
+#[allow(dead_code)]
+pub async fn mark_mod_inbox_source_deleted(
+    db: &SqlitePool,
+    game_id: &str,
+    source_group_id: &str,
+) -> Result<u64, sqlx::Error> {
+    let mut conn = db.acquire().await?;
+    mark_mod_inbox_source_deleted_tx(&mut conn, game_id, source_group_id).await
 }

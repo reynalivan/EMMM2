@@ -3,9 +3,11 @@ import { Keyboard } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/app/store';
 import type { ActiveKeyBinding, HotkeyConfig, KeyViewerConfig } from '@/entities/settings';
+import type { KeyViewerRuntimeDiagnostics } from '@/shared/api/tauri/bindings.gen';
 import { useSettings } from '@/entities/settings';
 import { formatAppError } from '@/shared/lib/appError';
 import { isDemoMode } from '@/shared/lib/appMode';
+import { findSharedKeys, matchesBindingQuery } from '@/shared/lib/keybindingDisplay';
 import { toast } from '@/shared/ui/toast';
 import { ActiveKeybindingsListViews } from './ActiveKeybindingsListViews';
 import {
@@ -35,11 +37,13 @@ export function ActiveKeybindingsCard({
   keybindings,
   isLoading,
   isError,
+  keyviewerRuntime,
   gameId,
 }: {
   keybindings: ActiveKeyBinding[];
   isLoading: boolean;
   isError: boolean;
+  keyviewerRuntime?: KeyViewerRuntimeDiagnostics;
   gameId: string;
 }) {
   const { t } = useTranslation(['dashboard', 'settings']);
@@ -59,28 +63,33 @@ export function ActiveKeybindingsCard({
   const keyviewerEnabled = settings?.keyviewer?.enabled ?? true;
 
   useEffect(() => setEditingTarget(null), [gameId]);
+  const visibleKeybindings = useMemo(
+    () => keybindings.filter((entry) => Boolean(entry.key?.trim() || entry.back?.trim())),
+    [keybindings],
+  );
   const classifications = useMemo(() => {
     const values = new Set(
-      keybindings
+      visibleKeybindings
         .map((keybinding) => keybinding.object_type)
         .filter((classification): classification is string => Boolean(classification)),
     );
     return [...values].sort((left, right) => left.localeCompare(right));
-  }, [keybindings]);
+  }, [visibleKeybindings]);
+  const hasUnclassified = useMemo(
+    () => visibleKeybindings.some((keybinding) => !keybinding.object_type?.trim()),
+    [visibleKeybindings],
+  );
+  const showClassificationFilter =
+    classificationFilter !== ALL_CLASSIFICATIONS ||
+    classifications.length > 1 ||
+    (classifications.length === 1 && hasUnclassified);
+  const sharedKeys = useMemo(() => findSharedKeys(visibleKeybindings), [visibleKeybindings]);
   const normalizedSearch = searchQuery.trim().toLocaleLowerCase();
   const filteredKeybindings = useMemo(
     () =>
-      keybindings.filter((keybinding) => {
+      visibleKeybindings.filter((keybinding) => {
         const classification = keybinding.object_type?.trim() ?? '';
-        const searchableText = [
-          keybinding.mod_name,
-          keybinding.folder_path,
-          classification,
-          keybinding.matched_alias_name ?? '',
-        ]
-          .join(' ')
-          .toLocaleLowerCase();
-        const matchesSearch = !normalizedSearch || searchableText.includes(normalizedSearch);
+        const matchesSearch = matchesBindingQuery(keybinding, normalizedSearch);
         const matchesClassification =
           classificationFilter === ALL_CLASSIFICATIONS ||
           (classificationFilter === UNCLASSIFIED_CLASSIFICATION
@@ -88,7 +97,7 @@ export function ActiveKeybindingsCard({
             : classification === classificationFilter);
         return matchesSearch && matchesClassification;
       }),
-    [classificationFilter, keybindings, normalizedSearch],
+    [classificationFilter, visibleKeybindings, normalizedSearch],
   );
   const groups = useMemo(() => {
     const grouped = new Map<string, KeybindingGroup>();
@@ -98,6 +107,8 @@ export function ActiveKeybindingsCard({
         group = {
           folderPath: keybinding.folder_path,
           modName: keybinding.mod_name,
+          objectType: keybinding.object_type,
+          alias: keybinding.matched_alias_name,
           keybindings: [],
         };
         grouped.set(keybinding.folder_path, group);
@@ -143,7 +154,7 @@ export function ActiveKeybindingsCard({
     const observer = new ResizeObserver(syncHeight);
     observer.observe(toolbar);
     return () => observer.disconnect();
-  }, [isError, isLoading, keybindings.length]);
+  }, [isError, isLoading, visibleKeybindings.length]);
 
   useLayoutEffect(() => {
     if (!shouldVirtualize) return;
@@ -152,7 +163,9 @@ export function ActiveKeybindingsCard({
     const scrollOwner = stickyToolbarRef.current?.closest('.workspace-scroll-owner');
     if (!list || !tableHeader || !scrollOwner) return;
 
+    let frameId: number | null = null;
     const syncMeasurements = () => {
+      frameId = null;
       const nextWidth = Math.max(0, list.offsetWidth - list.clientWidth);
       setScrollbarWidth((current) => (current === nextWidth ? current : nextWidth));
       const nextGroupOffset = Math.max(
@@ -164,16 +177,22 @@ export function ActiveKeybindingsCard({
       setStickyGroupOffset((current) => (current === nextGroupOffset ? current : nextGroupOffset));
     };
 
+    const scheduleSyncMeasurements = () => {
+      if (frameId !== null) return;
+      frameId = window.requestAnimationFrame(syncMeasurements);
+    };
+
     syncMeasurements();
-    scrollOwner.addEventListener('scroll', syncMeasurements, { passive: true });
-    window.addEventListener('resize', syncMeasurements);
-    const observer = new ResizeObserver(syncMeasurements);
+    scrollOwner.addEventListener('scroll', scheduleSyncMeasurements, { passive: true });
+    window.addEventListener('resize', scheduleSyncMeasurements);
+    const observer = new ResizeObserver(scheduleSyncMeasurements);
     observer.observe(list);
     observer.observe(tableHeader);
     if (stickyToolbarRef.current) observer.observe(stickyToolbarRef.current);
     return () => {
-      scrollOwner.removeEventListener('scroll', syncMeasurements);
-      window.removeEventListener('resize', syncMeasurements);
+      if (frameId !== null) window.cancelAnimationFrame(frameId);
+      scrollOwner.removeEventListener('scroll', scheduleSyncMeasurements);
+      window.removeEventListener('resize', scheduleSyncMeasurements);
       observer.disconnect();
     };
   }, [shouldVirtualize, stickyToolbarHeight, visibleListItems.length]);
@@ -185,6 +204,15 @@ export function ActiveKeybindingsCard({
       else next.add(folderPath);
       return next;
     });
+  }
+
+  const allGroupsCollapsed =
+    groups.length > 0 && groups.every((group) => collapsedGroups.has(group.folderPath));
+
+  function toggleAllGroups() {
+    setCollapsedGroups(
+      allGroupsCollapsed ? new Set() : new Set(groups.map((group) => group.folderPath)),
+    );
   }
 
   function openBindingEditor(keybinding: ActiveKeyBinding, field: EditableFieldName) {
@@ -211,12 +239,12 @@ export function ActiveKeybindingsCard({
   return (
     <section className="min-w-0">
       <div className="flex min-w-0 flex-col gap-2 py-4">
-        {(isLoading || isError || keybindings.length === 0) && (
+        {(isLoading || isError || visibleKeybindings.length === 0) && (
           <h2 className="card-title text-sm font-semibold text-base-content/70">
             <Keyboard size={16} className="mr-1" />
             {t('keys.title')}
-            {keybindings.length > 0 && (
-              <span className="badge badge-sm badge-ghost ml-1">{keybindings.length}</span>
+            {visibleKeybindings.length > 0 && (
+              <span className="badge badge-sm badge-ghost ml-1">{visibleKeybindings.length}</span>
             )}
           </h2>
         )}
@@ -239,28 +267,33 @@ export function ActiveKeybindingsCard({
           <p role="alert" className="text-sm text-base-content/70 py-4">
             {t('keys.load_error')}
           </p>
-        ) : keybindings.length > 0 ? (
+        ) : visibleKeybindings.length > 0 ? (
           <>
             <ActiveKeybindingsToolbar
               toolbarRef={stickyToolbarRef}
               filteredCount={filteredKeybindings.length}
-              totalCount={keybindings.length}
+              totalCount={visibleKeybindings.length}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
               classificationFilter={classificationFilter}
               onClassificationChange={setClassificationFilter}
               classifications={classifications}
+              showClassificationFilter={showClassificationFilter}
               hasActiveFilter={hasActiveFilter}
               onClearFilters={() => {
                 setSearchQuery('');
                 setClassificationFilter(ALL_CLASSIFICATIONS);
               }}
+              groupCount={groups.length}
+              allGroupsCollapsed={allGroupsCollapsed}
+              onToggleAllGroups={toggleAllGroups}
+              keyviewerRuntime={keyviewerRuntime}
               overlayHotkey={overlayHotkey}
               keyviewerEnabled={keyviewerEnabled}
               keyviewerDisabled={!settings || isSavingKeyviewer || isDemoMode}
               onToggleKeyviewer={(enabled) => void handleKeyviewerToggle(enabled)}
               onOpenKeyviewerSettings={() => {
-                setSettingsTab('hotkeys');
+                setSettingsTab('keyviewer');
                 setWorkspaceView('settings');
               }}
             />
@@ -282,6 +315,8 @@ export function ActiveKeybindingsCard({
                 scrollbarWidth={scrollbarWidth}
                 stickyToolbarHeight={stickyToolbarHeight}
                 stickyGroupOffset={stickyGroupOffset}
+                sharedKeys={sharedKeys}
+                showSharedCount={false}
                 onToggleGroup={toggleGroup}
                 onEditField={openBindingEditor}
                 onCancelEdit={() => setEditingTarget(null)}

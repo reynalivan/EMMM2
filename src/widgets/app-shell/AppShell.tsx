@@ -5,10 +5,13 @@ import ResizableWorkspace from './ResizableWorkspace';
 export type AppShellView =
   | 'dashboard'
   | 'collections'
+  | 'history'
   | 'settings'
+  | 'discover'
   | 'browser'
   | 'downloads'
   | 'storage-optimizer'
+  | 'diagnostics'
   | 'mod-conflicts'
   | 'folder-conflicts'
   | 'mod-inbox'
@@ -19,13 +22,17 @@ export interface AppShellProps {
   selectedObjectFolderPath?: string | null;
   topBar?: ReactNode;
   runtimeHosts?: ReactNode;
+  syncBanner?: ReactNode;
   loadingPage?: ReactNode;
   dashboard?: ReactNode;
   collections?: ReactNode;
+  history?: ReactNode;
   settings?: ReactNode;
+  discover?: ReactNode;
   browser?: ReactNode;
   downloads?: ReactNode;
   storageOptimizer?: ReactNode;
+  diagnostics?: ReactNode;
   modInbox?: ReactNode;
   modConflicts?: ReactNode;
   folderConflicts?: ReactNode;
@@ -40,13 +47,17 @@ export default function AppShell({
   selectedObjectFolderPath = null,
   topBar,
   runtimeHosts,
+  syncBanner,
   loadingPage,
   dashboard,
   collections,
+  history,
   settings,
+  discover,
   browser,
   downloads,
   storageOptimizer,
+  diagnostics,
   modInbox,
   modConflicts,
   folderConflicts,
@@ -61,8 +72,16 @@ export default function AppShell({
     dashboard
   ) : workspaceView === 'collections' ? (
     collections
+  ) : workspaceView === 'history' ? (
+    <div className="h-full overflow-hidden bg-base-100/85 pt-[var(--workspace-topbar-height)]">
+      {history}
+    </div>
   ) : workspaceView === 'settings' ? (
     settings
+  ) : workspaceView === 'discover' ? (
+    <div className="h-full overflow-hidden bg-base-100/85 pt-[var(--workspace-topbar-height)]">
+      {discover}
+    </div>
   ) : workspaceView === 'browser' ? (
     <div className="h-full overflow-hidden bg-base-100/85 pt-[var(--workspace-topbar-height)]">
       {browser}
@@ -71,6 +90,8 @@ export default function AppShell({
     downloads
   ) : workspaceView === 'storage-optimizer' ? (
     storageOptimizer
+  ) : workspaceView === 'diagnostics' ? (
+    diagnostics
   ) : workspaceView === 'mod-inbox' ? (
     modInbox
   ) : workspaceView === 'mod-conflicts' ? (
@@ -102,6 +123,7 @@ export default function AppShell({
         data-testid="workspace-content"
         className="relative min-h-0 flex-1 overflow-hidden"
       >
+        {syncBanner}
         <ErrorBoundary>{content}</ErrorBoundary>
       </main>
     </div>

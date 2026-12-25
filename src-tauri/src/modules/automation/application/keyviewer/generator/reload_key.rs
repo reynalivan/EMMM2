@@ -2,8 +2,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use crate::modules::library::application::ini::document::decode_ini_bytes;
-use crate::modules::settings::application::config::GameConfig;
+use crate::modules::library::api::ini::document::decode_ini_bytes;
+use crate::modules::settings::api::config::GameConfig;
 use crate::shared::errors::AppError;
 
 /// Keyboard binding for the 3DMigoto configuration reload operation.

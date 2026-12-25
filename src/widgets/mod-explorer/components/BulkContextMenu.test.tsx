@@ -19,6 +19,7 @@ describe('BulkContextMenu', () => {
     const onSafe = vi.fn();
     const onPin = vi.fn();
     const onMoveToObject = vi.fn();
+    const onGlossySkin = vi.fn();
 
     render(
       <BulkContextMenu
@@ -30,6 +31,7 @@ describe('BulkContextMenu', () => {
         onSafe={onSafe}
         onPin={onPin}
         onMoveToObject={onMoveToObject}
+        onGlossySkin={onGlossySkin}
       />,
     );
 
@@ -55,6 +57,9 @@ describe('BulkContextMenu', () => {
 
     fireEvent.click(screen.getByText('Move to Object...'));
     expect(onMoveToObject).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('Skin & Material Studio (5)...'));
+    expect(onGlossySkin).toHaveBeenCalled();
 
     fireEvent.click(screen.getByText('Delete 5 Items'));
     expect(onDelete).toHaveBeenCalled();

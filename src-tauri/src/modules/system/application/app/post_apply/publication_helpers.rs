@@ -31,7 +31,7 @@ pub(super) fn runtime_input_fingerprint(
         format!("renderer={}", preflight.renderer_available),
         format!("layout={}", generator::KEYVIEWER_LAYOUT_REVISION),
         format!("safe={}", ctx.safe_mode),
-        format!("keyviewer={}", ctx.keyviewer_enabled),
+        format!("keyviewer={:?}", ctx.keyviewer),
         format!(
             "preset_status_overlay={}",
             ctx.hotkeys.preset_status_overlay_enabled
@@ -94,15 +94,18 @@ pub(super) fn runtime_input_fingerprint(
 /// Read only the persisted active preset label for the status banner. Building
 /// the live collection projection here would scan the library during every
 /// overlay sync, despite the banner not needing that information.
-pub(super) async fn active_preset_name(pool: &SqlitePool, game_id: &str) -> Result<Option<String>, AppError> {
-    let active_id = crate::modules::collections::adapters::sqlite::runtime::get(pool, game_id)
+pub(super) async fn active_preset_name(
+    pool: &SqlitePool,
+    game_id: &str,
+) -> Result<Option<String>, AppError> {
+    let active_id = crate::modules::collections::api::sqlite::runtime::get(pool, game_id)
         .await?
         .and_then(|state| state.active_collection_id);
     let Some(active_id) = active_id else {
         return Ok(None);
     };
     Ok(
-        crate::modules::collections::adapters::sqlite::get_by_id(pool, &active_id)
+        crate::modules::collections::api::sqlite::get_by_id(pool, &active_id)
             .await?
             .filter(|collection| collection.game_id == game_id && !collection.is_draft)
             .map(|collection| collection.name),
@@ -110,7 +113,7 @@ pub(super) async fn active_preset_name(pool: &SqlitePool, game_id: &str) -> Resu
 }
 
 pub(super) fn game_is_confirmed_stopped(
-    settings: &crate::modules::settings::application::config::AppSettings,
+    settings: &crate::modules::settings::api::config::AppSettings,
     game_id: &str,
 ) -> bool {
     let game_exe = settings
@@ -189,6 +192,9 @@ pub(super) fn cleanup_inactive_generation_children(emmm_data_dir: &Path) -> Resu
 /// Keep one published generation on disk. Cleanup is only called after the
 /// game has stopped or the newly published snapshot was successfully reloaded;
 /// a manual-reload result keeps the previous folder until it is safe to remove.
-pub(super) fn should_cleanup_generations(reload: &RuntimeReloadOutcome, game_stopped: bool) -> bool {
+pub(super) fn should_cleanup_generations(
+    reload: &RuntimeReloadOutcome,
+    game_stopped: bool,
+) -> bool {
     game_stopped || matches!(reload, RuntimeReloadOutcome::ReloadSent { .. })
 }

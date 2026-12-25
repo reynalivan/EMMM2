@@ -209,6 +209,7 @@ describe('workspace switch ops', () => {
     it('returns a committed switch and presents terminal projection lag', async () => {
       executeWorkspaceSwitchCommand.mockResolvedValue({
         status: 'applied',
+        changed_folder_paths: [],
         sync_warning: { kind: 'ReconcileFailed', message: 'projection pending' },
       });
 

@@ -1,6 +1,7 @@
-import { ReactNode, useState, useEffect, useRef } from 'react';
+import { ReactNode, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useAppStore } from '@/app/store';
 import { useResponsive } from '@/shared/lib/hooks/useResponsive';
+import { clampWorkspacePanelWidths } from './workspaceLayout';
 
 interface ResizableWorkspaceProps {
   leftPanel: ReactNode;
@@ -22,10 +23,43 @@ export default function ResizableWorkspace({
   // Resize State
   const [widths, setWidths] = useState({ left: leftPanelWidth, right: rightPanelWidth });
   const [isResizing, setIsResizing] = useState<'left' | 'right' | null>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Mobile detection
   const { isMobile } = useResponsive();
+
+  useLayoutEffect(() => {
+    const element = containerRef.current;
+    if (!element) {
+      return;
+    }
+
+    const syncWidth = () => {
+      const nextWidth = Math.round(element.getBoundingClientRect().width);
+      setContainerWidth((current) => (current === nextWidth ? current : nextWidth));
+    };
+
+    syncWidth();
+    window.addEventListener('resize', syncWidth);
+    if (typeof ResizeObserver === 'undefined') {
+      return () => window.removeEventListener('resize', syncWidth);
+    }
+
+    const observer = new ResizeObserver(syncWidth);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', syncWidth);
+    };
+  }, [isMobile]);
+
+  const effectiveWidths = clampWorkspacePanelWidths(
+    containerWidth,
+    widths.left,
+    widths.right,
+    isPreviewOpen,
+  );
 
   // Update local state when store changes
   useEffect(() => {
@@ -155,7 +189,7 @@ export default function ResizableWorkspace({
       {/* Left Panel */}
       <div
         data-testid="workspace-left"
-        style={{ width: widths.left }}
+        style={{ width: effectiveWidths.left }}
         className="h-full shrink-0 relative transition-[width] duration-0 ease-linear"
       >
         {leftPanel}
@@ -179,7 +213,7 @@ export default function ResizableWorkspace({
       {/* Right Panel */}
       <div
         data-testid="workspace-right"
-        style={{ width: isPreviewOpen ? widths.right : 0 }}
+        style={{ width: isPreviewOpen ? effectiveWidths.right : 0 }}
         className={`h-full shrink-0 relative transition-[width] duration-200 ease-in-out motion-reduce:transition-none ${!isPreviewOpen ? 'overflow-hidden border-none' : ''}`}
       >
         {/* Resize Handle only if open */}

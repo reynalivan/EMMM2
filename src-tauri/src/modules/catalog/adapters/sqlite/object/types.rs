@@ -1,9 +1,9 @@
 use crate::modules::catalog::domain::objects::{
     CategoryCount, ObjectRuntimeDescriptor, ObjectSummary, RandomizerMode,
 };
-use crate::modules::games::domain::models::{CustomSkinsPayload, GameObject, HashDbPayload};
+use crate::modules::games::api::domain::models::{CustomSkinsPayload, GameObject, HashDbPayload};
 
-use crate::modules::games::domain::models::ItemStatus;
+use crate::modules::games::api::domain::models::ItemStatus;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{FromRow, Row};
 
@@ -52,6 +52,7 @@ impl<'r> FromRow<'r, SqliteRow> for ObjectSummary {
             safe_mod_count: row.try_get("safe_mod_count")?,
             unsafe_mod_count: row.try_get("unsafe_mod_count")?,
             unclassified_mod_count: row.try_get("unclassified_mod_count")?,
+            available_update_count: row.try_get("available_update_count")?,
             is_object_disabled: row.try_get("is_object_disabled")?,
             has_naming_conflict: row.try_get("has_naming_conflict")?,
             active_mod_paths: row.try_get("active_mod_paths")?,
@@ -143,7 +144,7 @@ pub struct ReconcileObjectRow {
     pub object_type: String,
     pub folder_path: String,
     pub folder_path_key: String,
-    pub status: crate::modules::games::domain::models::ItemStatus,
+    pub status: crate::modules::games::api::domain::models::ItemStatus,
     pub filesystem_identity: Option<String>,
 }
 

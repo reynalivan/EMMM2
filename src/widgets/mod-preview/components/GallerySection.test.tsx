@@ -303,14 +303,14 @@ describe('GallerySection', () => {
     });
   });
 
-  // Covers: TC-6.2-01 (Single image index bound)
+  // Covers: TC-6.2-01 (Multi-image index bound clamps to last image)
   it('should handle currentImageIndex out of bounds by clamping', async () => {
-    const props = { ...defaultProps, images: ['img1.png'], currentImageIndex: 5 };
+    const props = { ...defaultProps, images: ['img1.png', 'img2.png'], currentImageIndex: 5 };
     render(<GallerySection {...props} />);
 
-    // Should show clamped index
+    // Should show clamped index in hover counter overlay
     await waitFor(() => {
-      expect(screen.getByText('1 / 1')).toBeInTheDocument();
+      expect(screen.getByText('2 / 2')).toBeInTheDocument();
     });
   });
 

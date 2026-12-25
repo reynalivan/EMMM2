@@ -34,6 +34,9 @@ pub struct AppUpdateInfo {
     pub version: String,
     pub current_version: String,
     pub body: Option<String>,
+    pub can_self_update: bool,
+    pub install_dir: String,
+    pub manual_update_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
@@ -71,10 +74,21 @@ pub async fn check_app_update(app: AppHandle) -> Result<Option<AppUpdateInfo>, A
         .await
         .map_err(|error| app_update_error("check", error))?;
 
-    Ok(update.map(|update| AppUpdateInfo {
+    let Some(update) = update else {
+        return Ok(None);
+    };
+    let writability = tokio::task::spawn_blocking(
+        crate::modules::updates::application::writability::probe_current_install_writability,
+    )
+    .await
+    .map_err(|error| AppError::Internal(format!("Install writability probe failed: {error}")))?;
+    Ok(Some(AppUpdateInfo {
         version: update.version,
         current_version: update.current_version,
         body: update.body,
+        can_self_update: writability.writable,
+        install_dir: writability.install_dir,
+        manual_update_reason: writability.reason,
     }))
 }
 
@@ -92,14 +106,45 @@ fn verify_expected_update_version(
     Ok(())
 }
 
+async fn ensure_no_active_mutations(
+    coordinator: &crate::modules::mutation::coordinator::MutationCoordinator,
+) -> Result<crate::platform::fs::operation_lock::OpGuard, AppError> {
+    coordinator.inner_lock().acquire().await
+}
+
+fn post_install_restart_blocked_error(error: &AppError) -> AppError {
+    AppError::Internal(format!(
+        "The application update is already installed on disk, but EMMM could not restart because active operations are still running ({error}). Restart EMMM once active operations finish."
+    ))
+}
+
 #[specta::specta]
 #[tauri::command]
 pub async fn install_app_update(
     app: AppHandle,
     expected_version: Option<String>,
     on_progress: Channel<AppUpdateProgress>,
+    mutations: tauri::State<'_, crate::modules::mutation::coordinator::MutationCoordinator>,
 ) -> Result<(), AppError> {
     let _install_guard = AppUpdateInstallGuard::acquire(&APP_UPDATE_INSTALL_IN_PROGRESS)?;
+    let writability = tokio::task::spawn_blocking(
+        crate::modules::updates::application::writability::probe_current_install_writability,
+    )
+    .await
+    .map_err(|error| AppError::Internal(format!("Install writability probe failed: {error}")))?;
+    if !writability.writable {
+        let reason = writability.reason.unwrap_or_else(|| {
+            format!(
+                "Install folder is not writable: {}",
+                writability.install_dir
+            )
+        });
+        return Err(AppError::Validation(format!(
+            "Cannot self-update in place ({reason}). Move EMMM to a writable folder or download the installer manually."
+        )));
+    }
+    // Fail fast if a disk or collection mutation is currently in progress.
+    drop(ensure_no_active_mutations(mutations.inner()).await?);
     let updater = app
         .updater()
         .map_err(|error| app_update_error("initialization", error))?;
@@ -137,7 +182,32 @@ pub async fn install_app_update(
         .await
         .map_err(|error| app_update_error("installation", error))?;
 
+    // Hold the mutation lock across restart so no new filesystem operation begins mid-exit.
+    let _restart_guard = ensure_no_active_mutations(mutations.inner())
+        .await
+        .map_err(|error| post_install_restart_blocked_error(&error))?;
     app.restart();
+}
+
+#[specta::specta]
+#[tauri::command]
+pub async fn verify_app_integrity(
+) -> Result<crate::modules::updates::application::integrity::IntegrityVerificationResult, AppError>
+{
+    tokio::task::spawn_blocking(|| {
+        let exe_path = std::env::current_exe()
+            .map_err(|error| AppError::Internal(format!("Failed to locate executable: {error}")))?;
+        let install_dir = exe_path.parent().ok_or_else(|| {
+            AppError::Internal("Executable path has no parent directory.".to_string())
+        })?;
+        Ok(
+            crate::modules::updates::application::integrity::verify_installation_integrity(
+                install_dir,
+            ),
+        )
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("Integrity check task failed: {error}")))?
 }
 
 #[cfg(test)]
@@ -223,5 +293,48 @@ mod install_admission_tests {
         assert!(AppUpdateInstallGuard::acquire(&in_progress).is_err());
         drop(install);
         assert!(AppUpdateInstallGuard::acquire(&in_progress).is_ok());
+    }
+
+    #[test]
+    fn verify_expected_update_version_checks_mismatch() {
+        assert!(super::verify_expected_update_version(Some("1.2.0"), "1.2.0").is_ok());
+        assert!(super::verify_expected_update_version(Some("   "), "1.2.0").is_ok());
+        assert!(super::verify_expected_update_version(None, "1.2.0").is_ok());
+        assert!(matches!(
+            super::verify_expected_update_version(Some("1.2.0"), "1.3.0"),
+            Err(AppError::Validation(msg)) if msg.contains("Update version changed")
+        ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ensure_no_active_mutations_blocks_when_operation_lock_is_held() {
+        let coordinator =
+            crate::modules::mutation::coordinator::MutationCoordinator::unconfigured();
+        let active_guard = coordinator
+            .acquire_exempt(
+                crate::modules::mutation::coordinator::MutationExemption::WorkspaceConfiguration,
+            )
+            .await
+            .expect("initial lock should acquire");
+
+        let blocked = super::ensure_no_active_mutations(&coordinator).await;
+        assert!(blocked.is_err());
+
+        drop(active_guard);
+        assert!(super::ensure_no_active_mutations(&coordinator)
+            .await
+            .is_ok());
+    }
+
+    #[test]
+    fn post_install_restart_blocked_error_states_update_is_installed() {
+        let error = super::post_install_restart_blocked_error(&AppError::Validation(
+            "mutation lock busy".to_string(),
+        ));
+        assert!(matches!(
+            error,
+            AppError::Internal(msg)
+                if msg.contains("already installed on disk") && msg.contains("Restart EMMM")
+        ));
     }
 }

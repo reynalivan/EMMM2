@@ -111,13 +111,15 @@ export class WorkspaceProjectionTracker {
     return priming;
   }
 
-  private observeEpoch(gameId: string, epoch: string): void {
+  private observeEpoch(gameId: string, epoch: string): boolean {
     const previous = this.epochs.get(gameId);
     this.epochs.set(gameId, epoch);
     if (previous !== undefined && previous !== epoch) {
       this.checkpoints.delete(gameId);
       for (const listener of this.epochListeners) listener(gameId, epoch);
+      return true;
     }
+    return false;
   }
 
   private readSnapshot(gameId: string): Promise<ProjectionSnapshot> {
@@ -201,12 +203,13 @@ export class WorkspaceProjectionTracker {
           }),
         ]);
         if (snapshot && this.trackers.get(gameId) === tracker) {
-          if (snapshot.game_id === gameId) this.observeEpoch(gameId, snapshot.source_epoch);
+          const notifiedEpochChange =
+            snapshot.game_id === gameId ? this.observeEpoch(gameId, snapshot.source_epoch) : false;
           if (
             snapshot.game_id !== gameId ||
             (tracker.epoch !== undefined && snapshot.source_epoch !== tracker.epoch)
           ) {
-            if (snapshot.game_id === gameId) {
+            if (snapshot.game_id === gameId && !notifiedEpochChange) {
               for (const listener of this.epochListeners) listener(gameId, snapshot.source_epoch);
             }
             for (const waiter of tracker.waiters)

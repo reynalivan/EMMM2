@@ -1,50 +1,22 @@
-use std::{collections::HashMap, path::Path};
+use std::collections::HashMap;
 
-use crate::modules::catalog::adapters::sqlite::object::{
-    get_runtime_descriptors, get_runtime_descriptors_for_folder_path_keys,
-};
-use crate::modules::catalog::domain::objects::ObjectRuntimeDescriptor;
-use crate::modules::library::adapters::sqlite::mods::{
-    get_safety_by_folder_path_key, get_safety_for_folder_subtree,
+use crate::modules::catalog::api::domain::objects::ObjectRuntimeDescriptor;
+use crate::modules::catalog::api::sqlite::object::get_runtime_descriptors_for_folder_path_keys;
+use crate::modules::library::api::sqlite::mods::{
+    get_safety_for_folder_subtree, SafetyClassification,
 };
 use crate::shared::errors::AppError;
-use crate::shared::path_key::folder_path_key;
-
-use super::grid::{list_mod_folders_inner, list_mod_folders_inner_shallow};
-
-/// DB metadata shared by root and active-folder listings in one workspace read.
-/// Loading it once avoids repeating full owner and safety-table reads whenever
-/// a selected folder requires both listings.
-pub struct ListingEnrichment {
-    owner_index: OwnerIndex,
-    known_safety:
-        HashMap<String, crate::modules::library::adapters::sqlite::mods::SafetyClassification>,
-    safety_aggregate: HashMap<String, (bool, bool)>,
-}
-
-pub async fn load_listing_enrichment(
-    pool: &sqlx::SqlitePool,
-    game_id: &str,
-    mods_path: &str,
-) -> Result<ListingEnrichment, AppError> {
-    let owners = get_runtime_descriptors(pool, game_id).await?;
-    let known_safety = get_safety_by_folder_path_key(pool, game_id).await?;
-    Ok(ListingEnrichment {
-        owner_index: OwnerIndex::build(owners, mods_path),
-        safety_aggregate: aggregate_safety(&known_safety),
-        known_safety,
-    })
-}
+use crate::shared::path_key::{folder_path_key, key_and_ancestors};
 
 /// Owners pre-resolved into the canonical key space once per request. Matching
 /// starts at the deepest folder key, then walks its ancestors. This preserves
 /// nearest-owner precedence without scanning every owner for every folder.
-struct OwnerIndex {
+pub(super) struct OwnerIndex {
     entries: HashMap<String, ObjectRuntimeDescriptor>,
 }
 
 impl OwnerIndex {
-    fn build(owners: Vec<ObjectRuntimeDescriptor>, mods_path: &str) -> Self {
+    pub(super) fn build(owners: Vec<ObjectRuntimeDescriptor>, mods_path: &str) -> Self {
         let mut entries = HashMap::with_capacity(owners.len());
         for owner in owners {
             let key = folder_path_key(&owner.folder_path, Some(mods_path));
@@ -57,59 +29,15 @@ impl OwnerIndex {
         Self { entries }
     }
 
-    fn resolve(&self, folder_key: &str) -> Option<&ObjectRuntimeDescriptor> {
-        let mut candidate = folder_key;
-        loop {
-            if let Some(owner) = self.entries.get(candidate) {
-                return Some(owner);
-            }
-            let (parent, _) = candidate.rsplit_once('/')?;
-            candidate = parent;
-        }
+    pub(super) fn resolve(&self, folder_key: &str) -> Option<&ObjectRuntimeDescriptor> {
+        key_and_ancestors(folder_key).find_map(|candidate| self.entries.get(candidate))
     }
 }
 
-fn enrich_owner_metadata(
-    response: &mut crate::modules::workspace::application::explorer::types::FolderGridResponse,
-    index: &OwnerIndex,
-    mods_path: &str,
-    sub_path: Option<&str>,
-) {
-    enrich_folder_owner_metadata(&mut response.children, index, mods_path);
-
-    let Some(relative_sub_path) = sub_path.filter(|value| !value.is_empty()) else {
-        return;
-    };
-
-    let self_path = Path::new(mods_path).join(relative_sub_path);
-    let self_key = folder_path_key(&self_path.to_string_lossy(), Some(mods_path));
-    let Some(owner) = index.resolve(&self_key) else {
-        return;
-    };
-    response.self_owner_object_id = Some(owner.id.clone());
-    response.self_owner_object_folder_path = Some(owner.folder_path.clone());
-}
-
-fn enrich_folder_owner_metadata(
-    folders: &mut [crate::modules::workspace::application::explorer::types::ModFolder],
-    index: &OwnerIndex,
-    mods_path: &str,
-) {
-    for folder in folders {
-        let folder_key = folder_path_key(&folder.path, Some(mods_path));
-        let Some(owner) = index.resolve(&folder_key) else {
-            continue;
-        };
-        folder.owner_object_id = Some(owner.id.clone());
-        folder.owner_object_folder_path = Some(owner.folder_path.clone());
-    }
-}
-
-fn aggregate_safety(
-    known_safety: &HashMap<
-        String,
-        crate::modules::library::adapters::sqlite::mods::SafetyClassification,
-    >,
+/// Folds each classified key into `(contains_safe, contains_unsafe)` for itself
+/// and every ancestor, so parent navigation can show mixed-safety folders.
+pub(super) fn aggregate_safety(
+    known_safety: &HashMap<String, SafetyClassification>,
 ) -> HashMap<String, (bool, bool)> {
     let mut aggregate_safety = HashMap::<String, (bool, bool)>::new();
     for (key, classification) in known_safety {
@@ -117,77 +45,16 @@ fn aggregate_safety(
             continue;
         }
 
-        let mut current_key = key.as_str();
-        loop {
-            let aggregate = aggregate_safety.entry(current_key.to_string()).or_default();
+        for ancestor in key_and_ancestors(key) {
+            let aggregate = aggregate_safety.entry(ancestor.to_string()).or_default();
             if classification.is_safe {
                 aggregate.0 = true;
             } else {
                 aggregate.1 = true;
             }
-            let Some((parent_key, _)) = current_key.rsplit_once('/') else {
-                break;
-            };
-            current_key = parent_key;
         }
     }
     aggregate_safety
-}
-
-fn enrich_safety(
-    response: &mut crate::modules::workspace::application::explorer::types::FolderGridResponse,
-    known_safety: &HashMap<
-        String,
-        crate::modules::library::adapters::sqlite::mods::SafetyClassification,
-    >,
-    safety_aggregate: &HashMap<String, (bool, bool)>,
-    mods_path: &str,
-) {
-    enrich_folder_safety(
-        &mut response.children,
-        known_safety,
-        safety_aggregate,
-        mods_path,
-    );
-}
-
-fn enrich_folder_safety(
-    folders: &mut [crate::modules::workspace::application::explorer::types::ModFolder],
-    known_safety: &HashMap<
-        String,
-        crate::modules::library::adapters::sqlite::mods::SafetyClassification,
-    >,
-    safety_aggregate: &HashMap<String, (bool, bool)>,
-    mods_path: &str,
-) {
-    for folder in folders {
-        let key = folder_path_key(&folder.path, Some(mods_path));
-        if let Some(classification) = known_safety.get(&key) {
-            folder.is_safe = classification.is_safe;
-            folder.is_safety_classified = classification.is_classified;
-        }
-
-        if let Some((contains_safe, contains_unsafe)) = safety_aggregate.get(&key) {
-            folder.contains_safe_mods = *contains_safe;
-            folder.contains_unsafe_mods = *contains_unsafe;
-        }
-    }
-}
-
-fn folder_key_and_ancestors(folder_key: &str) -> Vec<String> {
-    let mut keys = Vec::new();
-    let mut current = folder_key;
-    loop {
-        if current.is_empty() {
-            break;
-        }
-        keys.push(current.to_string());
-        let Some((parent, _)) = current.rsplit_once('/') else {
-            break;
-        };
-        current = parent;
-    }
-    keys
 }
 
 /// Adds the same owner and safety fields as a full listing, but scopes DB work
@@ -204,7 +71,9 @@ pub async fn enrich_mod_folder_for_game(
         return Ok(());
     }
 
-    let owner_keys = folder_key_and_ancestors(&folder_key);
+    let owner_keys = key_and_ancestors(&folder_key)
+        .map(str::to_string)
+        .collect::<Vec<_>>();
     let (owners, safety) = tokio::try_join!(
         get_runtime_descriptors_for_folder_path_keys(pool, game_id, &owner_keys),
         get_safety_for_folder_subtree(pool, game_id, &folder_key),
@@ -228,73 +97,11 @@ pub async fn enrich_mod_folder_for_game(
     Ok(())
 }
 
-pub async fn list_mod_folders_for_game(
-    pool: &sqlx::SqlitePool,
-    game_id: &str,
-    mods_path: String,
-    sub_path: Option<String>,
-) -> Result<crate::modules::workspace::application::explorer::types::FolderGridResponse, AppError> {
-    let enrichment = load_listing_enrichment(pool, game_id, &mods_path).await?;
-    list_mod_folders_for_game_with_enrichment(&enrichment, mods_path, sub_path).await
-}
-
-pub async fn list_mod_folders_for_game_with_enrichment(
-    enrichment: &ListingEnrichment,
-    mods_path: String,
-    sub_path: Option<String>,
-) -> Result<crate::modules::workspace::application::explorer::types::FolderGridResponse, AppError> {
-    let mut response = list_mod_folders_inner(mods_path.clone(), sub_path.clone()).await?;
-    enrich_safety(
-        &mut response,
-        &enrichment.known_safety,
-        &enrichment.safety_aggregate,
-        &mods_path,
-    );
-    enrich_owner_metadata(
-        &mut response,
-        &enrichment.owner_index,
-        &mods_path,
-        sub_path.as_deref(),
-    );
-    Ok(response)
-}
-
-pub async fn list_mod_folders_for_game_shallow(
-    pool: &sqlx::SqlitePool,
-    game_id: &str,
-    mods_path: String,
-    sub_path: Option<String>,
-) -> Result<crate::modules::workspace::application::explorer::types::FolderGridResponse, AppError> {
-    let enrichment = load_listing_enrichment(pool, game_id, &mods_path).await?;
-    list_mod_folders_for_game_shallow_with_enrichment(&enrichment, mods_path, sub_path).await
-}
-
-pub async fn list_mod_folders_for_game_shallow_with_enrichment(
-    enrichment: &ListingEnrichment,
-    mods_path: String,
-    sub_path: Option<String>,
-) -> Result<crate::modules::workspace::application::explorer::types::FolderGridResponse, AppError> {
-    let mut response = list_mod_folders_inner_shallow(mods_path.clone(), sub_path.clone()).await?;
-    enrich_safety(
-        &mut response,
-        &enrichment.known_safety,
-        &enrichment.safety_aggregate,
-        &mods_path,
-    );
-    enrich_owner_metadata(
-        &mut response,
-        &enrichment.owner_index,
-        &mods_path,
-        sub_path.as_deref(),
-    );
-    Ok(response)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{aggregate_safety, OwnerIndex};
-    use crate::modules::catalog::domain::objects::ObjectRuntimeDescriptor;
-    use crate::modules::library::adapters::sqlite::mods::SafetyClassification;
+    use crate::modules::catalog::api::domain::objects::ObjectRuntimeDescriptor;
+    use crate::modules::library::api::sqlite::mods::SafetyClassification;
     use std::collections::HashMap;
 
     #[test]

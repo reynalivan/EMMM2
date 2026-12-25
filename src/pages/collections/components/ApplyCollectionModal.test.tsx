@@ -6,7 +6,23 @@ import { useAppStore } from '@/app/store';
 const mutateAsync = vi.fn();
 const replaceMutateAsync = vi.fn();
 const replaceMutate = vi.fn();
+const mockColdOverview = vi.fn();
+const mockColdRestore = vi.fn();
+const mockPublishRuntimeDescriptor = vi.fn();
+const mockPublishQueryInvalidations = vi.fn().mockResolvedValue(undefined);
 const dialogState = vi.hoisted(() => ({ applying: false, replacing: false, previewError: false }));
+
+vi.mock('@/shared/api/tauri/bindings', () => ({
+  commands: {
+    coldStorageGetOverview: (...args: unknown[]) => mockColdOverview(...args),
+    coldStorageRestoreMod: (...args: unknown[]) => mockColdRestore(...args),
+  },
+}));
+
+vi.mock('@/shared/lib/queryRefresh', () => ({
+  publishRuntimeDescriptor: (...args: unknown[]) => mockPublishRuntimeDescriptor(...args),
+  publishQueryInvalidations: (...args: unknown[]) => mockPublishQueryInvalidations(...args),
+}));
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: vi.fn() },
@@ -81,6 +97,16 @@ describe('ApplyCollectionModal', () => {
     dialogState.applying = false;
     dialogState.replacing = false;
     dialogState.previewError = false;
+    mockColdOverview.mockResolvedValue({
+      candidates: [],
+      archives: [],
+      totalCandidateBytes: 0,
+      totalOriginalBytes: 0,
+      totalCompressedBytes: 0,
+      totalReclaimedBytes: 0,
+    });
+    mockColdRestore.mockResolvedValue(undefined);
+    mockPublishRuntimeDescriptor.mockResolvedValue(undefined);
     replaceMutate.mockImplementation((params: unknown) => {
       void replaceMutateAsync(params);
     });
@@ -191,5 +217,52 @@ describe('ApplyCollectionModal', () => {
         collectionId: 'collection-1',
       });
     });
+  });
+
+  it('refetches cold overview and publishes runtime descriptor when cold restore succeeds but apply fails internally', async () => {
+    mockColdOverview.mockResolvedValue({
+      candidates: [],
+      archives: [
+        {
+          modId: 'mod-1',
+          modName: 'Mod A',
+          originalRelPath: 'Mods/A',
+        },
+      ],
+      totalCandidateBytes: 0,
+      totalOriginalBytes: 0,
+      totalCompressedBytes: 0,
+      totalReclaimedBytes: 0,
+    });
+    mutateAsync
+      .mockRejectedValueOnce(
+        new Error(
+          JSON.stringify({
+            type: 'MissingMods',
+            payload: {
+              count: 1,
+              paths: ['Mods/A'],
+            },
+          }),
+        ),
+      )
+      .mockRejectedValueOnce(new Error('Apply failed after restore'));
+
+    render(<ApplyCollectionModal collectionId="collection-1" onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByTestId('modal-apply-btn'));
+    const restoreBtn = await screen.findByRole('button', { name: /restore/i });
+    fireEvent.click(restoreBtn);
+
+    await waitFor(() => {
+      expect(mockColdRestore).toHaveBeenCalledWith('game-1', 'mod-1', false);
+      expect(mockPublishQueryInvalidations).toHaveBeenCalledWith(
+        expect.anything(),
+        [['cold-storage', 'game-1']],
+        'active',
+      );
+      expect(mockPublishRuntimeDescriptor).toHaveBeenCalledTimes(1);
+    });
+    expect(mockColdOverview.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 });

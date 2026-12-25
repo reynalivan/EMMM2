@@ -52,6 +52,9 @@ function diagnosticPacket(name = 'emmm_frontend_error'): TelemetryPacket {
 async function enabledTelemetry() {
   const telemetry = await import('./telemetry');
   telemetry.setFrontendTelemetryEnabled(true);
+  await vi.waitFor(() => {
+    expect(sdk.initialize).toHaveBeenCalled();
+  });
   return telemetry;
 }
 
@@ -148,10 +151,12 @@ describe('anonymous frontend diagnostics boundary', () => {
         fingerprint: 'native-abnormal-exit',
       }),
     ).toBe(true);
-    expect(sdk.pushEvent).toHaveBeenCalledWith('emmm_frontend_error', {
-      operation: 'app_bootstrap',
-      error_code: 'panic',
-      fingerprint: 'native-abnormal-exit',
+    await vi.waitFor(() => {
+      expect(sdk.pushEvent).toHaveBeenCalledWith('emmm_frontend_error', {
+        operation: 'app_bootstrap',
+        error_code: 'panic',
+        fingerprint: 'native-abnormal-exit',
+      });
     });
     telemetry.reportFrontendError(new Error(PRIVATE_VALUE), 'window_error');
     expect(sdk.pushEvent).toHaveBeenCalledOnce();

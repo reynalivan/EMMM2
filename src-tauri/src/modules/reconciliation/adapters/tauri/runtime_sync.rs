@@ -72,7 +72,7 @@ impl RuntimeSyncCause {
 pub fn retry_runtime_sync(
     app: tauri::AppHandle,
     pool: State<'_, sqlx::SqlitePool>,
-    config: State<'_, crate::modules::settings::application::config::ConfigService>,
+    config: State<'_, crate::modules::settings::api::config::ConfigService>,
     disk_reconcile_state: State<'_, DiskReconcileState>,
     game_id: String,
 ) -> Result<u64, crate::shared::errors::AppError> {
@@ -179,7 +179,7 @@ pub fn runtime_sync_request_for_roots(roots: &[String]) -> RuntimeSyncRequest {
         roots: roots
             .iter()
             .cloned()
-            .map(crate::modules::system::domain::mod_path::ModFolderPath::from_stored)
+            .map(crate::modules::system::api::domain::mod_path::ModFolderPath::from_stored)
             .collect(),
     }
 }
@@ -201,23 +201,22 @@ pub async fn runtime_sync_request_for_changed_paths(
         })
         .collect::<std::collections::HashSet<_>>()
         .len();
-    let rows =
-        match crate::modules::library::adapters::sqlite::mods::get_exact_runtime_mods_for_paths(
-            pool,
-            game_id,
-            mods_root,
-            changed_paths,
-        )
-        .await
-        {
-            Ok(rows) => rows,
-            Err(error) => {
-                log::warn!(
-                "Could not resolve leaf runtime scope for game '{game_id}'; using root scope: {error}"
-            );
-                return runtime_sync_request_for_roots(fallback_roots);
-            }
-        };
+    let rows = match crate::modules::library::api::sqlite::mods::get_exact_runtime_mods_for_paths(
+        pool,
+        game_id,
+        mods_root,
+        changed_paths,
+    )
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => {
+            log::warn!(
+                    "Could not resolve leaf runtime scope for game '{game_id}'; using root scope: {error}"
+                );
+            return runtime_sync_request_for_roots(fallback_roots);
+        }
+    };
     if rows.len() != unique_path_count || rows.iter().any(|row| row.has_descendants != 0) {
         return runtime_sync_request_for_roots(fallback_roots);
     }
@@ -227,9 +226,10 @@ pub async fn runtime_sync_request_for_changed_paths(
             .into_iter()
             .map(|row| RuntimeModChange {
                 mod_id: row.id,
-                folder_path: crate::modules::system::domain::mod_path::ModFolderPath::from_stored(
-                    row.folder_path,
-                ),
+                folder_path:
+                    crate::modules::system::api::domain::mod_path::ModFolderPath::from_stored(
+                        row.folder_path,
+                    ),
                 outcome: if row.status == 1 {
                     RuntimeModOutcome::Enabled
                 } else {
@@ -249,7 +249,7 @@ pub fn enqueue_runtime_sync_for_rewrites(
     game_id: &str,
     mods_root: &std::path::Path,
     cause: RuntimeSyncCause,
-    rewrites: &[crate::modules::workspace::domain::workspace::WorkspacePathRewrite],
+    rewrites: &[crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite],
 ) -> u64 {
     let request = runtime_sync_request_for_rewrites(mods_root, rewrites);
     enqueue_runtime_sync_scoped(app, pool, game_id, cause, request)
@@ -257,7 +257,7 @@ pub fn enqueue_runtime_sync_for_rewrites(
 
 fn runtime_sync_request_for_rewrites(
     mods_root: &std::path::Path,
-    rewrites: &[crate::modules::workspace::domain::workspace::WorkspacePathRewrite],
+    rewrites: &[crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite],
 ) -> RuntimeSyncRequest {
     let roots = rewrites
         .iter()
@@ -425,7 +425,12 @@ async fn run_worker(
             continue;
         }
         let worker_started = std::time::Instant::now();
-        log::debug!("RuntimeSync game_id={game_id} generation={} publication_revision={:?} permit_wait_ms={}", job.generation, job.publication_revision, queued_work.elapsed().as_millis());
+        log::debug!(
+            "RuntimeSync game_id={game_id} generation={} publication_revision={:?} permit_wait_ms={}",
+            job.generation,
+            job.publication_revision,
+            queued_work.elapsed().as_millis()
+        );
         emit_status(
             &app,
             RuntimeSyncStatus {
@@ -446,7 +451,7 @@ async fn run_worker(
                 overlay_refresh: true,
             },
         );
-        let config = app.state::<crate::modules::settings::application::config::ConfigService>();
+        let config = app.state::<crate::modules::settings::api::config::ConfigService>();
         let outcome = match job.publication_revision {
             Some(revision) => crate::modules::system::api::app::post_apply::request_overlay_sync_with_retry_for_game_at_revision(
                 &pool,
@@ -518,6 +523,19 @@ async fn run_worker(
                 job.cause,
                 message.as_deref().unwrap_or("unknown runtime failure"),
             );
+            crate::modules::system::application::os_notice::send_background_notice(
+                &app,
+                "EMMM Runtime Sync Failed",
+                message
+                    .as_deref()
+                    .unwrap_or("Runtime synchronization failed."),
+            );
+        } else if phase == RuntimeSyncPhase::NeedsManualReload {
+            crate::modules::system::application::os_notice::send_background_notice(
+                &app,
+                "EMMM Reload Needed",
+                "Changes were applied. Press your game reload key (e.g. F10) to refresh.",
+            );
         }
         let authoritative =
             finish_runtime_sync_generation(&state, &game_id, job.generation, staged, settled);
@@ -529,8 +547,26 @@ async fn run_worker(
             };
             let _ = reply.send(outcome);
         }
-        log::debug!("RuntimeSync game_id={game_id} generation={} publication_revision={:?} phase={phase:?} authoritative={authoritative} elapsed_ms={}", job.generation, job.publication_revision, worker_started.elapsed().as_millis());
+        log::debug!(
+            "RuntimeSync game_id={game_id} generation={} publication_revision={:?} phase={phase:?} authoritative={authoritative} elapsed_ms={}",
+            job.generation,
+            job.publication_revision,
+            worker_started.elapsed().as_millis()
+        );
         if authoritative {
+            match reload_status {
+                Some(RuntimeSyncReloadStatus::Sent) => {
+                    crate::modules::automation::api::hotkeys::deferred_reload::clear_pending_reload(
+                        &app, &game_id,
+                    );
+                }
+                Some(RuntimeSyncReloadStatus::Manual) => {
+                    crate::modules::automation::api::hotkeys::deferred_reload::mark_pending_reload_if_enabled(
+                        &app, &game_id,
+                    );
+                }
+                _ => {}
+            }
             emit_status(
                 &app,
                 RuntimeSyncStatus {
@@ -723,9 +759,8 @@ mod tests {
         assert!(newer > older);
         assert!(state.runtime_sync_is_current(&game, queued.generation));
         let pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
-        let config = crate::modules::settings::application::config::ConfigService::new_for_test(
-            pool.clone(),
-        );
+        let config =
+            crate::modules::settings::api::config::ConfigService::new_for_test(pool.clone());
         let result = post_apply::request_overlay_sync_with_retry_for_game_at_revision(
             &pool,
             &config,
@@ -799,13 +834,13 @@ mod tests {
             &str,
             &std::path::Path,
             RuntimeSyncCause,
-            &[crate::modules::workspace::domain::workspace::WorkspacePathRewrite],
+            &[crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite],
         ) -> u64 = enqueue_runtime_sync_for_rewrites;
     }
 
     #[test]
     fn committed_rewrite_scope_keeps_old_and_new_roots_and_empty_status_updates() {
-        use crate::modules::workspace::domain::workspace::WorkspacePathRewrite;
+        use crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite;
 
         let root = std::path::Path::new("C:/Mods");
         let rewrites = vec![

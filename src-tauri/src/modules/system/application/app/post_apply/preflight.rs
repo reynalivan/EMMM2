@@ -39,31 +39,109 @@ pub(super) fn strip_ini_comment(line: &str) -> &str {
     line.split([';', '#']).next().unwrap_or_default().trim()
 }
 
-pub(super) fn parse_include_recursive_roots(config: &str) -> Vec<String> {
+fn iter_include_section_entries(config: &str) -> impl Iterator<Item = (&str, &str)> {
     let mut in_include = false;
-    let mut roots = Vec::new();
-    for raw_line in config.lines() {
+    config.lines().filter_map(move |raw_line| {
         let line = strip_ini_comment(raw_line);
         if line.is_empty() {
-            continue;
+            return None;
         }
         if line.starts_with('[') && line.ends_with(']') {
             in_include = line[1..line.len() - 1]
                 .trim()
                 .eq_ignore_ascii_case("include");
-            continue;
+            return None;
         }
         if !in_include {
+            return None;
+        }
+        let (key, value) = line.split_once('=')?;
+        Some((key.trim(), value.trim().trim_matches(['\"', '\''])))
+    })
+}
+
+pub(super) fn parse_include_recursive_roots(config: &str) -> Vec<String> {
+    iter_include_section_entries(config)
+        .filter(|(key, _)| key.eq_ignore_ascii_case("include_recursive"))
+        .map(|(_, value)| value.to_string())
+        .collect()
+}
+
+pub(crate) fn has_active_debugger_include(config: &str) -> bool {
+    iter_include_section_entries(config).any(|(key, value)| {
+        if !key.eq_ignore_ascii_case("include") {
+            return false;
+        }
+        let normalized = value.replace('/', "\\").to_ascii_lowercase();
+        normalized == "debugger.ini" || normalized.ends_with("\\debugger.ini")
+    })
+}
+
+/// Detects whether ReShade config/DLL artifacts coexist inside the importer root.
+/// When present, XXMI Hook mode cannot guarantee ReShade loads ahead of 3DMigoto;
+/// users should switch to Inject mode or remove the conflicting proxy DLL.
+pub(super) fn has_reshade_alongside_importer(importer_root: &Path) -> bool {
+    let has_ini = importer_root.join("ReShade.ini").is_file();
+    let has_dll = importer_root.join("ReShade64.dll").is_file()
+        || importer_root.join("dxgi.dll").is_file()
+        || importer_root.join("d3d11_reshade.dll").is_file();
+    has_ini && has_dll
+}
+
+/// Returns true when `[Logging] calls/input/debug/unbuffered = 1` is active in `d3dx.ini`.
+pub(crate) fn has_active_d3dx_logging(config: &str) -> bool {
+    let mut in_logging = false;
+    for raw in config.lines() {
+        let line = strip_ini_comment(raw);
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_logging = line[1..line.len() - 1]
+                .trim()
+                .eq_ignore_ascii_case("logging");
+            continue;
+        }
+        if !in_logging {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
-        if key.trim().eq_ignore_ascii_case("include_recursive") {
-            roots.push(value.trim().trim_matches(['\"', '\'']).to_string());
+        let k = key.trim().to_ascii_lowercase();
+        let v = value.trim();
+        if matches!(k.as_str(), "calls" | "input" | "debug" | "unbuffered") && v == "1" {
+            return true;
         }
     }
-    roots
+    false
+}
+
+/// Returns true when `[Rendering] cache_shaders = 0` explicitly disables shader caching.
+pub(crate) fn has_disabled_shader_cache(config: &str) -> bool {
+    let mut in_rendering = false;
+    for raw in config.lines() {
+        let line = strip_ini_comment(raw);
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_rendering = line[1..line.len() - 1]
+                .trim()
+                .eq_ignore_ascii_case("rendering");
+            continue;
+        }
+        if !in_rendering {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("cache_shaders") && value.trim() == "0" {
+            return true;
+        }
+    }
+    false
 }
 
 pub(super) fn ascii_ini_assignments(content: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
@@ -157,7 +235,7 @@ pub(super) fn runtime_preflight_snapshot(
         let content = std::fs::read(entry.path()).ok()?;
         files.push(RuntimePreflightFileSnapshot {
             path: crate::shared::path_key::canonical_path_key_for_path(entry.path()),
-            identity: crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(entry.path()),
+            identity: crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(entry.path()),
             len: metadata.len(),
             modified: metadata.modified().ok(),
             content_digest: format!("{:x}", Sha256::digest(content)),
@@ -165,8 +243,14 @@ pub(super) fn runtime_preflight_snapshot(
     }
     files.sort_by(|left, right| left.path.cmp(&right.path));
     Some(RuntimePreflightSnapshot {
-        importer_identity: crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(importer_root),
-        mods_identity: crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(configured_mods_root),
+        importer_identity:
+            crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+                importer_root,
+            ),
+        mods_identity:
+            crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+                configured_mods_root,
+            ),
         files,
     })
 }
@@ -174,7 +258,7 @@ pub(super) fn runtime_preflight_snapshot(
 pub(super) fn runtime_preflight_cache_key(
     importer_root: &Path,
     configured_mods_root: &Path,
-    game_type: crate::modules::games::domain::models::GameType,
+    game_type: crate::modules::games::api::domain::models::GameType,
 ) -> String {
     format!(
         "{}|{}|{game_type}",
@@ -183,12 +267,123 @@ pub(super) fn runtime_preflight_cache_key(
     )
 }
 
+pub(super) fn cached_preflight_diagnostics(
+    importer_root: &Path,
+    configured_mods_root: &Path,
+    game_type: crate::modules::games::api::domain::models::GameType,
+) -> Vec<String> {
+    if importer_root.as_os_str().is_empty() || configured_mods_root.as_os_str().is_empty() {
+        return Vec::new();
+    }
+    let cache_key = runtime_preflight_cache_key(importer_root, configured_mods_root, game_type);
+    RUNTIME_PREFLIGHT_CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .ok()
+        .and_then(|cache| {
+            cache
+                .get(&cache_key)
+                .map(|cached| cached.preflight.diagnostics.clone())
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn invalidate_runtime_preflight_cache() {
+    if let Ok(mut cache) = RUNTIME_PREFLIGHT_CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    {
+        cache.clear();
+    }
+}
+
+fn runtime_preflight_snapshot_matches_metadata(
+    importer_root: &Path,
+    configured_mods_root: &Path,
+    cached: &RuntimePreflightSnapshot,
+) -> bool {
+    let importer_identity =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            importer_root,
+        );
+    let mods_identity =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            configured_mods_root,
+        );
+    if importer_identity != cached.importer_identity || mods_identity != cached.mods_identity {
+        return false;
+    }
+    let mut files = Vec::new();
+    for entry in importer_configuration_entries(importer_root, configured_mods_root) {
+        let Ok(entry) = entry else {
+            return false;
+        };
+        if !entry.file_type().is_file()
+            || !entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("ini"))
+        {
+            continue;
+        }
+        if files.len() >= 1_000 {
+            return false;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            return false;
+        };
+        let Ok(modified) = metadata.modified() else {
+            return false;
+        };
+        files.push((
+            crate::shared::path_key::canonical_path_key_for_path(entry.path()),
+            crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+                entry.path(),
+            ),
+            metadata.len(),
+            modified,
+        ));
+    }
+    if files.len() != cached.files.len() {
+        return false;
+    }
+    files.sort_by(|left, right| left.0.cmp(&right.0));
+    files
+        .iter()
+        .zip(cached.files.iter())
+        .all(|((path, identity, len, modified), prev)| {
+            path == &prev.path
+                && identity == &prev.identity
+                && *len == prev.len
+                && prev.modified == Some(*modified)
+        })
+}
+
 pub(super) fn read_runtime_preflight(
     importer_root: &Path,
     configured_mods_root: &Path,
-    game_type: crate::modules::games::domain::models::GameType,
+    game_type: crate::modules::games::api::domain::models::GameType,
 ) -> Result<RuntimePreflight, AppError> {
     let cache_key = runtime_preflight_cache_key(importer_root, configured_mods_root, game_type);
+    if let Some(cached_preflight) = {
+        let mut cache = RUNTIME_PREFLIGHT_CACHE
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .expect("runtime preflight cache lock poisoned");
+        cache.get_mut(&cache_key).and_then(|cached| {
+            runtime_preflight_snapshot_matches_metadata(
+                importer_root,
+                configured_mods_root,
+                &cached.snapshot,
+            )
+            .then(|| {
+                cached.last_used = RUNTIME_PREFLIGHT_CACHE_CLOCK.fetch_add(1, Ordering::Relaxed);
+                cached.preflight.clone()
+            })
+        })
+    } {
+        return Ok(cached_preflight);
+    }
     let snapshot = runtime_preflight_snapshot(importer_root, configured_mods_root);
     if let Some(snapshot) = snapshot.as_ref() {
         let mut cache = RUNTIME_PREFLIGHT_CACHE
@@ -237,10 +432,10 @@ pub(super) fn read_runtime_preflight(
 pub(super) fn read_runtime_preflight_uncached(
     importer_root: &Path,
     configured_mods_root: &Path,
-    game_type: crate::modules::games::domain::models::GameType,
+    game_type: crate::modules::games::api::domain::models::GameType,
 ) -> Result<RuntimePreflight, AppError> {
     let default_namespace =
-        crate::modules::automation::application::keyviewer::generator::default_text_api_namespace(
+        crate::modules::automation::api::keyviewer::generator::default_text_api_namespace(
             game_type,
         );
 
@@ -301,10 +496,11 @@ pub(super) fn read_runtime_preflight_uncached(
     }
     resolved_roots.sort();
     resolved_roots.dedup();
-    if !resolved_roots
-        .iter()
-        .any(|root| root == &configured_mods_root)
-    {
+    let configured_mods_key =
+        crate::shared::path_key::canonical_path_key_for_path(&configured_mods_root);
+    if !resolved_roots.iter().any(|root| {
+        crate::shared::path_key::canonical_path_key_for_path(root) == configured_mods_key
+    }) {
         return Err(AppError::Validation(format!(
             "RuntimeModsRootMismatch: configured {} is not an effective include_recursive root in {}",
             configured_mods_root.display(),
@@ -315,6 +511,7 @@ pub(super) fn read_runtime_preflight_uncached(
     let mut renderer_available = false;
     let mut discovered_namespace: Option<String> = None;
     let mut callback_slots = HashSet::new();
+    let mut debugger_active = has_active_debugger_include(&config);
     let mut inspected_files = 0usize;
     for entry in importer_configuration_entries(&importer_root, &configured_mods_root) {
         let entry = entry.map_err(|error| {
@@ -344,6 +541,11 @@ pub(super) fn read_runtime_preflight_uncached(
                 entry.path().display()
             ))
         })?;
+        if !debugger_active {
+            if let Ok(text) = std::str::from_utf8(&content) {
+                debugger_active = has_active_debugger_include(text);
+            }
+        }
         if contains_ascii_case_insensitive(&content, b"resourcetext")
             && contains_ascii_case_insensitive(&content, b"resourcetextparams")
             && contains_ascii_case_insensitive(&content, b"commandlistprinttext")
@@ -385,6 +587,26 @@ pub(super) fn read_runtime_preflight_uncached(
     if callback_slots.is_empty() {
         diagnostics.push("CallbackUnsupported: no checktextureoverride slot is active".to_string());
     }
+    if debugger_active {
+        diagnostics.push(
+            "DebuggerActive: Debugger.ini is enabled in importer configuration and adds per-frame debug shader overhead".to_string(),
+        );
+    }
+    if has_reshade_alongside_importer(&importer_root) {
+        diagnostics.push(
+            "ReShadeLoadOrderRisk: ReShade.ini and proxy DLL detected in importer root; prefer XXMI Inject mode over Hook mode so ReShade loads before 3DMigoto".to_string(),
+        );
+    }
+    if has_active_d3dx_logging(&config) {
+        diagnostics.push(
+            "LoggingActive: 3DMigoto [Logging] is enabled in d3dx.ini and can reduce FPS and generate large log files".to_string(),
+        );
+    }
+    if has_disabled_shader_cache(&config) {
+        diagnostics.push(
+            "ShaderCacheDisabled: [Rendering] cache_shaders=0 in d3dx.ini slows reloads and shader compilation".to_string(),
+        );
+    }
     Ok(RuntimePreflight {
         runtime_mods_root: configured_mods_root,
         runtime_include_roots: resolved_roots,
@@ -393,6 +615,17 @@ pub(super) fn read_runtime_preflight_uncached(
         callback_slots,
         diagnostics,
     })
+}
+
+pub(crate) fn detect_text_renderer_namespace(
+    importer_root: &Path,
+    configured_mods_root: &Path,
+    game_type: crate::modules::games::api::domain::models::GameType,
+) -> Option<String> {
+    let preflight =
+        read_runtime_preflight_uncached(importer_root, configured_mods_root, game_type).ok()?;
+    (preflight.renderer_available && !preflight.text_namespace.trim().is_empty())
+        .then_some(preflight.text_namespace)
 }
 
 pub(super) fn target_callback_slot(target: &RuntimeTarget) -> Option<String> {

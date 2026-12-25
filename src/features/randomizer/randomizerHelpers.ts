@@ -44,6 +44,14 @@ export function buildBackupCollectionName(): string {
   return `Backup before shuffle ${yyyy}-${mm}-${dd} ${hh}:${min}`;
 }
 
+export function proposalSlotKey(item: { object_id: string; target_skin?: string | null }): string {
+  return `${item.object_id}::${(item.target_skin ?? '').trim().toLowerCase()}`;
+}
+
+export function lockedObjectIds(lockedSlotKeys: ReadonlySet<string>): string[] {
+  return [...new Set([...lockedSlotKeys].map((key) => key.split('::')[0] ?? key))];
+}
+
 export function buildRandomizerRefreshDescriptor(impact: WorkspaceImpact) {
   if (impact.refresh_scopes.length > 0) {
     return buildRefreshDescriptor(impact.refresh_scopes);

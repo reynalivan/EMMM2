@@ -40,6 +40,23 @@ fn legacy_hotkey_config_defaults_preset_status_overlay_to_disabled() {
 fn keyviewer_config_defaults() {
     let config = KeyViewerConfig::default();
     assert!(config.enabled);
+    assert_eq!(config.overlay_width_pct, 20);
+    assert_eq!(config.overlay_offset_x_pct, 0);
+    assert_eq!(config.overlay_offset_y_pct, 0);
+}
+
+#[test]
+fn legacy_keyviewer_config_deserializes_with_aspect_and_offset_defaults() {
+    let config: KeyViewerConfig = serde_json::from_str(r#"{"enabled":true}"#)
+        .expect("legacy keyviewer config should deserialize");
+
+    assert_eq!(
+        config.overlay_aspect_ratio,
+        crate::modules::automation::application::hotkeys::KeyViewerAspectRatio::Standard16x9
+    );
+    assert_eq!(config.overlay_width_pct, 20);
+    assert_eq!(config.overlay_offset_x_pct, 0);
+    assert_eq!(config.overlay_offset_y_pct, 0);
 }
 
 #[test]
@@ -193,4 +210,53 @@ fn unicode_preset_cycle_matches_current_name_with_ascii_case_fold_only() {
 
 // ─── Variant Folder Cycling ──────────────────────────────────────────────────
 
-// ─── No-op ───────────────────────────────────────────────────────────────────
+// ─── KeyViewer Validation & Canonicalization ────────────────────────────────
+
+#[test]
+fn canonicalize_3dmigoto_binding_normalizes_modifiers_and_vk_prefix() {
+    use crate::modules::automation::application::hotkeys::canonicalize_3dmigoto_binding;
+
+    assert_eq!(
+        canonicalize_3dmigoto_binding("no_modifiers VK_K"),
+        "no_alt no_ctrl no_shift K"
+    );
+    assert_eq!(
+        canonicalize_3dmigoto_binding("no_ctrl+no_shift+no_alt k"),
+        "no_alt no_ctrl no_shift K"
+    );
+    assert_eq!(canonicalize_3dmigoto_binding("CTRL++"), "ctrl +");
+    assert_eq!(canonicalize_3dmigoto_binding("menu vk_oem_3"), "alt OEM_3");
+}
+
+#[test]
+fn validate_keyviewer_configuration_clamps_ranges_and_rejects_page_conflicts() {
+    use crate::modules::automation::application::hotkeys::{
+        validate_keyviewer_configuration, KeyViewerOverlayTheme,
+    };
+
+    let hotkeys = HotkeyConfig::default();
+    let mut cfg = KeyViewerConfig {
+        overlay_scale_pct: 250,
+        overlay_bg_opacity_pct: 10,
+        page_next_key: "]".to_string(),
+        page_prev_key: "[".to_string(),
+        overlay_theme: KeyViewerOverlayTheme::AmberContrast,
+        ..Default::default()
+    };
+    validate_keyviewer_configuration(&mut cfg, &hotkeys).expect("distinct page keys valid");
+    assert_eq!(cfg.overlay_scale_pct, 140);
+    assert_eq!(cfg.overlay_bg_opacity_pct, 35);
+
+    let mut duplicate = KeyViewerConfig {
+        page_next_key: "f9".to_string(),
+        page_prev_key: "VK_F9".to_string(),
+        ..Default::default()
+    };
+    assert!(validate_keyviewer_configuration(&mut duplicate, &hotkeys).is_err());
+
+    let mut toggle_conflict = KeyViewerConfig {
+        page_next_key: "F7".to_string(),
+        ..Default::default()
+    };
+    assert!(validate_keyviewer_configuration(&mut toggle_conflict, &hotkeys).is_err());
+}

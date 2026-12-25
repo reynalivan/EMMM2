@@ -10,19 +10,26 @@
  */
 
 import { useState, useCallback, useEffect, useMemo } from 'react';
-import { History, RotateCcw, Save, Trash2 } from 'lucide-react';
+import { History, Keyboard, PackagePlus, RotateCcw, Save, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useActiveGame } from '@/entities/game';
+import { useSettings } from '@/entities/settings';
+import { formatOsShortcutFromKeyEvent } from '@/shared/lib/keybindLabels';
+import { formatAppError, extractMissingModsPayload } from '../../shared/lib/appError';
+import { toast } from '@/shared/ui/toast';
 
 import { useCollectionRuntime } from './hooks/useCollectionRuntime';
 import {
   useClearLastChanges,
   useCollections,
   useDeleteCollection,
+  useReplaceCollectionModMember,
   useRestoreLastChanges,
   useSaveCollectionChanges,
+  useSetCollectionLocked,
   useUpdateCollection,
 } from './hooks/useCollections';
+import { ReplaceMissingModModal } from './components/ReplaceMissingModModal';
 import { CollectionList } from './components/CollectionList';
 import { CollectionPreviewPanel } from './components/CollectionPreviewPanel';
 import { SaveCollectionModal } from './components/SaveCollectionModal';
@@ -38,20 +45,23 @@ import {
 } from './types';
 import { useAppStore } from '@/app/store';
 import { SafetyFilterControl } from '../../shared/ui/components/ui/SafetyFilterControl';
-import { extractMissingModsPayload } from '../../shared/lib/appError';
 import ConfirmDialog from '@/shared/ui/components/ui/ConfirmDialog';
 import {
   WorkspaceContextBar,
   WorkspacePageContent,
   WorkspacePageFrame,
 } from '@/shared/ui/components/layout/WorkspacePageFrame';
-import { TopBarActionsPortal } from '@/widgets/top-bar';
+import { ImportShareCodeModal } from '@/features/modpack-export';
 
 export default function CollectionsPage() {
-  const { t } = useTranslation('collections');
+  const { t } = useTranslation(['collections', 'common']);
   const { activeGame } = useActiveGame();
+  const { settings, saveHotkeyConfiguration } = useSettings();
 
   const gameId = activeGame?.id ?? null;
+  const presetShortcuts = (settings?.hotkeys?.preset_shortcuts ?? []).filter(
+    (entry) => entry.game_id === gameId,
+  );
   const safetyFilter = useAppStore((state) => state.safetyFilter);
   const setSafetyFilter = useAppStore((state) => state.setSafetyFilter);
 
@@ -62,6 +72,8 @@ export default function CollectionsPage() {
   // ── v2 Mutations ──
   const deleteMutation = useDeleteCollection();
   const updateMutation = useUpdateCollection();
+  const setLockedMutation = useSetCollectionLocked();
+  const replaceMemberMutation = useReplaceCollectionModMember();
   const saveChangesMutation = useSaveCollectionChanges();
   const restoreLastChangesMutation = useRestoreLastChanges();
   const clearLastChangesMutation = useClearLastChanges();
@@ -69,11 +81,21 @@ export default function CollectionsPage() {
   // ── Local UI State ──
   const [selectedSource, setSelectedSource] = useState<CollectionWorkspaceSource | null>(null);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [shareImportOpen, setShareImportOpen] = useState(false);
+  const [shortcutTarget, setShortcutTarget] = useState<{ id: string; name: string } | null>(null);
+  const [draftShortcut, setDraftShortcut] = useState('');
+  const [savingShortcut, setSavingShortcut] = useState(false);
   const [saveRequest, setSaveRequest] = useState<CollectionSaveRequest | null>(null);
   const [applyTargetId, setApplyTargetId] = useState<string | null>(null);
   const [pendingMissingMods, setPendingMissingMods] = useState<{
     collectionId: string;
     count: number;
+  } | null>(null);
+  const [replaceTarget, setReplaceTarget] = useState<{
+    collectionId: string;
+    missingPath: string;
+    displayName: string;
+    existingMemberPaths: string[];
   } | null>(null);
 
   // Reset selection when game changes so stale cross-game IDs don't cause failed preview queries.
@@ -81,6 +103,12 @@ export default function CollectionsPage() {
     setSelectedSource(null);
     setApplyTargetId(null);
     setSaveRequest(null);
+    setPendingMissingMods(null);
+    setReplaceTarget(null);
+    setShortcutTarget(null);
+    setDraftShortcut('');
+    setSaveModalOpen(false);
+    setShareImportOpen(false);
   }, [gameId]);
 
   const allRows = useMemo<CollectionListRow[]>(() => {
@@ -180,14 +208,20 @@ export default function CollectionsPage() {
   const handleDelete = useCallback(
     (collectionId: string) => {
       if (!gameId) return;
-      deleteMutation.mutate({ gameId, id: collectionId });
-      setSelectedSource((current) => {
-        if (current?.kind !== 'stored_collection' || current.collectionId !== collectionId) {
-          return current;
-        }
+      deleteMutation.mutate(
+        { gameId, id: collectionId },
+        {
+          onSuccess: () => {
+            setSelectedSource((current) => {
+              if (current?.kind !== 'stored_collection' || current.collectionId !== collectionId) {
+                return current;
+              }
 
-        return null;
-      });
+              return null;
+            });
+          },
+        },
+      );
     },
     [gameId, deleteMutation],
   );
@@ -237,6 +271,72 @@ export default function CollectionsPage() {
     }
   }, [gameId, pendingMissingMods, saveChangesMutation]);
 
+  const openShortcutEditor = useCallback(
+    (collectionId: string, collectionName: string) => {
+      const existing = (settings?.hotkeys?.preset_shortcuts ?? []).find(
+        (entry) => entry.game_id === gameId && entry.collection_id === collectionId,
+      );
+      setShortcutTarget({ id: collectionId, name: collectionName });
+      setDraftShortcut(existing?.shortcut ?? '');
+    },
+    [gameId, settings?.hotkeys?.preset_shortcuts],
+  );
+
+  const saveCollectionShortcut = useCallback(
+    async (shortcutValue: string) => {
+      if (!gameId || !shortcutTarget) return;
+      if (!settings?.hotkeys || !settings.keyviewer) {
+        toast.warning(
+          t(
+            'collections:shortcut.settings_unavailable',
+            'Hotkey settings are still loading. Please try again.',
+          ),
+        );
+        return;
+      }
+      setSavingShortcut(true);
+      try {
+        const trimmed = shortcutValue.trim();
+        const current = settings.hotkeys.preset_shortcuts ?? [];
+        const rest = current.filter(
+          (entry) => !(entry.game_id === gameId && entry.collection_id === shortcutTarget.id),
+        );
+        const nextShortcuts = trimmed
+          ? [
+              ...rest,
+              {
+                id:
+                  current.find(
+                    (entry) =>
+                      entry.game_id === gameId && entry.collection_id === shortcutTarget.id,
+                  )?.id ?? `preset-hk-${Date.now()}`,
+                game_id: gameId,
+                collection_id: shortcutTarget.id,
+                shortcut: trimmed,
+                enabled: true,
+              },
+            ]
+          : rest;
+        await saveHotkeyConfiguration(
+          settings.revision ?? 0,
+          { ...settings.hotkeys, preset_shortcuts: nextShortcuts },
+          settings.keyviewer,
+        );
+        toast.success(
+          trimmed
+            ? `Shortcut ${trimmed} saved for "${shortcutTarget.name}"`
+            : `Shortcut removed for "${shortcutTarget.name}"`,
+        );
+        setShortcutTarget(null);
+      } catch (err) {
+        toast.error(formatAppError(err));
+      } finally {
+        setSavingShortcut(false);
+      }
+    },
+    [gameId, saveHotkeyConfiguration, settings, shortcutTarget, t],
+  );
+
   // ── No active game guard ──
   if (!activeGame) {
     return (
@@ -259,22 +359,29 @@ export default function CollectionsPage() {
         <WorkspaceContextBar
           description={t('collections:page.desc')}
           tools={
-            <>
+            <div className="flex flex-wrap items-center gap-2">
               <SafetyFilterControl value={safetyFilter} onChange={setSafetyFilter} />
-            </>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm gap-1.5 whitespace-nowrap border border-base-content/10"
+                onClick={() => setShareImportOpen(true)}
+              >
+                <PackagePlus size={14} aria-hidden="true" />
+                {t('collections:share_import.import_btn', 'Import Code')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm gap-2 whitespace-nowrap"
+                onClick={() => setSaveModalOpen(true)}
+              >
+                <Save size={14} />
+                {t('collections:page.actions.save_current')}
+              </button>
+            </div>
           }
         />
       }
     >
-      <TopBarActionsPortal>
-        <button
-          className="btn btn-primary btn-sm gap-2 whitespace-nowrap"
-          onClick={() => setSaveModalOpen(true)}
-        >
-          <Save size={14} />
-          {t('collections:page.actions.save_current')}
-        </button>
-      </TopBarActionsPortal>
       <WorkspacePageContent className="flex min-h-0 flex-col gap-4 lg:h-full">
         {runtime.data?.last_changes?.source === 'draft' && (
           <div className="mb-4 flex flex-col gap-3 rounded-xl border border-warning/25 bg-warning/8 p-3 sm:flex-row sm:items-center sm:justify-between">
@@ -353,10 +460,17 @@ export default function CollectionsPage() {
                   onRename={handleRename}
                   onSave={handleSave}
                   onSaveChanges={handleSaveChanges}
+                  onToggleLock={(collectionId, isLocked) => {
+                    if (!gameId) return;
+                    setLockedMutation.mutate({ gameId, collectionId, isLocked });
+                  }}
+                  onEditShortcut={openShortcutEditor}
                   activeCollectionId={runtime.data?.active_collection_id}
                   runtimeStatus={runtime.data?.runtime_status}
+                  presetShortcuts={presetShortcuts}
                   isApplying={!!applyTargetId}
                   isDeleting={deleteMutation.isPending}
+                  isSavingChanges={saveChangesMutation.isPending}
                 />
               </div>
             </div>
@@ -367,10 +481,66 @@ export default function CollectionsPage() {
             <CollectionPreviewPanel
               source={effectiveSource}
               gameId={gameId}
+              allCollections={collections.data ?? []}
               runtimeSnapshot={runtime.data}
+              isUpdatingCollection={
+                updateMutation.isPending ||
+                setLockedMutation.isPending ||
+                replaceMemberMutation.isPending
+              }
+              onToggleSyncIniPreferences={(collectionId, syncIniPreferences) => {
+                if (!gameId) return;
+                updateMutation.mutate({ gameId, id: collectionId, syncIniPreferences });
+              }}
+              onChangeSwapLockMode={(collectionId, swaplockMode) => {
+                if (!gameId) return;
+                updateMutation.mutate({ gameId, id: collectionId, swaplockMode });
+              }}
+              onToggleLock={(collectionId, isLocked) => {
+                if (!gameId) return;
+                setLockedMutation.mutate({ gameId, collectionId, isLocked });
+              }}
+              onSaveActiveChanges={(collectionId) => void handleSaveChanges(collectionId)}
+              isSavingChanges={saveChangesMutation.isPending}
+              isActiveCollectionLocked={Boolean(
+                runtime.data?.active_collection_id &&
+                collections.data?.some(
+                  (c) => c.id === runtime.data?.active_collection_id && c.is_locked,
+                ),
+              )}
+              onRequestReplaceMissing={(
+                collectionId,
+                missingPath,
+                displayName,
+                existingMemberPaths,
+              ) => {
+                setReplaceTarget({ collectionId, missingPath, displayName, existingMemberPaths });
+              }}
             />
           </div>
         </div>
+
+        {replaceTarget && gameId && (
+          <ReplaceMissingModModal
+            gameId={gameId}
+            missingPath={replaceTarget.missingPath}
+            displayName={replaceTarget.displayName}
+            existingMemberPaths={replaceTarget.existingMemberPaths}
+            isSubmitting={replaceMemberMutation.isPending}
+            onClose={() => setReplaceTarget(null)}
+            onConfirm={(newModId) => {
+              replaceMemberMutation.mutate(
+                {
+                  gameId,
+                  collectionId: replaceTarget.collectionId,
+                  oldModPath: replaceTarget.missingPath,
+                  newModId,
+                },
+                { onSuccess: () => setReplaceTarget(null) },
+              );
+            }}
+          />
+        )}
 
         {saveModalOpen && (
           <SaveCollectionModal
@@ -388,6 +558,10 @@ export default function CollectionsPage() {
         {applyTargetId && (
           <ApplyCollectionModal
             collectionId={applyTargetId}
+            swaplockMode={
+              collections.data?.find((item) => item.id === applyTargetId)?.swaplock_mode ??
+              'inherit'
+            }
             onClose={() => setApplyTargetId(null)}
           />
         )}
@@ -401,6 +575,87 @@ export default function CollectionsPage() {
           onCancel={() => setPendingMissingMods(null)}
           onConfirm={() => void confirmRemoveMissing()}
         />
+        <ImportShareCodeModal
+          open={shareImportOpen}
+          activeGameId={gameId}
+          activeGameType={activeGame?.game_type != null ? String(activeGame.game_type) : null}
+          onClose={() => setShareImportOpen(false)}
+          onOpenModId={(modId) => {
+            useAppStore.getState().openDiscoverModTarget(modId, null, gameId);
+          }}
+        />
+        {shortcutTarget && (
+          <dialog open className="modal modal-open modal-bottom sm:modal-middle">
+            <div className="modal-box max-w-sm border border-base-content/10 bg-base-100 shadow-none">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 text-base font-semibold">
+                  <Keyboard size={16} className="text-primary" aria-hidden="true" />
+                  {t('shortcut.title', 'Collection Shortcut')}
+                </h3>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs btn-square"
+                  aria-label={t('common:actions.close', 'Close')}
+                  onClick={() => setShortcutTarget(null)}
+                >
+                  <X size={15} aria-hidden="true" />
+                </button>
+              </div>
+              <p className="mt-1 text-xs text-base-content/65">
+                {t('shortcut.desc_prefix', 'Assign a global hotkey to apply')}{' '}
+                <strong>{shortcutTarget.name}</strong> {t('shortcut.desc_suffix', 'while in game.')}
+              </p>
+              <input
+                type="text"
+                className="input input-bordered input-sm mt-3 w-full text-center font-mono"
+                placeholder="Press keys (e.g. Ctrl+Alt+1)..."
+                aria-label="Collection shortcut key"
+                value={draftShortcut}
+                disabled={savingShortcut}
+                onKeyDown={(event) => {
+                  const combo = formatOsShortcutFromKeyEvent(event);
+                  if (!combo) return;
+                  event.preventDefault();
+                  setDraftShortcut(combo);
+                }}
+                onChange={(event) => setDraftShortcut(event.target.value)}
+              />
+              <div className="modal-action mt-4 justify-between">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm text-error"
+                  disabled={savingShortcut}
+                  onClick={() => void saveCollectionShortcut('')}
+                >
+                  {t('last_changes.clear', 'Clear')}
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={savingShortcut}
+                    onClick={() => setShortcutTarget(null)}
+                  >
+                    {t('common:actions.cancel', 'Cancel')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={savingShortcut || !draftShortcut.trim()}
+                    onClick={() => void saveCollectionShortcut(draftShortcut)}
+                  >
+                    {t('common:actions.save', 'Save')}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <form method="dialog" className="modal-backdrop bg-overlay-mask">
+              <button type="button" onClick={() => setShortcutTarget(null)}>
+                {t('common:actions.close', 'Close')}
+              </button>
+            </form>
+          </dialog>
+        )}
       </WorkspacePageContent>
     </WorkspacePageFrame>
   );

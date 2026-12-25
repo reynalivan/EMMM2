@@ -1,7 +1,6 @@
 {
   "title": "设置模组库",
   "subtitle": "管理 3DMigoto 游戏模组",
-  "get_started": "立即开始",
   "demo": {
     "aria_label": "模组工作区示例",
     "pause": "暂停演示",

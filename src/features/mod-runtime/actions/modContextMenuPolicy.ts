@@ -1,22 +1,27 @@
 import type { TFunction } from 'i18next';
 import {
+  AlertTriangle,
   ArrowRightLeft,
-  Box,
   ClipboardPaste,
+  Code2,
   ExternalLink,
   FolderOpen,
+  Globe,
   Image as ImageIcon,
   Pencil,
   RefreshCw,
   ShieldCheck,
   ShieldOff,
+  Sparkles,
   Star,
+  Terminal,
   ToggleLeft,
   Trash2,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
 import type { WorkspaceExplorerNode } from '@/entities/workspace';
+import type { DetectedCodeEditor, ExternalCodeEditor } from '@/shared/api/tauri/bindings.gen';
 
 export interface ModContextMenuItemConfig {
   id: string;
@@ -30,14 +35,19 @@ export interface ModContextMenuItemConfig {
 
 export interface ModContextMenuActionHandlers {
   openExplorer?: () => void;
-  openModViewer?: () => void;
-  modViewerExperimental?: boolean;
+  openSourceUrl?: () => void;
+  detectedCodeEditors?: DetectedCodeEditor[];
+  openCodeEditor?: (editor: ExternalCodeEditor) => void;
+  inspectConflicts?: () => void;
+  customTools?: Array<{ id: string; name: string }>;
+  onRunCustomTool?: (toolId: string) => void;
   rename: () => void;
   toggleEnabled: () => void;
   enableOnlyThis?: () => void;
   toggleFavorite: () => void;
   pasteThumbnail?: () => void;
   importThumbnail?: () => void;
+  openGlossySkin?: () => void;
   toggleSafe?: () => void;
   moveToObject?: () => void;
   navigateModPack?: () => void;
@@ -59,16 +69,37 @@ export function buildModContextMenuItems(
       hidden: !handlers.openExplorer || !folder.capabilities.can_open_in_explorer,
     },
     {
-      id: 'open-mod-viewer',
-      label: t(
-        handlers.modViewerExperimental
-          ? 'context.open_mod_viewer_experimental'
-          : 'context.open_mod_viewer',
-      ),
-      icon: Box,
-      onClick: handlers.openModViewer ?? (() => undefined),
-      hidden: !handlers.openModViewer,
+      id: 'open-source-url',
+      label: t('context.open_source_url'),
+      icon: Globe,
+      onClick: handlers.openSourceUrl ?? (() => undefined),
+      hidden: !handlers.openSourceUrl,
     },
+    ...(handlers.openCodeEditor && folder.capabilities.can_open_in_explorer
+      ? (handlers.detectedCodeEditors ?? []).map((editor) => ({
+          id: `open-code-editor-${editor.id}`,
+          label: t('context.open_in_code_editor', { editor: editor.label }),
+          icon: Code2,
+          onClick: () => handlers.openCodeEditor?.(editor.id),
+          hidden: false,
+        }))
+      : []),
+    {
+      id: 'inspect-conflicts',
+      label: t('context.inspect_conflicts'),
+      icon: AlertTriangle,
+      onClick: handlers.inspectConflicts ?? (() => undefined),
+      hidden: !handlers.inspectConflicts,
+    },
+    ...(handlers.onRunCustomTool && folder.capabilities.can_open_in_explorer
+      ? (handlers.customTools ?? []).map((tool) => ({
+          id: `custom-tool-${tool.id}`,
+          label: tool.name,
+          icon: Terminal,
+          onClick: () => handlers.onRunCustomTool?.(tool.id),
+          hidden: false,
+        }))
+      : []),
     {
       id: 'rename',
       label: t('context.rename'),
@@ -114,6 +145,13 @@ export function buildModContextMenuItems(
       hidden: !handlers.importThumbnail || !folder.capabilities.can_edit_metadata,
     },
     {
+      id: 'glossy-skin',
+      label: t('context.glossy_skin'),
+      icon: Sparkles,
+      onClick: handlers.openGlossySkin ?? (() => undefined),
+      hidden: !handlers.openGlossySkin || !folder.capabilities.can_open_in_explorer,
+    },
+    {
       id: 'toggle-safe',
       label: folder.is_safe ? t('context.mark_unsafe') : t('context.mark_safe'),
       icon: folder.is_safe ? ShieldOff : ShieldCheck,
@@ -135,7 +173,9 @@ export function buildModContextMenuItems(
       icon: FolderOpen,
       onClick: handlers.navigateModPack ?? (() => undefined),
       hidden:
-        folder.node_type !== 'ModPackRoot' || !handlers.navigateModPack || !folder.can_navigate,
+        (folder.node_type !== 'ModPackRoot' && folder.node_type !== 'VariantContainer') ||
+        !handlers.navigateModPack ||
+        folder.display_mode === 'internal_assets',
       separatorBefore: true,
     },
     {

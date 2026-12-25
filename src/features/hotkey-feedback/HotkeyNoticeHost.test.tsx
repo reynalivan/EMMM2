@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@/tests/testing/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Event, EventCallback } from '@tauri-apps/api/event';
 import type { HotkeyNotice } from '@/shared/api/tauri/bindings.gen';

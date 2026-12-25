@@ -1,5 +1,5 @@
 use super::{resolve_batch, ResolutionAction, ResolutionRequest};
-use crate::modules::workspace::application::scanner::watcher::WatcherSuppressor;
+use crate::modules::workspace::api::scanner::watcher::WatcherSuppressor;
 use crate::platform::fs::operation_lock::OperationLock;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ async fn setup_context() -> TestContext {
         &crate::test_utils::TestGameFixture {
             id: "game-1",
             name: "Game 1",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: mods_root.parent().unwrap().to_str().unwrap(),
             mods_path: Some(mods_root.to_str().unwrap()),
         },
@@ -257,7 +257,7 @@ async fn seed_pair(context: &TestContext, game_id: &str) -> (String, String) {
             object_id: None,
             actual_name: "Aether",
             folder_path: &folder_a_path,
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: None,
             mods_path: Some(context.mods_root.to_str().unwrap()),
@@ -274,7 +274,7 @@ async fn seed_pair(context: &TestContext, game_id: &str) -> (String, String) {
             object_id: None,
             actual_name: "Lumine",
             folder_path: &folder_b_path,
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: None,
             mods_path: Some(context.mods_root.to_str().unwrap()),
@@ -710,7 +710,7 @@ async fn ignore_all_pairs_in_a_three_member_group_before_closing_the_group() {
             object_id: None,
             actual_name: "Paimon",
             folder_path: &folder_c,
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: None,
             mods_path: Some(context.mods_root.to_str().unwrap()),
@@ -834,7 +834,7 @@ async fn test_tc_9_2_03_bulk_resolution_with_progress_events() {
                 object_id: None,
                 actual_name: &format!("Original{}", i),
                 folder_path: &folder_a_path,
-                status: crate::modules::games::domain::models::ItemStatus::Enabled,
+                status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
                 is_safe: true,
                 object_type: None,
                 mods_path: Some(context.mods_root.to_str().unwrap()),
@@ -851,7 +851,7 @@ async fn test_tc_9_2_03_bulk_resolution_with_progress_events() {
                 object_id: None,
                 actual_name: &format!("Duplicate{}", i),
                 folder_path: &folder_b_path,
-                status: crate::modules::games::domain::models::ItemStatus::Enabled,
+                status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
                 is_safe: true,
                 object_type: None,
                 mods_path: Some(context.mods_root.to_str().unwrap()),
@@ -953,7 +953,7 @@ async fn test_nc_9_2_01_file_locked_graceful_skip() {
                 object_id: None,
                 actual_name: &format!("OriginalLock{}", i),
                 folder_path: &folder_a_path,
-                status: crate::modules::games::domain::models::ItemStatus::Enabled,
+                status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
                 is_safe: true,
                 object_type: None,
                 mods_path: Some(context.mods_root.to_str().unwrap()),
@@ -970,7 +970,7 @@ async fn test_nc_9_2_01_file_locked_graceful_skip() {
                 object_id: None,
                 actual_name: &format!("DuplicateLock{}", i),
                 folder_path: &folder_b_path,
-                status: crate::modules::games::domain::models::ItemStatus::Enabled,
+                status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
                 is_safe: true,
                 object_type: None,
                 mods_path: Some(context.mods_root.to_str().unwrap()),
@@ -1059,11 +1059,11 @@ async fn durable_batch_executes_and_rolls_back_applied_steps_without_leaking_art
         OperationLock::new(),
         journal,
     );
-    let disk_reconcile = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState::default();
+    let disk_reconcile = crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState::default();
     let game_lock = disk_reconcile.game_lock(game_id);
     let game_guard = game_lock.clone().lock_owned().await;
     let op_guard = coordinator.acquire_operation(plan).await.unwrap();
-    let lease = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease::from_durable_guard(
+    let lease = crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskMutationLease::from_durable_guard(
         game_guard,
         op_guard,
     );
@@ -1096,7 +1096,7 @@ async fn durable_batch_executes_and_rolls_back_applied_steps_without_leaking_art
     let plan_ok = batch.operation_plan(game_id).unwrap();
     let game_guard_ok = game_lock.clone().lock_owned().await;
     let op_guard_ok = coordinator.acquire_operation(plan_ok).await.unwrap();
-    let lease_ok = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease::from_durable_guard(
+    let lease_ok = crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskMutationLease::from_durable_guard(
         game_guard_ok,
         op_guard_ok,
     );
@@ -1115,4 +1115,28 @@ async fn durable_batch_executes_and_rolls_back_applied_steps_without_leaking_art
             .await
             .unwrap();
     assert_eq!(final_status, "resolved");
+}
+
+#[test]
+fn prepare_hardlinks_skips_files_that_already_share_an_inode() {
+    let temp = TempDir::new().unwrap();
+    let keep_dir = temp.path().join("Keep");
+    let target_dir = temp.path().join("Target");
+    fs::create_dir_all(&keep_dir).unwrap();
+    fs::create_dir_all(&target_dir).unwrap();
+
+    let keep_file = keep_dir.join("texture.dds");
+    let target_file = target_dir.join("texture.dds");
+    fs::write(&keep_file, b"shared-payload").unwrap();
+    fs::hard_link(&keep_file, &target_file).unwrap();
+
+    let mut seq = 0u32;
+    let replacements = super::hardlink::prepare_hardlinks(
+        &keep_dir.to_string_lossy(),
+        &target_dir.to_string_lossy(),
+        &mut seq,
+    )
+    .unwrap();
+    assert!(replacements.is_empty());
+    assert_eq!(seq, 0);
 }

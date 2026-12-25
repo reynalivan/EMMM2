@@ -18,11 +18,12 @@ use crate::modules::matching::application::deep_matcher::state::master_db::Maste
 use crate::modules::matching::application::deep_matcher::{
     Confidence, MatchMode, MatchStatus, ScoreState, StagedMatchResult,
 };
-use crate::modules::workspace::application::scanner::core::walker::{FolderContent, ModCandidate};
+use crate::modules::workspace::api::scanner::core::walker::{FolderContent, ModCandidate};
 use std::collections::{HashMap, HashSet};
 
 use super::scoring_stages::{
-    apply_alias_recheck_stage, apply_hash_stage, apply_weighted_token_overlap_stage,
+    apply_alias_recheck_stage, apply_hash_stage, apply_learned_hash_stage,
+    apply_weighted_token_overlap_stage,
 };
 
 const FULL_TOP_K: usize = 5;
@@ -67,6 +68,29 @@ pub fn match_folder_full_cached(
     gb_config: &GameBananaConfig,
     cache: &mut crate::modules::matching::application::deep_matcher::state::signal_cache::SignalCache,
 ) -> StagedMatchResult {
+    match_folder_full_cached_with_gb(
+        candidate,
+        db,
+        content,
+        ini_filters,
+        ai_config,
+        gb_config,
+        None,
+        cache,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn match_folder_full_cached_with_gb(
+    candidate: &ModCandidate,
+    db: &MasterDb,
+    content: &FolderContent,
+    ini_filters: &PreparedTokenFilters,
+    ai_config: &crate::modules::matching::application::deep_matcher::analysis::ai_rerank::AiRerankConfig<'_>,
+    gb_config: &GameBananaConfig,
+    gb_preflight: Option<&gamebanana::GameBananaResult>,
+    cache: &mut crate::modules::matching::application::deep_matcher::state::signal_cache::SignalCache,
+) -> StagedMatchResult {
     let signals = cache
         .get_or_compute(
             &candidate.path,
@@ -77,10 +101,29 @@ pub fn match_folder_full_cached(
         .clone();
     let observed_buckets = ObservedTokenBuckets::from_signals(&signals);
     let observed_tokens: HashSet<String> = observed_buckets.observed_tokens().into_iter().collect();
+    let mut seed_tokens = observed_tokens.clone();
+    if let Some(gb) = gb_preflight {
+        if let Some(ref mod_name) = gb.mod_name {
+            for token in
+                crate::modules::workspace::api::domain::normalizer::preprocess_text(mod_name)
+            {
+                if token.len() >= 3 {
+                    seed_tokens.insert(token);
+                }
+            }
+        }
+        for stem in &gb.file_stems {
+            for token in crate::modules::workspace::api::domain::normalizer::preprocess_text(stem) {
+                if token.len() >= 3 {
+                    seed_tokens.insert(token);
+                }
+            }
+        }
+    }
     let seeded = seed_candidates(
         &db.indexes,
         &signals.ini_hashes,
-        &observed_tokens,
+        &seed_tokens,
         DEFAULT_SEED_CAP,
     );
     let candidate_pool = replenish_candidates_if_needed(
@@ -109,6 +152,8 @@ pub fn match_folder_full_cached(
     if let Some(accepted) = stage.accept(&states, T_HASH_FULL, M_HASH_FULL, Confidence::High) {
         return accepted;
     }
+
+    apply_learned_hash_stage(db, &signals.ini_hashes, cache.learned_hashes(), &mut states);
 
     crate::modules::matching::application::deep_matcher::pipeline::stages::apply_alias_stage(
         db,
@@ -164,9 +209,13 @@ pub fn match_folder_full_cached(
 
     let result = maybe_apply_ai_rerank(result, &signals, db, MatchMode::FullScoring, ai_config);
 
-    // ★ GameBanana enrichment + mechanical rerank (independent of trait-based AI)
-    let result = if result.status == MatchStatus::NeedsReview {
-        let gb_result = if gb_config.enabled {
+    // ★ GameBanana enrichment + mechanical rerank (prefers already-fetched metadata)
+    let result = if result.status == MatchStatus::NeedsReview
+        || (result.status == MatchStatus::NoMatch && gb_preflight.is_some())
+    {
+        let gb_result = if let Some(preflight) = gb_preflight {
+            preflight.clone()
+        } else if gb_config.enabled {
             let refs = gamebanana::detect_gamebanana_ids(&signals);
             if !refs.is_empty() {
                 gamebanana::fetch_gamebanana_metadata(&refs, gb_config)
@@ -183,7 +232,18 @@ pub fn match_folder_full_cached(
             gb_description_keywords: gb_result.description_keywords,
             ..MechanicalRerankConfig::default()
         };
-        mechanical_rerank::mechanical_rerank(result, &signals, db, &mech_config)
+        if result.status == MatchStatus::NeedsReview {
+            mechanical_rerank::mechanical_rerank(result, &signals, db, &mech_config)
+        } else {
+            mechanical_rerank::rescue_from_pool_with_metadata(
+                &candidate_pool,
+                &signals,
+                db,
+                &mech_config,
+                FULL_TOP_K,
+            )
+            .unwrap_or(result)
+        }
     } else {
         result
     };

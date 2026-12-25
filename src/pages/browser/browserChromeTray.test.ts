@@ -26,7 +26,7 @@ describe('getChromeTrayAnchorOffset', () => {
         surfaceLeft: 0,
         surfaceWidth: 1600,
       }),
-    ).toBe(1200);
+    ).toBe(1264);
   });
 
   it('uses the left edge when the surface is narrower than the menu', () => {

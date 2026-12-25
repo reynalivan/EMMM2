@@ -2,7 +2,7 @@ use super::*;
 
 fn emit_game_activation_status(
     app: &tauri::AppHandle,
-    status: crate::modules::reconciliation::application::disk_reconcile::types::GameActivationStatus,
+    status: crate::modules::reconciliation::api::disk_reconcile::types::GameActivationStatus,
 ) {
     if let Err(error) = app.emit("game_activation:status", status) {
         log::warn!("Could not emit game activation status: {error}");
@@ -18,14 +18,37 @@ pub async fn set_active_game(
     pool: State<'_, sqlx::SqlitePool>,
     disk_reconcile_state: State<
         '_,
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     >,
-    watcher: State<'_, crate::modules::workspace::application::scanner::watcher::WatcherState>,
+    watcher: State<'_, crate::modules::workspace::api::scanner::watcher::WatcherState>,
 ) -> Result<
-    crate::modules::reconciliation::application::disk_reconcile::types::GameActivationResult,
+    crate::modules::reconciliation::api::disk_reconcile::types::GameActivationResult,
     AppError,
 > {
-    use crate::modules::reconciliation::application::disk_reconcile::types::{
+    switch_active_game_internal(
+        app,
+        game_id,
+        state.inner(),
+        pool.inner(),
+        disk_reconcile_state.inner(),
+        watcher.inner(),
+    )
+    .await
+}
+
+/// Shared active-game switch orchestration invoked by IPC commands and warm CLI instance launches.
+pub async fn switch_active_game_internal(
+    app: tauri::AppHandle,
+    game_id: Option<String>,
+    state: &ConfigService,
+    pool: &sqlx::SqlitePool,
+    disk_reconcile_state: &crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
+    watcher: &crate::modules::workspace::api::scanner::watcher::WatcherState,
+) -> Result<
+    crate::modules::reconciliation::api::disk_reconcile::types::GameActivationResult,
+    AppError,
+> {
+    use crate::modules::reconciliation::api::disk_reconcile::types::{
         GameActivationPhase, GameActivationResult, GameActivationStatus,
     };
 
@@ -55,8 +78,8 @@ pub async fn set_active_game(
             if let Err(restore_error) =
                 crate::modules::workspace::api::start_watcher_for_activation(
                     app.clone(),
-                    watcher.inner(),
-                    pool.inner().clone(),
+                    watcher,
+                    pool.clone(),
                     previous.mod_path.to_string_lossy().into_owned(),
                     previous.id.clone(),
                     restored_generation,
@@ -74,7 +97,7 @@ pub async fn set_active_game(
                 disk_reconcile_state.finish_initial_recovery(
                     &previous.id,
                     recovery_generation,
-                    crate::modules::reconciliation::application::disk_reconcile::orchestrator::InitialRecoveryOutcome::Failed(
+                    crate::modules::reconciliation::api::disk_reconcile::orchestrator::InitialRecoveryOutcome::Failed(
                         message.clone(),
                     ),
                 );
@@ -90,7 +113,7 @@ pub async fn set_active_game(
     }) {
         if crate::modules::workspace::api::try_reuse_active_watcher_for_activation(
             &app,
-            watcher.inner(),
+            watcher,
             &game.id,
             &game.mod_path,
             &game.instance_path.join("d3dx.ini"),
@@ -147,7 +170,7 @@ pub async fn set_active_game(
             if let Err(error) =
                 crate::modules::workspace::api::start_inactive_watcher_with_activation_guard(
                     &app,
-                    watcher.inner(),
+                    watcher,
                     &previous.id,
                     &previous.mod_path,
                     Some(&runtime_config_path),
@@ -167,7 +190,7 @@ pub async fn set_active_game(
         let runtime_config_path = game.instance_path.join("d3dx.ini");
         if !crate::modules::workspace::api::inactive_activation_is_ready(
             &app,
-            watcher.inner(),
+            watcher,
             &game.id,
             &game.mod_path,
             &runtime_config_path,
@@ -180,6 +203,12 @@ pub async fn set_active_game(
     *crate::shared::sync::lock(&watcher.watcher) = None;
 
     let Some(game_id) = game_id else {
+        if let Some(hotkey_manager) =
+            app.try_state::<crate::modules::automation::api::hotkeys::manager::HotkeyManager>()
+        {
+            let latest = state.get_settings();
+            let _ = hotkey_manager.update_bindings_for_game(&app, &latest.hotkeys, None);
+        }
         let status = GameActivationStatus {
             game_id: None,
             generation,
@@ -197,7 +226,7 @@ pub async fn set_active_game(
         });
     };
     let game = target_game.expect("validated Some game id has a game");
-    app.state::<crate::modules::reconciliation::application::disk_reconcile::onboarding_session::OnboardingIndexingSessionStore>()
+    app.state::<crate::modules::reconciliation::api::disk_reconcile::onboarding_session::OnboardingIndexingSessionStore>()
         .promote_game(&game_id);
     let unavailable = !game.mod_path.exists() || !game.mod_path.is_dir();
     let start_result = if unavailable {
@@ -207,8 +236,8 @@ pub async fn set_active_game(
     } else {
         crate::modules::workspace::api::start_watcher_for_activation(
             app.clone(),
-            watcher.inner(),
-            pool.inner().clone(),
+            watcher,
+            pool.clone(),
             game.mod_path.to_string_lossy().into_owned(),
             game_id.clone(),
             generation,
@@ -225,7 +254,7 @@ pub async fn set_active_game(
             disk_reconcile_state.finish_initial_recovery(
             &game_id,
             recovery_generation,
-            crate::modules::reconciliation::application::disk_reconcile::orchestrator::InitialRecoveryOutcome::Failed(
+            crate::modules::reconciliation::api::disk_reconcile::orchestrator::InitialRecoveryOutcome::Failed(
                 message.clone(),
             ),
         );
@@ -254,6 +283,17 @@ pub async fn set_active_game(
         }
     };
 
+    let settings_after = state.get_settings();
+    if let Some(hotkey_manager) =
+        app.try_state::<crate::modules::automation::api::hotkeys::manager::HotkeyManager>()
+    {
+        if let Err(err) =
+            hotkey_manager.update_bindings_for_game(&app, &settings_after.hotkeys, Some(&game_id))
+        {
+            log::warn!("Could not update game-scoped global hotkeys for '{game_id}': {err}");
+        }
+    }
+
     Ok(GameActivationResult {
         game_id: Some(game_id),
         generation,
@@ -262,6 +302,6 @@ pub async fn set_active_game(
         } else {
             GameActivationPhase::Syncing
         },
-        settings: state.get_settings(),
+        settings: settings_after,
     })
 }

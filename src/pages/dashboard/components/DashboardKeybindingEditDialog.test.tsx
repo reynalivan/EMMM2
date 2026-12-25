@@ -12,6 +12,10 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
 }));
 
+vi.mock('@tauri-apps/api/event', () => ({
+  emit: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock('@/shared/api/tauri/bindings', () => ({
   commands: {
     readModIniDocuments: (...args: unknown[]) => mocks.readModIniDocuments(...args),
@@ -111,11 +115,14 @@ describe('DashboardKeybindingInlineEditor', () => {
     vi.clearAllMocks();
     mocks.readModIniDocuments.mockResolvedValue([
       {
-        file_name: 'mod.ini',
-        file_path: 'E:/Mods/Amber/SkinA/mod.ini',
-        relative_path: 'mod.ini',
-        content: '[KeySwap]\nkey = K\n',
-        source_hash: 'hash-1',
+        filename: 'mod.ini',
+        document: {
+          file_name: 'mod.ini',
+          file_path: 'E:/Mods/Amber/SkinA/mod.ini',
+          relative_path: 'mod.ini',
+          content: '[KeySwap]\nkey = K\n',
+          source_hash: 'hash-1',
+        },
       },
     ]);
     mocks.mutateAsync.mockResolvedValue(undefined);
@@ -139,7 +146,7 @@ describe('DashboardKeybindingInlineEditor', () => {
 
     await waitFor(() => expect(mocks.mutateAsync).toHaveBeenCalled());
     await waitFor(() => expect(mocks.publishQueryInvalidations).toHaveBeenCalled());
-    expect(onClose).toHaveBeenCalled();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
   it('surfaces write errors without closing the inline editor', async () => {

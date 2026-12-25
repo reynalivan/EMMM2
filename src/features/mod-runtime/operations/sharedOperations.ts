@@ -10,6 +10,9 @@ import {
 import { mergeRuntimeEffectDescriptors } from '@/features/workspace-runtime/@x/mod-runtime';
 import { thumbnailKeys } from '@/entities/mod';
 import { notifyCommittedMutationSyncWarning } from '../../../shared/lib/committedMutationWarning';
+import { offerQuickUndoToast } from '@/features/history/@x/mod-runtime';
+import i18next from 'i18next';
+import { useAppStore } from '@/app/store';
 import {
   openBulkFileInUseRetryDialog,
   openBulkFileLockErrorDialog,
@@ -26,6 +29,7 @@ interface MoveAndRefreshParams {
 }
 
 async function performMoveAndRefresh(params: MoveAndRefreshParams) {
+  const startedActiveGameId = useAppStore.getState().activeGameId;
   const result = await commands.moveModsToObject(
     {
       game_id: params.gameId,
@@ -36,6 +40,13 @@ async function performMoveAndRefresh(params: MoveAndRefreshParams) {
     },
     params.recoveryIds ?? null,
   );
+  const currentActiveGameId = useAppStore.getState().activeGameId;
+  if (
+    currentActiveGameId !== params.gameId &&
+    !(currentActiveGameId === null && startedActiveGameId === null)
+  ) {
+    return result;
+  }
 
   applyRuntimeEffects(
     params.queryClient,
@@ -49,6 +60,18 @@ async function performMoveAndRefresh(params: MoveAndRefreshParams) {
   );
   await applyRuntimeMutationResult(params.queryClient, 'workspaceStructure');
   notifyCommittedMutationSyncWarning(result);
+  if (result.path_rewrites.length > 0) {
+    void offerQuickUndoToast(
+      params.queryClient,
+      params.gameId,
+      'move',
+      i18next.t('history:activity.moved_toast', {
+        count: result.path_rewrites.length,
+        defaultValue: `Moved ${result.path_rewrites.length} mod(s).`,
+      }),
+      result.history_id,
+    );
+  }
   return result;
 }
 

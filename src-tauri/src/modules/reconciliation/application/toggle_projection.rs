@@ -13,10 +13,22 @@ pub(crate) enum ProjectionRenameProof {
     Replaced(Vec<String>),
 }
 
+#[cfg(test)]
 pub(crate) fn projection_rename_proof(
     pending: &[Operation],
     root: &Path,
 ) -> Result<ProjectionRenameProof, AppError> {
+    projection_rename_proof_cancellable(pending, root, None)
+}
+
+pub(crate) fn projection_rename_proof_cancellable(
+    pending: &[Operation],
+    root: &Path,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<ProjectionRenameProof, AppError> {
+    if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+        return Err(AppError::Cancelled);
+    }
     let renames = final_projection_renames(pending, root)?;
     let targets = renames
         .iter()
@@ -25,6 +37,9 @@ pub(crate) fn projection_rename_proof(
     let mut replaced_roots = Vec::new();
     let mut unavailable = None;
     for (identity, target) in &targets {
+        if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+            return Err(AppError::Cancelled);
+        }
         match crate::platform::fs::file_utils::filesystem_identity(target) {
             Some(actual) if actual.as_str() != identity.as_str() => replaced_roots.push(*target),
             None => unavailable = Some(*target),
@@ -270,7 +285,10 @@ pub(crate) async fn validate_projected_toggle_rows(
 ) -> Result<(), AppError> {
     let invalid = unprojected_toggle_operation_ids(pool, game_id, pending, root).await?;
     if !invalid.is_empty() {
-        return Err(AppError::Io(format!("Owned disk rename is not projected; resolve the folder conflict before capturing a collection: {}", invalid.join(", "))));
+        return Err(AppError::Io(format!(
+            "Owned disk rename is not projected; resolve the folder conflict before capturing a collection: {}",
+            invalid.join(", ")
+        )));
     }
     Ok(())
 }
@@ -400,13 +418,15 @@ async fn unprojected_toggle_operation_ids_with_lineage(
             .strip_prefix(&root)
             .map_err(|_| AppError::Io("Projection target is outside its root".to_string()))?;
         if let Some((stored, status)) = rows.get(&identity) {
-            let enabled = !crate::modules::workspace::domain::normalizer::is_disabled_folder(
+            let enabled = !crate::modules::workspace::api::domain::normalizer::is_disabled_folder(
                 &relative.file_name().unwrap_or_default().to_string_lossy(),
             );
             if crate::shared::path_key::exact_location_key_for_path(Path::new(stored))
                 != crate::shared::path_key::exact_location_key_for_path(relative)
                 || *status
-                    != crate::modules::games::domain::models::ItemStatus::from_is_disabled(!enabled)
+                    != crate::modules::games::api::domain::models::ItemStatus::from_is_disabled(
+                        !enabled,
+                    )
             {
                 invalid_identities.insert(identity);
             }
@@ -447,8 +467,8 @@ async fn unprojected_toggle_operation_ids_with_lineage(
         }
         for ((owner, path), (identity, status)) in descendant_checks {
             let expected_status =
-                crate::modules::games::domain::models::ItemStatus::from_is_disabled(
-                    crate::modules::workspace::domain::normalizer::is_disabled_folder(
+                crate::modules::games::api::domain::models::ItemStatus::from_is_disabled(
+                    crate::modules::workspace::api::domain::normalizer::is_disabled_folder(
                         &path.file_name().unwrap_or_default().to_string_lossy(),
                     ),
                 );

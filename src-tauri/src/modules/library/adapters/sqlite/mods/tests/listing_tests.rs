@@ -1,6 +1,6 @@
 use super::*;
-use crate::modules::games::adapters::sqlite::game::{upsert_game, GameRow};
-use crate::modules::games::domain::models::{GameType, ItemStatus};
+use crate::modules::games::api::domain::models::{GameType, ItemStatus};
+use crate::modules::games::api::sqlite::game::{upsert_game, GameRow};
 
 #[tokio::test]
 async fn enabled_queries_exclude_rows_under_disabled_ancestors() {
@@ -21,6 +21,7 @@ async fn enabled_queries_exclude_rows_under_disabled_ancestors() {
             launch_mode: "standalone".into(),
             xxmi_launcher_exe: None,
             launch_args: None,
+            pre_launch_json: None,
         },
     )
     .await

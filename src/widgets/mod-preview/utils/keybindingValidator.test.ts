@@ -1,18 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { isValidKeyToken, validateKeyBinding } from './keybindingValidator';
+import { isValidKeyToken, tokenizeKeybind, validateKeyBinding } from '@/shared/ui/keybind';
 
 describe('keybindingValidator', () => {
   describe('isValidKeyToken', () => {
-    it('accepts single printable characters', () => {
+    it('accepts single printable non-comment characters', () => {
       expect(isValidKeyToken('v')).toBe(true);
       expect(isValidKeyToken('V')).toBe(true);
       expect(isValidKeyToken('1')).toBe(true);
       expect(isValidKeyToken('~')).toBe(true);
       expect(isValidKeyToken('!')).toBe(true);
-      expect(isValidKeyToken(' ')).toBe(true); // space
+      expect(isValidKeyToken('+')).toBe(true);
     });
 
-    it('rejects non-printable single characters', () => {
+    it('rejects whitespace, INI comment delimiters, and non-printable characters', () => {
+      expect(isValidKeyToken(' ')).toBe(false);
+      expect(isValidKeyToken(';')).toBe(false);
+      expect(isValidKeyToken('#')).toBe(false);
       expect(isValidKeyToken('\n')).toBe(false);
       expect(isValidKeyToken('\r')).toBe(false);
       expect(isValidKeyToken('\t')).toBe(false);
@@ -67,7 +70,22 @@ describe('keybindingValidator', () => {
     it('accepts valid combinations with multiple modifiers', () => {
       expect(validateKeyBinding('ctrl alt shift VK_DELETE')).toBeNull();
       expect(validateKeyBinding('no_alt ctrl g')).toBeNull();
-      expect(validateKeyBinding('shift no_alt no_shift F1')).toBeNull();
+      expect(validateKeyBinding('ctrl no_alt F1')).toBeNull();
+      expect(validateKeyBinding('CTRL+[')).toBeNull();
+      expect(validateKeyBinding('NO_CTRL+ALT+]')).toBeNull();
+      expect(validateKeyBinding('CTRL++')).toBeNull();
+      expect(validateKeyBinding('XB_A')).toBeNull();
+    });
+
+    it('rejects contradictory modifiers and INI comment characters', () => {
+      expect(validateKeyBinding('shift no_shift F1')).toBe(
+        'Conflicting modifiers: "shift" and "no_shift".',
+      );
+      expect(validateKeyBinding('no_modifiers alt F1')).toBe(
+        'Cannot combine "no_modifiers" with other modifiers.',
+      );
+      expect(validateKeyBinding('ctrl ;')).toBe('Invalid key token: ";".');
+      expect(validateKeyBinding('CTRL+')).toBe('Invalid key token: "CTRL".');
     });
 
     it('handles extra whitespace gracefully', () => {
@@ -100,6 +118,26 @@ describe('keybindingValidator', () => {
     it('rejects empty strings', () => {
       expect(validateKeyBinding('')).toBe('Keybinding cannot be empty.');
       expect(validateKeyBinding('   ')).toBe('Keybinding cannot be empty.');
+    });
+
+    it('accepts extended sided modifier aliases and checks alias conflicts', () => {
+      expect(validateKeyBinding('LCTRL K')).toBeNull();
+      expect(validateKeyBinding('LMENU VK_F1')).toBeNull();
+      expect(validateKeyBinding('rshift+lcontrol+VK_CAPITAL')).toBeNull();
+      expect(validateKeyBinding('lctrl no_ctrl F1')).toBe(
+        'Conflicting modifiers: "ctrl" and "no_ctrl".',
+      );
+      expect(validateKeyBinding('lmenu no_alt F1')).toBe(
+        'Conflicting modifiers: "alt" and "no_alt".',
+      );
+    });
+
+    it('handles whitespace before plus delimiter while preserving literal plus keys', () => {
+      expect(tokenizeKeybind('ctrl + F1')).toEqual(['ctrl', 'F1']);
+      expect(validateKeyBinding('ctrl + F1')).toBeNull();
+      expect(tokenizeKeybind('ctrl + alt + F1')).toEqual(['ctrl', 'alt', 'F1']);
+      expect(tokenizeKeybind('CTRL++')).toEqual(['CTRL', '+']);
+      expect(validateKeyBinding('CTRL++')).toBeNull();
     });
   });
 });

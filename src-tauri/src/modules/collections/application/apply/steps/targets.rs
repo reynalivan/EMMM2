@@ -1,5 +1,5 @@
 use crate::modules::collections::application::apply::apply_pipeline::ApplyContext;
-use crate::modules::mutation::application::workspace_mutation::engine::RuntimeToggleTarget;
+use crate::modules::mutation::api::workspace_mutation::engine::RuntimeToggleTarget;
 use crate::shared::errors::CollectionError;
 use std::collections::{HashMap, HashSet};
 pub(super) async fn load_targets_by_key(
@@ -14,7 +14,7 @@ pub(super) async fn load_targets_by_key(
         .into_iter()
         .collect::<Vec<_>>();
     let mut conn = ctx.pool.acquire().await?;
-    let rows = crate::modules::library::adapters::sqlite::mods::get_rows_for_reconcile_scope(
+    let rows = crate::modules::library::api::sqlite::mods::get_rows_for_reconcile_scope(
         &mut conn,
         &ctx.game_id,
         &root_keys,
@@ -54,7 +54,7 @@ fn normalized_enabled_key(path: &str, mods_path: Option<&str>) -> String {
     let clean_path = path
         .split(['/', '\\'])
         .map(|segment| {
-            crate::modules::library::application::mods::core_ops::standardize_prefix(segment, true)
+            crate::modules::library::api::mods::core_ops::standardize_prefix(segment, true)
         })
         .collect::<Vec<_>>()
         .join("/");

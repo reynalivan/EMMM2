@@ -11,20 +11,35 @@ pub(crate) async fn resolve_existing_object_directory(
     mods_root: &Path,
 ) -> Result<PathBuf, AppError> {
     let (owner_game_id, folder_path) =
-        crate::modules::catalog::adapters::sqlite::object::get_game_id_and_folder_path(
-            pool, object_id,
-        )
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("Destination object '{object_id}'")))?;
+        crate::modules::catalog::api::sqlite::object::get_game_id_and_folder_path(pool, object_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("Destination object '{object_id}'")))?;
     if owner_game_id != game_id {
         return Err(AppError::Security(
             "Destination object belongs to a different game".to_string(),
         ));
     }
     let folder_path = folder_path
-        .filter(|path| !path.trim().is_empty())
+        .map(|path| path.trim().to_string())
+        .filter(|path| !path.is_empty())
         .ok_or_else(|| AppError::Validation("Destination object has no folder path".to_string()))?;
-    Ok(mods_root.join(folder_path))
+    let relative = Path::new(&folder_path);
+    if crate::platform::fs::file_utils::is_unc_or_device_path(relative) {
+        return Err(AppError::Security(
+            "Destination object folder path must not be a UNC or device path".to_string(),
+        ));
+    }
+    if relative.is_absolute()
+        || !relative
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return Err(AppError::Security(
+            "Destination object folder path must contain only normal relative path segments"
+                .to_string(),
+        ));
+    }
+    Ok(mods_root.join(relative))
 }
 
 pub(crate) fn append_target_subpath(

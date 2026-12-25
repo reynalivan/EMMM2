@@ -33,6 +33,33 @@ body {
   line-height: 1.4;
 }
 
+.notice-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.notice-pill {
+  padding: 0.1rem 0.45rem;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 55%, transparent);
+  color: var(--color-primary);
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.notice-pill-warn {
+  border-color: color-mix(in srgb, var(--color-warning) 65%, transparent);
+  color: var(--color-warning);
+}
+
+.notice-pill-error {
+  border-color: color-mix(in srgb, var(--color-error) 65%, transparent);
+  color: var(--color-error);
+}
+
 .game-hotkey-notice .notice-primary {
   margin: 0.25rem 0;
   color: var(--color-primary);
@@ -77,6 +104,10 @@ body {
 
 .notice-binding {
   margin: 0;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.25rem;
+  border: 1px solid color-mix(in srgb, var(--color-base-content) 22%, transparent);
+  background: color-mix(in srgb, var(--color-base-100) 65%, transparent);
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
 }

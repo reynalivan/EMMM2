@@ -7,7 +7,7 @@ use crate::modules::catalog::application::match_engine::inspection::{
 use crate::modules::catalog::application::objects::classification::{
     CanonicalClassificationMatch, ObjectClassificationInput,
 };
-use crate::modules::ingestion::application::import_batch::types::{
+use crate::modules::ingestion::api::import_batch::types::{
     CanonicalSuggestion, SourceFingerprint, StableCategory,
 };
 use crate::shared::errors::AppError;
@@ -91,17 +91,20 @@ pub struct ApplyObjectClassificationBatchResult {
 }
 
 pub fn list_canonical_classification_catalog(
-    master_db: &crate::modules::matching::application::deep_matcher::MasterDb,
+    master_db: &crate::modules::matching::api::deep_matcher::MasterDb,
 ) -> Vec<CanonicalClassificationCatalogEntry> {
     let mut entries = master_db
         .entries
         .iter()
         .filter(|entry| {
-            entry.entry_kind == crate::modules::matching::application::deep_matcher::EntryKind::Canonical
+            entry.entry_kind == crate::modules::matching::api::deep_matcher::EntryKind::Canonical
         })
         .filter_map(|entry| {
             let category = StableCategory::from_str(&entry.object_type).ok()?;
-            let metadata = entry.metadata.clone().unwrap_or_else(|| serde_json::json!({}));
+            let metadata = entry
+                .metadata
+                .clone()
+                .unwrap_or_else(|| serde_json::json!({}));
             if !metadata.is_object() {
                 return None;
             }
@@ -113,9 +116,10 @@ pub fn list_canonical_classification_catalog(
             aliases.sort_by_cached_key(|value| value.to_lowercase());
             aliases.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
             Some(CanonicalClassificationCatalogEntry {
-                entry_key: crate::modules::workspace::application::scanner::sync::helpers::canonical_entry_key(
-                    &entry.name,
-                ),
+                entry_key:
+                    crate::modules::workspace::api::scanner::sync::helpers::canonical_entry_key(
+                        &entry.name,
+                    ),
                 name: entry.name.clone(),
                 category,
                 metadata,
@@ -131,8 +135,26 @@ pub fn list_canonical_classification_catalog(
 pub async fn preview_object_classification_batch(
     db: &SqlitePool,
     input: &PreviewObjectClassificationBatchInput,
-    master_db: &crate::modules::matching::application::deep_matcher::MasterDb,
-    filters: &crate::modules::matching::application::deep_matcher::analysis::content::PreparedTokenFilters,
+    master_db: &crate::modules::matching::api::deep_matcher::MasterDb,
+    filters: &crate::modules::matching::api::deep_matcher::analysis::content::PreparedTokenFilters,
+    match_extensions: &[String],
+) -> Result<Vec<ObjectClassificationPreviewItem>, AppError> {
+    let canonical_db = std::sync::Arc::new(prepare_canonical_match_db(master_db));
+    preview_object_classification_batch_with_canonical(
+        db,
+        input,
+        canonical_db,
+        filters,
+        match_extensions,
+    )
+    .await
+}
+
+pub async fn preview_object_classification_batch_with_canonical(
+    db: &SqlitePool,
+    input: &PreviewObjectClassificationBatchInput,
+    canonical_db: std::sync::Arc<crate::modules::matching::api::deep_matcher::MasterDb>,
+    filters: &crate::modules::matching::api::deep_matcher::analysis::content::PreparedTokenFilters,
     match_extensions: &[String],
 ) -> Result<Vec<ObjectClassificationPreviewItem>, AppError> {
     if input.object_ids.is_empty() {
@@ -140,10 +162,9 @@ pub async fn preview_object_classification_batch(
             "Select at least one existing object to classify".to_string(),
         ));
     }
-    let mods_root = crate::modules::games::adapters::sqlite::game::get_mod_path(db, &input.game_id)
+    let mods_root = crate::modules::games::api::sqlite::game::get_mod_path(db, &input.game_id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Game '{}'", input.game_id)))?;
-    let canonical_db = prepare_canonical_match_db(master_db);
     let objects_by_id = crate::modules::catalog::adapters::sqlite::object::get_game_objects_by_ids(
         db,
         &input.game_id,
@@ -153,52 +174,74 @@ pub async fn preview_object_classification_batch(
     .into_iter()
     .map(|object| (object.id.clone(), object))
     .collect::<HashMap<_, _>>();
-    let mut result = Vec::with_capacity(input.object_ids.len());
-
+    let mut objects = Vec::with_capacity(input.object_ids.len());
     for object_id in &input.object_ids {
         let object = objects_by_id
             .get(object_id)
             .cloned()
             .ok_or_else(|| AppError::NotFound(format!("Object '{object_id}'")))?;
-        let source = Path::new(&mods_root).join(&object.folder_path);
-        let source_for_inspect = source.clone();
-        let planned_name = object.name.clone();
-        let extensions = match_extensions.to_vec();
-        let inspected = tokio::task::spawn_blocking(move || {
-            inspect_source_with_content(&InspectionRequest {
-                source_path: source_for_inspect,
-                planned_name: Some(planned_name),
-                match_extensions: extensions,
-            })
-        })
-        .await
-        .map_err(|error| {
-            AppError::Internal(format!("Classification inspection failed: {error}"))
-        })??;
-        let canonical_suggestions = match_canonical_objects_with_prepared_content(
-            &source,
-            &object.name,
-            &canonical_db,
-            filters,
-            &inspected.content,
-        );
-        result.push(ObjectClassificationPreviewItem {
-            object_id: object.id,
-            object_name: object.name,
-            source_path: source.to_string_lossy().into_owned(),
-            current_category: object.object_type,
-            canonical_suggestions,
-            fingerprint: inspected.inspection.fingerprint,
-        });
+        objects.push(object);
     }
+    let extensions = match_extensions.to_vec();
+    let worker_db = std::sync::Arc::clone(&canonical_db);
+    let worker_filters = filters.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let mut results = Vec::with_capacity(objects.len());
+        for object in objects {
+            let source = Path::new(&mods_root).join(&object.folder_path);
+            let inspected = inspect_source_with_content(&InspectionRequest {
+                source_path: source.clone(),
+                planned_name: Some(object.name.clone()),
+                match_extensions: extensions.clone(),
+            })?;
+            let canonical_suggestions = match_canonical_objects_with_prepared_content(
+                &source,
+                &object.name,
+                &worker_db,
+                &worker_filters,
+                &inspected.content,
+            );
+            results.push(ObjectClassificationPreviewItem {
+                object_id: object.id,
+                object_name: object.name,
+                source_path: source.to_string_lossy().into_owned(),
+                current_category: object.object_type,
+                canonical_suggestions,
+                fingerprint: inspected.inspection.fingerprint,
+            });
+        }
+        Ok::<_, AppError>(results)
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("Classification inspection failed: {error}")))??;
     Ok(result)
 }
 
 pub async fn apply_object_classification_batch(
     db: &SqlitePool,
     input: ApplyObjectClassificationBatchInput,
-    master_db: &crate::modules::matching::application::deep_matcher::MasterDb,
-    filters: &crate::modules::matching::application::deep_matcher::analysis::content::PreparedTokenFilters,
+    master_db: &crate::modules::matching::api::deep_matcher::MasterDb,
+    filters: &crate::modules::matching::api::deep_matcher::analysis::content::PreparedTokenFilters,
+    match_extensions: &[String],
+) -> Result<ApplyObjectClassificationBatchResult, AppError> {
+    let canonical_db = std::sync::Arc::new(prepare_canonical_match_db(master_db));
+    apply_object_classification_batch_with_canonical(
+        db,
+        input,
+        master_db,
+        canonical_db,
+        filters,
+        match_extensions,
+    )
+    .await
+}
+
+pub async fn apply_object_classification_batch_with_canonical(
+    db: &SqlitePool,
+    input: ApplyObjectClassificationBatchInput,
+    master_db: &crate::modules::matching::api::deep_matcher::MasterDb,
+    canonical_db: std::sync::Arc<crate::modules::matching::api::deep_matcher::MasterDb>,
+    filters: &crate::modules::matching::api::deep_matcher::analysis::content::PreparedTokenFilters,
     match_extensions: &[String],
 ) -> Result<ApplyObjectClassificationBatchResult, AppError> {
     if input.items.is_empty() {
@@ -216,10 +259,9 @@ pub async fn apply_object_classification_batch(
             "Classification object IDs must be unique".to_string(),
         ));
     }
-    let mods_root = crate::modules::games::adapters::sqlite::game::get_mod_path(db, &input.game_id)
+    let mods_root = crate::modules::games::api::sqlite::game::get_mod_path(db, &input.game_id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Game '{}'", input.game_id)))?;
-    let canonical_db = prepare_canonical_match_db(master_db);
     let object_ids = input
         .items
         .iter()
@@ -234,46 +276,64 @@ pub async fn apply_object_classification_batch(
     .into_iter()
     .map(|object| (object.id.clone(), object))
     .collect::<HashMap<_, _>>();
-    let mut prepared = Vec::with_capacity(input.items.len());
-
+    let mut items_with_objects = Vec::with_capacity(input.items.len());
     for item in input.items {
         let object = objects_by_id
             .get(&item.object_id)
             .cloned()
             .ok_or_else(|| AppError::NotFound(format!("Object '{}'", item.object_id)))?;
-        let source = Path::new(&mods_root).join(&object.folder_path);
-        let source_for_inspect = source.clone();
-        let planned_name = object.name.clone();
-        let extensions = match_extensions.to_vec();
-        let inspected = tokio::task::spawn_blocking(move || {
-            inspect_source_with_content(&InspectionRequest {
-                source_path: source_for_inspect,
-                planned_name: Some(planned_name),
-                match_extensions: extensions,
-            })
-        })
-        .await
-        .map_err(|error| {
-            AppError::Internal(format!("Classification inspection failed: {error}"))
-        })??;
-        if inspected.inspection.fingerprint != item.fingerprint {
-            return Err(AppError::Validation(format!(
-                "stale_preview: object '{}' changed after classification preview",
-                object.name
-            )));
+        items_with_objects.push((item, object));
+    }
+    let extensions = match_extensions.to_vec();
+    let worker_db = std::sync::Arc::clone(&canonical_db);
+    let worker_filters = filters.clone();
+    let inspected_items = tokio::task::spawn_blocking(move || {
+        let mut out = Vec::with_capacity(items_with_objects.len());
+        for (item, object) in items_with_objects {
+            let source = Path::new(&mods_root).join(&object.folder_path);
+            let inspected = inspect_source_with_content(&InspectionRequest {
+                source_path: source.clone(),
+                planned_name: Some(object.name.clone()),
+                match_extensions: extensions.clone(),
+            })?;
+            if inspected.inspection.fingerprint != item.fingerprint {
+                return Err(AppError::Validation(format!(
+                    "stale_preview: object '{}' changed after classification preview",
+                    object.name
+                )));
+            }
+            let matched = match &item.decision {
+                ObjectClassificationDecision::Canonical { entry_key } => {
+                    match_canonical_objects_with_prepared_content(
+                        &source,
+                        &object.name,
+                        &worker_db,
+                        &worker_filters,
+                        &inspected.content,
+                    )
+                    .into_iter()
+                    .find(|candidate| candidate.entry_key == *entry_key)
+                }
+                ObjectClassificationDecision::Manual { .. } => None,
+            };
+            out.push((item, object.name, matched));
         }
+        Ok::<_, AppError>(out)
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("Classification inspection failed: {error}")))??;
+
+    let mut prepared = Vec::with_capacity(inspected_items.len());
+    for (item, object_name, matched_candidate) in inspected_items {
         let classification = match item.decision {
             ObjectClassificationDecision::Canonical { entry_key } => {
                 canonical_classification_input(
                     master_db,
-                    &canonical_db,
-                    filters,
-                    &source,
-                    &object.name,
-                    &inspected.content,
                     input.game_id.clone(),
                     item.object_id,
+                    object_name,
                     entry_key,
+                    matched_candidate,
                 )?
             }
             ObjectClassificationDecision::Manual {
@@ -299,12 +359,23 @@ pub async fn apply_object_classification_batch(
     let mut applied = 0_u32;
     let mut child_mods_updated = 0_u64;
     let mut aliases_changed = false;
+    let mut updated_object_ids = Vec::with_capacity(prepared.len());
     for prepared in prepared {
         let result =
-            super::classification::apply_object_classification_tx(&mut tx, prepared.input).await?;
+            super::classification::apply_object_classification_core_tx(&mut tx, prepared.input)
+                .await?;
         applied += 1;
         child_mods_updated += result.child_mods_updated;
         aliases_changed |= result.aliases_changed;
+        updated_object_ids.push(result.object_id);
+    }
+    if !updated_object_ids.is_empty() {
+        crate::modules::workspace::api::sqlite::runtime_projection::refresh_projection_for_object_ids_tx(
+            &mut tx,
+            input.game_id.trim(),
+            updated_object_ids,
+        )
+        .await?;
     }
     tx.commit().await?;
 
@@ -317,37 +388,28 @@ pub async fn apply_object_classification_batch(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn canonical_classification_input(
-    master_db: &crate::modules::matching::application::deep_matcher::MasterDb,
-    canonical_db: &crate::modules::matching::application::deep_matcher::MasterDb,
-    filters: &crate::modules::matching::application::deep_matcher::analysis::content::PreparedTokenFilters,
-    source: &Path,
-    object_name: &str,
-    content: &crate::modules::workspace::application::scanner::core::walker::FolderContent,
+    master_db: &crate::modules::matching::api::deep_matcher::MasterDb,
     game_id: String,
     object_id: String,
+    object_name: String,
     entry_key: String,
+    matched: Option<CanonicalSuggestion>,
 ) -> Result<ObjectClassificationInput, AppError> {
-    let entry = master_db
-        .entries
-        .iter()
-        .find(|entry| {
-            crate::modules::workspace::application::scanner::sync::helpers::canonical_entry_key(
-                &entry.name,
+    let entry = master_db.find_canonical_by_key(&entry_key).ok_or_else(|| {
+        let is_taxonomy = master_db.entries.iter().any(|candidate| {
+            crate::modules::workspace::api::scanner::sync::helpers::canonical_entry_key(
+                &candidate.name,
             ) == entry_key
-        })
-        .ok_or_else(|| {
+        });
+        if is_taxonomy {
+            AppError::Validation(format!("Canonical entry '{entry_key}' is taxonomy-only"))
+        } else {
             AppError::Validation(format!(
                 "Canonical entry '{entry_key}' does not exist in the active game database"
             ))
-        })?;
-    if entry.entry_kind != crate::modules::matching::application::deep_matcher::EntryKind::Canonical
-    {
-        return Err(AppError::Validation(format!(
-            "Canonical entry '{entry_key}' is taxonomy-only"
-        )));
-    }
+        }
+    })?;
     let category = StableCategory::from_str(&entry.object_type).map_err(|_| {
         AppError::Validation(format!(
             "Canonical entry '{entry_key}' has unsupported category '{}'",
@@ -363,15 +425,6 @@ fn canonical_classification_input(
             "Canonical entry '{entry_key}' has invalid metadata"
         )));
     }
-    let matched = match_canonical_objects_with_prepared_content(
-        source,
-        object_name,
-        canonical_db,
-        filters,
-        content,
-    )
-    .into_iter()
-    .find(|candidate| candidate.entry_key == entry_key);
     let canonical_match = CanonicalClassificationMatch {
         entry_key,
         alias_name: matched
@@ -398,6 +451,6 @@ fn canonical_classification_input(
         subcategory: None,
         metadata,
         canonical_match: Some(canonical_match),
-        confirmed_source_alias: Some(object_name.to_string()),
+        confirmed_source_alias: Some(object_name),
     })
 }

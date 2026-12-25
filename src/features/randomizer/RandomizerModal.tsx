@@ -1,21 +1,10 @@
-import { formatAppError } from '../../shared/lib/appError';
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  commands,
-  type RandomizerSafetyFilter,
-  type RandomizerScope,
-  type RandomModProposal,
-  type RandomizedLoadoutPreview,
-  type StableCategory,
-} from '../../shared/api/tauri/bindings';
-import { RefreshCw, Check, CheckSquare, Square, X } from 'lucide-react';
-import { useQueryClient } from '@tanstack/react-query';
-import { publishRuntimeDescriptor } from '@/shared/lib/queryRefresh';
-import { applyRuntimeEffects } from '@/features/workspace-runtime/@x/randomizer';
-import { buildWorkspacePathRewritesDescriptor } from '@/features/workspace-runtime/@x/randomizer';
-import { useAppStore } from '@/app/store';
-import { toast } from '@/shared/ui/toast';
+import { Check, CheckSquare, RefreshCw, Square, X } from 'lucide-react';
+import { lockedObjectIds, RANDOMIZER_CATEGORIES } from './randomizerHelpers';
+import { RandomizerProposalList } from './RandomizerProposalList';
+import { RandomizerReviewSection } from './RandomizerReviewSection';
+import { useRandomizerState } from './useRandomizerState';
 
 interface RandomizerModalProps {
   open: boolean;
@@ -23,336 +12,55 @@ interface RandomizerModalProps {
   gameId: string;
 }
 
-import {
-  buildBackupCollectionName,
-  buildRandomizerRefreshDescriptor,
-  defaultScope,
-  RANDOMIZER_CATEGORIES,
-} from './randomizerHelpers';
-import { RandomizerProposalList } from './RandomizerProposalList';
-
 export default function RandomizerModal({ open, onClose, gameId }: RandomizerModalProps) {
   const { t } = useTranslation('collections');
-  const queryClient = useQueryClient();
-  const safetyFilter = useAppStore((state) => state.safetyFilter);
-  const [proposals, setProposals] = useState<RandomModProposal[]>([]);
-  const [selectedModIds, setSelectedModIds] = useState<Set<string>>(new Set());
-  const [loading, setLoading] = useState(false);
-  const [applying, setApplying] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [backupEnabled, setBackupEnabled] = useState(true);
-  const [backupName, setBackupName] = useState(buildBackupCollectionName);
-  const [hasUnsavedRuntime, setHasUnsavedRuntime] = useState<boolean | null>(null);
-  const [scope, setScope] = useState<RandomizerScope>(defaultScope);
-  const [rolledScope, setRolledScope] = useState<RandomizerScope | null>(null);
-  const [rolledSafetyFilter, setRolledSafetyFilter] = useState<RandomizerSafetyFilter | null>(null);
-  const [lockedObjectIds, setLockedObjectIds] = useState<Set<string>>(new Set());
-  const [preview, setPreview] = useState<RandomizedLoadoutPreview | null>(null);
-  const [reviewing, setReviewing] = useState(false);
-  const [warningsAcknowledged, setWarningsAcknowledged] = useState(false);
-
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const sessionRef = useRef(0);
-  const rollRevisionRef = useRef(0);
-  const previewRevisionRef = useRef(0);
-  const recentModIdsRef = useRef<Record<string, string[]>>({});
-
-  const selectableProposals = proposals.filter(
-    (proposal) => !lockedObjectIds.has(proposal.object_id),
-  );
-  const selectedProposals = selectableProposals.filter((proposal) =>
-    selectedModIds.has(proposal.mod_id),
-  );
-
-  const invalidatePreview = useCallback(() => {
-    previewRevisionRef.current += 1;
-    setPreview(null);
-    setReviewing(false);
-    setWarningsAcknowledged(false);
-  }, []);
-
-  const handleRoll = useCallback(async () => {
-    const session = sessionRef.current;
-    const revision = ++rollRevisionRef.current;
-    const requestedScope = {
-      categories: [...scope.categories],
-      include_unclassified: scope.include_unclassified,
-    };
-    const requestedSafetyFilter = safetyFilter;
-    setLoading(true);
-    setError(null);
-    invalidatePreview();
-
-    try {
-      const res = await commands.suggestRandomMods({
-        game_id: gameId,
-        safety_filter: requestedSafetyFilter,
-        scope: requestedScope,
-        recent_mod_ids_by_object: recentModIdsRef.current,
-        excluded_object_ids: [...lockedObjectIds],
-      });
-      if (sessionRef.current !== session || rollRevisionRef.current !== revision) {
-        return;
-      }
-
-      if (res && res.length > 0) {
-        setProposals(res);
-        setRolledScope(requestedScope);
-        setRolledSafetyFilter(requestedSafetyFilter);
-        // Default to all checked
-        setSelectedModIds(
-          new Set(
-            res
-              .filter((proposal) => !lockedObjectIds.has(proposal.object_id))
-              .map((proposal) => proposal.mod_id),
-          ),
-        );
-        const nextRecent = { ...recentModIdsRef.current };
-        for (const proposal of res) {
-          nextRecent[proposal.object_id] = [
-            proposal.mod_id,
-            ...(nextRecent[proposal.object_id] ?? []).filter((id) => id !== proposal.mod_id),
-          ].slice(0, 3);
-        }
-        recentModIdsRef.current = nextRecent;
-      } else {
-        setProposals([]);
-        setRolledScope(null);
-        setRolledSafetyFilter(null);
-        setError(t('randomizer.no_eligible'));
-      }
-    } catch (e) {
-      if (sessionRef.current === session && rollRevisionRef.current === revision) {
-        setError(formatAppError(e));
-      }
-    } finally {
-      if (sessionRef.current === session && rollRevisionRef.current === revision) {
-        setLoading(false);
-      }
-    }
-  }, [gameId, invalidatePreview, lockedObjectIds, safetyFilter, scope, t]);
-
-  useEffect(() => {
-    sessionRef.current += 1;
-    rollRevisionRef.current += 1;
-    setProposals([]);
-    setSelectedModIds(new Set());
-    setLoading(false);
-    setApplying(false);
-    setError(null);
-    setBackupEnabled(true);
-    setBackupName(buildBackupCollectionName());
-    setHasUnsavedRuntime(null);
-    setScope(defaultScope());
-    setRolledScope(null);
-    setRolledSafetyFilter(null);
-    setLockedObjectIds(new Set());
-    invalidatePreview();
-    recentModIdsRef.current = {};
-  }, [gameId, invalidatePreview, open]);
-
-  useEffect(() => {
-    if (!open) return;
-    rollRevisionRef.current += 1;
-    setLoading(false);
-    setProposals([]);
-    setSelectedModIds(new Set());
-    setRolledScope(null);
-    setRolledSafetyFilter(null);
-    setLockedObjectIds(new Set());
-    invalidatePreview();
-    setError(null);
-  }, [invalidatePreview, open, safetyFilter, scope]);
-
-  useEffect(() => {
-    if (!open) return;
-    const session = sessionRef.current;
-    void commands
-      .getCollectionRuntimeState(gameId)
-      .then((runtime) => {
-        if (sessionRef.current === session) {
-          setHasUnsavedRuntime(runtime.is_dirty);
-        }
-      })
-      .catch(() => {
-        if (sessionRef.current === session) setHasUnsavedRuntime(null);
-      });
-  }, [gameId, open]);
-
-  useEffect(
-    () => () => {
-      sessionRef.current += 1;
-    },
-    [],
-  );
+  const state = useRandomizerState(open, gameId, onClose);
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!dialog) {
-      return;
-    }
-
-    if (open && !dialog.open) {
-      dialog.showModal();
-    }
-
-    if (!open && dialog.open) {
-      dialog.close();
-      return;
-    }
-
-    if (!open) return;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
   }, [open]);
 
-  const toggleSelection = (proposal: RandomModProposal) => {
-    if (lockedObjectIds.has(proposal.object_id) || applying) return;
-    const next = new Set(selectedModIds);
-    if (next.has(proposal.mod_id)) {
-      next.delete(proposal.mod_id);
-    } else {
-      next.add(proposal.mod_id);
-    }
-    setSelectedModIds(next);
-    invalidatePreview();
-  };
-
-  const toggleAll = () => {
-    if (applying) return;
-    if (selectedProposals.length === selectableProposals.length) {
-      setSelectedModIds(new Set()); // Deselect all
-    } else {
-      setSelectedModIds(new Set(selectableProposals.map((proposal) => proposal.mod_id)));
-    }
-    invalidatePreview();
-  };
-
-  const toggleKeepCurrent = (proposal: RandomModProposal) => {
-    if (applying) return;
-    const isCurrentlyLocked = lockedObjectIds.has(proposal.object_id);
-    setLockedObjectIds((current) => {
-      const next = new Set(current);
-      if (isCurrentlyLocked) next.delete(proposal.object_id);
-      else next.add(proposal.object_id);
-      return next;
-    });
-    setSelectedModIds((current) => {
-      const next = new Set(current);
-      if (isCurrentlyLocked) next.add(proposal.mod_id);
-      else next.delete(proposal.mod_id);
-      return next;
-    });
-    invalidatePreview();
-  };
-
-  const toggleScopeCategory = (category: StableCategory) => {
-    setScope((current) => ({
-      ...current,
-      categories: current.categories.includes(category)
-        ? current.categories.filter((value) => value !== category)
-        : [...current.categories, category],
-    }));
-  };
-
-  const handleReview = async () => {
-    if (selectedProposals.length === 0 || !rolledScope || !rolledSafetyFilter) return;
-    const session = sessionRef.current;
-    const revision = ++previewRevisionRef.current;
-    setReviewing(true);
-    setError(null);
-    try {
-      const result = await commands.previewRandomizedLoadout({
-        game_id: gameId,
-        mod_ids: selectedProposals.map((proposal) => proposal.mod_id),
-        safety_filter: rolledSafetyFilter,
-        scope: rolledScope,
-      });
-      if (sessionRef.current === session && previewRevisionRef.current === revision) {
-        setPreview(result);
-        setWarningsAcknowledged(false);
-      }
-    } catch (e) {
-      if (sessionRef.current === session && previewRevisionRef.current === revision)
-        setError(formatAppError(e));
-    } finally {
-      if (sessionRef.current === session && previewRevisionRef.current === revision)
-        setReviewing(false);
-    }
-  };
-
-  const handleApply = async () => {
-    if (selectedProposals.length === 0 || !rolledScope || !rolledSafetyFilter || !preview) return;
-    if (
-      (preview.unsafe_mod_names.length > 0 || preview.runtime_conflicts.length > 0) &&
-      !warningsAcknowledged
-    )
-      return;
-
-    const session = sessionRef.current;
-    setApplying(true);
-    setError(null);
-    try {
-      const result = await commands.applyRandomizedLoadout({
-        game_id: gameId,
-        mod_ids: selectedProposals.map((proposal) => proposal.mod_id),
-        safety_filter: rolledSafetyFilter,
-        scope: rolledScope,
-        preview_fingerprint: preview.fingerprint,
-        backup:
-          backupEnabled && hasUnsavedRuntime === true
-            ? { collection_name: backupName.trim() }
-            : null,
-      });
-      applyRuntimeEffects(
-        queryClient,
-        buildWorkspacePathRewritesDescriptor(result.impact.rewrites, []),
-      );
-      await publishRuntimeDescriptor(
-        queryClient,
-        buildRandomizerRefreshDescriptor(result.impact),
-        'active',
-      );
-      if (result.backup) {
-        toast.success(
-          result.backup.reused
-            ? t('randomizer.backup_reused', { name: result.backup.collection_name })
-            : t('randomizer.backup_created', { name: result.backup.collection_name }),
-        );
-      }
-      if (result.history_warning) toast.error(result.history_warning);
-      if (sessionRef.current === session) {
-        onClose();
-      }
-    } catch (e) {
-      if (sessionRef.current === session) setError(formatAppError(e));
-    } finally {
-      if (sessionRef.current === session) setApplying(false);
-    }
-  };
-
-  const hasSelections = selectedProposals.length > 0;
-  const hasResults = proposals.length > 0;
+  const hasSelections = state.selectedProposals.length > 0;
+  const hasResults = state.proposals.length > 0;
   const allSelected =
-    selectableProposals.length > 0 && selectedProposals.length === selectableProposals.length;
-  const hasScope = scope.categories.length > 0 || scope.include_unclassified;
+    state.selectableProposals.length > 0 &&
+    state.selectedProposals.length === state.selectableProposals.length;
+  const hasScope = state.scope.categories.length > 0 || state.scope.include_unclassified;
   const hasWarnings =
-    !!preview && (preview.unsafe_mod_names.length > 0 || preview.runtime_conflicts.length > 0);
+    !!state.preview &&
+    (state.preview.unsafe_mod_names.length > 0 || state.preview.runtime_conflicts.length > 0);
+  const hasLockedSharedObject = (() => {
+    if (state.lockedSlotKeys.size === 0) return false;
+    const lockedObjects = new Set(lockedObjectIds(state.lockedSlotKeys));
+    const counts = new Map<string, number>();
+    for (const proposal of state.proposals) {
+      if (lockedObjects.has(proposal.object_id)) {
+        counts.set(proposal.object_id, (counts.get(proposal.object_id) ?? 0) + 1);
+      }
+    }
+    return [...counts.values()].some((count) => count > 1);
+  })();
 
   return (
     <dialog
       ref={dialogRef}
-      className="modal bg-overlay-mask"
+      className="modal"
       onCancel={(event) => {
-        if (applying) event.preventDefault();
+        if (state.applying) event.preventDefault();
       }}
       onClose={() => {
-        if (!applying) onClose();
+        if (!state.applying) onClose();
       }}
     >
       <div className="modal-box relative flex max-h-[90vh] w-11/12 max-w-2xl flex-col overflow-y-auto border border-base-content/10 bg-base-100 shadow-none">
         <button
-          className="btn btn-sm btn-circle absolute right-2 top-2 z-10"
+          className="btn btn-sm btn-circle btn-ghost absolute right-2 top-2 z-10"
           onClick={onClose}
-          disabled={applying}
+          disabled={state.applying}
         >
           <X size={16} aria-hidden="true" />
         </button>
@@ -363,7 +71,19 @@ export default function RandomizerModal({ open, onClose, gameId }: RandomizerMod
 
         <p className="text-sm opacity-70 mb-4">{t('randomizer.desc')}</p>
 
-        {error && <div className="alert alert-error text-sm py-2 mb-4">{error}</div>}
+        {state.error && <div className="alert alert-error text-sm py-2 mb-4">{state.error}</div>}
+        {state.runtimeStateError && state.hasUnsavedRuntime === null && (
+          <div className="alert alert-error text-sm py-2 mb-4 flex items-center justify-between gap-2">
+            <span>{state.runtimeStateError}</span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={state.retryRuntimeState}
+            >
+              {t('common:actions.retry', { defaultValue: 'Retry' })}
+            </button>
+          </div>
+        )}
 
         <fieldset className="mb-4 rounded-lg border border-base-300 p-3">
           <legend className="px-1 text-sm font-semibold">{t('randomizer.scope_title')}</legend>
@@ -373,9 +93,9 @@ export default function RandomizerModal({ open, onClose, gameId }: RandomizerMod
                 <input
                   type="checkbox"
                   className="checkbox checkbox-sm checkbox-primary"
-                  checked={scope.categories.includes(category.value)}
-                  disabled={applying}
-                  onChange={() => toggleScopeCategory(category.value)}
+                  checked={state.scope.categories.includes(category.value)}
+                  disabled={state.applying}
+                  onChange={() => state.toggleScopeCategory(category.value)}
                 />
                 <span className="label-text">
                   {t(`randomizer.scope_${category.translationKey}`)}
@@ -386,10 +106,10 @@ export default function RandomizerModal({ open, onClose, gameId }: RandomizerMod
               <input
                 type="checkbox"
                 className="checkbox checkbox-sm checkbox-primary"
-                checked={scope.include_unclassified}
-                disabled={applying}
+                checked={state.scope.include_unclassified}
+                disabled={state.applying}
                 onChange={(event) =>
-                  setScope((current) => ({
+                  state.setScope((current) => ({
                     ...current,
                     include_unclassified: event.target.checked,
                   }))
@@ -397,13 +117,22 @@ export default function RandomizerModal({ open, onClose, gameId }: RandomizerMod
               />
               <span className="label-text">{t('randomizer.scope_unclassified')}</span>
             </label>
+            <label className="label cursor-pointer justify-start gap-2 p-0">
+              <input
+                type="checkbox"
+                className="checkbox checkbox-sm checkbox-primary"
+                checked={state.includeVanillaChance}
+                disabled={state.loading || state.applying}
+                onChange={(event) => state.setIncludeVanillaChance(event.target.checked)}
+              />
+              <span className="label-text">{t('randomizer.include_vanilla')}</span>
+            </label>
           </div>
           {!hasScope && <p className="mt-2 text-xs text-error">{t('randomizer.scope_required')}</p>}
         </fieldset>
 
-        {/* Proposals List */}
         <div className="flex-1 min-h-75 overflow-y-auto rounded-xl border border-base-300 bg-base-200/50 p-2">
-          {loading ? (
+          {state.loading ? (
             <div className="flex flex-col items-center justify-center h-full gap-4 opacity-70">
               <span className="loading loading-spinner loading-lg text-primary"></span>
               <p>{t('randomizer.consulting')}</p>
@@ -413,46 +142,53 @@ export default function RandomizerModal({ open, onClose, gameId }: RandomizerMod
               <div className="flex justify-between items-center px-2 py-1 bg-base-300/30 rounded-lg mb-2">
                 <button
                   className="btn btn-xs btn-ghost gap-2"
-                  onClick={toggleAll}
-                  disabled={applying || selectableProposals.length === 0}
+                  onClick={state.toggleAll}
+                  disabled={state.applying || state.selectableProposals.length === 0}
                 >
                   {allSelected ? <CheckSquare size={14} /> : <Square size={14} />}
                   {allSelected ? t('randomizer.deselect_all') : t('randomizer.select_all')}
                 </button>
                 <span className="text-xs opacity-60">
                   {t('randomizer.selection_status', {
-                    selected: selectedProposals.length,
-                    total: proposals.length,
+                    selected: state.selectedProposals.length,
+                    total: state.proposals.length,
                   })}
                 </span>
               </div>
 
               <RandomizerProposalList
                 gameId={gameId}
-                proposals={proposals}
-                lockedObjectIds={lockedObjectIds}
-                selectedModIds={selectedModIds}
-                applying={applying}
-                reviewing={reviewing}
-                onToggleSelection={toggleSelection}
-                onToggleKeepCurrent={toggleKeepCurrent}
+                proposals={state.proposals}
+                lockedSlotKeys={state.lockedSlotKeys}
+                selectedModIds={state.selectedModIds}
+                applying={state.applying}
+                reviewing={state.reviewing}
+                onToggleSelection={state.toggleSelection}
+                onToggleKeepCurrent={state.toggleKeepCurrent}
               />
+              {hasLockedSharedObject && (
+                <p className="px-2 pt-1 text-xs text-base-content/65">
+                  {t('randomizer.keep_current_object_hint', {
+                    defaultValue: 'Keeping a skin slot also excludes that object on reroll.',
+                  })}
+                </p>
+              )}
             </div>
           ) : (
             <RandomizerProposalList
               gameId={gameId}
-              proposals={proposals}
-              lockedObjectIds={lockedObjectIds}
-              selectedModIds={selectedModIds}
-              applying={applying}
-              reviewing={reviewing}
-              onToggleSelection={toggleSelection}
-              onToggleKeepCurrent={toggleKeepCurrent}
+              proposals={state.proposals}
+              lockedSlotKeys={state.lockedSlotKeys}
+              selectedModIds={state.selectedModIds}
+              applying={state.applying}
+              reviewing={state.reviewing}
+              onToggleSelection={state.toggleSelection}
+              onToggleKeepCurrent={state.toggleKeepCurrent}
             />
           )}
         </div>
 
-        {hasUnsavedRuntime === true && (
+        {state.hasUnsavedRuntime === true && (
           <div className="mt-4 space-y-2 rounded-lg border border-base-300 p-3">
             <label
               className="label cursor-pointer justify-start gap-3 p-0"
@@ -462,140 +198,105 @@ export default function RandomizerModal({ open, onClose, gameId }: RandomizerMod
                 id="randomizer-backup-enabled"
                 type="checkbox"
                 className="checkbox checkbox-primary checkbox-sm"
-                checked={backupEnabled}
-                disabled={applying}
+                checked={state.backupEnabled}
+                disabled={state.applying}
                 onChange={(event) => {
-                  setBackupEnabled(event.target.checked);
-                  invalidatePreview();
+                  state.setBackupEnabled(event.target.checked);
+                  state.invalidatePreview();
                 }}
               />
               <span className="label-text">{t('randomizer.backup_enabled')}</span>
             </label>
-            {backupEnabled && (
+            {state.backupEnabled && (
               <input
                 className="input input-sm input-bordered w-full"
-                value={backupName}
+                value={state.backupName}
                 onChange={(event) => {
-                  setBackupName(event.target.value);
-                  invalidatePreview();
+                  state.setBackupName(event.target.value);
+                  state.invalidatePreview();
                 }}
                 placeholder={t('randomizer.backup_name_placeholder')}
-                disabled={applying}
+                disabled={state.applying}
                 required
               />
             )}
           </div>
         )}
 
-        {preview && (
-          <section className="mt-4 space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3">
-            <h4 className="font-semibold text-sm">{t('randomizer.review_title')}</h4>
-            <p className="text-xs opacity-70">
-              {t('randomizer.review_totals', {
-                enable: preview.enable_count,
-                disable: preview.disable_count,
-                keep: lockedObjectIds.size,
-              })}
-            </p>
-            <ul className="space-y-1 text-xs">
-              {preview.items.map((item) => (
-                <li key={item.object_id}>
-                  <span className="font-medium">{item.object_name}</span>{' '}
-                  {item.mode === 'exclusive'
-                    ? t('randomizer.review_replace', {
-                        name: item.selected_mod_name,
-                        count: item.disable_count,
-                      })
-                    : t('randomizer.review_add', { name: item.selected_mod_name })}
-                </li>
-              ))}
-            </ul>
-            {hasWarnings && (
-              <div className="alert alert-warning text-xs py-2">
-                <div>
-                  {preview.unsafe_mod_names.length > 0 && (
-                    <p>
-                      {t('randomizer.warning_unsafe', {
-                        names: preview.unsafe_mod_names.join(', '),
-                      })}
-                    </p>
-                  )}
-                  {preview.runtime_conflicts.length > 0 && (
-                    <p>
-                      {t('randomizer.warning_conflicts', {
-                        count: preview.runtime_conflicts.length,
-                      })}
-                    </p>
-                  )}
-                  <label className="label cursor-pointer justify-start gap-2 p-0 mt-2">
-                    <input
-                      type="checkbox"
-                      className="checkbox checkbox-xs"
-                      checked={warningsAcknowledged}
-                      onChange={(event) => setWarningsAcknowledged(event.target.checked)}
-                      disabled={applying}
-                    />
-                    <span className="label-text text-xs">
-                      {t('randomizer.warning_acknowledge')}
-                    </span>
-                  </label>
-                </div>
-              </div>
-            )}
-          </section>
+        {state.preview && (
+          <RandomizerReviewSection
+            preview={state.preview}
+            lockedCount={state.lockedSlotKeys.size}
+            hasWarnings={hasWarnings}
+            warningsAcknowledged={state.warningsAcknowledged}
+            applying={state.applying}
+            onToggleAcknowledge={state.setWarningsAcknowledged}
+          />
         )}
 
         <div className="mt-4 flex w-full gap-2 border-t border-base-300 pt-4">
           <button
             className={`btn gap-2 ${hasResults ? 'btn-neutral flex-1' : 'btn-primary mx-auto min-w-40'}`}
-            onClick={handleRoll}
-            disabled={!hasScope || loading || applying}
+            onClick={state.handleRoll}
+            disabled={!hasScope || state.loading || state.applying}
           >
-            <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
+            <RefreshCw size={18} className={state.loading ? 'animate-spin' : ''} />
             {hasResults ? t('randomizer.reroll') : t('randomizer.roll')}
           </button>
 
           {hasResults &&
-            (preview ? (
+            (state.preview ? (
               <button
-                className={`btn btn-primary flex-1 gap-2 ${applying ? 'loading' : ''}`}
-                onClick={handleApply}
+                className="btn btn-primary flex-1 gap-2"
+                onClick={state.handleApply}
                 disabled={
-                  applying ||
-                  (hasWarnings && !warningsAcknowledged) ||
-                  hasUnsavedRuntime === null ||
-                  (backupEnabled && hasUnsavedRuntime === true && !backupName.trim())
+                  state.applying ||
+                  (hasWarnings && !state.warningsAcknowledged) ||
+                  state.hasUnsavedRuntime === null ||
+                  (state.backupEnabled &&
+                    state.hasUnsavedRuntime === true &&
+                    !state.backupName.trim())
                 }
               >
-                {!applying && <Check size={18} />}
-                {applying
+                {state.applying ? (
+                  <span className="loading loading-spinner loading-sm" aria-hidden="true" />
+                ) : (
+                  <Check size={18} />
+                )}
+                {state.applying
                   ? t('randomizer.applying')
-                  : t('randomizer.confirm_apply', { count: selectedProposals.length })}
+                  : t('randomizer.confirm_apply', { count: state.selectedProposals.length })}
               </button>
             ) : (
               <button
-                className={`btn btn-primary flex-1 gap-2 ${reviewing ? 'loading' : ''}`}
-                onClick={handleReview}
+                className="btn btn-primary flex-1 gap-2"
+                onClick={state.handleReview}
                 disabled={
                   !hasSelections ||
-                  !rolledScope ||
-                  !rolledSafetyFilter ||
-                  loading ||
-                  reviewing ||
-                  hasUnsavedRuntime === null ||
-                  (backupEnabled && hasUnsavedRuntime === true && !backupName.trim())
+                  !state.rolledScope ||
+                  !state.rolledSafetyFilter ||
+                  state.loading ||
+                  state.reviewing ||
+                  state.hasUnsavedRuntime === null ||
+                  (state.backupEnabled &&
+                    state.hasUnsavedRuntime === true &&
+                    !state.backupName.trim())
                 }
               >
-                {!reviewing && <Check size={18} />}
-                {reviewing
+                {state.reviewing ? (
+                  <span className="loading loading-spinner loading-sm" aria-hidden="true" />
+                ) : (
+                  <Check size={18} />
+                )}
+                {state.reviewing
                   ? t('randomizer.reviewing')
-                  : t('randomizer.review_changes', { count: selectedProposals.length })}
+                  : t('randomizer.review_changes', { count: state.selectedProposals.length })}
               </button>
             ))}
         </div>
       </div>
       <form method="dialog" className="modal-backdrop">
-        <button onClick={onClose} disabled={applying}>
+        <button onClick={onClose} disabled={state.applying}>
           {t('common:actions.close')}
         </button>
       </form>

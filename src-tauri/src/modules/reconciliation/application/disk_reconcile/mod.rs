@@ -18,3 +18,6 @@ pub mod watcher_batch;
 
 #[cfg(test)]
 mod reconcile_tests;
+
+#[cfg(test)]
+mod scale_benchmark_tests;

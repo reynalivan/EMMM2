@@ -14,14 +14,16 @@ const mocks = vi.hoisted(() => {
 
   return {
     MockChannel,
-    analyzeImportBatch: vi.fn(),
     analyzeImportBatchWithOptions: vi.fn(),
     createImportBatch: vi.fn(),
     commitImportBatch: vi.fn(),
+    cancelImportBatch: vi.fn().mockResolvedValue(undefined),
     getGames: vi.fn(),
     getImportBatch: vi.fn(),
+    getLatestResumableImportBatch: vi.fn(),
     getObjectsCmd: vi.fn(),
-    listImportBatches: vi.fn(),
+    refreshImportBatchMatches: vi.fn(),
+    openObjectClassificationWizard: vi.fn(),
     retryObjectIdentitySuggestions: vi.fn().mockResolvedValue(undefined),
     previewImportLibraryReadiness: vi.fn().mockResolvedValue({
       reviewStarted: false,
@@ -30,7 +32,9 @@ const mocks = vi.hoisted(() => {
       mediumCount: 0,
     }),
     markImportBatchReviewStarted: vi.fn().mockResolvedValue(undefined),
+    publishQueryScopes: vi.fn().mockResolvedValue(undefined),
     toastError: vi.fn(),
+    toastWarning: vi.fn(),
   };
 });
 
@@ -48,48 +52,67 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('../../shared/api/tauri/bindings', () => ({
   commands: {
-    analyzeImportBatch: mocks.analyzeImportBatch,
     analyzeImportBatchWithOptions: mocks.analyzeImportBatchWithOptions,
     createImportBatch: mocks.createImportBatch,
     commitImportBatch: mocks.commitImportBatch,
+    cancelImportBatch: mocks.cancelImportBatch,
     getGames: mocks.getGames,
     getImportBatch: mocks.getImportBatch,
+    getLatestResumableImportBatch: mocks.getLatestResumableImportBatch,
     getObjectsCmd: mocks.getObjectsCmd,
-    listImportBatches: mocks.listImportBatches,
+    refreshImportBatchMatches: mocks.refreshImportBatchMatches,
     retryObjectIdentitySuggestions: mocks.retryObjectIdentitySuggestions,
     previewImportLibraryReadiness: mocks.previewImportLibraryReadiness,
     markImportBatchReviewStarted: mocks.markImportBatchReviewStarted,
   },
+}));
+vi.mock('./classificationLauncher', () => ({
+  openObjectClassificationWizard: mocks.openObjectClassificationWizard,
 }));
 vi.mock('@/app/store', () => ({
   useAppStore: (selector: (state: { activeGameId: string | null }) => unknown) =>
     selector({ activeGameId: 'game-1' }),
 }));
 vi.mock('@/shared/ui/toast', () => ({
-  toast: { error: mocks.toastError },
+  toast: { error: mocks.toastError, warning: mocks.toastWarning },
 }));
-vi.mock('../match-wizard/ImportBatchWizard', () => ({
-  ImportBatchWizard: ({
-    batch,
-    report,
-    onCommit,
-    onReviewRemaining,
-  }: {
-    batch: ImportBatch;
-    report: ImportBatchReport | null;
-    onCommit: () => Promise<void>;
-    onReviewRemaining: () => void;
-  }) => (
-    <div data-testid="import-batch-wizard">
-      {batch.status}
-      {report ? (
-        <button onClick={onReviewRemaining}>review remaining</button>
-      ) : (
-        <button onClick={() => void onCommit()}>commit</button>
-      )}
-    </div>
-  ),
+vi.mock('@/shared/lib/queryRefresh', () => ({
+  publishQueryScopes: mocks.publishQueryScopes,
 }));
+vi.mock('../match-wizard/@x/import-batches', async () => {
+  const { needsMetadataRecovery } = await import('../match-wizard/importBatchWizardModel');
+  return {
+    needsMetadataRecovery,
+    ImportBatchWizard: ({
+      batch,
+      report,
+      onCommit,
+      onRetry,
+      onCancel,
+      onReviewRemaining,
+    }: {
+      batch: ImportBatch;
+      report: ImportBatchReport | null;
+      onCommit: () => Promise<void>;
+      onRetry: (item: ImportBatch['items'][number]) => Promise<boolean | void>;
+      onCancel: () => Promise<void>;
+      onReviewRemaining: () => void;
+    }) => (
+      <div data-testid="import-batch-wizard">
+        {batch.status}
+        {report ? (
+          <button onClick={onReviewRemaining}>review remaining</button>
+        ) : (
+          <>
+            <button onClick={() => void onCommit()}>commit</button>
+            <button onClick={() => void onRetry(batch.items[0])}>retry first</button>
+            <button onClick={() => void onCancel()}>cancel wizard</button>
+          </>
+        )}
+      </div>
+    ),
+  };
+});
 
 function batch(status: ImportBatch['status']): ImportBatch {
   return {
@@ -158,7 +181,14 @@ describe('ImportBatchWizardHost archive analysis', () => {
     mocks.getImportBatch.mockResolvedValue(batch('draft'));
     mocks.getObjectsCmd.mockResolvedValue({ objects: [] });
     mocks.getGames.mockResolvedValue([]);
-    mocks.listImportBatches.mockResolvedValue([batch('draft')]);
+    mocks.getLatestResumableImportBatch.mockResolvedValue(batch('draft'));
+    mocks.previewImportLibraryReadiness.mockResolvedValue({
+      reviewStarted: false,
+      items: [],
+      highCount: 0,
+      mediumCount: 0,
+    });
+    localStorage.clear();
   });
 
   it('returns from a partial report to review and retries the recovery item', async () => {
@@ -184,7 +214,7 @@ describe('ImportBatchWizardHost archive analysis', () => {
       metadataPending: 1,
       failed: 0,
     };
-    mocks.listImportBatches.mockResolvedValue([ready]);
+    mocks.getLatestResumableImportBatch.mockResolvedValue(ready);
     mocks.getImportBatch.mockResolvedValue(ready);
     mocks.commitImportBatch
       .mockResolvedValueOnce(partial)
@@ -205,6 +235,7 @@ describe('ImportBatchWizardHost archive analysis', () => {
     expect(mocks.commitImportBatch).toHaveBeenNthCalledWith(2, {
       batchId: 'batch-1',
       itemIds: ['item-1'],
+      relinkCollectionReferences: false,
     });
   });
 
@@ -225,7 +256,6 @@ describe('ImportBatchWizardHost archive analysis', () => {
         expect.any(mocks.MockChannel),
       ),
     );
-    expect(mocks.analyzeImportBatch).not.toHaveBeenCalled();
     expect(document.querySelector('.fixed.inset-0')).toHaveClass(
       'z-[var(--workspace-layer-overlay)]',
     );
@@ -277,5 +307,90 @@ describe('ImportBatchWizardHost archive analysis', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: 'archive_password.title' })).toBeNull(),
     );
+  });
+
+  it('opens Review imports directly without intercepting with the existing-folders preflight prompt', async () => {
+    const ready = batch('awaiting_review');
+    ready.items[0] = { ...ready.items[0], status: 'ready', decision: 'confirm' };
+    mocks.getLatestResumableImportBatch.mockResolvedValue(ready);
+    mocks.getImportBatch.mockResolvedValue(ready);
+    mocks.previewImportLibraryReadiness.mockResolvedValueOnce({
+      reviewStarted: false,
+      items: [{ objectId: 'obj-1', objectName: 'Ayaka' }],
+      highCount: 1,
+      mediumCount: 0,
+    });
+
+    render(<ImportBatchWizardHost />);
+    await resumeImport();
+
+    expect(await screen.findByTestId('import-batch-wizard')).toHaveTextContent('awaiting_review');
+    expect(screen.queryByText('library_preflight.title')).not.toBeInTheDocument();
+    expect(mocks.openObjectClassificationWizard).not.toHaveBeenCalled();
+    expect(mocks.previewImportLibraryReadiness).not.toHaveBeenCalled();
+  });
+
+  it('publishes all workspace query scopes when retrying a metadata recovery item', async () => {
+    const recoveryBatch = batch('partial');
+    recoveryBatch.items[0] = {
+      ...recoveryBatch.items[0],
+      status: 'metadata_pending',
+      decision: 'confirm',
+    };
+    const partial: ImportBatchReport = {
+      batchId: recoveryBatch.id,
+      moved: 0,
+      reallocated: 0,
+      createdCanonicalFolders: 0,
+      skipped: 0,
+      collisions: 0,
+      metadataPending: 0,
+      failed: 0,
+    };
+    mocks.getLatestResumableImportBatch.mockResolvedValue(recoveryBatch);
+    mocks.getImportBatch.mockResolvedValue(recoveryBatch);
+    mocks.commitImportBatch.mockResolvedValueOnce(partial);
+
+    render(<ImportBatchWizardHost />);
+    await resumeImport();
+    await screen.findByRole('button', { name: 'retry first' });
+    fireEvent.click(screen.getByRole('button', { name: 'retry first' }));
+
+    await waitFor(() =>
+      expect(mocks.commitImportBatch).toHaveBeenCalledWith({
+        batchId: 'batch-1',
+        itemIds: ['item-1'],
+        relinkCollectionReferences: false,
+      }),
+    );
+    expect(mocks.publishQueryScopes).toHaveBeenCalledWith(expect.anything(), [
+      'modInbox',
+      'workspaceViewModel',
+      'objectRows',
+      'objectCounts',
+      'dashboard',
+      'collections',
+      'collectionRuntime',
+    ]);
+  });
+
+  it('closes the password modal and returns to idle when password retry hits a non-password error', async () => {
+    mocks.analyzeImportBatchWithOptions
+      .mockRejectedValueOnce({ type: 'ArchivePasswordRequired' })
+      .mockRejectedValueOnce(new Error('Archive CRC corrupted'));
+    await act(async () => {
+      render(<ImportBatchWizardHost />);
+    });
+
+    await resumeImport();
+    const dialog = await screen.findByRole('dialog', { name: 'archive_password.title' });
+    fireEvent.change(screen.getByLabelText('archive_password.label'), {
+      target: { value: 'secret' },
+    });
+    fireEvent.submit(dialog.querySelector('form')!);
+
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+    expect(screen.queryByRole('dialog', { name: 'archive_password.title' })).toBeNull();
+    expect(screen.queryByTestId('import-batch-wizard')).toBeNull();
   });
 });

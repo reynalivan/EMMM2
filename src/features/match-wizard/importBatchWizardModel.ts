@@ -21,12 +21,14 @@ export function needsMetadataRecovery(item: ImportItem): boolean {
   ].includes(item.status);
 }
 
+export function isErrorItem(item: ImportItem): boolean {
+  return (item.error !== null && !needsMetadataRecovery(item)) || item.status === 'failed';
+}
+
 export function filterMatches(item: ImportItem, filter: ConfidenceFilter): boolean {
   if (filter === 'all') return true;
-  if (filter === 'errors') {
-    return (item.error !== null && !needsMetadataRecovery(item)) || item.status === 'failed';
-  }
-  return item.error === null && destinationMatch(item).tier === filter;
+  if (filter === 'errors') return isErrorItem(item);
+  return !isErrorItem(item) && destinationMatch(item).tier === filter;
 }
 
 export function reviewWeight(item: ImportItem): number {

@@ -4,12 +4,11 @@ import type {
   WorkspaceExplorerQuery,
   WorkspacePathRewrite,
 } from '@/entities/workspace';
-import { canonicalPathKey } from '@/shared/lib/pathKey';
-
-const DISABLED_PREFIX_REGEX = /^disabled /i;
+import { isDisabledName, stripDisabledPrefix } from '@/shared/lib/disabledPrefix';
+import { canonicalPathKey, normalizePathSlashes } from '@/shared/lib/pathKey';
 
 function splitParentAndName(rawPath: string): { parentKey: string; name: string } | null {
-  const normalized = rawPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  const normalized = normalizePathSlashes(rawPath);
   const lastSlash = normalized.lastIndexOf('/');
   if (lastSlash < 0) return null;
   const parent = normalized.slice(0, lastSlash);
@@ -19,10 +18,6 @@ function splitParentAndName(rawPath: string): { parentKey: string; name: string 
     parentKey: canonicalPathKey(parent) ?? parent.toLowerCase(),
     name,
   };
-}
-
-function stripDisabledPrefix(name: string): string {
-  return name.replace(DISABLED_PREFIX_REGEX, '');
 }
 
 interface ParsedToggleRewrite {
@@ -39,8 +34,8 @@ function parseToggleRewrite(rewrite: WorkspacePathRewrite): ParsedToggleRewrite 
   if (!oldParts || !newParts) return null;
   if (oldParts.parentKey !== newParts.parentKey) return null;
 
-  const oldDisabled = DISABLED_PREFIX_REGEX.test(oldParts.name);
-  const newDisabled = DISABLED_PREFIX_REGEX.test(newParts.name);
+  const oldDisabled = isDisabledName(oldParts.name);
+  const newDisabled = isDisabledName(newParts.name);
   if (oldDisabled === newDisabled) return null;
 
   if (
@@ -60,6 +55,54 @@ function parseToggleRewrite(rewrite: WorkspacePathRewrite): ParsedToggleRewrite 
     newFolderName: newParts.name,
     isEnabled: !newDisabled,
   };
+}
+
+const handledToggleRewritesByGame = new Map<string, Set<string>>();
+
+type PatchedToggleRewrite = WorkspacePathRewrite | { oldPath: string; newPath: string };
+
+function toggleRewriteSignature(rewrites: ReadonlyArray<PatchedToggleRewrite>): string {
+  return rewrites
+    .map((rewrite) => {
+      const oldPath = 'old_path' in rewrite ? rewrite.old_path : rewrite.oldPath;
+      const newPath = 'new_path' in rewrite ? rewrite.new_path : rewrite.newPath;
+      const oldKey = canonicalPathKey(oldPath) ?? oldPath.toLowerCase();
+      const newKey = canonicalPathKey(newPath) ?? newPath.toLowerCase();
+      return `${oldKey}\0${newKey}`;
+    })
+    .sort()
+    .join('\n');
+}
+
+export function markPatchedToggleRewritesHandled(
+  gameId: string,
+  rewrites: ReadonlyArray<PatchedToggleRewrite>,
+): void {
+  if (!gameId || rewrites.length === 0) return;
+  let signatures = handledToggleRewritesByGame.get(gameId);
+  if (!signatures) {
+    signatures = new Set<string>();
+    handledToggleRewritesByGame.set(gameId, signatures);
+  }
+  if (signatures.size >= 128) {
+    signatures.clear();
+  }
+  signatures.add(toggleRewriteSignature(rewrites));
+}
+
+export function consumePatchedToggleRewritesHandled(
+  gameId: string,
+  rewrites: ReadonlyArray<PatchedToggleRewrite>,
+): boolean {
+  if (!gameId || rewrites.length === 0) return false;
+  const signatures = handledToggleRewritesByGame.get(gameId);
+  if (!signatures || signatures.size === 0) return false;
+  const signature = toggleRewriteSignature(rewrites);
+  const matched = signatures.delete(signature);
+  if (signatures.size === 0) {
+    handledToggleRewritesByGame.delete(gameId);
+  }
+  return matched;
 }
 
 /**

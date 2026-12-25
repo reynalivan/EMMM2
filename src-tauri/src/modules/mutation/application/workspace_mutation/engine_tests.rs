@@ -199,7 +199,10 @@ async fn incomplete_rollback_is_reported_for_reconciliation() {
     let new_abs = temp.path().join("DISABLED Variant");
     std::fs::create_dir_all(&old_abs).expect("old path");
     std::fs::create_dir_all(&new_abs).expect("new path");
-    let expected_identity = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&old_abs)
+    let expected_identity =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &old_abs,
+        )
         .expect("folder identity");
     let plan = RuntimeRenamePlan::new(old_abs.clone(), old_abs, new_abs, false, expected_identity);
     let mut warnings = Vec::new();

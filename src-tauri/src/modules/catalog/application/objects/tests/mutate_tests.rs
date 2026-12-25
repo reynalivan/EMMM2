@@ -1,5 +1,6 @@
 use crate::modules::catalog::application::objects::mutate::{
-    create_object_cmd_inner, prepare_object_delete, set_object_and_mods_category,
+    create_object_cmd_inner, create_object_cmd_inner_with_outcome, prepare_object_delete,
+    prepare_object_thumbnail, rollback_created_object_record, set_object_and_mods_category,
     toggle_pin_object, update_object,
 };
 use crate::modules::catalog::domain::objects::{
@@ -14,7 +15,7 @@ async fn object_and_child_category_roll_back_together_when_child_update_fails() 
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some("/Mods"),
         },
@@ -41,7 +42,7 @@ async fn object_and_child_category_roll_back_together_when_child_update_fails() 
             object_id: Some("o1"),
             actual_name: "Blue",
             folder_path: "Alice/Blue",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: Some("Character"),
             mods_path: Some("/Mods"),
@@ -79,7 +80,7 @@ async fn object_update_rolls_back_when_runtime_projection_write_fails() {
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some("/Mods"),
         },
@@ -140,7 +141,7 @@ async fn category_update_rolls_back_when_runtime_projection_write_fails() {
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some("/Mods"),
         },
@@ -184,7 +185,7 @@ async fn generic_object_category_update_keeps_child_mod_categories_in_sync() {
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some("/Mods"),
         },
@@ -211,7 +212,7 @@ async fn generic_object_category_update_keeps_child_mod_categories_in_sync() {
             object_id: Some("o1"),
             actual_name: "Blue",
             folder_path: "Alice/Blue",
-            status: crate::modules::games::domain::models::ItemStatus::Disabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Disabled,
             is_safe: true,
             object_type: Some("Character"),
             mods_path: Some("/Mods"),
@@ -313,7 +314,7 @@ async fn object_create_accepts_junction_root_and_rejects_retargeting() {
         &crate::test_utils::TestGameFixture {
             id: "junction-create-game",
             name: "Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/game",
             mods_path: Some(&alias.to_string_lossy()),
         },
@@ -402,13 +403,13 @@ async fn object_create_accepts_junction_root_and_rejects_retargeting() {
 }
 
 async fn reconcile_test_disk(pool: &sqlx::SqlitePool, mods_path: &std::path::Path) {
-    crate::modules::reconciliation::application::disk_reconcile::reconcile::reconcile_disk_projection(
-        crate::modules::reconciliation::application::disk_reconcile::reconcile::ReconcileDiskProjectionRequest {
+    crate::modules::reconciliation::api::disk_reconcile::reconcile::reconcile_disk_projection(
+        crate::modules::reconciliation::api::disk_reconcile::reconcile::ReconcileDiskProjectionRequest {
             pool,
             game_id: "g1",
             mods_path,
             safe_mode_keywords: &[],
-            reason: &crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason::InternalMutation,
+            reason: &crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileReason::InternalMutation,
             changed_paths: &[],
             force_full: true,
             watcher_events: None,
@@ -436,7 +437,7 @@ async fn test_create_object_cmd_inner_success() {
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some(&mods_path_str),
         },
@@ -487,7 +488,7 @@ async fn create_object_writes_normalized_clipboard_thumbnail() {
         &crate::test_utils::TestGameFixture {
             id: "g_thumb",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some(&mods_path_str),
         },
@@ -546,7 +547,7 @@ async fn test_create_object_cmd_inner_conflict() {
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some(&mods_path_str),
         },
@@ -595,7 +596,7 @@ async fn create_object_rejects_disabled_prefix_identity_collision() {
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some(&mods_path_str),
         },
@@ -638,7 +639,7 @@ async fn create_nested_object_rejects_conflicting_parent_identity() {
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some(&mods_path_str),
         },
@@ -682,7 +683,7 @@ async fn test_create_object_cmd_inner_does_not_leave_db_row_when_folder_creation
         &crate::test_utils::TestGameFixture {
             id: "g_fs_fail",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some(&mods_path_str),
         },
@@ -727,7 +728,7 @@ async fn test_toggle_pin_object() {
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some("/Mods"),
         },
@@ -774,7 +775,7 @@ async fn test_update_object() {
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some("/Mods"),
         },
@@ -865,7 +866,7 @@ async fn test_delete_object_empty() {
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some(&mods_path_string),
         },
@@ -912,7 +913,7 @@ async fn test_delete_object_cascade_mods() {
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some(&mods_path_string),
         },
@@ -941,7 +942,7 @@ async fn test_delete_object_cascade_mods() {
             object_id: Some("o1"),
             actual_name: "Mod1",
             folder_path: "p1",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: Some("Char"),
             mods_path: Some(&mods_path_string),
@@ -958,7 +959,7 @@ async fn test_delete_object_cascade_mods() {
             object_id: Some("o1"),
             actual_name: "Mod2",
             folder_path: "p2",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: Some("Char"),
             mods_path: Some(&mods_path_string),
@@ -989,4 +990,210 @@ async fn test_delete_object_cascade_mods() {
         .await
         .unwrap();
     assert_eq!(mod_count, 0, "Child mods should be cascade-deleted");
+}
+
+#[tokio::test]
+async fn object_thumbnail_security_and_rollback_invariants() {
+    use image::ImageFormat;
+    use std::io::Cursor;
+
+    let pool = setup_test_db().await;
+    let tmp = tempfile::TempDir::new().unwrap();
+    let mods_path = tmp.path().join("Mods");
+    let asset_pack = tmp.path().join("asset-pack");
+    std::fs::create_dir_all(&mods_path).unwrap();
+    std::fs::create_dir_all(&asset_pack).unwrap();
+    let mods_path_str = mods_path.to_string_lossy().to_string();
+
+    crate::test_utils::insert_test_game(
+        &pool,
+        &crate::test_utils::TestGameFixture {
+            id: "g_sec",
+            name: "Genshin",
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
+            path: "/",
+            mods_path: Some(&mods_path_str),
+        },
+    )
+    .await
+    .unwrap();
+
+    // 1. CreateObjectThumbnail::File rejects UNC paths and oversized files.
+    let unc_err = create_object_cmd_inner(
+        &pool,
+        None,
+        CreateObjectInput {
+            status: None,
+            game_id: "g_sec".to_string(),
+            name: "UncObject".to_string(),
+            folder_path: Some("unc_object".to_string()),
+            object_type: "Character".to_string(),
+            sub_category: None,
+            metadata: None,
+            thumbnail: Some(CreateObjectThumbnail::File {
+                source_path: r"\\127.0.0.1\share\thumb.png".to_string(),
+            }),
+            thumbnail_url: None,
+            hash_db: None,
+            custom_skins: None,
+        },
+    )
+    .await
+    .expect_err("UNC source_path must be rejected");
+    assert!(unc_err.to_string().contains("Network and device paths"));
+
+    // 2. prepare_object_thumbnail rejects `..` escape outside asset-pack and accepts normalized asset-pack PNG.
+    let outside = tmp.path().join("secret.png");
+    let mut png_bytes = Vec::new();
+    image::DynamicImage::new_rgba8(2, 2)
+        .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
+        .unwrap();
+    std::fs::write(&outside, &png_bytes).unwrap();
+    let escaped = asset_pack.join("..").join("secret.png");
+    let escaped_result = prepare_object_thumbnail(
+        &CreateObjectInput {
+            status: None,
+            game_id: "g_sec".to_string(),
+            name: "Escaped".to_string(),
+            folder_path: None,
+            object_type: "Character".to_string(),
+            sub_category: None,
+            metadata: None,
+            thumbnail: None,
+            thumbnail_url: Some(escaped.to_string_lossy().to_string()),
+            hash_db: None,
+            custom_skins: None,
+        },
+        Some(&asset_pack),
+    )
+    .await
+    .unwrap();
+    assert!(escaped_result.is_none());
+
+    let inside = asset_pack.join("char.webp");
+    image::DynamicImage::new_rgba8(2, 2)
+        .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::WebP)
+        .unwrap();
+    let inside_result = prepare_object_thumbnail(
+        &CreateObjectInput {
+            status: None,
+            game_id: "g_sec".to_string(),
+            name: "ValidPack".to_string(),
+            folder_path: Some("valid_pack".to_string()),
+            object_type: "Character".to_string(),
+            sub_category: None,
+            metadata: None,
+            thumbnail: Some(CreateObjectThumbnail::Clipboard {
+                image_data: png_bytes.clone(),
+            }),
+            thumbnail_url: None,
+            hash_db: None,
+            custom_skins: None,
+        },
+        Some(&asset_pack),
+    )
+    .await
+    .unwrap()
+    .expect("prepared thumbnail");
+    std::fs::write(&inside, &inside_result.bytes).unwrap();
+    let pack_prepared = prepare_object_thumbnail(
+        &CreateObjectInput {
+            status: None,
+            game_id: "g_sec".to_string(),
+            name: "FromPack".to_string(),
+            folder_path: None,
+            object_type: "Character".to_string(),
+            sub_category: None,
+            metadata: None,
+            thumbnail: None,
+            thumbnail_url: Some(inside.to_string_lossy().to_string()),
+            hash_db: None,
+            custom_skins: None,
+        },
+        Some(&asset_pack),
+    )
+    .await
+    .unwrap()
+    .expect("asset pack thumbnail normalized");
+    assert_eq!(pack_prepared.file_name, "preview.png");
+
+    // 3. rollback_created_object_record removes owned thumbnail and DB row before PreparedFolderCreate::rollback.
+    let outcome = create_object_cmd_inner_with_outcome(
+        &pool,
+        CreateObjectInput {
+            status: None,
+            game_id: "g_sec".to_string(),
+            name: "RollbackObj".to_string(),
+            folder_path: Some("rollback_obj".to_string()),
+            object_type: "Character".to_string(),
+            sub_category: None,
+            metadata: None,
+            thumbnail: Some(CreateObjectThumbnail::Clipboard {
+                image_data: png_bytes,
+            }),
+            thumbnail_url: None,
+            hash_db: None,
+            custom_skins: None,
+        },
+        Some(pack_prepared),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(mods_path.join("rollback_obj").join("preview.png").is_file());
+    rollback_created_object_record(&pool, &outcome)
+        .await
+        .unwrap();
+    assert!(!mods_path.join("rollback_obj").join("preview.png").exists());
+    let obj_exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM objects WHERE id = ?")
+        .bind(&outcome.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(obj_exists, 0);
+
+    // 4. update_object validates thumbnail_path and clears thumbnail_source.
+    crate::test_utils::insert_test_object(
+        &pool,
+        &crate::test_utils::TestObjectFixture {
+            id: "obj_upd",
+            game_id: "g_sec",
+            name: "ObjUpd",
+            folder_path: "obj_upd",
+            object_type: "Character",
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE objects SET thumbnail_source = 'asset_pack' WHERE id = 'obj_upd'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let bad_upd = update_object(
+        &pool,
+        "obj_upd",
+        &UpdateObjectInput {
+            thumbnail_path: Some(r"\\127.0.0.1\share\x.png".to_string()),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(bad_upd.is_err());
+
+    update_object(
+        &pool,
+        "obj_upd",
+        &UpdateObjectInput {
+            thumbnail_path: Some("https://example.com/thumb.png".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let cleared_source: Option<String> =
+        sqlx::query_scalar("SELECT thumbnail_source FROM objects WHERE id = 'obj_upd'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(cleared_source.is_none());
 }

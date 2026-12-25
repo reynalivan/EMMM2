@@ -1,9 +1,5 @@
 export * from './model/mod';
-export type {
-  ModViewerExternalChangeCategory,
-  ModViewerExternalChangeKind,
-  ModViewerExternalReview,
-} from './model/modHealth';
+export { resolveModHealthIssueTranslationCode } from './model/modHealth';
 export {
   detailsKeys,
   folderThumbnailInvalidationKeys,
@@ -11,4 +7,18 @@ export {
   thumbnailKeys,
 } from './model/queryKeys';
 export { useThumbnail } from './api/useThumbnail';
+export {
+  matchUpdateCandidates,
+  modUpdateKeys,
+  useAutoModUpdateCheck,
+  useCancelPendingGameUpdate,
+  useCheckModUpdates,
+  useDismissModUpdate,
+  useDownloadModUpdateFile,
+  useModUpdates,
+  usePendingGameUpdates,
+} from './api/useModUpdates';
+export { resolvePreviewVariantUrl, usePreviewVariantUrl } from './api/usePreviewVariant';
 export { ModThumbnail } from './ui/ModThumbnail';
+export { CarryoverOptionsControl } from './ui/CarryoverOptionsControl';
+export { DEFAULT_UPDATE_CARRYOVER } from './model/mod';

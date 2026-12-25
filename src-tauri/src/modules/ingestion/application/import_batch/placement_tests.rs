@@ -70,13 +70,15 @@ async fn fixture(subpath: Option<&str>) -> Fixture {
         b"[TextureOverrideSource]\nhash=abc\n",
     )
     .unwrap();
+    let game_dir = root.path().join("Game");
+    std::fs::create_dir_all(&game_dir).unwrap();
     insert_test_game(
         &pool,
         &TestGameFixture {
             id: "game",
             name: "Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
-            path: root.path().to_str().unwrap(),
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
+            path: game_dir.to_str().unwrap(),
             mods_path: Some(mods.to_str().unwrap()),
         },
     )
@@ -276,7 +278,7 @@ async fn specific_batch_requires_a_target_owned_by_its_game() {
         &TestGameFixture {
             id: "foreign-game",
             name: "Foreign",
-            game_type: crate::modules::games::domain::models::GameType::Zzmi,
+            game_type: crate::modules::games::api::domain::models::GameType::Zzmi,
             path: fixture.root.path().to_str().unwrap(),
             mods_path: Some("C:/Foreign/Mods"),
         },

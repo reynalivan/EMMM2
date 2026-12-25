@@ -27,15 +27,23 @@ export async function runSharedModActiveContextToggle(params: {
   switchActions: SharedModSwitchActions;
   translate: (key: string, vars?: Record<string, unknown>) => string;
 }): Promise<{ kind: 'complete' }> {
-  const newPath =
-    (await params.switchActions.setNodeEnabled(
-      params.folder as WorkspaceExplorerNode,
-      false,
-      params.switchSurface,
-    )) ?? params.folder.path;
+  const newPath = await params.switchActions.setNodeEnabled(
+    params.folder as WorkspaceExplorerNode,
+    false,
+    params.switchSurface,
+  );
+  if (!newPath) {
+    return { kind: 'complete' };
+  }
+  if (useAppStore.getState().activeGameId !== params.activeGameId) {
+    return { kind: 'complete' };
+  }
 
   const targetSafeStatus = !params.folder.is_safe;
   const safetyResult = await commands.toggleModSafe(params.activeGameId, newPath, targetSafeStatus);
+  if (useAppStore.getState().activeGameId !== params.activeGameId) {
+    return { kind: 'complete' };
+  }
   notifyCommittedMutationSyncWarning(safetyResult);
 
   const store = useAppStore.getState();

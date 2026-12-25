@@ -206,8 +206,8 @@ pub async fn get_object_id_by_folder_key(
 pub async fn get_game_object_by_id(
     pool: &SqlitePool,
     id: &str,
-) -> Result<Option<crate::modules::games::domain::models::GameObject>, sqlx::Error> {
-    sqlx::query_as::<_, crate::modules::games::domain::models::GameObject>(
+) -> Result<Option<crate::modules::games::api::domain::models::GameObject>, sqlx::Error> {
+    sqlx::query_as::<_, crate::modules::games::api::domain::models::GameObject>(
         "SELECT * FROM objects WHERE id = ?",
     )
     .bind(id)
@@ -219,7 +219,7 @@ pub async fn get_game_objects_by_ids(
     pool: &SqlitePool,
     game_id: &str,
     ids: &[String],
-) -> Result<Vec<crate::modules::games::domain::models::GameObject>, sqlx::Error> {
+) -> Result<Vec<crate::modules::games::api::domain::models::GameObject>, sqlx::Error> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -240,7 +240,7 @@ pub async fn get_game_objects_by_ids(
         query.push(")");
         objects.extend(
             query
-                .build_query_as::<crate::modules::games::domain::models::GameObject>()
+                .build_query_as::<crate::modules::games::api::domain::models::GameObject>()
                 .fetch_all(pool)
                 .await?,
         );
@@ -252,5 +252,17 @@ pub async fn get_mod_count_for_object(pool: &SqlitePool, id: &str) -> Result<i64
     sqlx::query_scalar("SELECT COUNT(*) FROM mods WHERE object_id = ?")
         .bind(id)
         .fetch_one(pool)
+        .await
+}
+
+pub async fn get_object_hash_db_and_custom_skins(
+    pool: &SqlitePool,
+    game_id: &str,
+    object_id: &str,
+) -> Result<Option<(Option<String>, Option<String>)>, sqlx::Error> {
+    sqlx::query_as("SELECT hash_db, custom_skins FROM objects WHERE game_id = ? AND id = ?")
+        .bind(game_id)
+        .bind(object_id)
+        .fetch_optional(pool)
         .await
 }

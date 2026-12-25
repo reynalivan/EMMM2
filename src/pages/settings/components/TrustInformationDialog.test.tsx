@@ -1,7 +1,14 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { commands } from '@/shared/api/tauri/bindings';
 import { TrustInformationDialog, type TrustDocument } from './TrustInformationDialog';
+
+vi.mock('@/shared/api/tauri/bindings', () => ({
+  commands: {
+    browserOpenExternally: vi.fn().mockResolvedValue(undefined),
+  },
+}));
 
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
@@ -13,6 +20,7 @@ function StatefulDialog() {
   return (
     <>
       <button onClick={() => setDocument('privacy')}>Privacy</button>
+      <button onClick={() => setDocument('terms')}>Terms</button>
       <TrustInformationDialog document={document} onClose={() => setDocument(null)} />
     </>
   );
@@ -71,4 +79,20 @@ describe('TrustInformationDialog', () => {
       expect(opener).toHaveFocus();
     },
   );
+
+  it('opens the repository document URL for Privacy and Terms', () => {
+    render(<StatefulDialog />);
+    fireEvent.click(screen.getByRole('button', { name: 'Privacy' }));
+    fireEvent.click(screen.getByRole('button', { name: 'general.trust.view_online' }));
+    expect(commands.browserOpenExternally).toHaveBeenCalledWith(
+      'https://github.com/reynalivan/EMMM2/blob/main/PRIVACY.md',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'general.trust.close_dialog' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Terms' }));
+    fireEvent.click(screen.getByRole('button', { name: 'general.trust.view_online' }));
+    expect(commands.browserOpenExternally).toHaveBeenCalledWith(
+      'https://github.com/reynalivan/EMMM2/blob/main/TERMS.md',
+    );
+  });
 });

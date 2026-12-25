@@ -10,9 +10,20 @@ pub async fn get_filtered_objects_with_conflict_check(
     pool: &sqlx::SqlitePool,
     filter: &ObjectFilter,
 ) -> Result<GetObjectsResult, AppError> {
-    let page =
-        crate::modules::catalog::adapters::sqlite::object::get_filtered_objects(pool, filter)
-            .await?;
+    get_filtered_objects_with_conflict_check_for_mode(pool, filter, false).await
+}
+
+pub async fn get_filtered_objects_with_conflict_check_for_mode(
+    pool: &sqlx::SqlitePool,
+    filter: &ObjectFilter,
+    safe_mode_active: bool,
+) -> Result<GetObjectsResult, AppError> {
+    let page = crate::modules::catalog::adapters::sqlite::object::get_filtered_objects_for_mode(
+        pool,
+        filter,
+        safe_mode_active,
+    )
+    .await?;
     let mut objects = page.objects;
 
     if !page.cold_object_ids.is_empty() {
@@ -77,7 +88,7 @@ async fn patch_cold_counts(
         object.active_mod_paths = counts.active_paths.clone();
     }
 
-    let _ = crate::modules::workspace::adapters::sqlite::runtime_projection::refresh_projection_for_object_ids(
+    let _ = crate::modules::workspace::api::sqlite::runtime_projection::refresh_projection_for_object_ids(
         pool,
         &filter.game_id,
         cold_ids,
@@ -101,9 +112,6 @@ pub async fn get_category_counts_service(
 pub async fn get_object_by_id_service(
     pool: &sqlx::SqlitePool,
     id: &str,
-) -> Result<
-    Option<crate::modules::workspace::application::scanner::core::types::GameObject>,
-    AppError,
-> {
+) -> Result<Option<crate::modules::workspace::api::scanner::core::types::GameObject>, AppError> {
     Ok(crate::modules::catalog::adapters::sqlite::object::get_game_object_by_id(pool, id).await?)
 }

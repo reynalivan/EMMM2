@@ -4,7 +4,7 @@ use super::live_state::{live_runtime_is_safe, load_game_mods_path, load_live_run
 use super::projection::persist_projected_state;
 use crate::modules::collections::adapters::sqlite as collection;
 use crate::modules::collections::domain::collection::{CollectionMod, CollectionObject};
-use crate::modules::workspace::application::projected_state;
+use crate::modules::workspace::api::projected_state;
 use crate::shared::errors::CollectionError;
 
 pub async fn capture_last_changes_if_needed(
@@ -117,7 +117,12 @@ pub(crate) async fn ensure_rollback_collection_is_unreferenced(
     conn: &mut sqlx::SqliteConnection,
     collection_id: &str,
 ) -> Result<(), CollectionError> {
-    if crate::modules::workspace::adapters::sqlite::task::open_task_references_rollback_collection_tx(conn, collection_id).await? {
+    if crate::modules::workspace::api::sqlite::task::open_task_references_rollback_collection_tx(
+        conn,
+        collection_id,
+    )
+    .await?
+    {
         return Err(CollectionError::Validation(
             "Collection snapshot is required by an open recovery task; resolve recovery before changing it"
                 .to_string(),

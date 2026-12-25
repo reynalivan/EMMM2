@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ObjectRow } from './RecursiveCollectionTree';
 import { VirtualCollectionTree } from './VirtualCollectionTree';
@@ -14,7 +15,8 @@ export function CollectionTreeView({
   nodeChanges,
 }: CollectionTreeViewProps) {
   const { t } = useTranslation('collections');
-  const tree = nodes ?? [];
+  const tree = useMemo(() => nodes ?? [], [nodes]);
+  const totalNodeCount = useMemo(() => countTreeNodes(tree), [tree]);
 
   if (tree.length === 0) {
     return (
@@ -24,7 +26,7 @@ export function CollectionTreeView({
     );
   }
 
-  if (countTreeNodes(tree) > VIRTUAL_TREE_THRESHOLD) {
+  if (totalNodeCount > VIRTUAL_TREE_THRESHOLD) {
     return (
       <VirtualCollectionTree
         nodes={tree}

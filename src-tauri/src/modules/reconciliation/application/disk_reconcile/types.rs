@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::modules::collections::domain::collection::CollectionReferenceImpact;
+use crate::modules::collections::api::domain::collection::CollectionReferenceImpact;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
 pub enum DiskReconcileReason {
@@ -34,6 +34,7 @@ pub enum DiskReconcileStatus {
 pub enum DiskReconcileScanScope {
     Full,
     Scoped,
+    ThumbnailOnly,
     None,
 }
 
@@ -163,6 +164,9 @@ pub struct PendingRuntimeEffects {
 pub enum DiskReconcileWarningKind {
     RuntimeEffectsPending,
     AuthorityPending,
+    SafeModeBreach,
+    IniEncodingFallback,
+    CorruptIniFile,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]

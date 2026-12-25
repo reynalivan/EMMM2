@@ -1,55 +1,66 @@
 use crate::modules::ingestion::application::import_batch::types::{
     AnalyzeImportBatchOptions, CommitImportBatchInput, CreateImportBatchInput, ImportBatch,
-    ImportBatchReport, ImportSourcePreview, RenameImportItemInput,
+    ImportBatchReport, ImportSourcePreview, RenameImportItemInput, SetImportBatchDecisionsInput,
     SetImportItemClassificationInput, SetImportItemDecisionInput,
 };
-use crate::modules::library::application::mods::archive::{ExtractionEvent, StagingExtractOptions};
+use crate::modules::library::api::mods::archive::{ExtractionEvent, StagingExtractOptions};
 use crate::shared::errors::AppError;
 use tauri::ipc::Channel;
 use tauri::{Manager, State};
 
 pub(super) fn capture_ingestion_telemetry(
     app: &tauri::AppHandle,
-) -> Option<crate::modules::system::application::telemetry::TelemetryStore> {
-    app.try_state::<crate::modules::system::application::telemetry::TelemetryStore>()
+) -> Option<crate::modules::system::api::telemetry::TelemetryStore> {
+    let diagnostics_enabled = app
+        .try_state::<crate::modules::settings::api::config::ConfigService>()
+        .is_some_and(|cfg| cfg.get_settings().diagnostics.telemetry_enabled);
+    if !diagnostics_enabled {
+        return None;
+    }
+    app.try_state::<crate::modules::system::api::telemetry::TelemetryStore>()
         .map(|store| store.inner().capture())
 }
 
 pub(super) async fn record_ingestion_operation(
-    telemetry: &Option<crate::modules::system::application::telemetry::TelemetryStore>,
-    operation: crate::modules::system::application::telemetry::TelemetryOperation,
+    telemetry: &Option<crate::modules::system::api::telemetry::TelemetryStore>,
+    operation: crate::modules::system::api::telemetry::TelemetryOperation,
     succeeded: bool,
     started_at: std::time::Instant,
 ) {
-    if !succeeded {
-        return;
-    }
     let Some(telemetry) = telemetry else {
         return;
     };
-    let event = crate::modules::system::application::telemetry::TelemetryEvent::new(
-        operation,
-        crate::modules::system::application::telemetry::TelemetryOutcome::Success,
-        crate::modules::system::application::telemetry::TelemetryErrorCode::None,
-    )
-    .with_duration(started_at.elapsed());
+    let (outcome, error_code) = if succeeded {
+        (
+            crate::modules::system::api::telemetry::TelemetryOutcome::Success,
+            crate::modules::system::api::telemetry::TelemetryErrorCode::None,
+        )
+    } else {
+        (
+            crate::modules::system::api::telemetry::TelemetryOutcome::Failed,
+            crate::modules::system::api::telemetry::TelemetryErrorCode::Unknown,
+        )
+    };
+    let event =
+        crate::modules::system::api::telemetry::TelemetryEvent::new(operation, outcome, error_code)
+            .with_duration(started_at.elapsed());
     let _ = telemetry
         .record_rollup(env!("CARGO_PKG_VERSION"), event, chrono::Utc::now())
         .await;
 }
 
 pub(super) async fn record_ingestion_outcome(
-    telemetry: &Option<crate::modules::system::application::telemetry::TelemetryStore>,
-    operation: crate::modules::system::application::telemetry::TelemetryOperation,
-    outcome: crate::modules::system::application::telemetry::TelemetryOutcome,
+    telemetry: &Option<crate::modules::system::api::telemetry::TelemetryStore>,
+    operation: crate::modules::system::api::telemetry::TelemetryOperation,
+    outcome: crate::modules::system::api::telemetry::TelemetryOutcome,
 ) {
     let Some(telemetry) = telemetry else {
         return;
     };
-    let event = crate::modules::system::application::telemetry::TelemetryEvent::new(
+    let event = crate::modules::system::api::telemetry::TelemetryEvent::new(
         operation,
         outcome,
-        crate::modules::system::application::telemetry::TelemetryErrorCode::None,
+        crate::modules::system::api::telemetry::TelemetryErrorCode::None,
     );
     let _ = telemetry
         .record_rollup(env!("CARGO_PKG_VERSION"), event, chrono::Utc::now())
@@ -97,34 +108,17 @@ pub async fn list_import_batches(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn analyze_import_batch(
-    app: tauri::AppHandle,
+pub async fn get_latest_resumable_import_batch(
     pool: State<'_, sqlx::SqlitePool>,
-    extraction_state: State<'_, crate::modules::ingestion::application::import_batch::extraction_state::ImportExtractionState>,
-    batch_id: String,
-) -> Result<ImportBatch, AppError> {
-    let started_at = std::time::Instant::now();
-    let telemetry = capture_ingestion_telemetry(&app);
-    let lease = extraction_state.acquire(&batch_id)?;
-    let result = crate::modules::ingestion::application::import_batch::analyze::analyze_import_batch_for_app_with_options(
-        &app,
-        pool.inner(),
-        &batch_id,
-        StagingExtractOptions {
-            cancel_token: Some(lease.cancel_token()),
-            ..Default::default()
-        },
+    game_id: String,
+) -> Result<Option<ImportBatch>, AppError> {
+    Ok(
+        crate::modules::ingestion::adapters::sqlite::import_batch::get_latest_resumable_batch(
+            pool.inner(),
+            &game_id,
+        )
+        .await?,
     )
-    .await;
-    drop(lease);
-    record_ingestion_operation(
-        &telemetry,
-        crate::modules::system::application::telemetry::TelemetryOperation::Extract,
-        result.is_ok(),
-        started_at,
-    )
-    .await;
-    result
 }
 
 #[tauri::command]
@@ -154,7 +148,7 @@ pub async fn analyze_import_batch_with_options(
     drop(lease);
     record_ingestion_operation(
         &telemetry,
-        crate::modules::system::application::telemetry::TelemetryOperation::Extract,
+        crate::modules::system::api::telemetry::TelemetryOperation::Extract,
         result.is_ok(),
         started_at,
     )
@@ -190,24 +184,15 @@ pub async fn refresh_import_item_suggestions(
     )
     .await?
     .ok_or_else(|| AppError::NotFound(format!("Import batch '{}'", item.batch_id)))?;
-    let game_type =
-        crate::modules::games::adapters::sqlite::game::get_game_type(pool.inner(), &batch.game_id)
-            .await?
-            .ok_or_else(|| AppError::NotFound(format!("Game '{}'", batch.game_id)))? as i32;
-    let master_db =
-        crate::modules::workspace::application::scanner::master_db::get_cached(&app, game_type)
+    let ctx =
+        super::classification_cmds::load_classification_context(&app, pool.inner(), &batch.game_id)
             .await?;
-    let resource_dir = app.path().resource_dir().map_err(AppError::from)?;
-    let filters = crate::modules::workspace::application::scanner::master_db::ini_filters(
-        Some(&resource_dir),
-        game_type,
-    );
     crate::modules::ingestion::application::import_batch::coordinator::refresh_import_item_suggestions_with_target_index(
         pool.inner(),
         target_manifest_index.inner(),
         &item_id,
-        &master_db,
-        &filters,
+        &ctx.master_db,
+        &ctx.filters,
     )
     .await
 }
@@ -228,28 +213,15 @@ pub async fn preview_import_library_readiness(
     )
     .await?
     .ok_or_else(|| AppError::NotFound(format!("Import batch '{batch_id}'")))?;
-    let game_type =
-        crate::modules::games::adapters::sqlite::game::get_game_type(pool.inner(), &batch.game_id)
-            .await?
-            .ok_or_else(|| AppError::NotFound(format!("Game '{}'", batch.game_id)))? as i32;
-    let master_db =
-        crate::modules::workspace::application::scanner::master_db::get_cached(&app, game_type)
+    let ctx =
+        super::classification_cmds::load_classification_context(&app, pool.inner(), &batch.game_id)
             .await?;
-    let resource_dir = app.path().resource_dir().map_err(AppError::from)?;
-    let schema = crate::modules::games::application::game::schema_loader::load_schema(
-        &resource_dir,
-        game_type,
-    );
-    let filters = crate::modules::workspace::application::scanner::master_db::ini_filters(
-        Some(&resource_dir),
-        game_type,
-    );
     crate::modules::ingestion::application::import_batch::coordinator::preview_import_library_readiness(
         pool.inner(),
         &batch_id,
-        &master_db,
-        &filters,
-        &schema.match_extensions,
+        &ctx.master_db,
+        &ctx.filters,
+        &ctx.match_extensions,
     )
     .await
 }
@@ -270,42 +242,33 @@ pub async fn refresh_import_batch_matches(
     )
     .await?
     .ok_or_else(|| AppError::NotFound(format!("Import batch '{batch_id}'")))?;
-    let game_type =
-        crate::modules::games::adapters::sqlite::game::get_game_type(pool.inner(), &batch.game_id)
-            .await?
-            .ok_or_else(|| AppError::NotFound(format!("Game '{}'", batch.game_id)))? as i32;
-    let master_db =
-        crate::modules::workspace::application::scanner::master_db::get_cached(&app, game_type)
+    let ctx =
+        super::classification_cmds::load_classification_context(&app, pool.inner(), &batch.game_id)
             .await?;
-    let resource_dir = app.path().resource_dir().map_err(AppError::from)?;
-    let filters = crate::modules::workspace::application::scanner::master_db::ini_filters(
-        Some(&resource_dir),
-        game_type,
-    );
     let result = crate::modules::ingestion::application::import_batch::coordinator::refresh_import_batch_matches_with_target_index(
         pool.inner(),
         target_manifest_index.inner(),
         &batch_id,
-        &master_db,
-        &filters,
+        &ctx.master_db,
+        &ctx.filters,
     )
     .await;
     if let Ok(batch) = &result {
         for item in &batch.items {
             let outcome = match item.identity_match_status {
                 crate::modules::ingestion::application::import_batch::types::ImportMatchStatus::AutoMatched => {
-                    crate::modules::system::application::telemetry::TelemetryOutcome::Matched
+                    crate::modules::system::api::telemetry::TelemetryOutcome::Matched
                 }
                 crate::modules::ingestion::application::import_batch::types::ImportMatchStatus::NeedsReview => {
-                    crate::modules::system::application::telemetry::TelemetryOutcome::NeedsReview
+                    crate::modules::system::api::telemetry::TelemetryOutcome::NeedsReview
                 }
                 crate::modules::ingestion::application::import_batch::types::ImportMatchStatus::NoMatch => {
-                    crate::modules::system::application::telemetry::TelemetryOutcome::Unmatched
+                    crate::modules::system::api::telemetry::TelemetryOutcome::Unmatched
                 }
             };
             record_ingestion_outcome(
                 &telemetry,
-                crate::modules::system::application::telemetry::TelemetryOperation::AutoMatch,
+                crate::modules::system::api::telemetry::TelemetryOperation::AutoMatch,
                 outcome,
             )
             .await;
@@ -313,7 +276,7 @@ pub async fn refresh_import_batch_matches(
     } else {
         record_ingestion_operation(
             &telemetry,
-            crate::modules::system::application::telemetry::TelemetryOperation::AutoMatch,
+            crate::modules::system::api::telemetry::TelemetryOperation::AutoMatch,
             false,
             started_at,
         )
@@ -359,13 +322,49 @@ pub async fn set_import_item_decision(
     if result.is_ok() {
         let outcome = match decision {
             crate::modules::ingestion::application::import_batch::types::ImportDecision::Skip => {
-                crate::modules::system::application::telemetry::TelemetryOutcome::Cancelled
+                crate::modules::system::api::telemetry::TelemetryOutcome::Cancelled
             }
-            _ => crate::modules::system::application::telemetry::TelemetryOutcome::Accepted,
+            _ => crate::modules::system::api::telemetry::TelemetryOutcome::Accepted,
         };
         record_ingestion_outcome(
             &telemetry,
-            crate::modules::system::application::telemetry::TelemetryOperation::ClassificationReview,
+            crate::modules::system::api::telemetry::TelemetryOperation::ClassificationReview,
+            outcome,
+        )
+        .await;
+    }
+    result
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_import_batch_decisions(
+    app: tauri::AppHandle,
+    pool: State<'_, sqlx::SqlitePool>,
+    target_manifest_index: State<'_, crate::modules::ingestion::application::import_batch::target_manifest_index::TargetManifestIndexState>,
+    input: SetImportBatchDecisionsInput,
+) -> Result<ImportBatch, AppError> {
+    let telemetry = capture_ingestion_telemetry(&app);
+    let skipped_only = input.decisions.iter().all(|decision| {
+        decision.decision
+            == crate::modules::ingestion::application::import_batch::types::ImportDecision::Skip
+    });
+    let has_decisions = !input.decisions.is_empty();
+    let result = crate::modules::ingestion::application::import_batch::coordinator::set_import_batch_decisions_with_target_index(
+        pool.inner(),
+        target_manifest_index.inner(),
+        input,
+    )
+    .await;
+    if result.is_ok() && has_decisions {
+        let outcome = if skipped_only {
+            crate::modules::system::api::telemetry::TelemetryOutcome::Cancelled
+        } else {
+            crate::modules::system::api::telemetry::TelemetryOutcome::Accepted
+        };
+        record_ingestion_outcome(
+            &telemetry,
+            crate::modules::system::api::telemetry::TelemetryOperation::ClassificationReview,
             outcome,
         )
         .await;
@@ -446,11 +445,18 @@ pub async fn cancel_import_batch(
             .app_data_dir()
             .map_err(AppError::from)?
             .join("import-staging");
-        crate::modules::ingestion::application::import_batch::staging::cleanup_batch_staging(
-            &staging_root,
-            &batch_id,
-        )?;
+        let batch_id_for_cleanup = batch_id.clone();
+        let cleanup_result = tokio::task::spawn_blocking(move || {
+            crate::modules::ingestion::application::import_batch::staging::cleanup_batch_staging(
+                &staging_root,
+                &batch_id_for_cleanup,
+            )
+        })
+        .await
+        .map_err(|error| AppError::Io(format!("Staging cleanup task failed: {error}")))
+        .and_then(|res| res);
         target_manifest_index.clear_batch(&batch_id);
+        cleanup_result?;
         drop(cancellation);
         Ok(())
     } else {
@@ -469,12 +475,12 @@ pub async fn commit_import_batch(
     input: CommitImportBatchInput,
 ) -> Result<ImportBatchReport, AppError> {
     let diagnostics_enabled = app
-        .state::<crate::modules::settings::application::config::ConfigService>()
+        .state::<crate::modules::settings::api::config::ConfigService>()
         .get_settings()
         .diagnostics
         .telemetry_enabled;
     let telemetry = app
-        .state::<crate::modules::system::application::telemetry::TelemetryStore>()
+        .state::<crate::modules::system::api::telemetry::TelemetryStore>()
         .inner()
         .capture();
     let started_at = std::time::Instant::now();
@@ -485,32 +491,29 @@ pub async fn commit_import_batch(
     )
     .await?
     .ok_or_else(|| AppError::NotFound(format!("Import batch '{}'", input.batch_id)))?;
-    let game_type =
-        crate::modules::games::adapters::sqlite::game::get_game_type(pool.inner(), &batch.game_id)
-            .await?
-            .ok_or_else(|| AppError::NotFound(format!("Game '{}'", batch.game_id)))? as i32;
-    let master_db =
-        crate::modules::workspace::application::scanner::master_db::get_cached(&app, game_type)
+    let ctx =
+        super::classification_cmds::load_classification_context(&app, pool.inner(), &batch.game_id)
             .await?;
-    let report = crate::modules::mutation::application::workspace_mutation::import_commit::commit_import_batch(
-        &app,
-        pool.inner(),
-        input,
-        &master_db,
-    )
-    .await;
+    let report =
+        crate::modules::mutation::api::workspace_mutation::import_commit::commit_import_batch(
+            &app,
+            pool.inner(),
+            input,
+            &ctx.master_db,
+        )
+        .await;
     if diagnostics_enabled {
-        let event = crate::modules::system::application::telemetry::TelemetryEvent::new(
-            crate::modules::system::application::telemetry::TelemetryOperation::Import,
+        let event = crate::modules::system::api::telemetry::TelemetryEvent::new(
+            crate::modules::system::api::telemetry::TelemetryOperation::Import,
             if report.is_ok() {
-                crate::modules::system::application::telemetry::TelemetryOutcome::Success
+                crate::modules::system::api::telemetry::TelemetryOutcome::Success
             } else {
-                crate::modules::system::application::telemetry::TelemetryOutcome::Failed
+                crate::modules::system::api::telemetry::TelemetryOutcome::Failed
             },
             if report.is_ok() {
-                crate::modules::system::application::telemetry::TelemetryErrorCode::None
+                crate::modules::system::api::telemetry::TelemetryErrorCode::None
             } else {
-                crate::modules::system::application::telemetry::TelemetryErrorCode::Unknown
+                crate::modules::system::api::telemetry::TelemetryErrorCode::Unknown
             },
         )
         .with_duration(started_at.elapsed());
@@ -534,6 +537,28 @@ pub async fn commit_import_batch(
     });
     if terminal {
         target_manifest_index.clear_batch(&batch_id);
+    }
+    let imported_count = report.moved + report.reallocated;
+    if imported_count > 0 {
+        let _ = crate::modules::history::api::record_best_effort(
+            pool.inner(),
+            crate::modules::history::api::NewHistoryRecord::info_only(
+                batch.game_id,
+                crate::modules::history::api::HistoryCategory::Import,
+                "commit-import-batch",
+                format!("Imported {imported_count} item(s)"),
+            )
+            .with_params(
+                serde_json::json!({
+                    "batch_id": batch_id,
+                    "count": imported_count,
+                    "moved": report.moved,
+                    "reallocated": report.reallocated,
+                })
+                .to_string(),
+            ),
+        )
+        .await;
     }
     Ok(report)
 }

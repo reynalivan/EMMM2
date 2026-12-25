@@ -1,10 +1,12 @@
 import { StatePanel, SummaryStat } from './ApplyCollectionStatePanel';
 import { ApplyPreviewSummary } from './ApplyPreviewSummary';
 import { useMemo, useRef, useState, type SyntheticEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useDialogSync } from '@/shared/lib/hooks/useDialogSync';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
+import { AlertTriangle, ArchiveRestore, CheckCircle2, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { commands } from '@/shared/api/tauri/bindings';
 import {
   useApplyCollectionPreview,
   useApplyCollection,
@@ -12,11 +14,19 @@ import {
   useReplaceCollectionWithCurrentState,
 } from '../hooks/useCollections';
 import { useAppStore } from '@/app/store';
+import {
+  buildRuntimeMutationDescriptor,
+  isFolderConflictMutationError,
+  openFolderConflictsForGame,
+} from '@/features/workspace-runtime';
+import { publishQueryInvalidations, publishRuntimeDescriptor } from '@/shared/lib/queryRefresh';
 import { ApplyCollectionActions } from './ApplyCollectionActions';
 import { extractMissingModsPayload, formatAppError } from '../../../shared/lib/appError';
 import type { ApplyResult } from '@/entities/collection';
 import WorkspacePanelSkeleton from '@/shared/ui/components/ui/WorkspacePanelSkeleton';
 import { formatWindowsPath } from '@/shared/lib/windowsPath';
+import { normalizePathSlashes } from '@/shared/lib/pathKey';
+import type { CollectionSwapLockMode } from '@/shared/api/tauri/bindings';
 import {
   buildApplyPreviewDiff,
   filterPreviewTreeToChanges,
@@ -25,6 +35,7 @@ import {
 
 interface ApplyCollectionModalProps {
   collectionId: string;
+  swaplockMode?: CollectionSwapLockMode;
   onClose: () => void;
 }
 
@@ -39,16 +50,49 @@ const TARGET_CHANGED_STATES: ReadonlySet<ApplyPreviewChange> = new Set([
   'excluded_by_safe_mode',
 ]);
 
-export function ApplyCollectionModal({ collectionId, onClose }: ApplyCollectionModalProps) {
-  const { t } = useTranslation(['collections', 'layout', 'common']);
+function normalizeModRelPath(relPath: string): string {
+  const normalized = normalizePathSlashes(relPath).replace(/^\/+/, '');
+  const segments = normalized.split('/');
+  const last = segments.pop() ?? '';
+  return [...segments, last.replace(/^disabled\s+/i, '')].join('/').toLowerCase();
+}
+
+export function ApplyCollectionModal({
+  collectionId,
+  swaplockMode = 'inherit',
+  onClose,
+}: ApplyCollectionModalProps) {
+  const { t } = useTranslation(['collections', 'layout', 'common', 'folder_grid']);
+  const queryClient = useQueryClient();
   const activeGameId = useAppStore((state) => state.activeGameId);
   const [missingPaths, setMissingPaths] = useState<string[] | null>(null);
-  const [result, setResult] = useState<ApplyResult | null>(null);
+  const [folderConflictError, setFolderConflictError] = useState<string | null>(null);
+  const [localResult, setLocalResult] = useState<ApplyResult | null>(null);
   const [previewMode, setPreviewMode] = useState<'full' | 'changes'>('changes');
+  const [isRestoringCold, setIsRestoringCold] = useState(false);
+  const [coldRestoreError, setColdRestoreError] = useState<string | null>(null);
   const applyMutation = useApplyCollection();
+  const result = localResult ?? applyMutation.data ?? null;
+  const effectiveMissingPaths = result ? null : missingPaths;
   const replaceMutation = useReplaceCollectionWithCurrentState();
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const isBusy = applyMutation.isPending || replaceMutation.isPending;
+  const isBusy = applyMutation.isPending || replaceMutation.isPending || isRestoringCold;
+
+  const coldOverviewQuery = useQuery({
+    queryKey: ['cold-storage', activeGameId, 'missing-match'],
+    queryFn: () => commands.coldStorageGetOverview(activeGameId!, 0),
+    enabled: Boolean(activeGameId && effectiveMissingPaths && effectiveMissingPaths.length > 0),
+  });
+
+  const matchedColdArchives = useMemo(() => {
+    if (!effectiveMissingPaths?.length || !coldOverviewQuery.data?.archives.length) {
+      return [];
+    }
+    const missingSet = new Set(effectiveMissingPaths.map(normalizeModRelPath));
+    return coldOverviewQuery.data.archives.filter((archive) =>
+      missingSet.has(normalizeModRelPath(archive.originalRelPath)),
+    );
+  }, [coldOverviewQuery.data, effectiveMissingPaths]);
   useDialogSync(dialogRef, true);
 
   const handleClose = () => {
@@ -88,24 +132,31 @@ export function ApplyCollectionModal({ collectionId, onClose }: ApplyCollectionM
     ? preview.current_state_name || t('collections:list.item.current_runtime', 'Current Runtime')
     : t('common:status.loading');
 
-  const confirmApplyAction = async (ignoreMissing: boolean) => {
+  const confirmApplyAction = async (ignoreMissing: boolean): Promise<boolean> => {
     if (!activeGameId) {
-      return;
+      return false;
     }
 
     try {
+      setFolderConflictError(null);
       const applyResult = await applyMutation.mutateAsync({
         gameId: activeGameId,
         collectionId,
         ignoreMissing,
       });
       setMissingPaths(null);
-      setResult(applyResult);
+      setLocalResult(applyResult);
+      return true;
     } catch (error) {
       const missingMods = extractMissingModsPayload(error);
       if (missingMods) {
         setMissingPaths(missingMods.paths);
+        return false;
       }
+      if (isFolderConflictMutationError(error)) {
+        setFolderConflictError(formatAppError(error));
+      }
+      return false;
     }
   };
 
@@ -123,6 +174,36 @@ export function ApplyCollectionModal({ collectionId, onClose }: ApplyCollectionM
         onSuccess: onClose,
       },
     );
+  };
+
+  const handleRestoreColdAndApply = async () => {
+    if (!activeGameId || matchedColdArchives.length === 0) {
+      return;
+    }
+    setIsRestoringCold(true);
+    setColdRestoreError(null);
+    let restoredAny = false;
+    let applySucceeded = false;
+    try {
+      for (const archive of matchedColdArchives) {
+        await commands.coldStorageRestoreMod(activeGameId, archive.modId, false);
+        restoredAny = true;
+      }
+      applySucceeded = await confirmApplyAction(false);
+    } catch (error) {
+      setColdRestoreError(formatAppError(error));
+    } finally {
+      if (restoredAny && !applySucceeded) {
+        void coldOverviewQuery.refetch();
+        void publishQueryInvalidations(queryClient, [['cold-storage', activeGameId]], 'active');
+        void publishRuntimeDescriptor(
+          queryClient,
+          buildRuntimeMutationDescriptor('runtimeState'),
+          'active',
+        );
+      }
+      setIsRestoringCold(false);
+    }
   };
 
   if (previewQuery.isError) {
@@ -174,24 +255,31 @@ export function ApplyCollectionModal({ collectionId, onClose }: ApplyCollectionM
           </div>
         </div>
 
-        {preview && diff && !result && !missingPaths && (
-          <ApplyPreviewSummary
-            diff={diff}
-            previewMode={previewMode}
-            setPreviewMode={setPreviewMode}
-            safeModeEnabled={preview.safe_mode_enabled}
-          />
+        {preview && diff && !result && !effectiveMissingPaths && (
+          <>
+            <ApplyPreviewSummary
+              diff={diff}
+              previewMode={previewMode}
+              setPreviewMode={setPreviewMode}
+              safeModeEnabled={preview.safe_mode_enabled}
+            />
+            {swaplockMode !== 'inherit' && (
+              <div className="border-b border-base-content/10 bg-base-200/60 px-5 py-1.5 text-xs text-base-content/80">
+                {t('collections:apply.swaplock_policy_notice', {
+                  mode: t(`collections:preview.swaplock_modes.${swaplockMode}`),
+                })}
+              </div>
+            )}
+          </>
         )}
 
         <div className="flex-1 min-h-[180px] max-h-[55vh] overflow-hidden bg-base-100 flex">
           {previewQuery.isLoading ? (
             <div className="flex h-full w-full flex-col text-base-content/50" aria-busy="true">
-              <WorkspacePanelSkeleton variant="preview" />
-              <p className="px-6 pb-6 text-center text-sm">
-                {t('collections:apply.actions.loading')}
-              </p>
+              <WorkspacePanelSkeleton variant="collection-preview" />
+              <span className="sr-only">{t('collections:apply.actions.loading')}</span>
             </div>
-          ) : missingPaths ? (
+          ) : effectiveMissingPaths ? (
             <div className="w-full p-6 flex flex-col gap-4 justify-center">
               <div className="rounded-2xl border border-error/20 bg-error/8 p-4">
                 <div className="text-sm font-semibold text-error/85">
@@ -205,12 +293,37 @@ export function ApplyCollectionModal({ collectionId, onClose }: ApplyCollectionM
                 </div>
               </div>
               <div className="rounded-2xl border border-base-content/8 bg-base-200/40 p-4">
-                <ul className="space-y-1 text-sm font-mono text-base-content/75">
-                  {missingPaths.map((path) => (
+                <ul className="space-y-1 text-sm text-base-content/75">
+                  {effectiveMissingPaths.map((path) => (
                     <li key={path}>{formatWindowsPath(path)}</li>
                   ))}
                 </ul>
               </div>
+              {matchedColdArchives.length > 0 && (
+                <div className="rounded-2xl border border-info/25 bg-info/8 p-4">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-info">
+                    <ArchiveRestore size={16} />
+                    <span>
+                      {t('collections:apply.missing.cold_found_title', {
+                        count: matchedColdArchives.length,
+                      })}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-base-content/70">
+                    {t('collections:apply.missing.cold_found_desc', {
+                      count: matchedColdArchives.length,
+                    })}
+                  </p>
+                  <ul className="mt-2 space-y-1 text-xs text-base-content/80">
+                    {matchedColdArchives.map((archive) => (
+                      <li key={archive.modId}>{archive.modName}</li>
+                    ))}
+                  </ul>
+                  {coldRestoreError && (
+                    <p className="mt-2 text-xs text-error">{coldRestoreError}</p>
+                  )}
+                </div>
+              )}
             </div>
           ) : result ? (
             <div className="w-full p-6 flex flex-col gap-4 justify-center">
@@ -243,7 +356,7 @@ export function ApplyCollectionModal({ collectionId, onClose }: ApplyCollectionM
                       'Some saved files were missing. The current state is unsaved until you update the original collection.',
                     )}
                   </div>
-                  <ul className="mt-3 space-y-1 text-xs font-mono text-base-content/70">
+                  <ul className="mt-3 space-y-1 text-xs text-base-content/70">
                     {result.skipped_missing_paths.map((path) => (
                       <li key={path}>{formatWindowsPath(path)}</li>
                     ))}
@@ -316,7 +429,7 @@ export function ApplyCollectionModal({ collectionId, onClose }: ApplyCollectionM
                   {progressQuery.data?.current_item ?? t('collections:apply.actions.loading')}
                 </div>
               </div>
-              <div className="text-xs font-mono text-base-content/55">
+              <div className="text-xs text-base-content/55">
                 {progressQuery.data
                   ? `${progressQuery.data.completed}/${progressQuery.data.total || 0}`
                   : ''}
@@ -325,16 +438,41 @@ export function ApplyCollectionModal({ collectionId, onClose }: ApplyCollectionM
           </div>
         )}
 
+        {folderConflictError && !result && (
+          <div className="mx-5 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-error/25 bg-error/10 px-4 py-2.5 text-sm">
+            <span className="text-error">{folderConflictError}</span>
+            <button
+              type="button"
+              className="btn btn-error btn-xs shrink-0"
+              onClick={() => {
+                onClose();
+                void openFolderConflictsForGame(activeGameId);
+              }}
+            >
+              {t('folder_grid:conflict_manager.resolve')}
+            </button>
+          </div>
+        )}
+
         <ApplyCollectionActions
           result={result}
-          missingPaths={missingPaths}
+          missingPaths={effectiveMissingPaths}
           isApplying={applyMutation.isPending}
           isReplacing={replaceMutation.isPending}
           isPreviewLoading={previewQuery.isLoading}
+          restoreColdCount={matchedColdArchives.length}
+          isRestoringCold={isRestoringCold}
           onClose={handleClose}
           onDismissMissing={() => setMissingPaths(null)}
+          onRestoreCold={
+            matchedColdArchives.length > 0
+              ? () => {
+                  void handleRestoreColdAndApply();
+                }
+              : undefined
+          }
           onConfirm={() => {
-            void confirmApplyAction(!!missingPaths);
+            void confirmApplyAction(!!effectiveMissingPaths);
           }}
           onUpdateOriginal={updateOriginalCollection}
         />

@@ -1,3 +1,6 @@
+use crate::platform::fs::file_utils::{
+    is_reparse_or_symlink as is_symlink_or_reparse, is_unc_or_device_path,
+};
 use crate::shared::errors::AppError;
 use crate::shared::sync::lock;
 use sqlx::SqlitePool;
@@ -10,8 +13,8 @@ use std::{
 };
 use tauri::AppHandle;
 
-use super::models::AppSettings;
-use crate::modules::automation::application::hotkeys::{HotkeyConfig, KeyViewerConfig};
+use super::models::{AppSettings, CustomToolDefinition};
+use crate::modules::automation::api::hotkeys::{HotkeyConfig, KeyViewerConfig};
 
 pub struct ConfigService {
     pub(super) pool: SqlitePool,
@@ -98,6 +101,42 @@ impl ConfigService {
         }
     }
 
+    pub fn is_authoritative(&self) -> bool {
+        self.settings_authoritative.load(Ordering::Acquire)
+    }
+
+    pub fn ensure_authoritative(&self) -> Result<(), AppError> {
+        if self.is_authoritative() {
+            return Ok(());
+        }
+        let _writer = lock(&self.write_lock);
+        if self.is_authoritative() {
+            return Ok(());
+        }
+        let pool = self.pool.clone();
+        let reloaded =
+            Self::run_async(async { Self::load_from_db(&pool).await }).map_err(|error| {
+                AppError::Db(format!("Settings database could not be loaded: {error}"))
+            })?;
+        let has_api_key = self.read_settings().ai.has_api_key;
+        let mut next = reloaded;
+        next.ai.has_api_key = has_api_key;
+        *self.write_settings() = next;
+        self.settings_authoritative.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    pub async fn reload_from_db(&self, pool: &SqlitePool) -> Result<AppSettings, AppError> {
+        let loaded = Self::load_from_db(pool).await?;
+        let _writer = lock(&self.write_lock);
+        let has_api_key = self.read_settings().ai.has_api_key;
+        let mut next = loaded;
+        next.ai.has_api_key = has_api_key;
+        *self.write_settings() = next.clone();
+        self.settings_authoritative.store(true, Ordering::Release);
+        Ok(next)
+    }
+
     /// Reset persistent and in-memory settings under the same writer lock.
     pub fn reset_database(&self, app_data_dir: &std::path::Path) -> Result<(), AppError> {
         let _writer = lock(&self.write_lock);
@@ -135,6 +174,25 @@ impl ConfigService {
         self.write_settings().ai.has_api_key = has_api_key;
     }
 
+    /// Persist and update the managed download bandwidth cap (`0` = unlimited).
+    pub fn set_download_bandwidth_limit_bps(&self, limit_bps: u64) -> Result<(), AppError> {
+        let _writer = lock(&self.write_lock);
+        let pool = self.pool.clone();
+        Self::run_async(async {
+            let mut tx = pool.begin().await?;
+            crate::modules::system::api::sqlite::settings::set_setting(
+                &mut *tx,
+                "download_bandwidth_limit_bps",
+                &limit_bps.to_string(),
+            )
+            .await?;
+            tx.commit().await?;
+            Ok::<(), AppError>(())
+        })?;
+        self.write_settings().download_bandwidth_limit_bps = limit_bps;
+        Ok(())
+    }
+
     /// Read a projection of the settings without cloning the whole struct.
     ///
     /// `get_settings` deep-clones every `GameConfig`, keyword list, and hotkey
@@ -168,6 +226,28 @@ impl ConfigService {
         })
     }
 
+    /// Read a projection of a configured game, failing with `AppError::NotFound` if absent.
+    pub fn require_game<R>(
+        &self,
+        game_id: &str,
+        read: impl FnOnce(&super::models::GameConfig) -> R,
+    ) -> Result<R, AppError> {
+        self.with_settings(|settings| {
+            settings
+                .games
+                .iter()
+                .find(|game| game.id == game_id)
+                .map(read)
+        })
+        .ok_or_else(|| AppError::NotFound(format!("Game '{game_id}' not found")))
+    }
+
+    /// The configured mods root for a game, failing with `AppError::NotFound` if absent.
+    pub fn require_mods_root(&self, game_id: &str) -> Result<PathBuf, AppError> {
+        self.mods_root_for(game_id)
+            .ok_or_else(|| AppError::NotFound("Game mods path not found".to_string()))
+    }
+
     /// Persist a complete settings snapshot without allowing it to bypass the
     /// disk-recovery activation boundary.
     ///
@@ -194,6 +274,34 @@ impl ConfigService {
             }
             ensure_unique_game_ids(&new_settings)?;
             ensure_existing_mod_paths_unchanged(current, &new_settings)?;
+            validate_custom_tools(&new_settings.external_tools.custom_tools)?;
+            for game in &new_settings.games {
+                for (label, path) in [
+                    ("Game executable", game.game_exe.as_ref()),
+                    ("Loader executable", game.loader_exe.as_ref()),
+                    ("XXMI launcher executable", game.xxmi_launcher_exe.as_ref()),
+                ] {
+                    if let Some(exe) = path {
+                        let raw = exe.to_string_lossy();
+                        if !raw.is_empty() {
+                            crate::modules::games::api::executable_profiles::validate_local_path(
+                                &raw,
+                            )
+                            .map_err(|error| {
+                                AppError::Validation(format!("{label} is invalid: {error}"))
+                            })?;
+                        }
+                    }
+                }
+                if let Some(args) = &game.launch_args {
+                    if args.contains(['\0', '\r', '\n']) {
+                        return Err(AppError::Validation(
+                            "Launch arguments cannot contain newlines or NUL characters."
+                                .to_string(),
+                        ));
+                    }
+                }
+            }
             let has_api_key = current.ai.has_api_key;
             // Runtime Safe Mode is controlled by the mutation path, never by
             // a whole Settings payload captured in the frontend.
@@ -235,6 +343,10 @@ impl ConfigService {
             AppError::Internal("Settings revision counter overflowed".to_string())
         })?;
         next.safety.keywords = normalize_keywords(&next.safety.keywords);
+        next.display_comfort = next.display_comfort.clone().clamped();
+        for game in &mut next.games {
+            game.pre_launch = game.pre_launch.take().map(|p| p.normalized());
+        }
         let removed_game_ids: Vec<String> = current
             .games
             .iter()
@@ -264,6 +376,66 @@ impl ConfigService {
         })
     }
 
+    pub fn set_theme(&self, theme: String) -> Result<AppSettings, AppError> {
+        let normalized = theme.trim().to_string();
+        if normalized.is_empty() {
+            return Err(AppError::Validation("Theme cannot be empty".to_string()));
+        }
+        self.update_settings(move |settings| {
+            settings.theme = normalized;
+            Ok(())
+        })?;
+        Ok(self.get_settings())
+    }
+
+    pub fn set_language(&self, language: String) -> Result<AppSettings, AppError> {
+        let normalized = language.trim().to_string();
+        if normalized.is_empty() {
+            return Err(AppError::Validation("Language cannot be empty".to_string()));
+        }
+        self.update_settings(move |settings| {
+            settings.language = normalized;
+            Ok(())
+        })?;
+        Ok(self.get_settings())
+    }
+
+    pub fn set_display_comfort(
+        &self,
+        comfort: super::models::DisplayComfortConfig,
+    ) -> Result<AppSettings, AppError> {
+        let clamped = comfort.clamped();
+        self.update_settings(move |settings| {
+            settings.display_comfort = clamped;
+            Ok(())
+        })?;
+        Ok(self.get_settings())
+    }
+
+    pub fn prune_preset_hotkeys_for_collection(
+        &self,
+        collection_id: &str,
+    ) -> Result<Option<crate::modules::automation::api::hotkeys::HotkeyConfig>, AppError> {
+        let had_match = self.with_settings(|s| {
+            s.hotkeys
+                .preset_shortcuts
+                .iter()
+                .any(|b| b.collection_id == collection_id)
+        });
+        if !had_match {
+            return Ok(None);
+        }
+        let target_id = collection_id.to_string();
+        let next = self.update_settings(move |settings| {
+            settings
+                .hotkeys
+                .preset_shortcuts
+                .retain(|b| b.collection_id != target_id);
+            Ok(settings.hotkeys.clone())
+        })?;
+        Ok(Some(next))
+    }
+
     /// Commit the four runtime control bindings and KeyViewer enablement as
     /// one settings revision. The caller registers OS bindings first and
     /// restores them if this durable write fails.
@@ -271,9 +443,13 @@ impl ConfigService {
         &self,
         expected_revision: u64,
         hotkeys: HotkeyConfig,
-        keyviewer: KeyViewerConfig,
+        mut keyviewer: KeyViewerConfig,
     ) -> Result<AppSettings, AppError> {
-        crate::modules::automation::application::hotkeys::manager::validate_binding_configuration(
+        crate::modules::automation::api::hotkeys::manager::validate_binding_configuration(
+            &hotkeys,
+        )?;
+        crate::modules::automation::api::hotkeys::validate_keyviewer_configuration(
+            &mut keyviewer,
             &hotkeys,
         )?;
         self.update_settings(move |settings| {
@@ -309,6 +485,23 @@ impl ConfigService {
         Ok(self.get_settings())
     }
 
+    pub fn set_mod_inbox_path(
+        &self,
+        game_id: &str,
+        path: Option<String>,
+    ) -> Result<AppSettings, AppError> {
+        self.update_settings(|settings| {
+            let game = settings
+                .games
+                .iter_mut()
+                .find(|game| game.id == game_id)
+                .ok_or_else(|| AppError::NotFound(format!("Game {game_id} not found")))?;
+            game.ready_to_move_path = path.map(std::path::PathBuf::from);
+            Ok(())
+        })?;
+        Ok(self.get_settings())
+    }
+
     /// Update the diagnostics consent without accepting a stale full settings snapshot.
     pub fn set_telemetry_enabled(&self, enabled: bool) -> Result<AppSettings, AppError> {
         self.update_settings(move |settings| {
@@ -318,19 +511,33 @@ impl ConfigService {
         Ok(self.get_settings())
     }
 
-    /// Store the optional Mod Viewer executable without accepting a complete
-    /// settings snapshot, so unrelated stale Settings saves cannot race this
-    /// integration update.
-    pub fn set_mod_viewer_executable(
+    /// Store the optional 3D viewer base assets folder and opt-in on-demand
+    /// character download preference.
+    pub fn set_mod_3d_base_assets_config(
         &self,
-        executable: Option<PathBuf>,
+        dir: Option<PathBuf>,
+        auto_download: bool,
     ) -> Result<AppSettings, AppError> {
-        if let Some(path) = executable.as_deref() {
-            validate_mod_viewer_executable(path)?;
+        if let Some(path) = dir.as_deref() {
+            validate_mod_3d_base_assets_dir(path)?;
         }
 
         self.update_settings(move |settings| {
-            settings.external_tools.mod_viewer_executable = executable;
+            settings.external_tools.mod_3d_base_assets_dir = dir;
+            settings.external_tools.mod_3d_auto_download_base_assets = auto_download;
+            Ok(())
+        })?;
+        Ok(self.get_settings())
+    }
+
+    /// Replace persisted custom external tool definitions after validation.
+    pub fn set_custom_tools(
+        &self,
+        tools: Vec<CustomToolDefinition>,
+    ) -> Result<AppSettings, AppError> {
+        validate_custom_tools(&tools)?;
+        self.update_settings(move |settings| {
+            settings.external_tools.custom_tools = tools;
             Ok(())
         })?;
         Ok(self.get_settings())
@@ -342,28 +549,139 @@ impl ConfigService {
     }
 }
 
-pub(crate) fn validate_mod_viewer_executable(path: &Path) -> Result<(), AppError> {
-    if !path.is_absolute() {
+pub(crate) fn validate_elevated_tool_executable(path: &Path) -> Result<(), AppError> {
+    let is_exe = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+    if !is_exe {
+        return Err(AppError::Validation(format!(
+            "Elevated custom tools must be a direct .exe binary: {}",
+            path.display()
+        )));
+    }
+    const BLOCKED_SHELLS: &[&str] = &[
+        "cmd.exe",
+        "powershell.exe",
+        "pwsh.exe",
+        "wscript.exe",
+        "cscript.exe",
+        "mshta.exe",
+    ];
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        if BLOCKED_SHELLS
+            .iter()
+            .any(|blocked| name.eq_ignore_ascii_case(blocked))
+        {
+            return Err(AppError::Security(format!(
+                "Shell interpreter '{name}' cannot be launched elevated as a custom tool"
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_mod_3d_base_assets_dir(path: &Path) -> Result<(), AppError> {
+    if is_unc_or_device_path(path) {
         return Err(AppError::Validation(
-            "3DMigoto Mod Viewer executable path must be absolute".to_string(),
+            "3D base assets folder cannot be a network UNC or device path".to_string(),
         ));
     }
-    if !path.is_file() {
-        return Err(AppError::NotFound(format!(
-            "3DMigoto Mod Viewer executable not found at: {}",
-            path.display()
-        )));
+    if !path.is_absolute() {
+        return Err(AppError::Validation(
+            "3D base assets folder path must be absolute".to_string(),
+        ));
     }
-    if !path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
-    {
+    let meta = std::fs::symlink_metadata(path).map_err(|_| {
+        AppError::NotFound(format!(
+            "3D base assets folder not found at: {}",
+            path.display()
+        ))
+    })?;
+    if is_symlink_or_reparse(&meta) || !meta.is_dir() {
         return Err(AppError::Validation(format!(
-            "3DMigoto Mod Viewer executable must be a .exe file: {}",
+            "3D base assets folder must be a regular, non-symlink directory: {}",
             path.display()
         )));
     }
+    Ok(())
+}
 
+pub(crate) fn validate_custom_tool_tokens(template: &str) -> Result<(), AppError> {
+    if template.contains('\0') {
+        return Err(AppError::Validation(
+            "Custom tool template cannot contain NUL bytes".to_string(),
+        ));
+    }
+    const ALLOWED: &[&str] = &[
+        "ModPath",
+        "ObjectPath",
+        "ModsRoot",
+        "GameInstancePath",
+        "GameExe",
+    ];
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            return Err(AppError::Validation(
+                "Custom tool template has unclosed placeholder token".to_string(),
+            ));
+        };
+        let token = after[..end].trim();
+        if !ALLOWED.contains(&token) {
+            return Err(AppError::Validation(format!(
+                "Unsupported placeholder token '{{{{{token}}}}}'"
+            )));
+        }
+        rest = &after[end + 2..];
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_custom_tools(tools: &[CustomToolDefinition]) -> Result<(), AppError> {
+    let mut seen_ids = std::collections::HashSet::with_capacity(tools.len());
+    for tool in tools {
+        let id = tool.id.trim();
+        let name = tool.name.trim();
+        if id.is_empty() || name.is_empty() {
+            return Err(AppError::Validation(
+                "Custom tool id and name must be non-empty".to_string(),
+            ));
+        }
+        if !seen_ids.insert(id.to_string()) {
+            return Err(AppError::Validation(format!(
+                "Duplicate custom tool id '{id}'"
+            )));
+        }
+        if !tool.executable.is_absolute() || is_unc_or_device_path(&tool.executable) {
+            return Err(AppError::Validation(format!(
+                "Custom tool executable must be a local absolute file path: {}",
+                tool.executable.display()
+            )));
+        }
+        let meta = std::fs::symlink_metadata(&tool.executable).map_err(|_| {
+            AppError::Validation(format!(
+                "Custom tool executable must be an existing absolute file path: {}",
+                tool.executable.display()
+            ))
+        })?;
+        if is_symlink_or_reparse(&meta) || !meta.is_file() {
+            return Err(AppError::Validation(format!(
+                "Custom tool executable must be a regular, non-symlink file: {}",
+                tool.executable.display()
+            )));
+        }
+        if tool.run_as_admin {
+            validate_elevated_tool_executable(&tool.executable)?;
+        }
+        for arg in &tool.args {
+            validate_custom_tool_tokens(arg)?;
+        }
+        if let Some(dir) = tool.working_dir_template.as_deref() {
+            validate_custom_tool_tokens(dir)?;
+        }
+    }
     Ok(())
 }
 
@@ -386,7 +704,7 @@ fn normalize_keywords(keywords: &[String]) -> Vec<String> {
     normalized
 }
 
-fn ensure_existing_mod_paths_unchanged(
+pub(crate) fn ensure_existing_mod_paths_unchanged(
     current: &AppSettings,
     requested: &AppSettings,
 ) -> Result<(), AppError> {
@@ -394,14 +712,13 @@ fn ensure_existing_mod_paths_unchanged(
         let Some(updated) = requested.games.iter().find(|game| game.id == existing.id) else {
             continue;
         };
-        let old_key =
-            crate::shared::path_key::folder_path_key(&existing.mod_path.to_string_lossy(), None);
-        let new_key =
-            crate::shared::path_key::folder_path_key(&updated.mod_path.to_string_lossy(), None);
+        let old_key = crate::shared::path_key::canonical_path_key_for_path(&existing.mod_path);
+        let new_key = crate::shared::path_key::canonical_path_key_for_path(&updated.mod_path);
         if old_key != new_key {
-            return Err(AppError::Validation(
-                "Use source recovery to change an existing game's mods directory".to_string(),
-            ));
+            return Err(AppError::Validation(format!(
+                "Use the Mods directory command to change the Mods root for '{}' safely",
+                existing.name
+            )));
         }
     }
     Ok(())
@@ -416,20 +733,7 @@ pub fn validate_game_mod_path(
             "Game mods directory must be a non-empty absolute path".to_string(),
         ));
     }
-    let has_unc_or_device = path.components().any(|component| {
-        matches!(
-            component,
-            std::path::Component::Prefix(prefix)
-                if matches!(
-                    prefix.kind(),
-                    std::path::Prefix::UNC(..)
-                        | std::path::Prefix::VerbatimUNC(..)
-                        | std::path::Prefix::DeviceNS(..)
-                )
-        )
-    });
-    let raw = path.to_string_lossy();
-    if has_unc_or_device || raw.starts_with("\\\\.\\") || raw.starts_with("\\\\?\\UNC\\") {
+    if is_unc_or_device_path(path) {
         return Err(AppError::Validation(
             "Game mods directory cannot be a UNC or device path".to_string(),
         ));

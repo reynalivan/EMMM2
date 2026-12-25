@@ -1,5 +1,5 @@
 use super::{default_switch_refresh_scopes, resolve_mod_target_path, WorkspaceRefreshScope};
-use crate::modules::games::domain::models::{GameType, ItemStatus};
+use crate::modules::games::api::domain::models::{GameType, ItemStatus};
 use crate::test_utils::{
     insert_test_game, insert_test_mod, insert_test_object, TestGameFixture, TestModFixture,
     TestObjectFixture,
@@ -161,7 +161,7 @@ async fn resolves_stale_enabled_cache_path_to_disabled_disk_sibling() {
 #[tokio::test]
 async fn execute_with_outcome_rolls_back_failing_child_batch_before_parent_batch() {
     use super::{PreparedModSwitch, PreparedWorkspaceExecutionError};
-    use crate::modules::library::application::mods::bulk::prepare_bulk_toggle;
+    use crate::modules::library::api::mods::bulk::prepare_bulk_toggle;
 
     let tmp = tempfile::tempdir().unwrap();
     let disabled_parent = tmp.path().join("DISABLED Parent");
@@ -231,10 +231,8 @@ async fn prepare_workspace_switch_rejects_configured_mods_root() {
     .await
     .unwrap();
     let config =
-        crate::modules::settings::application::config::ConfigService::new_for_test_async(
-            pool.clone(),
-        )
-        .await;
+        crate::modules::settings::api::config::ConfigService::new_for_test_async(pool.clone())
+            .await;
 
     let input = super::WorkspaceSwitchInput {
         game_id: "g-root".to_string(),

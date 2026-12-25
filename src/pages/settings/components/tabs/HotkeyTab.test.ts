@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TFunction } from 'i18next';
 import { createElement } from 'react';
-import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import type { HotkeyConfig } from '@/entities/settings';
 import type { KeyViewerRuntimeDiagnostics } from '@/shared/api/tauri/bindings';
 import { detectConflicts } from '../../utils/hotkeyConflicts';
@@ -10,6 +9,7 @@ import HotkeyTab from './HotkeyTab';
 
 const mockSaveSettingsAsync = vi.fn();
 const mockGetReloadKey = vi.fn();
+const mockGetKeyviewerRuntimeDiagnostics = vi.fn();
 let activeGameId: string | null = null;
 
 const inactiveSettings = {
@@ -26,17 +26,42 @@ const inactiveSettings = {
 
 const activeSettings = { ...inactiveSettings, active_game_id: 'gimi' };
 
-vi.mock('@/entities/settings', () => ({
-  useSettings: () => ({
-    settings: activeGameId === 'gimi' ? activeSettings : inactiveSettings,
-    saveHotkeyConfiguration: mockSaveSettingsAsync,
-  }),
-}));
+vi.mock('@/entities/settings', () => {
+  const getSettings = () => (activeGameId === 'gimi' ? activeSettings : inactiveSettings);
+  return {
+    useSettings: () => ({
+      settings: getSettings(),
+      saveHotkeyConfiguration: mockSaveSettingsAsync,
+    }),
+    useSettingsValue: () => ({
+      settings: getSettings(),
+    }),
+  };
+});
 
 vi.mock('../../../../shared/api/tauri/bindings', () => ({
   commands: {
     getReloadKey: (...args: unknown[]) => mockGetReloadKey(...args),
+    getKeyviewerRuntimeDiagnostics: (...args: unknown[]) =>
+      mockGetKeyviewerRuntimeDiagnostics(...args),
     saveHotkeyConfiguration: vi.fn(),
+    getOverlayState: vi.fn().mockResolvedValue({
+      overlay: {
+        enabled: false,
+        shortcut: 'Alt+W',
+        width: 1120,
+        height: 680,
+        x: null,
+        y: null,
+      },
+      gamepad: {
+        enabled: false,
+        toggle_overlay_combo: 'Back+Start',
+        filter_active_combo: 'Back+A',
+        vibration_enabled: true,
+        deadzone: 8000,
+      },
+    }),
   },
 }));
 
@@ -59,11 +84,12 @@ const defaults: HotkeyConfig = {
   toggle_overlay: 'F7',
 };
 
-describe('hotkey conflict detection', () => {
+describe('hotkey conflict detection & simplified 2-tab layout', () => {
   beforeEach(() => {
     activeGameId = null;
     mockSaveSettingsAsync.mockClear();
     mockGetReloadKey.mockResolvedValue(null);
+    mockGetKeyviewerRuntimeDiagnostics.mockResolvedValue(null);
   });
 
   it('keeps the modifier-based defaults clear of package keys', () => {
@@ -91,54 +117,25 @@ describe('hotkey conflict detection', () => {
     expect(conflicts[0]).toContain('reserved_message');
   });
 
-  it('uses readable info text for the KeyViewer runtime infrastructure panel', () => {
+  it('renders clearly separated Hotkeys, Notification helper, and Floating Mod Window cards without sub-tabs', () => {
     render(createElement(HotkeyTab));
 
-    const infrastructureTitle = screen.getByText('Runtime files');
-    expect(infrastructureTitle.closest('.alert')).toBeNull();
-  });
-
-  it('keeps the preset status overlay off by default without changing KeyViewer', async () => {
-    render(createElement(HotkeyTab));
-
-    const globalHotkeys = screen.getByRole('region', { name: 'Global hotkeys' });
-    const presetOverlay = within(globalHotkeys).getByRole('checkbox', {
-      name: 'Preset status overlay (Beta)',
-    });
-    const keyviewerOverlay = screen.getByRole('checkbox', { name: 'Enable overlay' });
-    expect(presetOverlay).not.toBeChecked();
-    expect(keyviewerOverlay).toBeChecked();
-
-    fireEvent.click(presetOverlay);
-    expect(presetOverlay).toBeChecked();
-    expect(keyviewerOverlay).toBeChecked();
-    expect(screen.queryByText(/hidden for now/i)).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save controls' }));
-    await waitFor(() => expect(mockSaveSettingsAsync).toHaveBeenCalledOnce());
-    expect(mockSaveSettingsAsync).toHaveBeenCalledWith(
-      0,
-      expect.objectContaining({ preset_status_overlay_enabled: true }),
-      { enabled: true },
-    );
-  });
-
-  it('shows only the four supported controls', () => {
-    render(createElement(HotkeyTab));
-
+    expect(screen.queryAllByRole('tab')).toHaveLength(0);
     expect(screen.getByLabelText('Safe Mode')).toBeInTheDocument();
     expect(screen.getByLabelText('Next preset')).toBeInTheDocument();
     expect(screen.getByLabelText('Previous preset')).toBeInTheDocument();
-    expect(screen.getByLabelText('Toggle overlay')).toBeInTheDocument();
-    expect(screen.queryByText(/next_variant/)).toBeNull();
-    expect(screen.queryByText(/prev_variant/)).toBeNull();
+    expect(screen.getByText('Notification helper')).toBeInTheDocument();
+    expect(screen.getByText('Floating Mod Window & Gamepad')).toBeInTheDocument();
+    expect(screen.queryByText(/Collection preset shortcuts/i)).not.toBeInTheDocument();
   });
 
   it('saves game notifications independently while global hotkeys are disabled', async () => {
     render(createElement(HotkeyTab));
     const globalHotkeys = screen.getByRole('region', { name: 'Global hotkeys' });
     fireEvent.click(within(globalHotkeys).getByRole('checkbox', { name: 'Enabled' }));
-    const gameNotice = screen.getByRole('checkbox', { name: 'Notifications above the game' });
+    const gameNotice = screen.getByRole('checkbox', {
+      name: /Notifications above the game|In-game notifications/i,
+    });
     expect(gameNotice).not.toBeChecked();
     expect(gameNotice).not.toBeDisabled();
     fireEvent.click(gameNotice);
@@ -149,37 +146,81 @@ describe('hotkey conflict detection', () => {
       expect.objectContaining({
         enabled: false,
         game_notification_overlay_enabled: true,
-        preset_status_overlay_enabled: false,
       }),
-      { enabled: true },
+      expect.objectContaining({ enabled: true }),
     );
   });
 
-  it('shows concise KeyViewer diagnostics and disables cleanup without a game executable', () => {
+  it('renders KeyViewer HUD standalone mode without advanced layout or diagnostics clutter and saves nudge edits', async () => {
+    render(createElement(HotkeyTab, { mode: 'keyviewer' }));
+
+    expect(screen.getByLabelText('Toggle overlay')).toBeInTheDocument();
+    expect(screen.queryByText('Runtime Status & Diagnostics')).not.toBeInTheDocument();
+    expect(screen.queryByText('Advanced layout, page keys & format')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Nudge right' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save controls' }));
+
+    await waitFor(() => expect(mockSaveSettingsAsync).toHaveBeenCalledOnce());
+    expect(mockSaveSettingsAsync).toHaveBeenCalledWith(
+      0,
+      expect.objectContaining({ enabled: true }),
+      expect.objectContaining({
+        enabled: true,
+        overlay_offset_x_pct: 5,
+        overlay_offset_y_pct: 0,
+      }),
+    );
+  });
+
+  it('flags reload_binding collision and clears dirty state on reset', async () => {
     activeGameId = 'gimi';
-    vi.mocked(useQuery).mockReturnValue({
-      data: {
-        last_sync_unix_ms: Date.UTC(2026, 8, 14, 8, 30),
-        publication: 'published',
-        reload: 'manual',
-        reload_binding: 'Ctrl+F10',
-        cleanup_automatic_disabled: true,
-      } satisfies KeyViewerRuntimeDiagnostics,
-      isError: false,
-      isLoading: false,
-      refetch: vi.fn(),
-    } as unknown as UseQueryResult<KeyViewerRuntimeDiagnostics>);
+    mockGetKeyviewerRuntimeDiagnostics.mockResolvedValue({
+      last_sync_unix_ms: Date.UTC(2026, 8, 14, 8, 30),
+      publication: 'published',
+      reload: 'manual',
+      reload_binding: 'F7',
+      cleanup_automatic_disabled: false,
+    } satisfies KeyViewerRuntimeDiagnostics);
 
-    render(createElement(HotkeyTab));
+    render(createElement(HotkeyTab, { mode: 'keyviewer' }));
 
-    expect(screen.getByText('KeyViewer runtime')).toBeInTheDocument();
-    expect(screen.getByText('Published')).toBeInTheDocument();
-    expect(screen.getByText('Manual: Ctrl+F10')).toBeInTheDocument();
-    expect(screen.getByText('Waiting for a configured game executable')).toBeInTheDocument();
     expect(
-      screen.getByText(
-        'EMMM keeps temporary recovery files until it can verify the game is stopped or the new overlay has reloaded.',
-      ),
+      await screen.findByText(/Toggle overlay conflicts with Reload binding on "F7"/i),
     ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save controls' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Nudge right' }));
+    const resetButton = screen.getByRole('button', { name: 'Reset All to Defaults' });
+    expect(resetButton).not.toBeDisabled();
+    fireEvent.click(resetButton);
+    expect(screen.getByRole('button', { name: 'Reset All to Defaults' })).toBeDisabled();
+  });
+
+  it('saves card_image render mode when selected', async () => {
+    mockSaveSettingsAsync.mockResolvedValue(undefined);
+    render(createElement(HotkeyTab, { mode: 'keyviewer' }));
+
+    const textOnlyCard = screen.getByRole('radio', { name: /Text only/i });
+    const cardImageCard = screen.getByRole('radio', { name: /Card image/i });
+    expect(textOnlyCard).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByTestId('keyviewer-card-canvas-sample')).not.toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: 'Theme' })).toBeInTheDocument();
+    expect(screen.queryByText('Contrast theme')).not.toBeInTheDocument();
+
+    fireEvent.click(cardImageCard);
+    expect(cardImageCard).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('keyviewer-card-canvas-sample')).toBeInTheDocument();
+    expect(screen.getByTestId('keyviewer-preview-mode-badge')).toHaveTextContent(
+      'Card image (Beta)',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save controls' }));
+
+    await waitFor(() => expect(mockSaveSettingsAsync).toHaveBeenCalledOnce());
+    expect(mockSaveSettingsAsync).toHaveBeenCalledWith(
+      0,
+      expect.any(Object),
+      expect.objectContaining({ render_mode: 'card_image' }),
+    );
   });
 });

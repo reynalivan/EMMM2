@@ -5,18 +5,19 @@
 //! repository; updates still require the pinned signature, a matching pack
 //! identity, and a matching source before an atomic replacement.
 
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
-use futures_util::StreamExt;
 use semver::Version;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{asset_pack::CatalogPack, catalog_import::GithubReleaseSource};
+use super::asset_pack::CatalogPack;
+use super::catalog_import::{
+    activate_staged_pack, build_github_client, is_allowed_delivery_host, network_error,
+    read_response_limited, GithubReleaseSource, InstalledCatalogProvenance,
+};
 use crate::shared::errors::ScannerError;
 
 const ZIP_ASSET_NAME: &str = "catalog-pack.zip";
@@ -24,7 +25,6 @@ const SIGNATURE_ASSET_NAME: &str = "catalog-pack.sig";
 pub(crate) const MAX_RELEASE_METADATA_BYTES: usize = 1_024 * 1_024;
 pub(crate) const MAX_SIGNATURE_BYTES: usize = 1_024;
 const MAX_ARCHIVE_BYTES: usize = 75 * 1024 * 1024;
-const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 const CATALOG_UPDATE_PUBLIC_KEY_HEX: &str =
     "a0b5daf572680311fbc5da1ba5d4de57295d3fb00d3ee57ddfb097b4b59039b6";
 
@@ -46,7 +46,7 @@ pub struct CatalogUpdateInstallResult {
 /// never replace the active pack while the first one is validating a staging
 /// directory.
 #[derive(Default)]
-pub struct CatalogUpdateState(pub tokio::sync::Mutex<()>);
+pub struct CatalogUpdateState(pub tokio::sync::RwLock<()>);
 
 #[derive(Deserialize)]
 struct GithubRelease {
@@ -88,7 +88,10 @@ pub async fn check(app_data_dir: &Path) -> Result<CatalogUpdateCheck, ScannerErr
     })
 }
 
-pub async fn install(app_data_dir: &Path) -> Result<CatalogUpdateInstallResult, ScannerError> {
+pub async fn install(
+    app_data_dir: &Path,
+    pool: &sqlx::SqlitePool,
+) -> Result<CatalogUpdateInstallResult, ScannerError> {
     let (current_pack, source) = installed_pack_and_source(app_data_dir)?;
     let release = fetch_release(&source).await?;
     if parse_version(current_pack.version())? >= release.version {
@@ -113,26 +116,49 @@ pub async fn install(app_data_dir: &Path) -> Result<CatalogUpdateInstallResult, 
     )
     .await?;
     verify_archive_signature(&archive, &signature)?;
+    let archive_digest = format!("{:x}", Sha256::digest(&archive));
 
     let staging = staging_root(app_data_dir);
-    let result = (|| {
-        std::fs::create_dir_all(&staging)?;
-        extract_archive(&archive, &staging)?;
-        let pack = CatalogPack::load_from_root(staging.clone())?;
-        validate_update_identity(&current_pack, &pack, &source)?;
-        let version = parse_version(pack.version())?;
-        if version != release.version {
-            return Err(ScannerError::Validation(
-                "Catalog release tag does not match the pack manifest version".to_string(),
-            ));
-        }
-        let status = pack.status()?;
-        replace_active_pack(app_data_dir, &staging)?;
+    let result = async {
+        let staging_dir = staging.clone();
+        let expected_version = release.version.clone();
+        let expected_repo = source.repository.clone();
+        let expected_source_url = source.original.clone();
+        let (version, entry_count) =
+            tokio::task::spawn_blocking(move || -> Result<(Version, usize), ScannerError> {
+                std::fs::create_dir_all(&staging_dir)?;
+                extract_archive(&archive, &staging_dir)?;
+                let pack = CatalogPack::load_from_root(staging_dir)?;
+                let parsed_source = GithubReleaseSource::parse(&expected_source_url)?;
+                validate_update_identity(&current_pack, &pack, &parsed_source)?;
+                let version = parse_version(pack.version())?;
+                if version != expected_version {
+                    return Err(ScannerError::Validation(
+                        "Catalog release tag does not match the pack manifest version".to_string(),
+                    ));
+                }
+                let status = pack.status()?;
+                Ok((version, status.entries))
+            })
+            .await
+            .map_err(|error| {
+                ScannerError::Io(format!("Catalog update worker failed: {error}"))
+            })??;
+
+        let provenance = InstalledCatalogProvenance {
+            source_kind: "community".to_string(),
+            source_url: Some(source.original.clone()),
+            repository: Some(expected_repo),
+            release_tag: Some(format!("v{version}")),
+            archive_digest,
+        };
+        activate_staged_pack(app_data_dir, &staging, pool, &provenance).await?;
         Ok(CatalogUpdateInstallResult {
             version: version.to_string(),
-            entries: status.entries,
+            entries: entry_count,
         })
-    })();
+    }
+    .await;
     if result.is_err() && staging.exists() {
         let _ = std::fs::remove_dir_all(&staging);
     }
@@ -194,15 +220,7 @@ fn find_asset(assets: &[GithubAsset], expected_name: &str) -> Result<u64, Scanne
 }
 
 pub(crate) fn update_client() -> Result<reqwest::Client, ScannerError> {
-    reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(HTTP_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .user_agent("EMMM catalog updater")
-        .build()
-        .map_err(|error| {
-            ScannerError::Network(format!("Could not initialize catalog updater: {error}"))
-        })
+    build_github_client("EMMM catalog updater")
 }
 
 async fn download_asset(
@@ -220,45 +238,13 @@ async fn download_asset(
         .map_err(network_error)?
         .error_for_status()
         .map_err(network_error)?;
-    read_response_limited(response, limit).await
-}
-
-async fn read_response_limited(
-    response: reqwest::Response,
-    limit: usize,
-) -> Result<Vec<u8>, ScannerError> {
-    if response
-        .content_length()
-        .is_some_and(|size| size > limit as u64)
-    {
-        return Err(ScannerError::Validation(
-            "Catalog release response exceeds the size limit".to_string(),
+    let host = response.url().host_str().unwrap_or_default();
+    if !is_allowed_delivery_host(host) {
+        return Err(ScannerError::Security(
+            "Catalog asset redirect left an approved GitHub delivery host".to_string(),
         ));
     }
-    let mut body = Vec::new();
-    let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(network_error)?;
-        if body
-            .len()
-            .checked_add(chunk.len())
-            .is_none_or(|size| size > limit)
-        {
-            return Err(ScannerError::Validation(
-                "Catalog release response exceeds the size limit".to_string(),
-            ));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
-}
-
-fn network_error(error: reqwest::Error) -> ScannerError {
-    if error.is_timeout() {
-        ScannerError::Network("Catalog update request timed out".to_string())
-    } else {
-        ScannerError::Network("Could not reach the catalog release channel".to_string())
-    }
+    read_response_limited(response, limit).await
 }
 
 fn installed_pack_and_source(
@@ -341,11 +327,6 @@ pub(crate) fn extract_archive(bytes: &[u8], destination: &Path) -> Result<(), Sc
 
 fn staging_root(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(format!(".catalog-pack-staging-{}", Uuid::new_v4()))
-}
-
-pub(crate) fn replace_active_pack(app_data_dir: &Path, staging: &Path) -> Result<(), ScannerError> {
-    super::pack_swap::PackSwap::begin(app_data_dir, staging)?.commit();
-    Ok(())
 }
 
 #[cfg(test)]

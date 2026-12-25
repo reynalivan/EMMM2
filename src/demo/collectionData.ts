@@ -9,6 +9,7 @@ export const demoCollections: CollectionSummary[] = [
     signature: 'demo-story-v1',
     updated_at: '2026-09-13T06:00:00Z',
     mod_count: 84,
+    is_locked: false,
   },
   {
     id: 'demo-collection-photo',
@@ -19,6 +20,7 @@ export const demoCollections: CollectionSummary[] = [
     signature: 'demo-photo-v1',
     updated_at: '2026-09-12T06:00:00Z',
     mod_count: 31,
+    is_locked: false,
   },
   {
     id: 'demo-collection-exploration',
@@ -29,6 +31,7 @@ export const demoCollections: CollectionSummary[] = [
     signature: 'demo-exploration-v1',
     updated_at: '2026-09-11T08:00:00Z',
     mod_count: 18,
+    is_locked: false,
   },
 ];
 

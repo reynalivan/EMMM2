@@ -9,7 +9,7 @@ async fn setup_classification_fixture() -> sqlx::SqlitePool {
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some("/Mods"),
         },
@@ -36,7 +36,7 @@ async fn setup_classification_fixture() -> sqlx::SqlitePool {
             object_id: Some("o1"),
             actual_name: "DISABLED raiden32114",
             folder_path: "Raiden/DISABLED raiden32114",
-            status: crate::modules::games::domain::models::ItemStatus::Disabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Disabled,
             is_safe: true,
             object_type: Some("Character"),
             mods_path: Some("/Mods"),
@@ -117,7 +117,7 @@ async fn classification_writer_commits_metadata_children_projection_and_user_ali
             .fetch_one(&pool)
             .await
             .expect("custom skins");
-    let skins: Vec<crate::modules::matching::application::deep_matcher::CustomSkin> =
+    let skins: Vec<crate::modules::matching::api::deep_matcher::CustomSkin> =
         serde_json::from_str(&aliases_json).expect("custom skins array");
     let user = skins
         .iter()
@@ -171,7 +171,7 @@ async fn classification_writer_is_idempotent() {
             .fetch_one(&pool)
             .await
             .expect("custom skins");
-    let skins: Vec<crate::modules::matching::application::deep_matcher::CustomSkin> =
+    let skins: Vec<crate::modules::matching::api::deep_matcher::CustomSkin> =
         serde_json::from_str(&aliases_json).expect("normalized custom skins array");
     let learned: Vec<&String> = skins
         .iter()
@@ -255,8 +255,8 @@ async fn classification_batch_preflights_every_item_before_writing_any_item() {
         apply_object_classification_batch, ApplyObjectClassificationBatchInput,
         ApplyObjectClassificationItem, ObjectClassificationDecision,
     };
-    use crate::modules::ingestion::application::import_batch::types::StableCategory;
-    use crate::modules::matching::application::deep_matcher::analysis::content::IniTokenizationConfig;
+    use crate::modules::ingestion::api::import_batch::types::StableCategory;
+    use crate::modules::matching::api::deep_matcher::analysis::content::IniTokenizationConfig;
 
     let context = crate::test_utils::init_test_db().await;
     let workspace = tempfile::tempdir().unwrap();
@@ -271,7 +271,7 @@ async fn classification_batch_preflights_every_item_before_writing_any_item() {
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: mods_root.to_str().unwrap(),
             mods_path: Some(mods_root.to_str().unwrap()),
         },
@@ -324,7 +324,7 @@ async fn classification_batch_preflights_every_item_before_writing_any_item() {
             })
             .collect(),
         },
-        &crate::modules::matching::application::deep_matcher::MasterDb::new(Vec::new()),
+        &crate::modules::matching::api::deep_matcher::MasterDb::new(Vec::new()),
         &IniTokenizationConfig::default().prepare(),
         &["ini".to_string()],
     )
@@ -344,7 +344,7 @@ async fn classification_batch_preview_keeps_requested_order_after_batched_lookup
     use crate::modules::catalog::application::objects::classification_batch::{
         preview_object_classification_batch, PreviewObjectClassificationBatchInput,
     };
-    use crate::modules::matching::application::deep_matcher::analysis::content::IniTokenizationConfig;
+    use crate::modules::matching::api::deep_matcher::analysis::content::IniTokenizationConfig;
 
     let context = crate::test_utils::init_test_db().await;
     let workspace = tempfile::tempdir().unwrap();
@@ -359,7 +359,7 @@ async fn classification_batch_preview_keeps_requested_order_after_batched_lookup
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: mods_root.to_str().unwrap(),
             mods_path: Some(mods_root.to_str().unwrap()),
         },
@@ -387,7 +387,7 @@ async fn classification_batch_preview_keeps_requested_order_after_batched_lookup
             game_id: "g1".to_string(),
             object_ids: vec!["o2".to_string(), "o1".to_string(), "o2".to_string()],
         },
-        &crate::modules::matching::application::deep_matcher::MasterDb::new(Vec::new()),
+        &crate::modules::matching::api::deep_matcher::MasterDb::new(Vec::new()),
         &IniTokenizationConfig::default().prepare(),
         &["ini".to_string()],
     )
@@ -413,8 +413,8 @@ async fn classification_batch_revalidates_canonical_identity_against_master_db()
         ApplyObjectClassificationBatchInput, ApplyObjectClassificationItem,
         ObjectClassificationDecision,
     };
-    use crate::modules::matching::application::deep_matcher::analysis::content::IniTokenizationConfig;
-    use crate::modules::matching::application::deep_matcher::{DbEntry, MasterDb};
+    use crate::modules::matching::api::deep_matcher::analysis::content::IniTokenizationConfig;
+    use crate::modules::matching::api::deep_matcher::{DbEntry, MasterDb};
 
     let context = crate::test_utils::init_test_db().await;
     let workspace = tempfile::tempdir().unwrap();
@@ -427,7 +427,7 @@ async fn classification_batch_revalidates_canonical_identity_against_master_db()
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: mods_root.to_str().unwrap(),
             mods_path: Some(mods_root.to_str().unwrap()),
         },

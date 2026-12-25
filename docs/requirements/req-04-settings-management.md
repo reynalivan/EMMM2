@@ -145,24 +145,23 @@ Backend
   └── get_logs(limit, count) → read tauri-plugin-log file tail using app_log_dir()
 
 Weekly Scheduled Maintenance (Tokio interval, 7 days):
-  remove orphaned collection_items WHERE folder_id NOT IN (SELECT id FROM folders)
+  remove orphaned collection_items WHERE folder_id NOT IN (SELECT id FROM mods)
   delete thumbnails WHERE last_accessed < NOW() - 30 days
-  purge empty trash entries WHERE date_trashed < NOW() - 30 days
+  clean stale orphan records across indexed projections
 ```
 
 ### Integration Points
 
-| Component        | Detail                                                                                                                                      |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Persistence      | SQLite `app_settings` (K-V) and `games` tables; `ConfigService` uses `Mutex<AppSettings>` and synchronous DB writes                         |
-| PIN Hashing      | `Argon2` via `argon2` crate; stored in `safe_mode.pin_hash`                                                                                 |
-| Mode Switch      | `PrivacyManager::switch_mode` → atomic database updates + corridor directory moves + watcher suppression                                    |
-| Maintenance      | `maintenance_service.rs` → `VACUUM`, `ThumbnailCache::prune_orphans`, `remove_orphaned_collection_items`, `cleanup_old_empty_trash_entries` |
-| Trash Purge      | `cleanup_old_empty_trash_entries` logic in `maintenance_service.rs` handles folders > 30 days old                                           |
-| Log Viewer       | `tauri-plugin-log` integration via `SettingsPage` log tab                                                                                   |
-| Validation       | Frontend: `react-hook-form` + `zod`; Backend: `normalize_keywords` trim/lowercase                                                           |
-| Game Setup       | `commands.addGame()` and `commands.autoDetectGames()` (Epic 03)                                                                             |
-| Weekly Scheduler | `tokio::time::interval(Duration::from_secs(7 * 86400))` — runs in background task                                                           |
+| Component        | Detail                                                                                                                                                      |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Persistence      | SQLite `app_settings` (K-V) and `games` tables; `ConfigService` uses `Mutex<AppSettings>` and synchronous DB writes                                         |
+| PIN Hashing      | `Argon2` via `argon2` crate; stored in `safe_mode.pin_hash`                                                                                                 |
+| Mode Switch      | `PrivacyManager::switch_mode` → atomic database updates + corridor directory moves + watcher suppression                                                    |
+| Maintenance      | `maintenance_service.rs` → `VACUUM`, `ThumbnailCache::prune_orphans`, orphaned collection cleanup (`trash::delete` handles soft deletes via OS Recycle Bin) |
+| Log Viewer       | `tauri-plugin-log` integration via `SettingsPage` log tab                                                                                                   |
+| Validation       | Frontend: `react-hook-form` + `zod`; Backend: `normalize_keywords` trim/lowercase                                                                           |
+| Game Setup       | `commands.addGame()` and `commands.autoDetectGames()` (Epic 03)                                                                                             |
+| Weekly Scheduler | `tokio::time::interval(Duration::from_secs(7 * 86400))` — runs in background task                                                                           |
 
 ### Security & Privacy
 

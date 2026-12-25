@@ -3,8 +3,8 @@
 use crate::shared::errors::AppError;
 use std::collections::HashMap;
 
-use crate::modules::catalog::adapters::sqlite::object::ReconcileObjectRow as DbObjectRow;
-use crate::modules::games::domain::models::ItemStatus;
+use crate::modules::catalog::api::sqlite::object::ReconcileObjectRow as DbObjectRow;
+use crate::modules::games::api::domain::models::ItemStatus;
 use crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::{
     DiskObjectEntry, DiskProjection,
 };
@@ -59,7 +59,7 @@ async fn sync_existing_object(
         return Ok(());
     }
 
-    crate::modules::catalog::adapters::sqlite::object::update_object_disk_identity_by_id(
+    crate::modules::catalog::api::sqlite::object::update_object_disk_identity_by_id(
         &mut *conn,
         &existing.id,
         &disk_object.name,
@@ -76,14 +76,13 @@ async fn sync_existing_object(
     if !identity_was_staged
         && !is_runtime_prefix_transition(&existing.folder_path, &disk_object.folder_path)
     {
-        let impact =
-            crate::modules::collections::application::collection::handle_object_renamed_tx(
-                &mut *conn,
-                game_id,
-                &persisted.folder_path,
-                &disk_object.folder_path,
-            )
-            .await?;
+        let impact = crate::modules::collections::api::collection::handle_object_renamed_tx(
+            &mut *conn,
+            game_id,
+            &persisted.folder_path,
+            &disk_object.folder_path,
+        )
+        .await?;
         state.collection_reference_impact.merge(impact);
     }
 
@@ -110,6 +109,7 @@ pub(super) async fn apply_disk_objects(
     state: &mut ProjectionWriteState<'_>,
 ) -> Result<ResolvedObjects, AppError> {
     let mut resolved = ResolvedObjects::with_capacity(projection.objects.len());
+    let mut pending_identity_updates: Vec<(String, Option<&str>)> = Vec::new();
 
     for disk_object in &projection.objects {
         let expected_status = ItemStatus::from_is_disabled(disk_object.is_disabled);
@@ -151,14 +151,14 @@ pub(super) async fn apply_disk_objects(
         let object_id = if let Some(existing_object) = existing {
             existing_object.id.clone()
         } else {
-            crate::modules::catalog::application::objects::reconcile::ensure_object_exists(
+            crate::modules::catalog::api::objects::reconcile::ensure_object_exists(
                 &mut *conn,
-                crate::modules::catalog::domain::objects::EnsureObjectInput {
+                crate::modules::catalog::api::domain::objects::EnsureObjectInput {
                     game_id,
                     folder_path: &disk_object.folder_path,
                     obj_name: &disk_object.name,
                     obj_type: "Other",
-                    source: crate::modules::catalog::domain::objects::MatchSource::Disk,
+                    source: crate::modules::catalog::api::domain::objects::MatchSource::Disk,
                     db_thumbnail: None,
                     db_tags_json: "[]",
                     db_metadata_json: "{}",
@@ -169,9 +169,8 @@ pub(super) async fn apply_disk_objects(
             )
             .await?
         };
-        let state_changed = existing.is_none_or(|row| {
-            row.folder_path != disk_object.folder_path || row.status != expected_status
-        });
+        // `sync_existing_object` already wrote `folder_path` and `status` when `existing.is_some()`.
+        let state_changed = existing.is_none();
         let identity_changed =
             existing.is_none_or(|row| row.filesystem_identity != disk_object.filesystem_identity);
         let ref_changed = existing.is_none_or(|row| {
@@ -179,7 +178,7 @@ pub(super) async fn apply_disk_objects(
         });
 
         if state_changed {
-            crate::modules::catalog::adapters::sqlite::object::update_object_runtime_state_by_id(
+            crate::modules::catalog::api::sqlite::object::update_object_runtime_state_by_id(
                 &mut *conn,
                 &object_id,
                 &disk_object.folder_path,
@@ -188,15 +187,13 @@ pub(super) async fn apply_disk_objects(
             .await?;
         }
         if identity_changed {
-            crate::modules::catalog::adapters::sqlite::object::set_filesystem_identity_tx(
-                &mut *conn,
-                &object_id,
+            pending_identity_updates.push((
+                object_id.clone(),
                 disk_object.filesystem_identity.as_deref(),
-            )
-            .await?;
+            ));
         }
         if ref_changed {
-            crate::modules::collections::adapters::sqlite::rebind_object_references(
+            crate::modules::collections::api::sqlite::rebind_object_references(
                 &mut *conn,
                 game_id,
                 &disk_object.folder_path_key,
@@ -251,6 +248,12 @@ pub(super) async fn apply_disk_objects(
             },
         );
     }
+
+    crate::modules::catalog::api::sqlite::object::set_filesystem_identities_batch_tx(
+        &mut *conn,
+        &pending_identity_updates,
+    )
+    .await?;
 
     Ok(resolved)
 }

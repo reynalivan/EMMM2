@@ -8,6 +8,7 @@ fn game_type_numeric_and_label_wire_contracts() {
         (GameType::Wwmi, 2, "WWMI", "wwmi"),
         (GameType::Zzmi, 3, "ZZMI", "zzmi"),
         (GameType::Efmi, 4, "EFMI", "efmi"),
+        (GameType::Himi, 5, "HIMI", "himi"),
     ] {
         let encoded = serde_json::to_value(game_type).unwrap();
         assert_eq!(encoded, serde_json::json!(discriminant));
@@ -22,7 +23,7 @@ fn game_type_numeric_and_label_wire_contracts() {
         assert_eq!(resource.parse::<GameType>().unwrap(), game_type);
         assert_eq!(game_type.resource_code(), resource);
     }
-    assert!(serde_json::from_str::<GameType>("5").is_err());
+    assert!(serde_json::from_str::<GameType>("6").is_err());
 }
 
 #[test]

@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>EMMM</title>
     <style>
-      /* A restrained static bloom gives the startup mark a backdrop without becoming scenery. */
+      /* Instant pure-CSS boot splash: zero extra JS, calm key-light, animated toggle-switch brand mark. */
       #splash {
         position: fixed;
         inset: 0;
@@ -20,22 +20,63 @@
           system-ui,
           -apple-system,
           sans-serif;
-        transition: opacity 160ms ease-out;
+        transition:
+          opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+          transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
       }
 
       #splash::before {
         position: absolute;
-        inset: 0;
+        inset: -10%;
         background:
-          radial-gradient(70% 45% at 50% 38%, rgba(87, 124, 198, 0.18), transparent 72%),
+          radial-gradient(46% 36% at 50% 42%, rgba(56, 152, 255, 0.22), transparent 72%),
+          radial-gradient(32% 28% at 50% 44%, rgba(100, 179, 228, 0.14), transparent 76%),
           linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 36%);
         content: '';
         pointer-events: none;
+        animation: splash-halo-breathe 2.6s ease-in-out infinite alternate;
       }
 
       #splash.is-done {
         pointer-events: none;
         opacity: 0;
+        transform: scale(1.025);
+      }
+
+      #splash-window-controls {
+        position: absolute;
+        top: 0.5rem;
+        right: 0.75rem;
+        z-index: 2;
+        display: flex;
+        align-items: center;
+        gap: 0.125rem;
+      }
+
+      #splash-window-controls button {
+        display: flex;
+        width: 2.25rem;
+        height: 2rem;
+        align-items: center;
+        justify-content: center;
+        border: 0;
+        border-radius: 0.375rem;
+        background: transparent;
+        color: rgba(237, 242, 255, 0.68);
+        cursor: pointer;
+        transition:
+          background-color 120ms ease,
+          color 120ms ease;
+      }
+
+      #splash-window-controls button:hover {
+        background: rgba(255, 255, 255, 0.1);
+        color: #edf2ff;
+      }
+
+      #splash-win-close:hover {
+        background: #ef4444;
+        color: #ffffff;
       }
 
       #splash .content {
@@ -44,77 +85,185 @@
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 0.75rem;
+        gap: 0.875rem;
+        animation: splash-enter 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
       }
 
       #splash .logo {
-        width: 3.25rem;
-        height: 3.25rem;
-        color: #7fa6ff;
+        width: 3.75rem;
+        height: 3.75rem;
+        border-radius: 1rem;
+        box-shadow:
+          0 12px 32px rgba(56, 152, 255, 0.32),
+          inset 0 1px 0 rgba(255, 255, 255, 0.25);
       }
 
-      #splash .logo rect {
-        display: none;
+      #splash .logo-knob-top {
+        animation: splash-knob-top 1.4s cubic-bezier(0.34, 1.56, 0.64, 1) 180ms infinite alternate;
+      }
+
+      #splash .logo-knob-bot {
+        animation: splash-knob-bot 1.4s cubic-bezier(0.34, 1.56, 0.64, 1) 180ms infinite alternate;
       }
 
       #splash .title {
-        font-size: 0.8125rem;
-        font-weight: 700;
-        letter-spacing: 0.12em;
+        font-size: 0.875rem;
+        font-weight: 800;
+        letter-spacing: 0.16em;
+        color: #f4f7ff;
       }
 
       #splash .status {
-        display: grid;
-        width: 1.5rem;
-        height: 1.5rem;
-        place-items: center;
+        position: relative;
+        width: 6rem;
+        height: 2.5px;
+        overflow: hidden;
+        border-radius: 999px;
+        background: rgba(237, 242, 255, 0.12);
       }
 
       #splash .status::after {
-        width: 1.375rem;
-        height: 1.375rem;
-        border-radius: 50%;
-        background: conic-gradient(
-          from 20deg,
-          rgba(127, 166, 255, 0.1),
-          rgba(127, 166, 255, 0.24) 32%,
-          #7fa6ff 58%,
-          rgba(127, 166, 255, 0.1) 82%
-        );
+        position: absolute;
+        inset: 0 auto 0 -45%;
+        width: 48%;
+        border-radius: inherit;
+        background: linear-gradient(90deg, transparent, #64b3e4 45%, #edf2ff 75%, transparent);
         content: '';
-        -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 0);
-        mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 0);
-        animation: splash-status-spin 900ms linear infinite;
+        animation: splash-bar-glide 1.05s cubic-bezier(0.45, 0, 0.55, 1) infinite;
       }
 
-      @keyframes splash-status-spin {
+      @keyframes splash-enter {
+        from {
+          opacity: 0;
+          transform: translateY(8px) scale(0.95);
+        }
         to {
-          transform: rotate(360deg);
+          opacity: 1;
+          transform: translateY(0) scale(1);
+        }
+      }
+
+      @keyframes splash-halo-breathe {
+        from {
+          opacity: 0.72;
+          transform: scale(0.96);
+        }
+        to {
+          opacity: 1;
+          transform: scale(1.04);
+        }
+      }
+
+      @keyframes splash-knob-top {
+        0%,
+        20% {
+          transform: translateX(0);
+        }
+        80%,
+        100% {
+          transform: translateX(76px);
+        }
+      }
+
+      @keyframes splash-knob-bot {
+        0%,
+        20% {
+          transform: translateX(0);
+        }
+        80%,
+        100% {
+          transform: translateX(-76px);
+        }
+      }
+
+      @keyframes splash-bar-glide {
+        from {
+          transform: translateX(0);
+        }
+        to {
+          transform: translateX(310%);
         }
       }
 
       @media (prefers-reduced-motion: reduce) {
-        #splash {
-          transition: none;
-        }
-
+        #splash,
+        #splash::before,
+        #splash .content,
+        #splash .logo-knob-top,
+        #splash .logo-knob-bot,
         #splash .status::after {
           animation: none;
+          transition: none;
         }
       }
     </style>
   </head>
 
   <body>
-    <div id="splash" role="status" aria-label="Loading EMMM">
-      <div class="content">
+    <div id="splash" data-tauri-drag-region role="status" aria-label="Loading EMMM">
+      <div id="splash-window-controls" aria-label="Window controls">
+        <button id="splash-win-min" type="button" aria-label="Minimize window" title="Minimize">
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.75"
+            stroke-linecap="round"
+          >
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+        </button>
+        <button id="splash-win-max" type="button" aria-label="Maximize window" title="Maximize">
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.75"
+            stroke-linejoin="round"
+          >
+            <rect x="4" y="4" width="16" height="16" rx="1.5" />
+          </svg>
+        </button>
+        <button id="splash-win-close" type="button" aria-label="Close window" title="Close">
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.75"
+            stroke-linecap="round"
+          >
+            <line x1="6" y1="6" x2="18" y2="18" />
+            <line x1="18" y1="6" x2="6" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="content" data-tauri-drag-region>
         <svg class="logo" viewBox="0 0 450 450" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <rect width="450" height="450" rx="122" />
+          <defs>
+            <radialGradient
+              id="splash-emmm-grad"
+              cx="0"
+              cy="0"
+              r="1"
+              gradientUnits="userSpaceOnUse"
+              gradientTransform="translate(225 225) rotate(90) scale(225)"
+            >
+              <stop stop-color="#64b3e4" />
+              <stop offset="1" stop-color="#5b8aff" />
+            </radialGradient>
+          </defs>
+          <rect width="450" height="450" rx="122" fill="url(#splash-emmm-grad)" />
 
           <path
             class="logo-stroke"
             d="M302.783 63.75H136.5C98.1162 63.75 67 94.8662 67 133.25C67 171.634 98.1162 202.75 136.5 202.75H189.996C208.55 202.75 226.428 195.779 240.086 183.22L370 63.75V171.5"
-            stroke="currentColor"
+            stroke="#ffffff"
             stroke-width="34"
             stroke-miterlimit="16"
             stroke-linecap="round"
@@ -123,14 +272,14 @@
           <path
             class="logo-stroke"
             d="M299 247H136.5C98.1162 247 67 278.116 67 316.5C67 354.884 98.1162 386 136.5 386H296C336.869 386 370 352.869 370 312V304"
-            stroke="currentColor"
+            stroke="#ffffff"
             stroke-width="34"
             stroke-linecap="round"
             stroke-linejoin="round"
           />
 
-          <circle cx="136.5" cy="132.5" r="40.5" fill="currentColor" />
-          <circle cx="300.5" cy="316.5" r="40.5" fill="currentColor" />
+          <circle class="logo-knob-top" cx="136.5" cy="132.5" r="40.5" fill="#ffffff" />
+          <circle class="logo-knob-bot" cx="300.5" cy="316.5" r="40.5" fill="#ffffff" />
         </svg>
         <div class="title">EMMM</div>
         <div class="status" aria-hidden="true"></div>

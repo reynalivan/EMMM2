@@ -4,7 +4,7 @@ use crate::modules::automation::application::hotkeys::manager::{
     HotkeyManager, ShortcutRegistrationSink, TauriShortcutRegistrationSink,
 };
 use crate::modules::automation::application::hotkeys::{HotkeyConfig, KeyViewerConfig};
-use crate::modules::settings::application::config::ConfigService;
+use crate::modules::settings::api::config::ConfigService;
 use crate::shared::errors::AppError;
 use tauri::State;
 
@@ -45,11 +45,11 @@ pub async fn save_hotkey_configuration(
         {
             Ok(result) => {
                 sync_warning = result.diagnostic_message().map(|message| {
-                    crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarning {
+                    crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarning {
                         kind: if result.needs_manual_reload() {
-                            crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarningKind::ManualReloadRequired
+                            crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarningKind::ManualReloadRequired
                         } else {
-                            crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarningKind::RuntimeSyncPending
+                            crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarningKind::RuntimeSyncPending
                         },
                         message,
                     }
@@ -58,8 +58,8 @@ pub async fn save_hotkey_configuration(
             Err(error) => {
                 log::warn!("Hotkey settings committed but overlay refresh is pending: {error}");
                 sync_warning = Some(
-                    crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarning {
-                        kind: crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarningKind::RuntimeSyncPending,
+                    crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarning {
+                        kind: crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarningKind::RuntimeSyncPending,
                         message: error.to_string(),
                     },
                 );
@@ -80,22 +80,37 @@ pub(crate) fn commit_hotkey_configuration_with_sink(
     config_state: &ConfigService,
     hotkey_manager: &HotkeyManager,
     sink: &mut impl ShortcutRegistrationSink,
-) -> Result<crate::modules::settings::application::config::AppSettings, AppError> {
+) -> Result<crate::modules::settings::api::config::AppSettings, AppError> {
     let lifecycle = hotkey_manager.registration_lifecycle();
-    if config_state.get_settings().revision != expected_revision {
+    let current_settings = config_state.get_settings();
+    if current_settings.revision != expected_revision {
         return Err(AppError::Validation(
             "Settings changed since this screen was loaded. Refresh and retry your edit."
                 .to_string(),
         ));
     }
-    hotkey_manager.update_bindings_with_sink(&lifecycle, sink, &hotkeys)?;
+    let active_game_id = current_settings.active_game_id;
+    let current_overlay = current_settings.overlay;
+    hotkey_manager.update_bindings_for_game_with_sink_and_overlay(
+        &lifecycle,
+        sink,
+        &hotkeys,
+        active_game_id.as_deref(),
+        Some(&current_overlay),
+    )?;
 
     match config_state.set_hotkey_configuration(expected_revision, hotkeys, keyviewer) {
         Ok(saved) => Ok(saved),
         Err(error) => {
             let latest = config_state.get_settings();
-            if let Err(restore_error) =
-                hotkey_manager.update_bindings_with_sink(&lifecycle, sink, &latest.hotkeys)
+            if let Err(restore_error) = hotkey_manager
+                .update_bindings_for_game_with_sink_and_overlay(
+                    &lifecycle,
+                    sink,
+                    &latest.hotkeys,
+                    latest.active_game_id.as_deref(),
+                    Some(&latest.overlay),
+                )
             {
                 log::error!(
                     "Hotkey settings were not persisted and the latest committed OS registrations could not be restored: {restore_error}"
@@ -130,4 +145,95 @@ pub async fn get_reload_key(config_state: State<'_, ConfigService>) -> Result<St
         };
         generator::discover_reload_key_for_game(game).map(|config| config.reload_config_key)
     })
+}
+
+#[specta::specta]
+#[tauri::command]
+pub async fn toggle_safe_mode(app: tauri::AppHandle, game_id: String) -> Result<bool, AppError> {
+    let enabled =
+        crate::modules::automation::application::hotkeys::safe_mode::toggle_safe_mode_from_ui(
+            &app, &game_id,
+        )
+        .await?;
+    if let Some(pool) = tauri::Manager::try_state::<sqlx::SqlitePool>(&app) {
+        let _ = crate::modules::history::api::record_best_effort(
+            pool.inner(),
+            crate::modules::history::api::NewHistoryRecord::info_only(
+                game_id,
+                crate::modules::history::api::HistoryCategory::Toggle,
+                "toggle-safe-mode",
+                format!("Safe Mode {}", if enabled { "enabled" } else { "disabled" }),
+            )
+            .with_params(serde_json::json!({ "enabled": enabled }).to_string()),
+        )
+        .await;
+    }
+    Ok(enabled)
+}
+
+#[specta::specta]
+#[tauri::command]
+pub async fn trigger_mod_keybind(
+    config_state: State<'_, ConfigService>,
+    game_id: String,
+    binding: String,
+) -> Result<(), AppError> {
+    config_state.with_settings(|settings| {
+        crate::modules::automation::application::hotkeys::reload::trigger_mod_keybind_while_focused(
+            settings, &game_id, &binding,
+        )
+    })
+}
+
+#[specta::specta]
+#[tauri::command]
+pub fn get_pending_game_reload(
+    pending: State<
+        '_,
+        std::sync::Arc<
+            crate::modules::automation::application::hotkeys::deferred_reload::PendingReloadState,
+        >,
+    >,
+    game_id: String,
+) -> bool {
+    pending.is_pending(&game_id)
+}
+
+#[specta::specta]
+#[tauri::command]
+pub fn dismiss_pending_game_reload(app: tauri::AppHandle, game_id: String) -> bool {
+    crate::modules::automation::application::hotkeys::deferred_reload::clear_pending_reload(
+        &app, &game_id,
+    );
+    true
+}
+
+#[specta::specta]
+#[tauri::command]
+pub async fn reload_game_config_confirmed(
+    app: tauri::AppHandle,
+    config_state: State<'_, ConfigService>,
+) -> Result<
+    crate::modules::automation::application::hotkeys::reload::ReloadConfirmationOutcome,
+    AppError,
+> {
+    let settings = config_state.get_settings();
+    let active_game_id = settings.active_game_id.clone();
+    let outcome =
+        crate::modules::automation::application::hotkeys::reload::trigger_reload_config_confirmed(
+            &settings,
+        )
+        .await;
+    if matches!(
+        outcome,
+        crate::modules::automation::application::hotkeys::reload::ReloadConfirmationOutcome::ConfirmedByUserIni { .. }
+            | crate::modules::automation::application::hotkeys::reload::ReloadConfirmationOutcome::SentUnconfirmed { .. }
+    ) {
+        if let Some(game_id) = active_game_id {
+            crate::modules::automation::application::hotkeys::deferred_reload::clear_pending_reload(
+                &app, &game_id,
+            );
+        }
+    }
+    Ok(outcome)
 }

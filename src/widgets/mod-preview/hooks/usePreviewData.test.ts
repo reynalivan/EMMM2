@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createWrapper } from '../../../tests/testing/test-utils';
 import { useAppStore } from '@/app/store';
 import { useToastStore } from '@/shared/ui/toast';
-import { detailsKeys, thumbnailKeys } from '@/entities/mod';
+import { detailsKeys, modHealthKeys, thumbnailKeys } from '@/entities/mod';
 import {
   useModIniDocuments,
   usePreviewImages,
@@ -91,11 +91,15 @@ describe('usePreviewData hooks', () => {
     });
   });
 
-  it('invalidates active conflicts after writing an ini file', async () => {
+  it('invalidates active conflicts and mod health after writing an ini file', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: React.ReactNode }) =>
       React.createElement(QueryClientProvider, { client: queryClient }, children);
+    const healthKey = modHealthKeys.report('game-1', 'E:/Mods/ModA');
+    const docsKey = detailsKeys.iniDocuments('E:/Mods/ModA', 'game-1');
     queryClient.setQueryData(['conflicts', 'game-1'], [{ hash: 'abcdef12' }]);
+    queryClient.setQueryData(healthKey, { issues: [] });
+    queryClient.setQueryData(docsKey, []);
     vi.mocked(invoke).mockResolvedValue(undefined);
 
     const { result } = renderHook(() => useWriteModIni(), { wrapper });
@@ -108,6 +112,8 @@ describe('usePreviewData hooks', () => {
 
     await waitFor(() => {
       expect(queryClient.getQueryState(['conflicts', 'game-1'])?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(healthKey)?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(docsKey)?.isInvalidated).toBe(true);
     });
   });
 
@@ -193,7 +199,7 @@ describe('usePreviewData hooks', () => {
     const wrapper = ({ children }: { children: React.ReactNode }) =>
       React.createElement(QueryClientProvider, { client: queryClient }, children);
     const thumbnailKey = thumbnailKeys.folder('E:/Mods/ModA', 'game-1');
-    const previewImagesKey = detailsKeys.previewImages('E:/Mods/ModA');
+    const previewImagesKey = detailsKeys.previewImages('E:/Mods/ModA', 'game-1');
     queryClient.setQueryData(thumbnailKey, 'cached.webp');
     queryClient.setQueryData(previewImagesKey, []);
     vi.mocked(invoke).mockResolvedValue(undefined);

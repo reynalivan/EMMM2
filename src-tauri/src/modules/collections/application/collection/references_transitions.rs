@@ -52,7 +52,7 @@ pub(crate) async fn stage_identity_path_transitions_tx(
         staged_objects.push((
             staged_ref_key,
             final_ref_key,
-            crate::modules::workspace::domain::normalizer::normalize_display_name(&rewrite.to),
+            crate::modules::workspace::api::domain::normalizer::normalize_display_name(&rewrite.to),
         ));
     }
 

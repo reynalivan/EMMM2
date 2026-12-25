@@ -4,7 +4,27 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2DownloadOperation, ICoreWebView2_4,
+    ICoreWebView2DownloadOperation, ICoreWebView2_4, COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_HASH_MISMATCH,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_LARGE,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_SHORT,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_BAD_CONTENT,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CERTIFICATE_PROBLEM,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CONTENT_LENGTH_MISMATCH,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FORBIDDEN,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_UNAUTHORIZED,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_UNEXPECTED_RESPONSE,
     COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED,
     COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
     COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS,
@@ -18,7 +38,8 @@ use windows::Win32::System::Com::CoTaskMemFree;
 
 use super::super::native_download_state::NativeDownloadFile;
 use super::{
-    blocked_download, compute_download_path_with, download_service, lock, BrowserError, SqlitePool,
+    blocked_download, compute_download_path_with, download_service, is_dangerous_mime_type, lock,
+    native_download_risk_level, validate_downloaded_archive_magic_for, BrowserError, SqlitePool,
     Uuid,
 };
 use crate::modules::browser::domain::browser::BrowserGameBananaProvenance;
@@ -88,6 +109,7 @@ pub(super) fn attach(
                                     origin_page_url,
                                     item_type: reference.item_type,
                                     item_id: reference.item_id,
+                                    discover_meta_json: None,
                                 }
                             })
                         })
@@ -113,8 +135,14 @@ pub(super) fn attach(
                 let destination = match reservation {
                     Ok(destination) => destination,
                     Err(error) => {
-                        args.SetCancel(true)?;
-                        deferral.Complete()?;
+                        let cancel_res = args.SetCancel(true);
+                        let complete_res = deferral.Complete();
+                        if let Err(err) = cancel_res {
+                            log::warn!("Native download SetCancel failed on reject: {err}");
+                        }
+                        if let Err(err) = complete_res {
+                            log::warn!("Native download deferral.Complete failed on reject: {err}");
+                        }
                         super::emit_download_information_failure(
                             &app,
                             &request_id,
@@ -138,6 +166,7 @@ pub(super) fn attach(
                         source_url: source_url.clone(),
                         provenance,
                         filename: filename.clone(),
+                        mime_type: mime_type.clone(),
                         destination: destination.clone(),
                         bytes_total,
                         args: NativeCom(args),
@@ -149,6 +178,8 @@ pub(super) fn attach(
                     "browser:download-information-loading",
                     serde_json::json!({ "id": request_id, "source_url": source_url }),
                 );
+                let risk_level = native_download_risk_level(&filename, mime_type.as_deref());
+                let warning_reason = (risk_level == Some("warning")).then_some("html_challenge");
                 let _ = app.emit(
                     "browser:download-confirmation-requested",
                     serde_json::json!({
@@ -159,7 +190,8 @@ pub(super) fn attach(
                         "mime_type": mime_type,
                         "content_disposition": content_disposition,
                         "bytes_total": bytes_total,
-                        "risk_level": blocked_download(&filename).then_some("blocked"),
+                        "risk_level": risk_level,
+                        "warning_reason": warning_reason,
                     }),
                 );
                 let _ = db;
@@ -207,6 +239,7 @@ pub(super) async fn confirm(
     let source_url = pending.source_url.clone();
     let provenance = pending.provenance.clone();
     let filename = pending.filename.clone();
+    let mime_type = pending.mime_type.clone();
     let destination = pending.destination.clone();
     let bytes_total = pending.bytes_total;
     let startup_app = app.clone();
@@ -219,10 +252,13 @@ pub(super) async fn confirm(
         let db = startup_db;
         admission_result?;
         super::super::browser_service::validate_http_url(&source_url)?;
-        if blocked_download(&filename) {
+        if blocked_download(&filename) || is_dangerous_mime_type(mime_type.as_deref()) {
             return Err(BrowserError::Download(
                 "Executable and script downloads are blocked".into(),
             ));
+        }
+        if let Some(Ok(required_bytes)) = bytes_total.map(u64::try_from) {
+            super::ensure_disk_space(&destination, required_bytes)?;
         }
         let transfer_file = NativeDownloadFile::new(&destination)?;
         let staging_path = transfer_file.staging_path().to_string_lossy().into_owned();
@@ -452,13 +488,29 @@ async fn apply_native_status_update(
     update: &mut NativeStatusUpdate,
 ) -> Result<bool, BrowserError> {
     let publication = if update.status == "finished" {
-        match transfer_file.publish() {
-            Ok(publication) => Some(publication),
-            Err(error) => {
-                update.status = "failed";
-                update.can_resume = false;
-                update.error = Some(error.to_string());
-                None
+        let pre_publish_error = |error: BrowserError| -> String {
+            match error {
+                BrowserError::Download(code) => code,
+                other => other.to_string(),
+            }
+        };
+        if let Err(error) = validate_downloaded_archive_magic_for(
+            transfer_file.staging_path(),
+            Path::new(destination),
+        ) {
+            update.status = "failed";
+            update.can_resume = false;
+            update.error = Some(pre_publish_error(error));
+            None
+        } else {
+            match transfer_file.publish() {
+                Ok(publication) => Some(publication),
+                Err(error) => {
+                    update.status = "failed";
+                    update.can_resume = false;
+                    update.error = Some(pre_publish_error(error));
+                    None
+                }
             }
         }
     } else {
@@ -694,6 +746,48 @@ fn claim_progress_emission(last_emission: &Mutex<Option<Instant>>, now: Instant)
     true
 }
 
+fn map_native_interrupt_reason(reason: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON) -> &'static str {
+    if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT {
+        "download.timeout"
+    } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED
+        || reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED
+        || reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN
+    {
+        "download.offline"
+    } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_UNAUTHORIZED
+        || reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FORBIDDEN
+    {
+        "download.access_denied"
+    } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_BAD_CONTENT {
+        "download.not_found"
+    } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED
+        || reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_UNEXPECTED_RESPONSE
+        || reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CERTIFICATE_PROBLEM
+    {
+        "download.server"
+    } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS
+        || reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED
+        || reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY
+    {
+        "download.antivirus_blocked"
+    } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED
+        || reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR
+    {
+        "download.file_locked"
+    } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE {
+        "download.disk_full"
+    } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_LARGE {
+        "download.too_large"
+    } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_HASH_MISMATCH
+        || reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_SHORT
+        || reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CONTENT_LENGTH_MISMATCH
+    {
+        "download.corrupt_archive"
+    } else {
+        "download.failed"
+    }
+}
+
 fn native_outcome(
     operation: &ICoreWebView2DownloadOperation,
     state: webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_DOWNLOAD_STATE,
@@ -716,7 +810,7 @@ fn native_outcome(
     (
         "failed",
         can_resume,
-        Some(format!("WebView2 download interrupted ({})", reason.0)),
+        Some(map_native_interrupt_reason(reason).to_string()),
     )
 }
 
@@ -774,7 +868,7 @@ mod tests {
         let destination = dir.path().join("pack.zip");
         let mut transfer = NativeDownloadFile::new(&destination).unwrap();
         let staging = transfer.staging_path().to_path_buf();
-        std::fs::write(&staging, b"payload").unwrap();
+        std::fs::write(&staging, b"PK\x03\x04payload").unwrap();
         let id = download_service::create_download(
             &db,
             "game-1",
@@ -805,7 +899,7 @@ mod tests {
         .is_err());
         drop(transfer);
         assert!(!destination.exists());
-        assert_eq!(std::fs::read(&staging).unwrap(), b"payload");
+        assert_eq!(std::fs::read(&staging).unwrap(), b"PK\x03\x04payload");
         let row = download_service::list_downloads(&db, "game-1")
             .await
             .unwrap()
@@ -819,7 +913,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let destination = dir.path().join("pack.zip");
         let mut transfer = NativeDownloadFile::new(&destination).unwrap();
-        std::fs::write(transfer.staging_path(), b"payload").unwrap();
+        std::fs::write(transfer.staging_path(), b"PK\x03\x04payload").unwrap();
         let id = download_service::create_download(
             &db,
             "game-1",
@@ -899,7 +993,7 @@ mod tests {
             .remove(0);
         assert_eq!(row.status, "finished");
         assert_eq!(row.file_path.as_deref(), destination.to_str());
-        assert_eq!(std::fs::read(&destination).unwrap(), b"payload");
+        assert_eq!(std::fs::read(&destination).unwrap(), b"PK\x03\x04payload");
     }
 
     #[test]

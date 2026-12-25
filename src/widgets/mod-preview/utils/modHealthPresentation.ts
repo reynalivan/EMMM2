@@ -1,61 +1,23 @@
 import type {
-  ModHealthControl,
+  ModAssetEntry as BackendAssetEntry,
+  ModControl as BackendControl,
+  ModHealthIssue as BackendHealthIssue,
+  ModHealthReport,
+  ModPerfProfile as BackendPerfProfile,
+} from '@/shared/api/tauri/bindings.gen';
+import type {
   ModHealthAssetCategory,
   ModHealthAssetEntry,
+  ModHealthControl,
   ModHealthIssue,
   ModHealthPanelData,
-  ModHealthSeverity,
   ModHealthSupportLevel,
+  ModPerfProfileData,
 } from '../components/ModHealthSection';
 
-interface BackendHealthIssue {
-  severity: ModHealthSeverity;
-  code: string;
-  message: string;
-  file_path: string | null;
-  section: string | null;
-  line: number | null;
-}
+export type ModHealthReportData = ModHealthReport;
 
-interface BackendManifestCounts {
-  referenced: number;
-  inactive_only: number;
-  orphan: number;
-  external_reference: number;
-}
-
-interface BackendAssetEntry {
-  relative_path: string;
-  size_bytes: number;
-  source_files: string[];
-}
-
-interface BackendControl {
-  kind: 'key_toggle' | 'menu_toggle' | 'present' | 'shape_variable';
-  section: string;
-  file_path: string;
-  key: string | null;
-  back: string | null;
-  variable: string | null;
-  values: string[];
-  default_value: string | null;
-}
-
-export interface ModHealthReportData {
-  support_level: 'basic' | 'supported' | 'experimental';
-  issues: BackendHealthIssue[];
-  manifest: {
-    referenced: BackendAssetEntry[];
-    inactive_only: BackendAssetEntry[];
-    orphan: BackendAssetEntry[];
-    external_reference: BackendAssetEntry[];
-    counts: BackendManifestCounts;
-  };
-  file_manifest: unknown[];
-  controls: BackendControl[];
-}
-
-function toSupportLevel(level: ModHealthReportData['support_level']): ModHealthSupportLevel {
+function toSupportLevel(level: ModHealthReport['support_level']): ModHealthSupportLevel {
   if (level === 'supported') return 'full';
   if (level === 'experimental') return 'experimental';
   return 'baseline';
@@ -82,7 +44,7 @@ function toIssue(issue: BackendHealthIssue): ModHealthIssue {
   };
 }
 
-function toAssetEntries(report: ModHealthReportData): ModHealthAssetEntry[] {
+function toAssetEntries(report: ModHealthReport): ModHealthAssetEntry[] {
   const categories: Array<[ModHealthAssetCategory, BackendAssetEntry[]]> = [
     ['referenced', report.manifest.referenced],
     ['inactive_only', report.manifest.inactive_only],
@@ -96,11 +58,29 @@ function toAssetEntries(report: ModHealthReportData): ModHealthAssetEntry[] {
       relativePath: entry.relative_path,
       sizeBytes: entry.size_bytes,
       sourceFiles: entry.source_files,
+      assetRole: entry.asset_role ?? null,
     })),
   );
 }
 
-export function toModHealthPanelData(report: ModHealthReportData): ModHealthPanelData {
+function toPerfProfile(profile: BackendPerfProfile | null | undefined): ModPerfProfileData | null {
+  if (!profile) return null;
+  return {
+    tier: profile.tier,
+    estVramBytes: profile.est_vram_bytes,
+    meshBufferBytes: profile.mesh_buffer_bytes,
+    textureCount: profile.texture_count,
+    largeTextureCount: profile.large_texture_count,
+    missingMipmapCount: profile.missing_mipmap_count,
+    peakTextureDim: profile.peak_texture_dim,
+    iniHookCount: profile.ini_hook_count,
+    canOptimizeTextures: profile.can_optimize_textures,
+    recommendedMaxDim: profile.recommended_max_dim,
+    estSavableVramBytes: profile.est_savable_vram_bytes,
+  };
+}
+
+export function toModHealthPanelData(report: ModHealthReport): ModHealthPanelData {
   const { counts } = report.manifest;
 
   return {
@@ -114,5 +94,6 @@ export function toModHealthPanelData(report: ModHealthReportData): ModHealthPane
     },
     assetEntries: toAssetEntries(report),
     controls: report.controls.map(toControl),
+    perfProfile: toPerfProfile(report.perf_profile),
   };
 }

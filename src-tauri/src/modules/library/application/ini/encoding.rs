@@ -9,6 +9,8 @@ pub enum IniEncoding {
     ShiftJis,
     Gbk,
     Utf16Le,
+    Utf16Be,
+    Windows1252,
     LossyUtf8,
 }
 
@@ -27,57 +29,104 @@ pub struct DecodedIni {
     pub encoding: IniEncoding,
 }
 
+fn is_likely_utf16_le(bytes: &[u8]) -> bool {
+    if bytes.len() < 2 || !bytes.len().is_multiple_of(2) {
+        return false;
+    }
+    let sample_pairs = (bytes.len() / 2).min(32);
+    if sample_pairs < 2 {
+        return false;
+    }
+    let mut odd_nuls = 0usize;
+    let mut has_ascii_nul_pair = false;
+    for pair in bytes.as_chunks::<2>().0.iter().take(sample_pairs) {
+        if pair[1] == 0 {
+            odd_nuls += 1;
+            if pair[0].is_ascii() && pair[0] != 0 {
+                has_ascii_nul_pair = true;
+            }
+        }
+    }
+    has_ascii_nul_pair && odd_nuls * 2 >= sample_pairs
+}
+
+fn is_likely_windows_1252(bytes: &[u8]) -> bool {
+    if bytes.is_empty() {
+        return false;
+    }
+    let mut ascii_text = 0usize;
+    for &byte in bytes {
+        if byte == 0x7F
+            || (byte < 0x20 && !matches!(byte, b'\t' | b'\n' | b'\r'))
+            || matches!(byte, 0x81 | 0x8D | 0x8F | 0x90 | 0x9D)
+        {
+            return false;
+        }
+        if byte.is_ascii_graphic() || matches!(byte, b' ' | b'\t' | b'\n' | b'\r') {
+            ascii_text += 1;
+        }
+    }
+    ascii_text > 0 && ascii_text * 2 > bytes.len()
+}
+
 pub fn decode_ini_source(bytes: &[u8]) -> DecodedIni {
-    let had_bom = bytes.starts_with(&UTF8_BOM);
-    let content = if had_bom {
+    let utf8_bom = bytes.starts_with(&UTF8_BOM);
+    let utf16_le_bom = bytes.starts_with(&[0xFF, 0xFE]);
+    let utf16_be_bom = bytes.starts_with(&[0xFE, 0xFF]);
+
+    if utf16_le_bom {
+        let (decoded, _encoding, had_errors) = encoding_rs::UTF_16LE.decode(&bytes[2..]);
+        if !had_errors {
+            return DecodedIni {
+                text: decoded.into_owned(),
+                had_bom: true,
+                clean: true,
+                encoding: IniEncoding::Utf16Le,
+            };
+        }
+        return DecodedIni {
+            text: decoded.into_owned(),
+            had_bom: true,
+            clean: false,
+            encoding: IniEncoding::LossyUtf8,
+        };
+    }
+
+    if utf16_be_bom {
+        let (decoded, _encoding, had_errors) = encoding_rs::UTF_16BE.decode(&bytes[2..]);
+        if !had_errors {
+            return DecodedIni {
+                text: decoded.into_owned(),
+                had_bom: true,
+                clean: true,
+                encoding: IniEncoding::Utf16Be,
+            };
+        }
+        return DecodedIni {
+            text: decoded.into_owned(),
+            had_bom: true,
+            clean: false,
+            encoding: IniEncoding::LossyUtf8,
+        };
+    }
+
+    let content = if utf8_bom {
         &bytes[UTF8_BOM.len()..]
     } else {
         bytes
     };
 
-    let utf16_bom = bytes.starts_with(&[0xFF, 0xFE]);
-    let content_utf16 = if utf16_bom { &bytes[2..] } else { bytes };
-
-    if utf16_bom {
-        let (decoded, _encoding, had_errors) = encoding_rs::UTF_16LE.decode(content_utf16);
-        if !had_errors {
-            return DecodedIni {
-                text: decoded.into_owned(),
-                had_bom: utf16_bom,
-                clean: true,
-                encoding: IniEncoding::Utf16Le,
-            };
-        }
-    }
-
-    match String::from_utf8(content.to_vec()) {
-        Ok(text) => DecodedIni {
+    if let Ok(text) = String::from_utf8(content.to_vec()) {
+        return DecodedIni {
             text,
-            had_bom,
+            had_bom: utf8_bom,
             clean: true,
             encoding: IniEncoding::Utf8,
-        },
-        Err(_) => {
-            let (decoded, _encoding, had_errors) = encoding_rs::SHIFT_JIS.decode(content);
-            if !had_errors {
-                return DecodedIni {
-                    text: decoded.into_owned(),
-                    had_bom,
-                    clean: true,
-                    encoding: IniEncoding::ShiftJis,
-                };
-            }
+        };
+    }
 
-            let (decoded, _encoding, had_errors) = encoding_rs::GBK.decode(content);
-            if !had_errors {
-                return DecodedIni {
-                    text: decoded.into_owned(),
-                    had_bom,
-                    clean: true,
-                    encoding: IniEncoding::Gbk,
-                };
-            }
-
+    if !utf8_bom {
+        if is_likely_utf16_le(content) {
             let (decoded, _encoding, had_errors) = encoding_rs::UTF_16LE.decode(content);
             if !had_errors {
                 return DecodedIni {
@@ -87,14 +136,46 @@ pub fn decode_ini_source(bytes: &[u8]) -> DecodedIni {
                     encoding: IniEncoding::Utf16Le,
                 };
             }
+        }
 
-            DecodedIni {
-                text: String::from_utf8_lossy(content).to_string(),
-                had_bom,
-                clean: false,
-                encoding: IniEncoding::LossyUtf8,
+        let (decoded, _encoding, had_errors) = encoding_rs::SHIFT_JIS.decode(content);
+        if !had_errors {
+            return DecodedIni {
+                text: decoded.into_owned(),
+                had_bom: false,
+                clean: true,
+                encoding: IniEncoding::ShiftJis,
+            };
+        }
+
+        let (decoded, _encoding, had_errors) = encoding_rs::GBK.decode(content);
+        if !had_errors {
+            return DecodedIni {
+                text: decoded.into_owned(),
+                had_bom: false,
+                clean: true,
+                encoding: IniEncoding::Gbk,
+            };
+        }
+
+        if is_likely_windows_1252(content) {
+            let (decoded, _encoding, had_errors) = encoding_rs::WINDOWS_1252.decode(content);
+            if !had_errors {
+                return DecodedIni {
+                    text: decoded.into_owned(),
+                    had_bom: false,
+                    clean: true,
+                    encoding: IniEncoding::Windows1252,
+                };
             }
         }
+    }
+
+    DecodedIni {
+        text: String::from_utf8_lossy(content).to_string(),
+        had_bom: utf8_bom,
+        clean: false,
+        encoding: IniEncoding::LossyUtf8,
     }
 }
 
@@ -190,6 +271,23 @@ pub fn encode_ini_text(
             }
             encoded.into_owned()
         }
+        IniEncoding::Utf16Be => {
+            let mut bytes = Vec::with_capacity(text.len() * 2);
+            for unit in text.encode_utf16() {
+                bytes.extend_from_slice(&unit.to_be_bytes());
+            }
+            bytes
+        }
+        IniEncoding::Windows1252 => {
+            let (encoded, _encoding, had_errors) = encoding_rs::WINDOWS_1252.encode(text);
+            if had_errors {
+                return Err(AppError::Validation(
+                    "Edited text contains characters that Windows-1252 cannot represent"
+                        .to_string(),
+                ));
+            }
+            encoded.into_owned()
+        }
         IniEncoding::LossyUtf8 => {
             return Err(AppError::Validation(
                 "Cannot encode an INI decoded with data loss".to_string(),
@@ -200,6 +298,10 @@ pub fn encode_ini_text(
     if had_bom {
         if encoding == IniEncoding::Utf16Le {
             let mut with_bom = vec![0xFF, 0xFE];
+            with_bom.append(&mut output);
+            return Ok(with_bom);
+        } else if encoding == IniEncoding::Utf16Be {
+            let mut with_bom = vec![0xFE, 0xFF];
             with_bom.append(&mut output);
             return Ok(with_bom);
         } else {

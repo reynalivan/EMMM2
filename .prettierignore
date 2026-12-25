@@ -2,6 +2,7 @@ node_modules/
 dist/
 build/
 coverage/
+landing/.astro/
 src-tauri/target/
 target/
 .history/

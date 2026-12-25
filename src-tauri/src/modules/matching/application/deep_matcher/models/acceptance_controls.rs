@@ -49,16 +49,49 @@ pub(super) fn primary_evidence_flags(
         .collect()
 }
 
+const PACK_SECONDARY_SCORE_RATIO: f32 = 0.45;
+
+fn has_strong_multi_entity_evidence(reasons: &[Reason]) -> bool {
+    let mut weak_primary_hits = 0usize;
+    for reason in reasons {
+        match reason {
+            Reason::HashOverlap { unique_overlap, .. } if *unique_overlap >= 1 => return true,
+            Reason::AliasStrict { .. } | Reason::SubstringName { .. } => return true,
+            Reason::DeepNameToken { .. }
+            | Reason::IniSectionToken { .. }
+            | Reason::IniContentToken { .. } => {
+                weak_primary_hits += 1;
+                if weak_primary_hits >= 2 {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 pub(super) fn build_ambiguity_snapshot(
     candidates: &[Candidate],
     primary_flags: &[bool],
     review_min_score: f32,
     margin: Option<f32>,
 ) -> AmbiguitySnapshot {
+    let top_score = candidates.first().map_or(0.0, |c| c.score);
     let primary_review_count = candidates
         .iter()
         .zip(primary_flags)
-        .filter(|(candidate, is_primary)| **is_primary && candidate.score >= review_min_score)
+        .enumerate()
+        .filter(|(idx, (candidate, is_primary))| {
+            if !**is_primary || candidate.score < review_min_score {
+                return false;
+            }
+            if *idx == 0 {
+                return true;
+            }
+            candidate.score >= top_score * PACK_SECONDARY_SCORE_RATIO
+                || has_strong_multi_entity_evidence(&candidate.reasons)
+        })
         .count();
     let pack_multi_entity = primary_review_count >= 2;
 
@@ -197,7 +230,7 @@ fn apply_object_type_mismatch_penalty(
     }
 }
 
-fn has_primary_evidence_for_candidate(
+pub(crate) fn has_primary_evidence_for_candidate(
     db: &MasterDb,
     candidate: &Candidate,
     observed_buckets: &ObservedTokenBuckets,
@@ -218,6 +251,7 @@ fn has_primary_evidence_for_candidate(
             | Reason::TokenOverlap { .. }
             | Reason::DirectNameSupport { .. }
             | Reason::AiRerank { .. }
+            | Reason::MechanicalRerank { .. }
             | Reason::NegativeEvidence { .. }
             | Reason::FolderNameRescue { .. }
             | Reason::FuzzyName { .. } => {}

@@ -60,10 +60,7 @@ pub(crate) fn harvest_cache_metrics() -> HarvestCacheMetrics {
         cache_hits: HARVEST_CACHE_HITS.load(Ordering::Relaxed),
         cache_misses: HARVEST_CACHE_MISSES.load(Ordering::Relaxed),
         harvested_mods: HARVESTED_MODS.load(Ordering::Relaxed),
-        retained_entries: HARVEST_CACHE
-            .lock()
-            .expect("KeyViewer harvest cache lock poisoned")
-            .len(),
+        retained_entries: crate::shared::sync::lock(&HARVEST_CACHE).len(),
     }
 }
 
@@ -164,9 +161,7 @@ pub fn retain_cached_mods<'a>(
     let mods_root = cache_path_key(mods_root);
     let mods_prefix = format!("{mods_root}/");
     let capability_slots = capabilities.cache_key();
-    let mut cache = HARVEST_CACHE
-        .lock()
-        .expect("KeyViewer harvest cache lock poisoned");
+    let mut cache = crate::shared::sync::lock(&HARVEST_CACHE);
     cache.retain(|key, _| {
         !key.mod_path.starts_with(&mods_prefix)
             || (active.contains(&key.mod_path) && key.capability_slots == capability_slots)
@@ -184,9 +179,7 @@ pub fn invalidate_cached_mods<'a>(mod_paths: impl IntoIterator<Item = &'a Path>)
     if mod_paths.is_empty() {
         return;
     }
-    let mut cache = HARVEST_CACHE
-        .lock()
-        .expect("KeyViewer harvest cache lock poisoned");
+    let mut cache = crate::shared::sync::lock(&HARVEST_CACHE);
     if mod_paths.len() == 1 {
         let changed_path = mod_paths.iter().next().expect("one deduplicated path");
         cache.retain(|key, _| key.mod_path != *changed_path);
@@ -211,9 +204,7 @@ pub fn evict_cached_root_by_key(mods_root_key: &str) {
     }
     let root = normalized_root.trim_end_matches('/');
     let prefix = format!("{root}/");
-    HARVEST_CACHE
-        .lock()
-        .expect("KeyViewer harvest cache lock poisoned")
+    crate::shared::sync::lock(&HARVEST_CACHE)
         .retain(|key, _| key.mod_path != root && !key.mod_path.starts_with(&prefix));
 }
 
@@ -221,9 +212,7 @@ pub fn evict_cached_root_by_key(mods_root_key: &str) {
 pub(crate) fn cached_entry_count_for_root(mods_root: &Path) -> usize {
     let root = cache_path_key(mods_root);
     let prefix = format!("{root}/");
-    HARVEST_CACHE
-        .lock()
-        .expect("KeyViewer harvest cache lock poisoned")
+    crate::shared::sync::lock(&HARVEST_CACHE)
         .keys()
         .filter(|key| key.mod_path == root || key.mod_path.starts_with(&prefix))
         .count()

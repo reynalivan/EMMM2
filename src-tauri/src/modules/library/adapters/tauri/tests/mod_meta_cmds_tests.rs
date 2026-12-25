@@ -18,7 +18,7 @@ async fn setup_object_mods_fixture() -> sqlx::SqlitePool {
         &TestGameFixture {
             id: "g_object_mods",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/Mods",
             mods_path: Some("/Mods"),
         },
@@ -60,7 +60,7 @@ async fn setup_object_mods_fixture() -> sqlx::SqlitePool {
                 object_id,
                 actual_name,
                 folder_path,
-                status: crate::modules::games::domain::models::ItemStatus::Disabled,
+                status: crate::modules::games::api::domain::models::ItemStatus::Disabled,
                 is_safe: true,
                 object_type: Some("Other"),
                 mods_path: Some("/Mods"),
@@ -117,7 +117,7 @@ async fn test_mod_pin_flag_updates_db() {
         &TestGameFixture {
             id: "g1",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/Mods",
             mods_path: Some("/Mods"),
         },
@@ -132,7 +132,7 @@ async fn test_mod_pin_flag_updates_db() {
             object_id: None,
             actual_name: "TestMod",
             folder_path: "/Mods/TestMod",
-            status: crate::modules::games::domain::models::ItemStatus::Disabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Disabled,
             is_safe: true,
             object_type: Some("Other"),
             mods_path: Some("/Mods"),
@@ -194,7 +194,7 @@ async fn test_info_json_favorite_flag_writes() {
 
 #[tokio::test]
 async fn test_suggest_random_mods() {
-    use crate::modules::ingestion::application::import_batch::types::StableCategory;
+    use crate::modules::ingestion::api::import_batch::types::StableCategory;
     use crate::modules::library::application::mods::metadata::{
         suggest_random_mods, RandomizerSafetyFilter, RandomizerScope, SuggestRandomModsInput,
     };
@@ -207,7 +207,7 @@ async fn test_suggest_random_mods() {
         &TestGameFixture {
             id: "g1",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/Mods",
             mods_path: Some("/Mods"),
         },
@@ -320,7 +320,7 @@ async fn test_suggest_random_mods() {
                 object_id,
                 actual_name,
                 folder_path,
-                status: crate::modules::games::domain::models::ItemStatus::from_str(status)
+                status: crate::modules::games::api::domain::models::ItemStatus::from_str(status)
                     .unwrap(),
                 is_safe,
                 object_type: Some("Other"),
@@ -340,6 +340,7 @@ async fn test_suggest_random_mods() {
         },
         recent_mod_ids_by_object,
         excluded_object_ids: Vec::new(),
+        include_vanilla_chance: false,
     };
 
     let proposals = suggest_random_mods(
@@ -398,6 +399,7 @@ async fn test_suggest_random_mods() {
             },
             recent_mod_ids_by_object: Default::default(),
             excluded_object_ids: Vec::new(),
+            include_vanilla_chance: false,
         },
     )
     .await
@@ -427,6 +429,7 @@ async fn test_suggest_random_mods() {
             },
             recent_mod_ids_by_object: Default::default(),
             excluded_object_ids: Vec::new(),
+            include_vanilla_chance: false,
         },
     )
     .await
@@ -449,6 +452,7 @@ async fn test_suggest_random_mods() {
             },
             recent_mod_ids_by_object: Default::default(),
             excluded_object_ids: vec!["obj1".to_string()],
+            include_vanilla_chance: false,
         },
     )
     .await
@@ -479,7 +483,7 @@ async fn test_suggest_random_mods() {
 
 #[tokio::test]
 async fn test_suggest_random_mods_uses_effectively_disabled_paths() {
-    use crate::modules::ingestion::application::import_batch::types::StableCategory;
+    use crate::modules::ingestion::api::import_batch::types::StableCategory;
     use crate::modules::library::application::mods::metadata::{
         suggest_random_mods, RandomizerSafetyFilter, RandomizerScope, SuggestRandomModsInput,
     };
@@ -491,7 +495,7 @@ async fn test_suggest_random_mods_uses_effectively_disabled_paths() {
         &TestGameFixture {
             id: "g_effective_disabled",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/Mods",
             mods_path: Some("/Mods"),
         },
@@ -520,7 +524,7 @@ async fn test_suggest_random_mods_uses_effectively_disabled_paths() {
             object_id: Some("obj_effective"),
             actual_name: "Amber Skin",
             folder_path: "/Mods/DISABLED Amber/Amber Skin",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: Some("Character"),
             mods_path: Some("/Mods"),
@@ -540,6 +544,7 @@ async fn test_suggest_random_mods_uses_effectively_disabled_paths() {
             },
             recent_mod_ids_by_object: Default::default(),
             excluded_object_ids: Vec::new(),
+            include_vanilla_chance: false,
         },
     )
     .await
@@ -551,7 +556,7 @@ async fn test_suggest_random_mods_uses_effectively_disabled_paths() {
 
 #[tokio::test]
 async fn randomized_loadout_rejects_a_mod_outside_the_rolled_scope() {
-    use crate::modules::ingestion::application::import_batch::types::StableCategory;
+    use crate::modules::ingestion::api::import_batch::types::StableCategory;
     use crate::modules::library::application::mods::metadata::{
         validate_randomized_loadout, ApplyRandomizedLoadoutInput, RandomizerSafetyFilter,
         RandomizerScope,
@@ -575,6 +580,7 @@ async fn randomized_loadout_rejects_a_mod_outside_the_rolled_scope() {
             },
             backup: None,
             preview_fingerprint: String::new(),
+            vanilla_object_ids: Vec::new(),
         },
     )
     .await
@@ -586,27 +592,30 @@ async fn randomized_loadout_rejects_a_mod_outside_the_rolled_scope() {
 #[tokio::test]
 async fn committed_metadata_mutation_stages_runtime_effects_when_finalization_fails() {
     let pool = setup_object_mods_fixture().await;
-    let state = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState::new();
+    let state =
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState::new(
+        );
 
     sqlx::query("UPDATE mods SET object_type = 'Weapon' WHERE id = 'm1'")
         .execute(&pool)
         .await
         .expect("metadata mutation commits before runtime effects");
 
-    let settlement = crate::modules::system::api::app::runtime_effects::settle_committed_runtime_effects_with(
-        &state,
-        "g_object_mods",
-        crate::modules::reconciliation::application::disk_reconcile::types::PendingRuntimeEffects {
-            collections_dirty: false,
-            overlay_refresh: true,
-        },
-        || async {
-            Err(crate::shared::errors::AppError::Io(
-                "injected effect failure".to_string(),
-            ))
-        },
-    )
-    .await;
+    let settlement =
+        crate::modules::system::api::app::runtime_effects::settle_committed_runtime_effects_with(
+            &state,
+            "g_object_mods",
+            crate::modules::reconciliation::api::disk_reconcile::types::PendingRuntimeEffects {
+                collections_dirty: false,
+                overlay_refresh: true,
+            },
+            || async {
+                Err(crate::shared::errors::AppError::Io(
+                    "injected effect failure".to_string(),
+                ))
+            },
+        )
+        .await;
 
     let category: String = sqlx::query_scalar("SELECT object_type FROM mods WHERE id = 'm1'")
         .fetch_one(&pool)
@@ -619,7 +628,7 @@ async fn committed_metadata_mutation_stages_runtime_effects_when_finalization_fa
     assert_eq!(
         state.stage_runtime_effects(
             "g_object_mods",
-            crate::modules::reconciliation::application::disk_reconcile::types::PendingRuntimeEffects::default(),
+            crate::modules::reconciliation::api::disk_reconcile::types::PendingRuntimeEffects::default(),
         ),
         settlement.pending_runtime_effects,
         "the existing reconcile state retains the failed post-commit intent"
@@ -629,7 +638,11 @@ async fn committed_metadata_mutation_stages_runtime_effects_when_finalization_fa
 #[tokio::test]
 async fn any_unsafe_mod_for_keys_detects_unsafe_mods_only() {
     let pool = setup_object_mods_fixture().await;
-    sqlx::query("UPDATE mods SET is_safe = 0 WHERE id = 'm2'")
+    sqlx::query("UPDATE mods SET safety_source = 'manual' WHERE id = 'm1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE mods SET is_safe = 0, safety_source = 'manual' WHERE id = 'm2'")
         .execute(&pool)
         .await
         .unwrap();
@@ -641,6 +654,11 @@ async fn any_unsafe_mod_for_keys_detects_unsafe_mods_only() {
         .fetch_one(&pool)
         .await
         .unwrap();
+    let unknown_key: String =
+        sqlx::query_scalar("SELECT folder_path_key FROM mods WHERE id = 'm3'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
 
     assert!(
         !crate::modules::library::adapters::sqlite::mods::any_unsafe_mod_for_keys(
@@ -655,9 +673,353 @@ async fn any_unsafe_mod_for_keys_detects_unsafe_mods_only() {
         crate::modules::library::adapters::sqlite::mods::any_unsafe_mod_for_keys(
             &pool,
             "g_object_mods",
-            &[safe_key, unsafe_key],
+            &[safe_key.clone(), unsafe_key],
         )
         .await
         .unwrap()
     );
+    assert!(
+        crate::modules::library::adapters::sqlite::mods::any_unsafe_mod_for_keys(
+            &pool,
+            "g_object_mods",
+            &[safe_key, unknown_key],
+        )
+        .await
+        .unwrap(),
+        "unclassified mods must remain ineligible for Safe Mode"
+    );
+}
+
+#[tokio::test]
+async fn subtree_safety_checks_detect_enabled_and_ineligible_descendants() {
+    let pool = setup_object_mods_fixture().await;
+    sqlx::query(
+        "UPDATE mods SET status = 1, is_safe = 1, safety_source = 'manual' WHERE id = 'm1'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE mods SET folder_path = '/Mods/Hu Tao/DISABLED Skin2', is_safe = 0, safety_source = 'manual' WHERE id = 'm2'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (object_path,): (String,) = sqlx::query_as(
+        "SELECT o.folder_path FROM objects o JOIN mods m ON m.object_id = o.id WHERE m.id = 'm1'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let object_key = crate::shared::path_key::folder_path_key(&object_path, Some("/Mods"));
+
+    assert!(
+        !crate::modules::library::adapters::sqlite::mods::any_unsafe_mod_in_subtrees(
+            &pool,
+            "g_object_mods",
+            std::slice::from_ref(&object_key),
+        )
+        .await
+        .unwrap(),
+        "disabled leaf unsafe mod stays disabled when parent object toggles"
+    );
+
+    sqlx::query(
+        "UPDATE mods SET folder_path = REPLACE(folder_path, 'DISABLED ', '') WHERE id = 'm2'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    assert!(
+        crate::modules::library::adapters::sqlite::mods::any_unsafe_mod_in_subtrees(
+            &pool,
+            "g_object_mods",
+            std::slice::from_ref(&object_key),
+        )
+        .await
+        .unwrap()
+    );
+    assert!(
+        crate::modules::library::adapters::sqlite::mods::any_enabled_mod_in_subtrees(
+            &pool,
+            "g_object_mods",
+            std::slice::from_ref(&object_key),
+        )
+        .await
+        .unwrap()
+    );
+    assert!(
+        !crate::modules::library::adapters::sqlite::mods::any_enabled_safe_mode_ineligible_mod(
+            &pool,
+            "g_object_mods",
+        )
+        .await
+        .unwrap(),
+        "disabled unsafe mod must not trigger SafeModeBreach"
+    );
+
+    sqlx::query("UPDATE mods SET status = 1 WHERE id = 'm2'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        crate::modules::library::adapters::sqlite::mods::any_enabled_safe_mode_ineligible_mod(
+            &pool,
+            "g_object_mods",
+        )
+        .await
+        .unwrap(),
+        "enabled unsafe mod without disabled ancestor must trigger SafeModeBreach"
+    );
+}
+
+#[tokio::test]
+async fn randomizer_vanilla_chance_omits_already_vanilla_and_previews_vanilla_only() {
+    use crate::modules::ingestion::api::import_batch::types::StableCategory;
+    use crate::modules::library::application::mods::metadata::{
+        preview_randomized_loadout, suggest_random_mods, validate_randomized_loadout,
+        ApplyRandomizedLoadoutInput, PreviewRandomizedLoadoutInput, RandomizerSafetyFilter,
+        RandomizerScope, SuggestRandomModsInput,
+    };
+
+    let pool = setup_object_mods_fixture().await;
+    let config =
+        crate::modules::settings::api::config::ConfigService::new_for_test_async(pool.clone())
+            .await;
+
+    // Make m1 enabled under obj1, and ensure obj2 has ONLY disabled mods (already vanilla).
+    sqlx::query("UPDATE mods SET status = 1 WHERE id = 'm1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE mods SET status = 0 WHERE object_id = 'obj2'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for _ in 0..25 {
+        let proposals = suggest_random_mods(
+            &pool,
+            &SuggestRandomModsInput {
+                game_id: "g_object_mods".to_string(),
+                safety_filter: RandomizerSafetyFilter::All,
+                scope: RandomizerScope {
+                    categories: vec![StableCategory::Character],
+                    include_unclassified: false,
+                },
+                recent_mod_ids_by_object: Default::default(),
+                excluded_object_ids: Vec::new(),
+                include_vanilla_chance: true,
+            },
+        )
+        .await
+        .unwrap();
+        // obj2 has 0 active mods, so even if it rolls Vanilla, it is never proposed as a redundant Vanilla change.
+        assert!(
+            !proposals
+                .iter()
+                .any(|p| p.object_id == "obj2" && p.is_vanilla),
+            "already-vanilla object must not emit a vanilla proposal"
+        );
+    }
+
+    // Preview & validate a vanilla-only switch for obj1 (currently has enabled mod m1).
+    let scope = RandomizerScope {
+        categories: vec![StableCategory::Character],
+        include_unclassified: false,
+    };
+    let preview = preview_randomized_loadout(
+        &config,
+        &pool,
+        &PreviewRandomizedLoadoutInput {
+            game_id: "g_object_mods".to_string(),
+            mod_ids: Vec::new(),
+            safety_filter: RandomizerSafetyFilter::All,
+            scope: scope.clone(),
+            vanilla_object_ids: vec!["obj1".to_string()],
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview.enable_count, 0);
+    assert_eq!(preview.items.len(), 1);
+    assert!(preview.items[0].is_vanilla);
+    assert_eq!(preview.items[0].object_id, "obj1");
+    assert_eq!(preview.disable_count, 1);
+
+    let validated_paths = validate_randomized_loadout(
+        &pool,
+        &ApplyRandomizedLoadoutInput {
+            game_id: "g_object_mods".to_string(),
+            mod_ids: Vec::new(),
+            safety_filter: RandomizerSafetyFilter::All,
+            scope: scope.clone(),
+            backup: None,
+            preview_fingerprint: preview.fingerprint.clone(),
+            vanilla_object_ids: vec!["obj1".to_string()],
+        },
+    )
+    .await
+    .unwrap();
+    assert!(validated_paths.is_empty());
+
+    // Selecting both a mod and Vanilla for the same object must be rejected.
+    let conflict = preview_randomized_loadout(
+        &config,
+        &pool,
+        &PreviewRandomizedLoadoutInput {
+            game_id: "g_object_mods".to_string(),
+            mod_ids: vec!["m2".to_string()],
+            safety_filter: RandomizerSafetyFilter::All,
+            scope,
+            vanilla_object_ids: vec!["obj1".to_string()],
+        },
+    )
+    .await
+    .expect_err("same object cannot select both mod and vanilla");
+    assert!(conflict.to_string().contains("Vanilla"));
+}
+
+#[tokio::test]
+async fn exclusive_multi_skin_object_never_mixes_vanilla_and_mod_proposals() {
+    use crate::modules::ingestion::api::import_batch::types::StableCategory;
+    use crate::modules::library::application::mods::metadata::{
+        preview_randomized_loadout, suggest_random_mods, PreviewRandomizedLoadoutInput,
+        RandomizerSafetyFilter, RandomizerScope, SuggestRandomModsInput,
+    };
+
+    let pool = setup_object_mods_fixture().await;
+    let temp = tempfile::tempdir().unwrap();
+    let mods_root = temp.path().join("Mods");
+    for rel in [
+        "Hu Tao/Active",
+        "Hu Tao/Skin1",
+        "Hu Tao/Skin2",
+        "Kazuha/Skin",
+        "Raiden/Skin",
+        "Loose/Skin",
+    ] {
+        std::fs::create_dir_all(mods_root.join(rel)).unwrap();
+    }
+    let mods_root_str = mods_root.to_string_lossy().to_string();
+    sqlx::query("UPDATE games SET path = ?, mods_path = ? WHERE id = 'g_object_mods'")
+        .bind(&mods_root_str)
+        .bind(&mods_root_str)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let config =
+        crate::modules::settings::api::config::ConfigService::new_for_test_async(pool.clone())
+            .await;
+
+    sqlx::query("UPDATE mods SET target_skin = 'Default' WHERE id = 'm1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE mods SET target_skin = 'Cherry' WHERE id = 'm2'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (id, rel) in [
+        ("m1", "Hu Tao/Skin1"),
+        ("m2", "Hu Tao/Skin2"),
+        ("m3", "Kazuha/Skin"),
+        ("m4", "Raiden/Skin"),
+        ("m5", "Loose/Skin"),
+    ] {
+        let abs = mods_root.join(rel).to_string_lossy().to_string();
+        let key = crate::shared::path_key::folder_path_key(&abs, Some(&mods_root_str));
+        sqlx::query("UPDATE mods SET folder_path = ?, folder_path_key = ? WHERE id = ?")
+            .bind(&abs)
+            .bind(&key)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let active_abs = mods_root
+        .join("Hu Tao/Active")
+        .to_string_lossy()
+        .to_string();
+    insert_test_mod(
+        &pool,
+        &TestModFixture {
+            id: "m1_active",
+            game_id: "g_object_mods",
+            object_id: Some("obj1"),
+            actual_name: "Hu Tao Active",
+            folder_path: &active_abs,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
+            is_safe: true,
+            object_type: Some("Character"),
+            mods_path: Some(&mods_root_str),
+        },
+    )
+    .await
+    .unwrap();
+
+    let scope = RandomizerScope {
+        categories: vec![StableCategory::Character],
+        include_unclassified: false,
+    };
+
+    for _ in 0..40 {
+        let proposals = suggest_random_mods(
+            &pool,
+            &SuggestRandomModsInput {
+                game_id: "g_object_mods".to_string(),
+                safety_filter: RandomizerSafetyFilter::All,
+                scope: scope.clone(),
+                recent_mod_ids_by_object: Default::default(),
+                excluded_object_ids: Vec::new(),
+                include_vanilla_chance: true,
+            },
+        )
+        .await
+        .unwrap();
+
+        let obj1_proposals: Vec<_> = proposals
+            .iter()
+            .filter(|item| item.object_id == "obj1")
+            .collect();
+        let vanilla_count = obj1_proposals.iter().filter(|item| item.is_vanilla).count();
+        let mod_count = obj1_proposals
+            .iter()
+            .filter(|item| !item.is_vanilla)
+            .count();
+        assert!(
+            vanilla_count == 0 || mod_count == 0,
+            "multi-skin Exclusive object must never emit both Vanilla and Mod proposals: {obj1_proposals:?}"
+        );
+        assert!(vanilla_count <= 1);
+
+        let mod_ids: Vec<String> = proposals
+            .iter()
+            .filter(|item| !item.is_vanilla)
+            .map(|item| item.mod_id.clone())
+            .collect();
+        let vanilla_object_ids: Vec<String> = proposals
+            .iter()
+            .filter(|item| item.is_vanilla)
+            .map(|item| item.object_id.clone())
+            .collect();
+        if mod_ids.is_empty() {
+            continue;
+        }
+        preview_randomized_loadout(
+            &config,
+            &pool,
+            &PreviewRandomizedLoadoutInput {
+                game_id: "g_object_mods".to_string(),
+                mod_ids,
+                safety_filter: RandomizerSafetyFilter::All,
+                scope: scope.clone(),
+                vanilla_object_ids,
+            },
+        )
+        .await
+        .expect("rolled loadout must pass validation without mixed vanilla/mod conflict");
+    }
 }

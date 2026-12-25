@@ -1,0 +1,198 @@
+export type ConditionVarMap = Readonly<Record<string, number>>;
+
+type Token =
+  | { kind: 'var'; name: string }
+  | { kind: 'num'; value: number }
+  | { kind: 'op'; value: '&&' | '||' | '==' | '!=' | '!' | '(' | ')' };
+
+function tokenize(expr: string): Token[] | null {
+  const tokens: Token[] = [];
+  let i = 0;
+  while (i < expr.length) {
+    const ch = expr[i];
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (ch === '(' || ch === ')') {
+      tokens.push({ kind: 'op', value: ch });
+      i += 1;
+      continue;
+    }
+    const two = expr.slice(i, i + 2);
+    if (two === '&&' || two === '||' || two === '==' || two === '!=') {
+      tokens.push({ kind: 'op', value: two });
+      i += 2;
+      continue;
+    }
+    if (ch === '!') {
+      tokens.push({ kind: 'op', value: '!' });
+      i += 1;
+      continue;
+    }
+    if (ch === '$') {
+      const rest = expr.slice(i + 1);
+      const match = /^[A-Za-z0-9_.:\\-]+/.exec(rest);
+      if (!match) {
+        return null;
+      }
+      tokens.push({ kind: 'var', name: `$${match[0].toLowerCase()}` });
+      i += 1 + match[0].length;
+      continue;
+    }
+    const numMatch = /^-?\d+(?:\.\d+)?/.exec(expr.slice(i));
+    if (numMatch) {
+      tokens.push({ kind: 'num', value: Number(numMatch[0]) });
+      i += numMatch[0].length;
+      continue;
+    }
+    // Unsupported operator or identifier: fail open so complex shader draws remain visible.
+    return null;
+  }
+  return tokens;
+}
+
+class ConditionParser {
+  private pos = 0;
+  constructor(
+    private readonly tokens: Token[],
+    private readonly vars: ConditionVarMap,
+  ) {}
+
+  parse(): boolean {
+    const value = this.parseOr();
+    return this.pos === this.tokens.length ? value : true;
+  }
+
+  private peek(): Token | undefined {
+    return this.tokens[this.pos];
+  }
+
+  private peekOp(expected: Extract<Token, { kind: 'op' }>['value']): boolean {
+    const tok = this.peek();
+    return tok?.kind === 'op' && tok.value === expected;
+  }
+
+  private parseOr(): boolean {
+    let left = this.parseAnd();
+    while (this.peekOp('||')) {
+      this.pos += 1;
+      const right = this.parseAnd();
+      left = left || right;
+    }
+    return left;
+  }
+
+  private parseAnd(): boolean {
+    let left = this.parseUnary();
+    while (this.peekOp('&&')) {
+      this.pos += 1;
+      const right = this.parseUnary();
+      left = left && right;
+    }
+    return left;
+  }
+
+  private parseUnary(): boolean {
+    if (this.peekOp('!')) {
+      this.pos += 1;
+      return !this.parseUnary();
+    }
+    return this.parseComparison();
+  }
+
+  private parseComparison(): boolean {
+    const leftVal = this.parseAtom();
+    const next = this.peek();
+    if (next?.kind === 'op' && (next.value === '==' || next.value === '!=')) {
+      this.pos += 1;
+      const rightVal = this.parseAtom();
+      if (leftVal === null || rightVal === null) {
+        return true;
+      }
+      return next.value === '=='
+        ? Math.abs(leftVal - rightVal) < 1e-6
+        : Math.abs(leftVal - rightVal) >= 1e-6;
+    }
+    if (leftVal === null) {
+      return true;
+    }
+    return Math.abs(leftVal) >= 1e-6;
+  }
+
+  private parseAtom(): number | null {
+    const tok = this.peek();
+    if (!tok) {
+      return null;
+    }
+    if (tok.kind === 'op' && tok.value === '(') {
+      this.pos += 1;
+      const inner = this.parseOr();
+      if (this.peekOp(')')) {
+        this.pos += 1;
+      }
+      return inner ? 1 : 0;
+    }
+    if (tok.kind === 'var') {
+      this.pos += 1;
+      return this.vars[tok.name] ?? 0;
+    }
+    if (tok.kind === 'num') {
+      this.pos += 1;
+      return tok.value;
+    }
+    return null;
+  }
+}
+
+/**
+ * Evaluates a normalized 3DMigoto `if`/`elif` boolean condition against active `$var` values.
+ * Unconditional (`null`/empty) or unparseable expressions default to `true` so base meshes remain visible.
+ */
+export function evaluateDrawCondition(
+  condition: string | null | undefined,
+  vars: Readonly<Record<string, number>>,
+): boolean {
+  const trimmed = condition?.trim();
+  if (!trimmed) {
+    return true;
+  }
+  const normalizedVars: Record<string, number> = {};
+  for (const [k, v] of Object.entries(vars)) {
+    const key = k.startsWith('$') ? k.toLowerCase() : `$${k.toLowerCase()}`;
+    normalizedVars[key] = v;
+  }
+  const tokens = tokenize(trimmed);
+  if (!tokens || tokens.length === 0) {
+    return true;
+  }
+  try {
+    return new ConditionParser(tokens, normalizedVars).parse();
+  } catch {
+    return true;
+  }
+}
+
+export function buildDefaultToggleVars(
+  toggles?: ReadonlyArray<{ var_name: string; default_value: number }>,
+): Record<string, number> {
+  const vars: Record<string, number> = {};
+  if (!toggles) return vars;
+  for (const toggle of toggles) {
+    vars[toggle.var_name] = toggle.default_value;
+  }
+  return vars;
+}
+
+export function computeHiddenDrawIdsByCondition(
+  meshes: ReadonlyArray<{ id?: string; condition?: string | null }>,
+  vars: Readonly<Record<string, number>>,
+): Set<string> {
+  const hidden = new Set<string>();
+  meshes.forEach((mesh, index) => {
+    if (!evaluateDrawCondition(mesh.condition, vars)) {
+      hidden.add(mesh.id ?? `draw-${index}`);
+    }
+  });
+  return hidden;
+}

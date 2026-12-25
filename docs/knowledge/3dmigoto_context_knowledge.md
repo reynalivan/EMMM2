@@ -16,25 +16,23 @@ Source trust hierarchy:
 - Primary: [bo3b/3Dmigoto](https://github.com/bo3b/3Dmigoto) source code, XXMI package configuration files, and local EMMM code.
 - Supporting: READMEs, guides, releases, and asset databases maintained by the related project owners.
 - Tutorial: [leotorrez modding docs](https://leotorrez.github.io/modding/docs/); useful for workflows, but the pages themselves state that their syntax is GIMI/XXMI-oriented and not all of it applies to upstream 3Dmigoto.
-- `https://www.3dmigoto.com`: scraped results are not used as a knowledge source. The official bo3b README warns that this domain is phishing and is not owned by the project; a snapshot previously taken by the research worker contained only an overview/marketing and does not override that warning. The official reference remains [bo3b on GitHub](https://github.com/bo3b/3Dmigoto).
+- `https://www.3dmigoto.com`: not used as a knowledge source. The official bo3b README warns that this domain is phishing and is not owned by the project. The official reference remains [bo3b on GitHub](https://github.com/bo3b/3Dmigoto).
 - Context7: a search for `3Dmigoto` returned “No libraries found”; Context7 is not a suitable source for this project. GitHub source is the primary fallback.
-
-Claude conversation reviewed: `E:/Downloads/3dmigoto_EMMM2NEW.md`. The last deep-research workflow in that conversation failed entirely because of a session limit, so its earlier conclusions were re-verified here rather than accepted at face value.
 
 ## 2. Repository ecosystem map
 
-| Repository                                                                                  | Key contents                                                                                                             | Role in the system                                                                       |
-| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| [bo3b/3Dmigoto](https://github.com/bo3b/3Dmigoto)                                           | DirectX 11 wrapper/hook, INI parser, command-list engine, hunting/frame analysis, loader, example `Dependencies/d3dx.ini` | Official upstream and source of runtime semantics                                       |
-| [rayshire/3dmigoto](https://github.com/rayshire/3dmigoto)                                   | Fork of `SilentNightSound/GI-Model-Importer`; root contains Guides, Tools, and GIMI ZIPs                                  | Not a direct fork of bo3b upstream; an older GIMI mirror/variant                         |
-| [SilentNightSound/GIMI-Package](https://github.com/SilentNightSound/GIMI-Package)           | `GIMI/d3dx.ini`, `Core/GIMI`, shader/font/API/notification                                                               | Modern GIMI package for XXMI; relevant to the current runtime contract                   |
-| [SilentNightSound/GI-Model-Importer](https://github.com/SilentNightSound/GI-Model-Importer) | Guides, Blender tools/scripts, dev/play ZIPs                                                                            | Older standalone GIMI; README says it is deprecated and points users to XXMI              |
-| [GI-Model-Importer-Assets](https://github.com/SilentNightSound/GI-Model-Importer-Assets)    | Player/NPC/enemy/weapon/skill data, buffers/textures, `hash.json`                                                        | Source of GI hash/model facts for MasterDB/importer                                      |
-| [SR-Model-Importer](https://github.com/SilentNightSound/SR-Model-Importer)                  | Port of importer/tools/guides for HSR                                                                                    | HSR tooling/export-import based on GIMI patterns                                        |
-| [SR-Model-Importer-Assets](https://github.com/SilentNightSound/SR-Model-Importer-Assets)    | Player/weapon/skill/enemy assets and `hash.json`                                                                         | Source of HSR hash/model facts                                                          |
-| [SpectrumQT/WWMI-Package](https://github.com/SpectrumQT/WWMI-Package)                       | `WWMI/d3dx.ini`, `Core/WWMI`, custom shader examples                                                                     | XXMI package for Wuthering Waves; its namespace/API must not be assumed to match GIMI    |
-| [leotorrez/ZZ-Model-Importer](https://github.com/leotorrez/ZZ-Model-Importer)               | ZZMI ZIP, Tools, XXMI instructions                                                                                        | ZZZ variant; F10 hot-load and F6 package toggle                                         |
-| [SpectrumQT/XXMI-Launcher](https://github.com/SpectrumQT/XXMI-Launcher)                     | Python app, core/gui, locale, themes, installer/updater                                                                  | Installation/launch/config orchestrator; the runtime mod remains a per-game 3Dmigoto package |
+| Repository                                                                                  | Key contents                                                                                                              | Role in the system                                                                           |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| [bo3b/3Dmigoto](https://github.com/bo3b/3Dmigoto)                                           | DirectX 11 wrapper/hook, INI parser, command-list engine, hunting/frame analysis, loader, example `Dependencies/d3dx.ini` | Official upstream and source of runtime semantics                                            |
+| [rayshire/3dmigoto](https://github.com/rayshire/3dmigoto)                                   | Fork of `SilentNightSound/GI-Model-Importer`; root contains Guides, Tools, and GIMI ZIPs                                  | Not a direct fork of bo3b upstream; an older GIMI mirror/variant                             |
+| [SilentNightSound/GIMI-Package](https://github.com/SilentNightSound/GIMI-Package)           | `GIMI/d3dx.ini`, `Core/GIMI`, shader/font/API/notification                                                                | Modern GIMI package for XXMI; relevant to the current runtime contract                       |
+| [SilentNightSound/GI-Model-Importer](https://github.com/SilentNightSound/GI-Model-Importer) | Guides, Blender tools/scripts, dev/play ZIPs                                                                              | Older standalone GIMI; README says it is deprecated and points users to XXMI                 |
+| [GI-Model-Importer-Assets](https://github.com/SilentNightSound/GI-Model-Importer-Assets)    | Player/NPC/enemy/weapon/skill data, buffers/textures, `hash.json`                                                         | Source of GI hash/model facts for MasterDB/importer                                          |
+| [SR-Model-Importer](https://github.com/SilentNightSound/SR-Model-Importer)                  | Port of importer/tools/guides for HSR                                                                                     | HSR tooling/export-import based on GIMI patterns                                             |
+| [SR-Model-Importer-Assets](https://github.com/SilentNightSound/SR-Model-Importer-Assets)    | Player/weapon/skill/enemy assets and `hash.json`                                                                          | Source of HSR hash/model facts                                                               |
+| [SpectrumQT/WWMI-Package](https://github.com/SpectrumQT/WWMI-Package)                       | `WWMI/d3dx.ini`, `Core/WWMI`, custom shader examples                                                                      | XXMI package for Wuthering Waves; its namespace/API must not be assumed to match GIMI        |
+| [leotorrez/ZZ-Model-Importer](https://github.com/leotorrez/ZZ-Model-Importer)               | ZZMI ZIP, Tools, XXMI instructions                                                                                        | ZZZ variant; F10 hot-load and F6 package toggle                                              |
+| [SpectrumQT/XXMI-Launcher](https://github.com/SpectrumQT/XXMI-Launcher)                     | Python app, core/gui, locale, themes, installer/updater                                                                   | Installation/launch/config orchestrator; the runtime mod remains a per-game 3Dmigoto package |
 
 In simple terms: upstream 3Dmigoto provides interception and the INI language; GIMI/SRMI/WWMI/ZZMI packages adapt the runtime for each game; asset repositories provide hashes and model data; Blender tools produce resources/INI files; XXMI Launcher installs and runs those packages; EMMM manages mod folders and runtime artifacts on top of the `Mods` layout.
 
@@ -146,18 +144,18 @@ GI assets divide data into `PlayerCharacterData`, `NPCData`, `EnemyData`, `Weapo
 
 An object folder can contain models/buffers/textures and `hash.json`. The `hash.json` structure is an array of components, not one flat object:
 
-| Field                    | Practical meaning                                                    | Characteristics             |
-| ------------------------ | -------------------------------------------------------------------- | ---------------------------- |
-| `component_name`         | Part name such as Hair/Body/Face, or empty for the main component    | Not always unique/global     |
-| `root_vs`                | Root vertex shader                                                   | Usually 16 hex; may be empty |
-| `draw_vb`                | Hash buffer pengenal draw/model                                      | 8 hex                        |
-| `position_vb`            | Vertex positions                                                     | 8 hex                        |
-| `blend_vb`               | Weight/bone blend                                                    | 8 hex                        |
-| `texcoord_vb`            | UV/tangent/normal stream sesuai game                                 | 8 hex                        |
-| `ib`                     | Index buffer                                                         | 8 hex                        |
-| `object_indexes`         | Component first-index/slice                                           | Integer array                |
-| `object_classifications` | Per-index part label                                                  | Array aligned with indexes   |
-| `texture_hashes`         | Texture type, extension, and hash per classification                 | Nested array; hash 8 hex     |
+| Field                    | Practical meaning                                                 | Characteristics              |
+| ------------------------ | ----------------------------------------------------------------- | ---------------------------- |
+| `component_name`         | Part name such as Hair/Body/Face, or empty for the main component | Not always unique/global     |
+| `root_vs`                | Root vertex shader                                                | Usually 16 hex; may be empty |
+| `draw_vb`                | Hash buffer pengenal draw/model                                   | 8 hex                        |
+| `position_vb`            | Vertex positions                                                  | 8 hex                        |
+| `blend_vb`               | Weight/bone blend                                                 | 8 hex                        |
+| `texcoord_vb`            | UV/tangent/normal stream sesuai game                              | 8 hex                        |
+| `ib`                     | Index buffer                                                      | 8 hex                        |
+| `object_indexes`         | Component first-index/slice                                       | Integer array                |
+| `object_classifications` | Per-index part label                                              | Array aligned with indexes   |
+| `texture_hashes`         | Texture type, extension, and hash per classification              | Nested array; hash 8 hex     |
 
 Albedo has a main component with a 16-hex `root_vs` and a separate `Face` component with some empty fields. Blade in SR has Hair, Head, and Body with several classifications. The MasterDB loader must preserve game/object/component/skin/hash-type provenance; flattening without types removes information important to the matcher.
 
@@ -175,14 +173,13 @@ EMMM should not assume `game_exe.parent()` is the package root. `mod_path`, `loa
 
 ### 2.6 Source status matrix
 
-| Source                       | Use                                         | Caveat                                                              |
-| ---------------------------- | ------------------------------------------ | ------------------------------------------------------------------- |
-| bo3b master/source           | Upstream semantics and configuration templates | XXMI forks include their own patches/extensions                  |
-| GIMI-Package/WWMI-Package    | Modern package contract                    | Changes with package updates; version detection is needed           |
-| Standalone GI/SR/ZZ importer | Guides and authoring tools                  | Some are deprecated/outdated; not always a modern runtime            |
-| Asset repositories           | Per-commit ground truth for hashes/models  | Hashes may become stale after game updates; commit/version metadata is needed |
-| Leotorrez docs               | Modder workflows and syntax examples       | GIMI-oriented and includes simplifications                          |
-| Claude conversation          | Audit hypotheses and direction             | Deep research failed; all findings must be re-verified               |
+| Source                       | Use                                            | Caveat                                                                        |
+| ---------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------- |
+| bo3b master/source           | Upstream semantics and configuration templates | XXMI forks include their own patches/extensions                               |
+| GIMI-Package/WWMI-Package    | Modern package contract                        | Changes with package updates; version detection is needed                     |
+| Standalone GI/SR/ZZ importer | Guides and authoring tools                     | Some are deprecated/outdated; not always a modern runtime                     |
+| Asset repositories           | Per-commit ground truth for hashes/models      | Hashes may become stale after game updates; commit/version metadata is needed |
+| Leotorrez docs               | Modder workflows and syntax examples           | GIMI-oriented and includes simplifications                                    |
 
 ## 3. 3Dmigoto runtime mental model
 
@@ -223,20 +220,20 @@ Implications for EMMM:
 
 ### 3.1 Runtime section taxonomy
 
-| Section/prefix       | Role                                                                      | Parser/editor implications                                                          |
-| -------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `[Include]`          | Selects additional INI files/trees and exclusions                         | Defines the active file universe; must inform discovery policy                       |
-| `[Loader]`           | Target, loader, module, elevation/launch behavior                         | Helps discover the package root but is unsafe to edit as an ordinary mod            |
-| `[Hunting]`          | Hunting state, marking, cycle keys, F8/F10, dump options                  | 3dmigoto-specific binding grammar, not `[Key*]`                                     |
-| `[Rendering]`        | Hash mode, shader/cache directories, resource tracking                    | Changes may require a restart or cache invalidation                                  |
-| `[Constants]`        | Global/persistent variables and initialization commands                  | Declaration qualifiers and ordering must be preserved                                |
-| `[Key*]`             | Hold/toggle/cycle, repeated `key`, `back`, condition, command list        | A one-key struct is insufficient; multiple bindings are valid                       |
-| `[TextureOverride*]` | Matches resource/buffer hashes and runs commands/draw/resource replacement | Hash is usually 8-hex; section is executable and order-sensitive                    |
-| `[ShaderOverride*]`  | Matches shaders and runs overrides/filters/commands                       | Hash is usually 16-hex; do not force it into the resource32 type                     |
-| `[Resource*]`        | Buffer/texture/file/ref/data declarations                                 | Paths, formats, bind flags, and namespaces matter                                    |
-| `[CommandList*]`     | Ordered executable commands and flow control                              | Duplicate commands form a sequence, not a conflicting key                            |
-| `[CustomShader*]`    | Custom shader/render-state pipeline                                       | May reference external shader files and resources                                    |
-| `[Present]`          | Per-frame driver after/around present                                     | Multiple included files may contribute; ordering and pre/post need runtime testing   |
+| Section/prefix       | Role                                                                       | Parser/editor implications                                                         |
+| -------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `[Include]`          | Selects additional INI files/trees and exclusions                          | Defines the active file universe; must inform discovery policy                     |
+| `[Loader]`           | Target, loader, module, elevation/launch behavior                          | Helps discover the package root but is unsafe to edit as an ordinary mod           |
+| `[Hunting]`          | Hunting state, marking, cycle keys, F8/F10, dump options                   | 3dmigoto-specific binding grammar, not `[Key*]`                                    |
+| `[Rendering]`        | Hash mode, shader/cache directories, resource tracking                     | Changes may require a restart or cache invalidation                                |
+| `[Constants]`        | Global/persistent variables and initialization commands                    | Declaration qualifiers and ordering must be preserved                              |
+| `[Key*]`             | Hold/toggle/cycle, repeated `key`, `back`, condition, command list         | A one-key struct is insufficient; multiple bindings are valid                      |
+| `[TextureOverride*]` | Matches resource/buffer hashes and runs commands/draw/resource replacement | Hash is usually 8-hex; section is executable and order-sensitive                   |
+| `[ShaderOverride*]`  | Matches shaders and runs overrides/filters/commands                        | Hash is usually 16-hex; do not force it into the resource32 type                   |
+| `[Resource*]`        | Buffer/texture/file/ref/data declarations                                  | Paths, formats, bind flags, and namespaces matter                                  |
+| `[CommandList*]`     | Ordered executable commands and flow control                               | Duplicate commands form a sequence, not a conflicting key                          |
+| `[CustomShader*]`    | Custom shader/render-state pipeline                                        | May reference external shader files and resources                                  |
+| `[Present]`          | Per-frame driver after/around present                                      | Multiple included files may contribute; ordering and pre/post need runtime testing |
 
 ### 3.2 Grammar binding 3dmigoto
 

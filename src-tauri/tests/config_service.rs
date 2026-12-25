@@ -79,6 +79,7 @@ async fn test_games_persist_in_db() {
         xxmi_launcher_exe: None,
         launch_args: None,
         warnings: vec![],
+        pre_launch: None,
     });
     service
         .save_settings(settings)

@@ -63,7 +63,10 @@ async fn collection_preflight_scope_includes_active_nonmembers_and_excludes_disa
         .map(|path| path.replace('\\', "/"))
         .collect::<Vec<_>>();
 
-    assert!(normalized.iter().any(|path| path.ends_with("/AINOZ")));
+    assert!(
+        !normalized.iter().any(|path| path.ends_with("/AINOZ")),
+        "unchanged enabled object must not be in preflight scope"
+    );
     assert!(normalized
         .iter()
         .any(|path| path.ends_with("/AINOZ/Target Mod")));
@@ -73,6 +76,39 @@ async fn collection_preflight_scope_includes_active_nonmembers_and_excludes_disa
     assert!(!normalized
         .iter()
         .any(|path| path.ends_with("/AINOZ/DISABLED Disabled Unrelated")));
+
+    // When the object's enabled state actually changes (enabled -> disabled), it IS included.
+    let disabled_object_collection = collection::create(
+        &ctx.pool,
+        "disable-obj",
+        "game-1",
+        "Disable Obj",
+        true,
+        false,
+    )
+    .await
+    .expect("create disable-obj collection");
+    let mut disabled_obj = test_collection_object(&disabled_object_collection.id);
+    disabled_obj.is_enabled = false;
+    let state =
+        projected_state::build_projected_state(&[], &[disabled_obj.clone()], Some(&mods_path));
+    persist_projected_state(
+        &ctx.pool,
+        &disabled_object_collection.id,
+        &[],
+        &[disabled_obj],
+        &state,
+    )
+    .await
+    .expect("persist disable-obj state");
+    let disable_paths =
+        collection_preflight_scope_paths(&ctx.pool, "game-1", "disable-obj", mods_root.path())
+            .await
+            .expect("build disable-obj paths");
+    assert!(disable_paths
+        .iter()
+        .map(|path| path.replace('\\', "/"))
+        .any(|path| path.ends_with("/AINOZ")));
 }
 
 #[tokio::test]
@@ -625,6 +661,17 @@ async fn restoring_a_draft_finalizes_its_baseline_with_the_apply_task() {
     .expect("load runtime")
     .expect("runtime exists");
     assert_eq!(runtime.active_collection_id, Some(baseline.id));
+    assert!(
+        runtime.draft_collection_id.is_none(),
+        "restoring a draft must clear draft_collection_id"
+    );
+    let remaining_draft_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM collections WHERE id = ?")
+            .bind(&draft.id)
+            .fetch_one(&ctx.pool)
+            .await
+            .expect("count draft row");
+    assert_eq!(remaining_draft_count, 0);
     let task_status: String =
         sqlx::query_scalar("SELECT status FROM tasks WHERE game_id = ? AND target_id = ?")
             .bind("game-restore-finalize")
@@ -633,4 +680,146 @@ async fn restoring_a_draft_finalizes_its_baseline_with_the_apply_task() {
             .await
             .expect("load restore task");
     assert_eq!(task_status, "COMPLETED");
+}
+
+#[tokio::test]
+async fn apply_collection_missing_mods_preserves_existing_last_changes_draft() {
+    let ctx = init_test_db().await;
+    let mods_root = tempfile::tempdir().expect("create mods root");
+    let mods_path = mods_root.path().to_string_lossy().to_string();
+    seed_game(&ctx.pool, "game-missing-draft", Some(&mods_path)).await;
+    seed_ainoz_object(&ctx.pool, "object-1", "game-missing-draft").await;
+    create_flat_mod_folder(mods_root.path(), "AINOZ/Blue");
+    insert_test_mod(
+        &ctx.pool,
+        &TestModFixture {
+            id: "mod-blue",
+            game_id: "game-missing-draft",
+            object_id: Some("object-1"),
+            actual_name: "Blue",
+            folder_path: "AINOZ/Blue",
+            status: ItemStatus::Enabled,
+            is_safe: true,
+            object_type: Some("Character"),
+            mods_path: Some(&mods_path),
+        },
+    )
+    .await
+    .expect("seed blue mod");
+
+    let baseline = collection::create(
+        &ctx.pool,
+        "baseline-keep-draft",
+        "game-missing-draft",
+        "Baseline",
+        true,
+        false,
+    )
+    .await
+    .expect("create baseline");
+    let next_valid = collection::create(
+        &ctx.pool,
+        "next-keep-draft",
+        "game-missing-draft",
+        "Next",
+        true,
+        false,
+    )
+    .await
+    .expect("create next valid");
+    let broken = collection::create(
+        &ctx.pool,
+        "broken-keep-draft",
+        "game-missing-draft",
+        "Broken",
+        true,
+        false,
+    )
+    .await
+    .expect("create broken");
+
+    let object = test_collection_object(&baseline.id);
+    for (id, mod_path, mod_name) in [
+        (&baseline.id, "AINOZ/Blue", "Blue"),
+        (&next_valid.id, "AINOZ/Blue", "Blue"),
+        (&broken.id, "AINOZ/Missing", "Missing"),
+    ] {
+        let member = test_collection_mod(id, mod_path, mod_name);
+        let obj = CollectionObject {
+            collection_id: id.clone(),
+            ..object.clone()
+        };
+        let state = projected_state::build_projected_state(
+            std::slice::from_ref(&member),
+            std::slice::from_ref(&obj),
+            Some(&mods_path),
+        );
+        persist_projected_state(&ctx.pool, id, &[member], &[obj], &state)
+            .await
+            .expect("persist collection");
+    }
+
+    apply_collection(ApplyCollectionRequest {
+        pool: &ctx.pool,
+        game_id: "game-missing-draft",
+        collection_id: &baseline.id,
+        capture_last_changes: false,
+        mods_path: mods_root.path().to_path_buf(),
+        suppressor: Arc::new(WatcherSuppressor::new(false)),
+        ignore_missing: false,
+        settings: AppSettings::default(),
+    })
+    .await
+    .expect("apply baseline");
+
+    apply_collection(ApplyCollectionRequest {
+        pool: &ctx.pool,
+        game_id: "game-missing-draft",
+        collection_id: &next_valid.id,
+        capture_last_changes: true,
+        mods_path: mods_root.path().to_path_buf(),
+        suppressor: Arc::new(WatcherSuppressor::new(false)),
+        ignore_missing: false,
+        settings: AppSettings::default(),
+    })
+    .await
+    .expect("apply next_valid to capture draft");
+
+    let draft_before = crate::modules::collections::adapters::sqlite::runtime::get(
+        &ctx.pool,
+        "game-missing-draft",
+    )
+    .await
+    .expect("load runtime before")
+    .and_then(|r| r.draft_collection_id)
+    .expect("draft should exist before failed apply");
+
+    let err = apply_collection(ApplyCollectionRequest {
+        pool: &ctx.pool,
+        game_id: "game-missing-draft",
+        collection_id: &broken.id,
+        capture_last_changes: true,
+        mods_path: mods_root.path().to_path_buf(),
+        suppressor: Arc::new(WatcherSuppressor::new(false)),
+        ignore_missing: false,
+        settings: AppSettings::default(),
+    })
+    .await
+    .expect_err("broken collection must fail pre-apply path validation");
+    assert!(matches!(err, CollectionError::MissingMods { .. }));
+
+    let draft_after = crate::modules::collections::adapters::sqlite::runtime::get(
+        &ctx.pool,
+        "game-missing-draft",
+    )
+    .await
+    .expect("load runtime after")
+    .and_then(|r| r.draft_collection_id);
+    assert_eq!(draft_after.as_deref(), Some(draft_before.as_str()));
+    let draft_row_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM collections WHERE id = ?")
+        .bind(&draft_before)
+        .fetch_one(&ctx.pool)
+        .await
+        .expect("count preserved draft");
+    assert_eq!(draft_row_count, 1);
 }

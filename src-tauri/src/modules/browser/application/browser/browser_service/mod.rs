@@ -4,14 +4,18 @@
 
 mod adblock;
 mod metadata;
+pub mod navigation_policy;
 mod paths;
+mod preview;
 mod settings;
 mod tabs;
 mod webview;
 
 pub use adblock::{get_enabled, set_enabled, BrowserAdblockState};
 pub use metadata::*;
+pub use navigation_policy::{evaluate_navigation, BrowserNavigationMode, NavigationDecision};
 pub use paths::*;
+pub use preview::capture_tab_preview;
 pub use settings::*;
 pub use tabs::*;
 pub use webview::*;

@@ -74,6 +74,7 @@ mod directory {
     pub struct WatcherIdentityCache {
         directories: BTreeMap<PathBuf, FileId>,
         explicit_roots: Vec<(PathBuf, RecursiveMode)>,
+        explicit_root_keys: Vec<(Option<PathBuf>, RecursiveMode)>,
         diagnostics: Arc<CacheDiagnostics>,
     }
 
@@ -83,8 +84,13 @@ mod directory {
         }
 
         pub fn for_roots(roots: Vec<(PathBuf, RecursiveMode)>, validity: Arc<AtomicBool>) -> Self {
+            let explicit_root_keys = roots
+                .iter()
+                .map(|(root, mode)| (Self::cache_key(root).ok(), *mode))
+                .collect();
             Self {
                 explicit_roots: roots,
+                explicit_root_keys,
                 diagnostics: Arc::new(CacheDiagnostics {
                     validity,
                     ..CacheDiagnostics::default()
@@ -98,7 +104,10 @@ mod directory {
         }
 
         fn cache_key(path: &Path) -> io::Result<PathBuf> {
-            crate::shared::path_key::physical_namespace_path(path)
+            let normalized = crate::shared::path_key::physical_namespace_path(path)?;
+            Ok(PathBuf::from(
+                normalized.to_string_lossy().to_ascii_lowercase(),
+            ))
         }
 
         fn seed(
@@ -241,9 +250,16 @@ mod directory {
             }
             let path = Self::cache_key(path)?;
             let mut coverage = None;
-            for (root, mode) in &self.explicit_roots {
-                let root = Self::cache_key(root)?;
-                if let Ok(relative) = path.strip_prefix(root) {
+            for (index, (root, mode)) in self.explicit_roots.iter().enumerate() {
+                let root_key = match self
+                    .explicit_root_keys
+                    .get(index)
+                    .and_then(|(cached, _)| cached.as_ref())
+                {
+                    Some(cached) => cached.as_path(),
+                    None => &Self::cache_key(root)?,
+                };
+                if let Ok(relative) = path.strip_prefix(root_key) {
                     if *mode == RecursiveMode::Recursive
                         && !crate::shared::path_key::has_hidden_path_component(relative)
                     {
@@ -294,7 +310,6 @@ mod directory {
         }
 
         fn rescan(&mut self, roots: &[(PathBuf, RecursiveMode)]) {
-            self.diagnostics.validity.store(false, Ordering::Release);
             *crate::shared::sync::lock(&self.diagnostics.failure) = None;
             self.diagnostics
                 .pending_failure
@@ -695,6 +710,42 @@ mod tests {
         );
         cache.rescan(&[(missing, RecursiveMode::Recursive)]);
         assert!(validity.load(Ordering::Acquire));
+        assert_eq!(cache.diagnostics().failure(), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_cache_lookup_is_case_insensitive() {
+        let root = tempfile::tempdir().expect("watch root");
+        let target = root.path().join("Alice").join("BlueSkin");
+        fs::create_dir_all(&target).expect("create target dir");
+
+        let mut cache = WatcherIdentityCache::new();
+        cache.add_path(root.path(), RecursiveMode::Recursive);
+
+        let mixed_case = root.path().join("ALICE").join("blueskin");
+        assert!(
+            cache.cached_file_id(&mixed_case).is_some(),
+            "Windows identity cache lookups must match regardless of path casing"
+        );
+    }
+
+    #[test]
+    fn healthy_rescan_keeps_validity_true_without_premature_invalidation() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        let root = tempfile::tempdir().expect("watch root");
+        fs::create_dir_all(root.path().join("Alice/Skin")).expect("mod dir");
+        let validity = Arc::new(AtomicBool::new(true));
+        let mut cache = WatcherIdentityCache::for_roots(
+            vec![(root.path().to_path_buf(), RecursiveMode::Recursive)],
+            Arc::clone(&validity),
+        );
+        cache.rescan(&[(root.path().to_path_buf(), RecursiveMode::Recursive)]);
+        assert!(
+            validity.load(Ordering::Acquire),
+            "healthy rescan must keep validity true"
+        );
         assert_eq!(cache.diagnostics().failure(), None);
     }
 }

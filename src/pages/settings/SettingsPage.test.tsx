@@ -24,8 +24,17 @@ vi.mock('./components/tabs/LogsTab', () => ({
 vi.mock('./components/tabs/AITab', () => ({
   default: () => <div data-testid="ai-tab">AITab</div>,
 }));
-vi.mock('./components/tabs/IntegrationsTab', () => ({
-  default: () => <div data-testid="integrations-tab">IntegrationsTab</div>,
+vi.mock('./components/tabs/ExtensionsTab', () => ({
+  default: () => <div data-testid="extensions-tab">ExtensionsTab</div>,
+}));
+vi.mock('@/shared/api/tauri/bindings', () => ({
+  commands: {
+    browserOpenExternally: vi.fn().mockResolvedValue(undefined),
+  },
+}));
+vi.mock('@/shared/ui/toast', () => ({
+  useToastStore: (selector: (state: { addToast: ReturnType<typeof vi.fn> }) => unknown) =>
+    selector({ addToast: vi.fn() }),
 }));
 
 // Mock hooks
@@ -81,15 +90,25 @@ describe('SettingsPage (TC-04)', () => {
     expect(screen.getByTestId('games-tab')).toBeInTheDocument();
     expect(screen.queryByTestId('general-tab')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Catalog Assets' }));
-    expect(screen.getByTestId('catalog-tab')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Extensions' }));
+    expect(screen.getByTestId('extensions-tab')).toBeInTheDocument();
 
-    // Click Maintenance
     fireEvent.click(screen.getByRole('button', { name: 'Maintenance' }));
     expect(screen.getByTestId('maintenance-tab')).toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Integrations' }));
-    expect(screen.getByTestId('integrations-tab')).toBeInTheDocument();
+  it('opens Buy me a coffee from the settings sidebar', async () => {
+    const { commands } = await import('@/shared/api/tauri/bindings');
+    render(<SettingsPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Buy me a coffee' }));
+    expect(commands.browserOpenExternally).toHaveBeenCalledWith('https://ko-fi.com/reynalivan');
+  });
+
+  it('redirects legacy logs tab selection to Maintenance', () => {
+    mockSettingsTab = 'logs';
+    render(<SettingsPage />);
+    expect(screen.getByTestId('maintenance-tab')).toBeInTheDocument();
   });
 
   it('provides a compact section picker for mobile layouts', () => {
@@ -108,6 +127,15 @@ describe('SettingsPage (TC-04)', () => {
 
     expect(screen.queryByRole('button', { name: 'Updates' })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Updates' })).not.toBeInTheDocument();
+  });
+
+  it('syncs activeTab when requested settingsTab changes while mounted', () => {
+    const view = render(<SettingsPage />);
+    expect(screen.getByTestId('general-tab')).toBeInTheDocument();
+
+    mockSettingsTab = 'games';
+    view.rerender(<SettingsPage />);
+    expect(screen.getByTestId('games-tab')).toBeInTheDocument();
   });
 
   it('migrates a saved Updates tab selection to General', () => {

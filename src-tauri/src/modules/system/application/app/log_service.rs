@@ -41,9 +41,7 @@ pub fn open_log_folder_service(log_dir: &Path) -> Result<(), AppError> {
 
     #[cfg(not(test))]
     {
-        std::process::Command::new("explorer")
-            .arg(log_dir)
-            .spawn()?;
+        crate::platform::process::reveal_in_file_manager(log_dir)?;
     }
 
     Ok(())

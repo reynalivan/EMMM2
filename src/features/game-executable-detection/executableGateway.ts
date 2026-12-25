@@ -35,3 +35,11 @@ export function discoverExecutables(request: DiscoverGameExecutablesRequest) {
 export function validateExecutable(request: ValidateGameExecutableRequest) {
   return runOnWorker(() => commands.validateGameExecutable(request));
 }
+
+export function resolveLoaderRoot(path: string) {
+  return commands.resolveLoaderRootCmd(path);
+}
+
+export function cancelExecutableDiscovery() {
+  return commands.cancelGameExecutableDiscovery?.()?.catch(() => undefined);
+}

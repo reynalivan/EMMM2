@@ -13,9 +13,18 @@ import { useFolderGridRuntime } from './useFolderGridRuntime';
 import { useFolderGridActions } from './useFolderGridActions';
 import { useFolderGridSelection } from './useFolderGridSelection';
 import { DEFAULT_SOURCE_UNAVAILABLE_MESSAGE } from '@/features/workspace-runtime';
+import type { WorkspaceExplorerNode } from '@/entities/workspace';
 import { useWorkspaceExplorerSelection } from './useWorkspaceExplorerSelection';
 
-export function useFolderGrid(dropTargetRef: RefObject<HTMLDivElement | null>) {
+export type FolderGridDisplayFilter = (
+  folders: WorkspaceExplorerNode[],
+  ancestorDisabledBy: string | null,
+) => WorkspaceExplorerNode[];
+
+export function useFolderGrid(
+  dropTargetRef: RefObject<HTMLDivElement | null>,
+  displayFilter?: FolderGridDisplayFilter,
+) {
   // Selector-scoped: a bare useAppStore() here re-runs the whole grid
   // computation on any write to any slice.
   const {
@@ -70,7 +79,10 @@ export function useFolderGrid(dropTargetRef: RefObject<HTMLDivElement | null>) {
     hasMorePreviousFolders,
     isLoadingMorePreviousFolders,
     loadMorePreviousFolders,
+    setIsPreviousFolderMenuOpen,
+    setPreviousFolderSearch,
     sortedFolders,
+    displayedFolders,
     isLoading,
     isRefreshing,
     isError,
@@ -78,6 +90,8 @@ export function useFolderGrid(dropTargetRef: RefObject<HTMLDivElement | null>) {
     isPlaceholderData,
     isMobile,
     isGridView,
+    isCompactView,
+    isCards3dView,
     parentRef,
     virtualItems,
     totalSize,
@@ -99,6 +113,7 @@ export function useFolderGrid(dropTargetRef: RefObject<HTMLDivElement | null>) {
     sortField,
     sortOrder,
     explorerSearchQuery,
+    displayFilter,
   });
   const loadedExplorerPaths = useMemo(
     () => sortedFolders.map((folder) => folder.path),
@@ -187,7 +202,7 @@ export function useFolderGrid(dropTargetRef: RefObject<HTMLDivElement | null>) {
 
   const { focusedId, handleKeyDown, handleToggleSelection, handleActivateItem } =
     useFolderGridSelection({
-      sortedFolders,
+      sortedFolders: displayedFolders,
       selectedModPath: runtime.state.selectedModPath,
       selection: explorerSelection.selection,
       createAllMatchingCommit: explorerSelection.createAllMatchingCommit,
@@ -204,14 +219,15 @@ export function useFolderGrid(dropTargetRef: RefObject<HTMLDivElement | null>) {
       handleRenameRequest: actions.handleRenameRequest,
     });
 
-  const { isDragging, handleImportFiles } = useFolderGridImport({
-    parentRef,
-    dropTargetRef,
-    activeGameId: activeGame?.id,
-    activeModPath: activeGame?.mod_path,
-    selectedObjectFolderPath,
-    explorerSubPath,
-  });
+  const { isDragging, hoveredImageTargetPath, handleImportFiles, handleDropCoverImageUrl } =
+    useFolderGridImport({
+      parentRef,
+      dropTargetRef,
+      activeGameId: activeGame?.id,
+      activeModPath: activeGame?.mod_path,
+      selectedObjectFolderPath,
+      explorerSubPath,
+    });
 
   const isPathSelected = explorerSelection.isPathSelected;
   const hasSelectedFolderConflict = useMemo(
@@ -228,7 +244,10 @@ export function useFolderGrid(dropTargetRef: RefObject<HTMLDivElement | null>) {
     hasMorePreviousFolders,
     isLoadingMorePreviousFolders,
     loadMorePreviousFolders,
+    setIsPreviousFolderMenuOpen,
+    setPreviousFolderSearch,
     sortedFolders,
+    displayedFolders,
     isLoading,
     isRefreshing,
     isError,
@@ -246,6 +265,8 @@ export function useFolderGrid(dropTargetRef: RefObject<HTMLDivElement | null>) {
     openEnableParentDialog,
     handleToggleEnabledGuarded,
     isGridView,
+    isCompactView,
+    isCards3dView,
     isMobile,
     selectedObjectFolderPath,
     currentPath,
@@ -266,6 +287,7 @@ export function useFolderGrid(dropTargetRef: RefObject<HTMLDivElement | null>) {
     columnCount,
     cardWidth,
     handleNavigate: nav.handleNavigate,
+    handleNavigateToSibling: nav.handleNavigateToSibling,
     handleBreadcrumbClick: nav.handleBreadcrumbClick,
     handleGoHome: nav.handleGoHome,
     setMobilePane,
@@ -297,7 +319,9 @@ export function useFolderGrid(dropTargetRef: RefObject<HTMLDivElement | null>) {
     ...bulk,
     objects,
     isDragging,
+    hoveredImageTargetPath,
     handleImportFiles,
+    handleDropCoverImageUrl,
     isPreviewOpen,
     togglePreview,
     isSwitchPending: actions.isSwitchPending,

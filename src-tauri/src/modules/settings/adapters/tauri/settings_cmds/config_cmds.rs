@@ -2,7 +2,9 @@ use super::*;
 
 pub(super) fn completed_settings_save(
     settings: AppSettings,
-    sync_warning: Option<crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarning>,
+    sync_warning: Option<
+        crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarning,
+    >,
 ) -> SaveSettingsResult {
     SaveSettingsResult {
         settings,
@@ -17,17 +19,17 @@ pub(super) fn hotkey_runtime_inputs_changed(previous: &AppSettings, saved: &AppS
         || saved.hotkeys.prev_preset != previous.hotkeys.prev_preset
         || saved.hotkeys.preset_status_overlay_enabled
             != previous.hotkeys.preset_status_overlay_enabled
-        || saved.keyviewer.enabled != previous.keyviewer.enabled
+        || saved.keyviewer != previous.keyviewer
 }
 
 fn add_runtime_sync_warning(
     current: &mut Option<
-        crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarning,
+        crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarning,
     >,
-    kind: crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarningKind,
+    kind: crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarningKind,
     message: String,
 ) {
-    use crate::modules::reconciliation::application::disk_reconcile::types::{
+    use crate::modules::reconciliation::api::disk_reconcile::types::{
         CommittedMutationSyncWarning, CommittedMutationSyncWarningKind,
     };
 
@@ -49,44 +51,19 @@ fn add_runtime_sync_warning(
 pub(super) fn record_watcher_start_result(
     watcher_start: Result<(), AppError>,
     sync_warning: &mut Option<
-        crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarning,
+        crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarning,
     >,
 ) {
     if let Err(error) = watcher_start {
         log::warn!("Settings changed a runtime root but the watcher could not restart: {error}");
         add_runtime_sync_warning(
             sync_warning,
-            crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarningKind::WatcherUnavailable,
+            crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarningKind::WatcherUnavailable,
             format!(
                 "Settings were committed, but external INI changes will not sync until the Mods watcher restarts: {error}"
             ),
         );
     }
-}
-
-pub(super) fn validate_mods_roots_unchanged(
-    previous: &AppSettings,
-    requested: &AppSettings,
-) -> Result<(), AppError> {
-    crate::modules::settings::application::config::ensure_unique_game_ids(requested)?;
-    for previous_game in &previous.games {
-        let Some(requested_game) = requested
-            .games
-            .iter()
-            .find(|game| game.id == previous_game.id)
-        else {
-            continue;
-        };
-        if crate::shared::path_key::canonical_path_key_for_path(&previous_game.mod_path)
-            != crate::shared::path_key::canonical_path_key_for_path(&requested_game.mod_path)
-        {
-            return Err(AppError::Validation(format!(
-                "Use the Mods directory command to change the Mods root for '{}' safely",
-                previous_game.name
-            )));
-        }
-    }
-    Ok(())
 }
 
 #[specta::specta]
@@ -132,9 +109,9 @@ pub async fn save_settings(
     pool: State<'_, sqlx::SqlitePool>,
     disk_reconcile_state: State<
         '_,
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     >,
-    watcher: State<'_, crate::modules::workspace::application::scanner::watcher::WatcherState>,
+    watcher: State<'_, crate::modules::workspace::api::scanner::watcher::WatcherState>,
 ) -> Result<SaveSettingsResult, AppError> {
     let _activation_guard = disk_reconcile_state.activation_guard().await;
     let previous = state.get_settings();
@@ -143,7 +120,6 @@ pub async fn save_settings(
             "Use the active-game command to change the active game safely".to_string(),
         ));
     }
-    validate_mods_roots_unchanged(&previous, &settings)?;
     let app_data_dir = app.path().app_data_dir().ok();
     for game in &settings.games {
         if !previous.games.iter().any(|existing| existing.id == game.id) {
@@ -155,6 +131,7 @@ pub async fn save_settings(
     }
     let saved = state.save_settings(settings)?;
     crate::modules::system::api::sync_asset_protocol_scope(&app);
+    crate::modules::system::api::tray::sync_tray(&app);
     let active_game_id = saved.active_game_id.as_deref();
     let previous_active = previous
         .active_game()
@@ -170,8 +147,8 @@ pub async fn save_settings(
     let mut sync_warning = None;
     if safety_keywords_changed && !runtime_root_changed {
         if let Some(game_id) = saved.active_game_id.as_deref() {
-            let settlement = crate::modules::reconciliation::application::disk_reconcile::emit::settle_committed_reconcile(
-                crate::modules::reconciliation::application::disk_reconcile::emit::run_full_internal_disk_reconcile(
+            let settlement = crate::modules::reconciliation::api::disk_reconcile::emit::settle_committed_reconcile(
+                crate::modules::reconciliation::api::disk_reconcile::emit::run_full_internal_disk_reconcile(
                     &app,
                     pool.inner(),
                     game_id,
@@ -203,10 +180,6 @@ pub async fn save_settings(
         _ => None,
     };
     if previous.active_game_id.is_some() && saved.active_game_id.is_none() {
-        let disk_reconcile_state = app.state::<
-            crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
-        >();
-        let _activation_guard = disk_reconcile_state.activation_guard().await;
         watcher.invalidate_session();
         *crate::shared::sync::lock(&watcher.watcher) = None;
     } else if runtime_root_changed {
@@ -230,6 +203,7 @@ pub async fn save_settings(
             cause,
         );
     }
+    watcher.prune_inactive_watchers(&saved.games);
     Ok(completed_settings_save(saved, sync_warning))
 }
 
@@ -242,6 +216,33 @@ pub async fn set_auto_close_launcher(
     state.set_auto_close_launcher(enabled)
 }
 
+#[specta::specta]
+#[tauri::command]
+pub async fn set_theme(
+    theme: String,
+    state: State<'_, ConfigService>,
+) -> Result<AppSettings, AppError> {
+    state.set_theme(theme)
+}
+
+#[specta::specta]
+#[tauri::command]
+pub async fn set_language(
+    language: String,
+    state: State<'_, ConfigService>,
+) -> Result<AppSettings, AppError> {
+    state.set_language(language)
+}
+
+#[specta::specta]
+#[tauri::command]
+pub async fn set_display_comfort(
+    comfort: crate::modules::settings::application::config::DisplayComfortConfig,
+    state: State<'_, ConfigService>,
+) -> Result<AppSettings, AppError> {
+    state.set_display_comfort(comfort)
+}
+
 /// Persist explicit diagnostics consent. Opting out clears every queued
 /// aggregate and crash envelope before the setting change is reported as done.
 #[specta::specta]
@@ -249,7 +250,7 @@ pub async fn set_auto_close_launcher(
 pub async fn set_telemetry_enabled(
     enabled: bool,
     state: State<'_, ConfigService>,
-    telemetry: State<'_, crate::modules::system::application::telemetry::TelemetryStore>,
+    telemetry: State<'_, crate::modules::system::api::telemetry::TelemetryStore>,
 ) -> Result<AppSettings, AppError> {
     persist_telemetry_consent(enabled, state.inner(), telemetry.inner()).await
 }
@@ -257,7 +258,7 @@ pub async fn set_telemetry_enabled(
 pub(crate) async fn persist_telemetry_consent(
     enabled: bool,
     state: &ConfigService,
-    telemetry: &crate::modules::system::application::telemetry::TelemetryStore,
+    telemetry: &crate::modules::system::api::telemetry::TelemetryStore,
 ) -> Result<AppSettings, AppError> {
     let change = telemetry.begin_consent_change(enabled).await;
     if !enabled {

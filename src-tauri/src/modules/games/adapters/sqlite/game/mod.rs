@@ -1,10 +1,9 @@
 use serde::{Deserialize, Serialize};
-use sqlx::{Executor, QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
+use sqlx::{Executor, QueryBuilder, Row, Sqlite, SqliteConnection, SqlitePool};
 
 use crate::modules::games::domain::models::GameType;
 
 /// Game configuration row stored in the `games` table.
-/// Uses the extended columns from migration 012.
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct GameRow {
     pub id: String,
@@ -19,18 +18,19 @@ pub struct GameRow {
     pub launch_mode: String,
     pub xxmi_launcher_exe: Option<String>,
     pub launch_args: Option<String>,
+    #[serde(default)]
+    pub pre_launch_json: Option<String>,
 }
 
 // ── Games CRUD ──────────────────────────────────────────────
 
 /// Get all configured games.
 pub async fn get_all_games(pool: &SqlitePool) -> Result<Vec<GameRow>, sqlx::Error> {
-    let rows = sqlx::query_as!(
-        GameRow,
+    let rows = sqlx::query(
         r#"SELECT
             id,
             name,
-            game_type AS "game_type: GameType",
+            game_type,
             path,
             mods_path,
             ready_to_move_path,
@@ -39,13 +39,36 @@ pub async fn get_all_games(pool: &SqlitePool) -> Result<Vec<GameRow>, sqlx::Erro
             loader_exe,
             launch_mode,
             xxmi_launcher_exe,
-            launch_args
+            launch_args,
+            pre_launch_json
         FROM games
-        ORDER BY name"#
+        ORDER BY name"#,
     )
     .fetch_all(pool)
     .await?;
-    Ok(rows)
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let gt_raw: i64 = r.try_get("game_type")?;
+        let Some(game_type) = GameType::from_repr(gt_raw as i32) else {
+            continue;
+        };
+        out.push(GameRow {
+            id: r.try_get("id")?,
+            name: r.try_get("name")?,
+            game_type,
+            path: r.try_get("path")?,
+            mods_path: r.try_get("mods_path")?,
+            ready_to_move_path: r.try_get("ready_to_move_path")?,
+            game_exe: r.try_get("game_exe")?,
+            launcher_path: r.try_get("launcher_path")?,
+            loader_exe: r.try_get("loader_exe")?,
+            launch_mode: r.try_get("launch_mode")?,
+            xxmi_launcher_exe: r.try_get("xxmi_launcher_exe")?,
+            launch_args: r.try_get("launch_args")?,
+            pre_launch_json: r.try_get("pre_launch_json").ok().flatten(),
+        });
+    }
+    Ok(out)
 }
 
 /// Upsert a game row.
@@ -59,9 +82,9 @@ pub async fn upsert_game<'e, E>(executor: E, game: &GameRow) -> Result<(), sqlx:
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    sqlx::query!(
-        "INSERT INTO games (id, name, game_type, path, mods_path, ready_to_move_path, game_exe, launcher_path, loader_exe, launch_mode, xxmi_launcher_exe, launch_args, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    sqlx::query(
+        "INSERT INTO games (id, name, game_type, path, mods_path, ready_to_move_path, game_exe, launcher_path, loader_exe, launch_mode, xxmi_launcher_exe, launch_args, pre_launch_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
          ON CONFLICT(id) DO UPDATE SET
            name = excluded.name,
            game_type = excluded.game_type,
@@ -73,20 +96,22 @@ where
            loader_exe = excluded.loader_exe,
            launch_mode = excluded.launch_mode,
            xxmi_launcher_exe = excluded.xxmi_launcher_exe,
-           launch_args = excluded.launch_args",
-        game.id,
-        game.name,
-        game.game_type,
-        game.path,
-        game.mods_path,
-        game.ready_to_move_path,
-        game.game_exe,
-        game.launcher_path,
-        game.loader_exe,
-        game.launch_mode,
-        game.xxmi_launcher_exe,
-        game.launch_args,
+           launch_args = excluded.launch_args,
+           pre_launch_json = excluded.pre_launch_json",
     )
+    .bind(&game.id)
+    .bind(&game.name)
+    .bind(game.game_type as i32)
+    .bind(&game.path)
+    .bind(&game.mods_path)
+    .bind(&game.ready_to_move_path)
+    .bind(&game.game_exe)
+    .bind(&game.launcher_path)
+    .bind(&game.loader_exe)
+    .bind(&game.launch_mode)
+    .bind(&game.xxmi_launcher_exe)
+    .bind(&game.launch_args)
+    .bind(&game.pre_launch_json)
     .execute(executor)
     .await?;
     Ok(())
@@ -109,7 +134,25 @@ pub async fn delete_games_by_ids(
         }
     }
     query.push(")");
-    query.build().execute(connection).await?;
+    query.build().execute(&mut *connection).await?;
+
+    // Clean up cache tables that do not carry FK cascades to `games`.
+    for table in [
+        "mod_keybindings_cache",
+        "mod_conflict_hashes_cache",
+        "mod_shaderfixes_files",
+    ] {
+        let mut cleanup =
+            QueryBuilder::<Sqlite>::new(format!("DELETE FROM {table} WHERE game_id IN ("));
+        {
+            let mut separated = cleanup.separated(", ");
+            for id in removed_ids {
+                separated.push_bind(id);
+            }
+        }
+        cleanup.push(")");
+        cleanup.build().execute(&mut *connection).await?;
+    }
     Ok(())
 }
 
@@ -177,6 +220,80 @@ struct ReadyToMoveConfig {
 impl From<ReadyToMoveConfig> for (String, Option<String>) {
     fn from(value: ReadyToMoveConfig) -> Self {
         (value.name, value.ready_to_move_path)
+    }
+}
+
+pub async fn get_tool_blacklist_json(
+    pool: &SqlitePool,
+    game_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT tool_blacklist_json FROM games WHERE id = ?")
+        .bind(game_id)
+        .fetch_optional(pool)
+        .await
+        .map(|opt| opt.flatten())
+}
+
+#[allow(dead_code)]
+pub async fn set_tool_blacklist_json(
+    pool: &SqlitePool,
+    game_id: &str,
+    encoded: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE games SET tool_blacklist_json = ? WHERE id = ?")
+        .bind(encoded)
+        .bind(game_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Atomically toggle one normalized entry in a game's `tool_blacklist_json` array
+/// inside a `BEGIN IMMEDIATE` transaction to prevent lost updates on concurrent clicks.
+pub async fn toggle_tool_blacklist_entry(
+    pool: &SqlitePool,
+    game_id: &str,
+    normalized_path: &str,
+    blacklisted: bool,
+    max_entries: usize,
+) -> Result<Vec<String>, sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+    let outcome = async {
+        let raw: Option<Option<String>> =
+            sqlx::query_scalar("SELECT tool_blacklist_json FROM games WHERE id = ?")
+                .bind(game_id)
+                .fetch_optional(&mut *conn)
+                .await?;
+        let mut list: Vec<String> = raw
+            .flatten()
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_default();
+        list.retain(|entry| {
+            entry.trim().replace('\\', "/").to_ascii_lowercase() != normalized_path
+        });
+        if blacklisted && !normalized_path.is_empty() && list.len() < max_entries {
+            list.push(normalized_path.to_string());
+        }
+        let encoded = serde_json::to_string(&list).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+        sqlx::query("UPDATE games SET tool_blacklist_json = ? WHERE id = ?")
+            .bind(&encoded)
+            .bind(game_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok::<Vec<String>, sqlx::Error>(list)
+    }
+    .await;
+    match outcome {
+        Ok(list) => {
+            sqlx::query("COMMIT").execute(&mut *conn).await?;
+            Ok(list)
+        }
+        Err(err) => {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            Err(err)
+        }
     }
 }
 

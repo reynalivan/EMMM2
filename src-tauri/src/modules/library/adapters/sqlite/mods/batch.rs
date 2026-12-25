@@ -189,7 +189,7 @@ mod tests {
                 &crate::test_utils::TestGameFixture {
                     id: game_id,
                     name: game_id,
-                    game_type: crate::modules::games::domain::models::GameType::Gimi,
+                    game_type: crate::modules::games::api::domain::models::GameType::Gimi,
                     path: mods_path,
                     mods_path: Some(mods_path),
                 },
@@ -210,7 +210,7 @@ mod tests {
                     object_id: None,
                     actual_name: id,
                     folder_path: if id == "a-two" { "Two" } else { "One" },
-                    status: crate::modules::games::domain::models::ItemStatus::Enabled,
+                    status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
                     is_safe: true,
                     object_type: Some("Other"),
                     mods_path: Some(mods_path),

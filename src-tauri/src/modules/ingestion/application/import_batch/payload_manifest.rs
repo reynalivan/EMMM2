@@ -60,19 +60,31 @@ pub fn sha256_file(path: &Path, cancel_token: Option<&AtomicBool>) -> Result<Str
     sha256_reader(BufReader::new(file), cancel_token)
 }
 
-pub fn validate_import_payload_tree(
+fn walk_manifest_files(
     root: &Path,
+    label: &str,
     cancel_token: Option<&AtomicBool>,
+    mut visit: impl FnMut(&walkdir::DirEntry, &Path) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
     let root = root.canonicalize().map_err(|error| {
         AppError::Validation(format!(
-            "import payload: selected folder '{}' is unavailable: {error}",
+            "{label}: selected {} '{}' is unavailable: {error}",
+            if label == "import payload" {
+                "folder"
+            } else {
+                "root"
+            },
             root.display()
         ))
     })?;
     if !root.is_dir() {
         return Err(AppError::Validation(format!(
-            "import payload: selected path is not a folder: {}",
+            "{label}: selected {} is not a folder: {}",
+            if label == "import payload" {
+                "path"
+            } else {
+                "root"
+            },
             root.display()
         )));
     }
@@ -81,35 +93,58 @@ pub fn validate_import_payload_tree(
         check_cancelled(cancel_token)?;
         let entry = entry.map_err(|error| {
             AppError::Io(format!(
-                "import payload: could not read '{}': {error}",
+                "{label}: could not read '{}': {error}",
                 root.display()
             ))
         })?;
-        if entry.path() == root || entry.file_type().is_dir() {
+        if entry.path() == root {
             continue;
         }
-        if entry.file_type().is_symlink() {
-            return Err(AppError::Security(format!(
-                "import payload: symbolic link is not allowed: {}",
-                entry.path().display()
-            )));
-        }
-        if !entry.file_type().is_file() {
-            return Err(AppError::Validation(format!(
-                "import payload: unsupported filesystem entry: {}",
-                entry.path().display()
-            )));
-        }
-        let relative = entry.path().strip_prefix(&root).map_err(|error| {
-            AppError::Security(format!(
-                "import payload: entry escaped its root '{}': {error}",
+        let link_meta = std::fs::symlink_metadata(entry.path()).map_err(|error| {
+            AppError::Io(format!(
+                "{label}: could not read metadata for '{}': {error}",
                 entry.path().display()
             ))
         })?;
-        let relative_path = normalized_relative_path(relative)?;
-        validate_import_payload_file(&relative_path)?;
+        if crate::platform::fs::file_utils::is_reparse_or_symlink(&link_meta) {
+            return Err(AppError::Security(format!(
+                "{label}: symbolic link or reparse point is not allowed: {}",
+                entry.path().display()
+            )));
+        }
+        if entry.file_type().is_dir() {
+            continue;
+        }
+        if !entry.file_type().is_file() {
+            return Err(AppError::Validation(format!(
+                "{label}: unsupported filesystem entry: {}",
+                entry.path().display()
+            )));
+        }
+        visit(&entry, &root)?;
     }
     Ok(())
+}
+
+pub fn validate_import_payload_tree(
+    root: &Path,
+    cancel_token: Option<&AtomicBool>,
+) -> Result<(), AppError> {
+    walk_manifest_files(
+        root,
+        "import payload",
+        cancel_token,
+        |entry, canonical_root| {
+            let relative = entry.path().strip_prefix(canonical_root).map_err(|error| {
+                AppError::Security(format!(
+                    "import payload: entry escaped its root '{}': {error}",
+                    entry.path().display()
+                ))
+            })?;
+            let relative_path = normalized_relative_path(relative)?;
+            validate_import_payload_file(&relative_path)
+        },
+    )
 }
 
 pub fn build_payload_manifest(
@@ -134,75 +169,43 @@ fn build_payload_manifest_inner(
     cancel_token: Option<&AtomicBool>,
     validate_import_payload: bool,
 ) -> Result<PayloadManifest, AppError> {
-    let root = root.canonicalize().map_err(|error| {
-        AppError::Validation(format!(
-            "payload_manifest: selected root '{}' is unavailable: {error}",
-            root.display()
-        ))
-    })?;
-    if !root.is_dir() {
-        return Err(AppError::Validation(format!(
-            "payload_manifest: selected root is not a folder: {}",
-            root.display()
-        )));
-    }
-
     let mut files = Vec::new();
     let mut total_size_bytes = 0_u64;
-    for entry in WalkDir::new(&root).follow_links(false).sort_by_file_name() {
-        check_cancelled(cancel_token)?;
-        let entry = entry.map_err(|error| {
-            AppError::Io(format!(
-                "payload_manifest: could not read '{}': {error}",
-                root.display()
-            ))
-        })?;
-        if entry.path() == root {
-            continue;
-        }
-        if entry.file_type().is_symlink() {
-            return Err(AppError::Security(format!(
-                "payload_manifest: symbolic link is not allowed: {}",
-                entry.path().display()
-            )));
-        }
-        if entry.file_type().is_dir() {
-            continue;
-        }
-        if !entry.file_type().is_file() {
-            return Err(AppError::Validation(format!(
-                "payload_manifest: unsupported filesystem entry: {}",
-                entry.path().display()
-            )));
-        }
-        let relative = entry.path().strip_prefix(&root).map_err(|error| {
-            AppError::Security(format!(
-                "payload_manifest: entry escaped its root '{}': {error}",
-                entry.path().display()
-            ))
-        })?;
-        let relative_path = normalized_relative_path(relative)?;
-        if validate_import_payload {
-            validate_import_payload_file(&relative_path)?;
-        }
-        let size_bytes = entry
-            .metadata()
-            .map_err(|error| {
-                AppError::Io(format!(
-                    "payload_manifest: could not read metadata for '{}': {error}",
+    walk_manifest_files(
+        root,
+        "payload_manifest",
+        cancel_token,
+        |entry, canonical_root| {
+            let relative = entry.path().strip_prefix(canonical_root).map_err(|error| {
+                AppError::Security(format!(
+                    "payload_manifest: entry escaped its root '{}': {error}",
                     entry.path().display()
                 ))
-            })?
-            .len();
-        total_size_bytes = total_size_bytes.checked_add(size_bytes).ok_or_else(|| {
-            AppError::Validation("payload_manifest: total size overflow".to_string())
-        })?;
-        files.push(PayloadManifestFile {
-            relative_path,
-            size_bytes: size_bytes.to_string(),
-            sha256: sha256_file(entry.path(), cancel_token)?,
-        });
-    }
+            })?;
+            let relative_path = normalized_relative_path(relative)?;
+            if validate_import_payload {
+                validate_import_payload_file(&relative_path)?;
+            }
+            let size_bytes = entry
+                .metadata()
+                .map_err(|error| {
+                    AppError::Io(format!(
+                        "payload_manifest: could not read metadata for '{}': {error}",
+                        entry.path().display()
+                    ))
+                })?
+                .len();
+            total_size_bytes = total_size_bytes.checked_add(size_bytes).ok_or_else(|| {
+                AppError::Validation("payload_manifest: total size overflow".to_string())
+            })?;
+            files.push(PayloadManifestFile {
+                relative_path,
+                size_bytes: size_bytes.to_string(),
+                sha256: sha256_file(entry.path(), cancel_token)?,
+            });
+            Ok(())
+        },
+    )?;
     files.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
     let content_sha256 = manifest_hash(&files);
     let file_count = u32::try_from(files.len()).map_err(|_| {
@@ -218,9 +221,11 @@ fn build_payload_manifest_inner(
 }
 
 fn validate_import_payload_file(relative_path: &str) -> Result<(), AppError> {
-    if let Some(extension) =
-        crate::shared::payload_security::blocked_mod_payload_extension(Path::new(relative_path))
-    {
+    let path = Path::new(relative_path);
+    if crate::shared::payload_security::is_ignorable_mod_helper_script(path) {
+        return Ok(());
+    }
+    if let Some(extension) = crate::shared::payload_security::blocked_mod_payload_extension(path) {
         return Err(AppError::Security(format!(
             "Mod folders cannot contain executable or script files (.{}): {}",
             extension, relative_path
@@ -233,46 +238,9 @@ pub fn payload_manifest_metadata(
     root: &Path,
     cancel_token: Option<&AtomicBool>,
 ) -> Result<PayloadManifestMetadata, AppError> {
-    let root = root.canonicalize().map_err(|error| {
-        AppError::Validation(format!(
-            "payload_manifest: selected root '{}' is unavailable: {error}",
-            root.display()
-        ))
-    })?;
-    if !root.is_dir() {
-        return Err(AppError::Validation(format!(
-            "payload_manifest: selected root is not a folder: {}",
-            root.display()
-        )));
-    }
     let mut file_count = 0_u32;
     let mut total_size_bytes = 0_u64;
-    for entry in WalkDir::new(&root).follow_links(false).sort_by_file_name() {
-        check_cancelled(cancel_token)?;
-        let entry = entry.map_err(|error| {
-            AppError::Io(format!(
-                "payload_manifest: could not read '{}': {error}",
-                root.display()
-            ))
-        })?;
-        if entry.path() == root {
-            continue;
-        }
-        if entry.file_type().is_symlink() {
-            return Err(AppError::Security(format!(
-                "payload_manifest: symbolic link is not allowed: {}",
-                entry.path().display()
-            )));
-        }
-        if entry.file_type().is_dir() {
-            continue;
-        }
-        if !entry.file_type().is_file() {
-            return Err(AppError::Validation(format!(
-                "payload_manifest: unsupported filesystem entry: {}",
-                entry.path().display()
-            )));
-        }
+    walk_manifest_files(root, "payload_manifest", cancel_token, |entry, _| {
         file_count = file_count.checked_add(1).ok_or_else(|| {
             AppError::Validation("payload_manifest: file count exceeds supported limit".to_string())
         })?;
@@ -291,7 +259,8 @@ pub fn payload_manifest_metadata(
             .ok_or_else(|| {
                 AppError::Validation("payload_manifest: total size overflow".to_string())
             })?;
-    }
+        Ok(())
+    })?;
     Ok(PayloadManifestMetadata {
         file_count,
         total_size_bytes: total_size_bytes.to_string(),

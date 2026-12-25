@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { WorkspaceCapabilities, WorkspaceExplorerNode } from '@/entities/workspace';
 import { buildModContextMenuItems } from './modContextMenuPolicy';
 
@@ -57,23 +57,88 @@ describe('buildModContextMenuItems', () => {
     },
   );
 
-  it('shows the experimental Mod Viewer label only when the shared handler marks it experimental', () => {
-    const normalItems = buildModContextMenuItems(translate, baseFolder, {
+  it('keeps generic custom tool actions visible when folder can open in explorer', () => {
+    const items = buildModContextMenuItems(translate, baseFolder, {
       ...handlers,
-      openModViewer: () => undefined,
-    });
-    const experimentalItems = buildModContextMenuItems(translate, baseFolder, {
-      ...handlers,
-      openModViewer: () => undefined,
-      modViewerExperimental: true,
+      customTools: [{ id: 'tool-1', name: 'My Tool' }],
+      onRunCustomTool: () => undefined,
     });
 
-    expect(normalItems.find((item) => item.id === 'open-mod-viewer')?.hidden).toBe(false);
-    expect(normalItems.find((item) => item.id === 'open-mod-viewer')?.label).toBe(
-      'context.open_mod_viewer',
+    expect(items.find((item) => item.id === 'custom-tool-tool-1')?.hidden).toBe(false);
+  });
+
+  it('shows navigate-mod-pack for ModPackRoot even when can_navigate is false', () => {
+    const items = buildModContextMenuItems(
+      translate,
+      { ...baseFolder, node_type: 'ModPackRoot', can_navigate: false },
+      { ...handlers, navigateModPack: () => undefined },
     );
-    expect(experimentalItems.find((item) => item.id === 'open-mod-viewer')?.label).toBe(
-      'context.open_mod_viewer_experimental',
+
+    const navigateItem = items.find((item) => item.id === 'navigate-mod-pack');
+    expect(navigateItem).toBeDefined();
+    expect(navigateItem?.hidden).toBe(false);
+  });
+
+  it('shows inspect-conflicts only when an inspect handler is supplied', () => {
+    const hiddenItems = buildModContextMenuItems(translate, baseFolder, handlers);
+    expect(hiddenItems.find((item) => item.id === 'inspect-conflicts')?.hidden).toBe(true);
+
+    const visibleItems = buildModContextMenuItems(translate, baseFolder, {
+      ...handlers,
+      inspectConflicts: () => undefined,
+    });
+    expect(visibleItems.find((item) => item.id === 'inspect-conflicts')?.hidden).toBe(false);
+  });
+
+  it('includes detected code editors when explorer open capability is allowed', () => {
+    const openCodeEditor = vi.fn();
+    const items = buildModContextMenuItems(translate, baseFolder, {
+      ...handlers,
+      detectedCodeEditors: [{ id: 'vs_code', label: 'VS Code', executable: 'C:/Tools/Code.exe' }],
+      openCodeEditor,
+    });
+
+    const editorItem = items.find((item) => item.id === 'open-code-editor-vs_code');
+    expect(editorItem).toBeDefined();
+    editorItem?.onClick();
+    expect(openCodeEditor).toHaveBeenCalledWith('vs_code');
+
+    const blockedItems = buildModContextMenuItems(
+      translate,
+      {
+        ...baseFolder,
+        capabilities: { ...baseFolder.capabilities, can_open_in_explorer: false },
+      },
+      {
+        ...handlers,
+        detectedCodeEditors: [{ id: 'vs_code', label: 'VS Code', executable: 'C:/Tools/Code.exe' }],
+        openCodeEditor,
+      },
     );
+    expect(blockedItems.find((item) => item.id === 'open-code-editor-vs_code')).toBeUndefined();
+  });
+
+  it('shows glossy-skin action only when handler is supplied and folder can open in explorer', () => {
+    const hiddenItems = buildModContextMenuItems(translate, baseFolder, handlers);
+    expect(hiddenItems.find((item) => item.id === 'glossy-skin')?.hidden).toBe(true);
+
+    const visibleItems = buildModContextMenuItems(translate, baseFolder, {
+      ...handlers,
+      openGlossySkin: () => undefined,
+    });
+    expect(visibleItems.find((item) => item.id === 'glossy-skin')?.hidden).toBe(false);
+
+    const blockedItems = buildModContextMenuItems(
+      translate,
+      {
+        ...baseFolder,
+        capabilities: { ...baseFolder.capabilities, can_open_in_explorer: false },
+      },
+      {
+        ...handlers,
+        openGlossySkin: () => undefined,
+      },
+    );
+    expect(blockedItems.find((item) => item.id === 'glossy-skin')?.hidden).toBe(true);
   });
 });

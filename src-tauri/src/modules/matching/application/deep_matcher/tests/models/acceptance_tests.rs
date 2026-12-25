@@ -356,3 +356,60 @@ fn test_object_type_mismatch_penalty_applies_when_context_exists() {
     assert_eq!(stage.status, MatchStatus::NeedsReview);
     assert_eq!(stage.best.expect("best").object_type, "Weapon");
 }
+
+#[test]
+fn test_weak_one_token_secondary_does_not_force_pack_review() {
+    let db = MasterDb::new(vec![
+        db_entry("Alpha Hero", &["alphaprime"], "Character"),
+        db_entry("Beta Hero", &["betaprime"], "Character"),
+    ]);
+    let states: HashMap<usize, ScoreState> = [
+        (
+            0,
+            score_state(
+                42.0,
+                vec![
+                    Reason::HashOverlap {
+                        overlap: 2,
+                        unique_overlap: 1,
+                    },
+                    Reason::AliasStrict {
+                        alias: "alphaprime".to_string(),
+                    },
+                ],
+            ),
+        ),
+        (
+            1,
+            score_state(
+                10.0,
+                vec![Reason::IniSectionToken {
+                    token: "hero".to_string(),
+                }],
+            ),
+        ),
+    ]
+    .into_iter()
+    .collect();
+
+    let buckets_with_ini = buckets(&[], &[], &["hero"], &[]);
+    let stage = try_stage_accept(
+        &db,
+        &states,
+        &empty_signals(),
+        &buckets_with_ini,
+        None,
+        &StageAcceptConfig {
+            mode: MatchMode::FullScoring,
+            threshold: 12.0,
+            margin: 4.0,
+            review_min_score: 10.0,
+            top_k: 5,
+            best_confidence: Confidence::High,
+        },
+    )
+    .expect("stage decision");
+
+    assert_eq!(stage.status, MatchStatus::AutoMatched);
+    assert_eq!(stage.best.expect("best").name, "Alpha Hero");
+}

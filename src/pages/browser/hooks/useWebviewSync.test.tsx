@@ -1,4 +1,4 @@
-import { render, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserTab } from '@/entities/browser';
@@ -23,9 +23,16 @@ const inactiveWebview = vi.hoisted(() => ({
 }));
 
 const getByLabel = vi.hoisted(() => vi.fn());
+const captureTabPreview = vi.hoisted(() => vi.fn().mockResolvedValue('data:image/jpeg;base64,AAA'));
 
 vi.mock('@tauri-apps/api/webview', () => ({
   Webview: { getByLabel },
+}));
+
+vi.mock('@/shared/api/tauri/bindings', () => ({
+  commands: {
+    browserCaptureTabPreview: (...args: unknown[]) => captureTabPreview(...args),
+  },
 }));
 
 vi.mock('@/shared/lib/appMode', () => ({
@@ -54,9 +61,25 @@ function SurfaceHarness({
   activeTabId?: string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  useWebviewSync(containerRef, tabs, activeTabId, presentation);
+  const { snapshotUrl, snapshotTabId } = useWebviewSync(
+    containerRef,
+    tabs,
+    activeTabId,
+    presentation,
+  );
 
-  return <div ref={containerRef} />;
+  return (
+    <div ref={containerRef}>
+      {snapshotUrl && (
+        <img
+          data-testid="freeze-snapshot"
+          data-tab-id={snapshotTabId ?? ''}
+          src={snapshotUrl}
+          alt=""
+        />
+      )}
+    </div>
+  );
 }
 
 function setContainerRect(rect: Partial<DOMRect>) {
@@ -76,6 +99,7 @@ function setContainerRect(rect: Partial<DOMRect>) {
 describe('useWebviewSync', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    captureTabPreview.mockResolvedValue('data:image/jpeg;base64,AAA');
     getByLabel.mockImplementation((label: string) =>
       Promise.resolve(label === tab.id ? webview : inactiveWebview),
     );
@@ -90,7 +114,9 @@ describe('useWebviewSync', () => {
   it('keeps the webview visible without stealing focus while DOM browser UI is active', async () => {
     expect(isDemoMode).toBe(false);
     render(
-      <SurfaceHarness presentation={{ visibility: 'visible', focus: 'dom', leftInsetPx: 240 }} />,
+      <SurfaceHarness
+        presentation={{ visibility: 'visible', focus: 'dom', freezeSurface: false }}
+      />,
     );
 
     await waitFor(() => expect(webview.show).toHaveBeenCalledOnce());
@@ -104,7 +130,7 @@ describe('useWebviewSync', () => {
   it('positions, shows, and focuses only the active webview in normal browser mode', async () => {
     render(
       <SurfaceHarness
-        presentation={{ visibility: 'visible', focus: 'browser', leftInsetPx: 0 }}
+        presentation={{ visibility: 'visible', focus: 'browser', freezeSurface: false }}
         tabs={[tab, inactiveTab]}
       />,
     );
@@ -119,10 +145,43 @@ describe('useWebviewSync', () => {
     expect(inactiveWebview.setFocus).not.toHaveBeenCalled();
   });
 
+  it('captures a freeze-frame snapshot before hiding and clears it after restoring', async () => {
+    const { rerender } = render(
+      <SurfaceHarness
+        presentation={{ visibility: 'visible', focus: 'browser', freezeSurface: false }}
+      />,
+    );
+
+    await waitFor(() => expect(webview.show).toHaveBeenCalledOnce());
+
+    rerender(
+      <SurfaceHarness presentation={{ visibility: 'hidden', focus: 'dom', freezeSurface: true }} />,
+    );
+
+    await waitFor(() => expect(webview.hide).toHaveBeenCalledOnce());
+    expect(captureTabPreview).toHaveBeenCalledWith(tab.id);
+    expect(screen.getByTestId('freeze-snapshot')).toHaveAttribute(
+      'src',
+      'data:image/jpeg;base64,AAA',
+    );
+
+    vi.clearAllMocks();
+    rerender(
+      <SurfaceHarness
+        presentation={{ visibility: 'visible', focus: 'browser', freezeSurface: false }}
+      />,
+    );
+
+    await waitFor(() => expect(webview.show).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.queryByTestId('freeze-snapshot')).not.toBeInTheDocument());
+  });
+
   it('restores native content without taking focus when EMMM is in the background', async () => {
     vi.mocked(document.hasFocus).mockReturnValue(false);
     render(
-      <SurfaceHarness presentation={{ visibility: 'visible', focus: 'browser', leftInsetPx: 0 }} />,
+      <SurfaceHarness
+        presentation={{ visibility: 'visible', focus: 'browser', freezeSurface: false }}
+      />,
     );
     await waitFor(() => expect(webview.show).toHaveBeenCalledOnce());
     expect(webview.setFocus).not.toHaveBeenCalled();
@@ -132,7 +191,9 @@ describe('useWebviewSync', () => {
     const { rerender } = render(
       <>
         <input aria-label="Browser address" />
-        <SurfaceHarness presentation={{ visibility: 'hidden', focus: 'dom', leftInsetPx: 0 }} />
+        <SurfaceHarness
+          presentation={{ visibility: 'hidden', focus: 'dom', freezeSurface: true }}
+        />
       </>,
     );
     await waitFor(() => expect(webview.hide).toHaveBeenCalled());
@@ -143,7 +204,7 @@ describe('useWebviewSync', () => {
       <>
         <input aria-label="Browser address" />
         <SurfaceHarness
-          presentation={{ visibility: 'visible', focus: 'browser', leftInsetPx: 0 }}
+          presentation={{ visibility: 'visible', focus: 'browser', freezeSurface: false }}
         />
       </>,
     );
@@ -154,14 +215,18 @@ describe('useWebviewSync', () => {
 
   it('keeps a live webview mounted when browser chrome takes DOM focus', async () => {
     const { rerender } = render(
-      <SurfaceHarness presentation={{ visibility: 'visible', focus: 'browser', leftInsetPx: 0 }} />,
+      <SurfaceHarness
+        presentation={{ visibility: 'visible', focus: 'browser', freezeSurface: false }}
+      />,
     );
 
     await waitFor(() => expect(webview.setFocus).toHaveBeenCalledOnce());
 
     vi.clearAllMocks();
     rerender(
-      <SurfaceHarness presentation={{ visibility: 'visible', focus: 'dom', leftInsetPx: 0 }} />,
+      <SurfaceHarness
+        presentation={{ visibility: 'visible', focus: 'dom', freezeSurface: false }}
+      />,
     );
 
     await waitFor(() => expect(webview.show).toHaveBeenCalledOnce());
@@ -171,7 +236,9 @@ describe('useWebviewSync', () => {
 
     vi.clearAllMocks();
     rerender(
-      <SurfaceHarness presentation={{ visibility: 'visible', focus: 'browser', leftInsetPx: 0 }} />,
+      <SurfaceHarness
+        presentation={{ visibility: 'visible', focus: 'browser', freezeSurface: false }}
+      />,
     );
 
     await waitFor(() => expect(webview.setFocus).toHaveBeenCalledOnce());
@@ -180,11 +247,69 @@ describe('useWebviewSync', () => {
     expect(webview.hide).not.toHaveBeenCalled();
   });
 
+  it('clears the stale snapshot when switching tabs while already frozen', async () => {
+    const { rerender } = render(
+      <SurfaceHarness
+        presentation={{ visibility: 'visible', focus: 'browser', freezeSurface: false }}
+        tabs={[tab, inactiveTab]}
+        activeTabId={tab.id}
+      />,
+    );
+
+    await waitFor(() => expect(webview.show).toHaveBeenCalledOnce());
+
+    rerender(
+      <SurfaceHarness
+        presentation={{ visibility: 'hidden', focus: 'dom', freezeSurface: true }}
+        tabs={[tab, inactiveTab]}
+        activeTabId={tab.id}
+      />,
+    );
+
+    await waitFor(() => expect(webview.hide).toHaveBeenCalledOnce());
+    expect(screen.getByTestId('freeze-snapshot')).toBeInTheDocument();
+
+    rerender(
+      <SurfaceHarness
+        presentation={{ visibility: 'hidden', focus: 'dom', freezeSurface: true }}
+        tabs={[tab, inactiveTab]}
+        activeTabId={inactiveTab.id}
+      />,
+    );
+
+    await waitFor(() => expect(screen.queryByTestId('freeze-snapshot')).not.toBeInTheDocument());
+  });
+
+  it('captures the departing visible tab when right-clicking an inactive tab simultaneously', async () => {
+    const { rerender } = render(
+      <SurfaceHarness
+        presentation={{ visibility: 'visible', focus: 'browser', freezeSurface: false }}
+        tabs={[tab, inactiveTab]}
+        activeTabId={tab.id}
+      />,
+    );
+
+    await waitFor(() => expect(webview.show).toHaveBeenCalledOnce());
+
+    rerender(
+      <SurfaceHarness
+        presentation={{ visibility: 'hidden', focus: 'dom', freezeSurface: true }}
+        tabs={[tab, inactiveTab]}
+        activeTabId={inactiveTab.id}
+      />,
+    );
+
+    await waitFor(() => expect(captureTabPreview).toHaveBeenCalledWith(tab.id));
+    expect(screen.getByTestId('freeze-snapshot')).toHaveAttribute('data-tab-id', tab.id);
+  });
+
   it('hides native webviews even when the browser container has no dimensions', async () => {
     setContainerRect({ left: 0, top: 0, width: 0, height: 0 });
 
     render(
-      <SurfaceHarness presentation={{ visibility: 'hidden', focus: 'dom', leftInsetPx: 0 }} />,
+      <SurfaceHarness
+        presentation={{ visibility: 'hidden', focus: 'dom', freezeSurface: false }}
+      />,
     );
 
     await waitFor(() => expect(webview.hide).toHaveBeenCalledOnce());

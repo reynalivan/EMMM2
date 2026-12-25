@@ -6,7 +6,10 @@ pub(crate) async fn bulk_delete_mods_from_snapshot(
     config: State<'_, ConfigService>,
     pool: tauri::State<'_, sqlx::SqlitePool>,
     state: tauri::State<'_, WatcherState>,
-    disk_reconcile: State<'_, crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState>,
+    disk_reconcile: State<
+        '_,
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
+    >,
     op_lock: State<'_, MutationCoordinator>,
     cancel_state: State<'_, BulkCancelState>,
     game_id: String,
@@ -36,7 +39,10 @@ async fn bulk_delete_mods_impl(
     config: State<'_, ConfigService>,
     pool: tauri::State<'_, sqlx::SqlitePool>,
     state: tauri::State<'_, WatcherState>,
-    disk_reconcile: State<'_, crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState>,
+    disk_reconcile: State<
+        '_,
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
+    >,
     op_lock: State<'_, MutationCoordinator>,
     cancel_state: State<'_, BulkCancelState>,
     game_id: String,
@@ -78,7 +84,7 @@ async fn bulk_delete_mods_impl(
         .iter()
         .map(|path| path.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
-    crate::modules::reconciliation::application::disk_reconcile::emit::ensure_mutation_preflight_for_paths(
+    crate::modules::reconciliation::api::disk_reconcile::emit::ensure_mutation_preflight_for_paths(
         &app,
         pool.inner(),
         &game_id,
@@ -125,7 +131,7 @@ async fn bulk_delete_mods_impl(
             .with_source_epoch(root_proof.identity().to_string()),
         )
         .await?;
-    let mutation_lease = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease::from_ready_durable_guard(
+    let mutation_lease = crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskMutationLease::from_ready_durable_guard(
         disk_reconcile.inner(),
         &game_id,
         game_guard,
@@ -192,7 +198,7 @@ async fn bulk_delete_mods_impl(
             ]
         })
         .collect();
-    let reconcile = crate::modules::reconciliation::application::disk_reconcile::emit::run_deferred_internal_disk_reconcile_with_path_hints_under_lease(
+    let reconcile = crate::modules::reconciliation::api::disk_reconcile::emit::run_deferred_internal_disk_reconcile_with_path_hints_under_lease(
         &app,
         pool.inner(),
         &game_id,
@@ -220,7 +226,7 @@ async fn bulk_delete_mods_impl(
                 .map(|sequence| (*sequence, StepSettlement::RolledBack))
                 .collect::<Vec<_>>();
             mutation_lease.settle_steps(&rolled_back_settlements)?;
-            if let Err(rollback_reconcile_error) = crate::modules::reconciliation::application::disk_reconcile::emit::run_full_internal_disk_reconcile_under_lease(
+            if let Err(rollback_reconcile_error) = crate::modules::reconciliation::api::disk_reconcile::emit::run_full_internal_disk_reconcile_under_lease(
                 &app,
                 pool.inner(),
                 &game_id,
@@ -236,7 +242,11 @@ async fn bulk_delete_mods_impl(
             return Err(error);
         }
     };
-    execution.result.sync_warning = crate::modules::reconciliation::application::disk_reconcile::emit::settle_committed_reconcile(Ok(reconcile.clone())).sync_warning;
+    execution.result.sync_warning =
+        crate::modules::reconciliation::api::disk_reconcile::emit::settle_committed_reconcile(Ok(
+            reconcile.clone(),
+        ))
+        .sync_warning;
     mutation_lease.mark_db_committed()?;
     mutation_lease.commit()?;
     let generation = crate::modules::reconciliation::api::enqueue_runtime_sync_scoped(
@@ -259,12 +269,72 @@ async fn bulk_delete_mods_impl(
             warning.message = format!("{}; cleanup pending: {error}", warning.message);
         } else {
             execution.result.sync_warning = Some(
-                crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarning {
-                kind: crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarningKind::CleanupPending,
+                crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarning {
+                kind: crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarningKind::CleanupPending,
                 message: error.to_string(),
                 },
             );
         }
+    }
+    let deleted_sources: Vec<std::path::PathBuf> = prepared
+        .journal_steps()
+        .into_iter()
+        .filter(|(seq, _, _, _)| applied_sequences.contains(seq))
+        .map(|(_, src, _, _)| src)
+        .collect();
+    let safety_by_rel: std::collections::HashMap<String, (bool, String)> =
+        crate::modules::history::api::lookup_mod_safety_for_paths(
+            pool.inner(),
+            &game_id,
+            &root,
+            &deleted_sources,
+        )
+        .await
+        .into_iter()
+        .map(|(rel, safe, src)| (rel, (safe, src)))
+        .collect();
+    let delete_steps: Vec<crate::modules::history::api::NewHistoryStep> = prepared
+        .journal_steps()
+        .into_iter()
+        .filter(|(seq, _, _, _)| applied_sequences.contains(seq))
+        .enumerate()
+        .map(|(idx, (_, source, quarantine, expected_identity))| {
+            let rel_key = source
+                .strip_prefix(&root)
+                .ok()
+                .map(|p| p.to_string_lossy().replace('\\', "/").to_ascii_lowercase())
+                .unwrap_or_default();
+            let before_json = safety_by_rel.get(&rel_key).map(|(is_safe, src)| {
+                serde_json::json!({ "is_safe": is_safe, "safety_source": src }).to_string()
+            });
+            crate::modules::history::api::NewHistoryStep {
+                sequence: idx as u32,
+                step_kind: "move_to_recycle_bin".to_string(),
+                target_scope: "mod".to_string(),
+                old_path: Some(source.to_string_lossy().into_owned()),
+                new_path: None,
+                quarantine_path: Some(quarantine.to_string_lossy().into_owned()),
+                expected_identity: Some(expected_identity),
+                before_json,
+                after_json: None,
+            }
+        })
+        .collect();
+    if !delete_steps.is_empty() {
+        let count = delete_steps.len();
+        execution.result.history_id = crate::modules::history::api::record_best_effort(
+            pool.inner(),
+            crate::modules::history::api::NewHistoryRecord::undoable(
+                game_id.clone(),
+                crate::modules::history::api::HistoryCategory::Delete,
+                "bulk-delete-mods",
+                format!("Deleted {count} mod(s)"),
+            )
+            .with_params(serde_json::json!({ "count": count }).to_string())
+            .with_source_epoch(Some(root_proof.identity().to_string()))
+            .with_steps(delete_steps),
+        )
+        .await;
     }
     Ok(execution.result)
 }

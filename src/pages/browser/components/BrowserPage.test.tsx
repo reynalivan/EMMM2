@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@/tests/testing/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DownloadConfirmationDialog } from './DownloadConfirmationDialog';
 import { BrowserPage } from './BrowserPage';
@@ -18,6 +18,7 @@ vi.mock('@/shared/api/tauri/bindings', async (importOriginal) => {
       browserSaveSessionTabs: (...args: unknown[]) => browserPageMocks.saveSessionTabs(...args),
       browserGetSessionTabs: (...args: unknown[]) => browserPageMocks.getSessionTabs(...args),
       browserGetAdblockEnabled: vi.fn().mockResolvedValue(true),
+      browserGetHomepage: vi.fn().mockResolvedValue('https://gamebanana.com'),
     },
   };
 });
@@ -26,13 +27,31 @@ vi.mock('@tauri-apps/api/webview', () => ({
   Webview: { getByLabel: vi.fn().mockResolvedValue(null) },
 }));
 
-vi.mock('@/app/store', () => ({
-  useAppStore: (selector: (state: { activeGameId: string | null }) => unknown) =>
-    selector({ activeGameId: 'game-1' }),
+const browserReturnMocks = vi.hoisted(() => ({
+  context: null as {
+    view: 'discover';
+    reason: 'gb-auth' | 'mod-page';
+    tabId: string | null;
+  } | null,
+  returnFromBrowser: vi.fn(),
+  clearBrowserReturnContext: vi.fn(),
 }));
 
-vi.mock('@/features/hotkey-feedback', () => ({
-  useHotkeyNoticeStore: () => ({}),
+vi.mock('@/app/store', () => ({
+  useAppStore: (
+    selector: (state: {
+      activeGameId: string | null;
+      browserReturnContext: typeof browserReturnMocks.context;
+      returnFromBrowser: typeof browserReturnMocks.returnFromBrowser;
+      clearBrowserReturnContext: typeof browserReturnMocks.clearBrowserReturnContext;
+    }) => unknown,
+  ) =>
+    selector({
+      activeGameId: 'game-1',
+      browserReturnContext: browserReturnMocks.context,
+      returnFromBrowser: browserReturnMocks.returnFromBrowser,
+      clearBrowserReturnContext: browserReturnMocks.clearBrowserReturnContext,
+    }),
 }));
 
 vi.mock('@/widgets/top-bar', () => ({
@@ -70,7 +89,7 @@ vi.mock('../hooks/useBrowserWebviewEvents', () => ({
 }));
 
 vi.mock('../hooks/useWebviewSync', () => ({
-  useWebviewSync: vi.fn(),
+  useWebviewSync: vi.fn().mockReturnValue({ snapshotUrl: null, snapshotTabId: null }),
 }));
 
 vi.mock('./BrowserTabBar', () => ({
@@ -205,5 +224,36 @@ describe('BrowserPage session persistence', () => {
 
     expect(browserPageMocks.saveSessionTabs).toHaveBeenCalledWith('game-1', []);
     vi.useRealTimers();
+  });
+
+  it('shows Back to Discover banner for gb-auth and returns cleanly', async () => {
+    vi.useRealTimers();
+    browserReturnMocks.context = { view: 'discover', reason: 'gb-auth', tabId: 'gb-auth-1' };
+    browserReturnMocks.returnFromBrowser.mockClear();
+    browserReturnMocks.clearBrowserReturnContext.mockClear();
+    useBrowserStore.setState({
+      gameId: 'game-1',
+      tabs: [
+        {
+          ...createNewBrowserTab(),
+          id: 'gb-auth-1',
+          url: 'https://gamebanana.com/members/account/login',
+          title: 'Sign in',
+          isNewTab: false,
+          isLoading: false,
+        },
+      ],
+      activeTabId: 'gb-auth-1',
+    });
+
+    const { getByRole } = render(<BrowserPage />);
+    const backBtn = getByRole('button', { name: 'Back to Discover' });
+    backBtn.click();
+
+    expect(browserReturnMocks.returnFromBrowser).toHaveBeenCalledOnce();
+    const dismissBtn = getByRole('button', { name: 'Stay in browser' });
+    dismissBtn.click();
+    expect(browserReturnMocks.clearBrowserReturnContext).toHaveBeenCalledOnce();
+    browserReturnMocks.context = null;
   });
 });

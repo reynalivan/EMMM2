@@ -27,7 +27,7 @@ describe('thumbnail folder mutations', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const folderPath = 'E:/Mods/ModA';
     const thumbnailKey = thumbnailKeys.folder(folderPath, 'game-1');
-    const previewImagesKey = detailsKeys.previewImages(folderPath);
+    const previewImagesKey = detailsKeys.previewImages(folderPath, 'game-1');
     queryClient.setQueryData(thumbnailKey, 'old-thumbnail.webp');
     queryClient.setQueryData(previewImagesKey, []);
     const { result } = renderHook(() => useUpdateModThumbnail(), {
@@ -57,7 +57,7 @@ describe('thumbnail folder mutations', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const folderPath = 'E:/Mods/ModA';
     const thumbnailKey = thumbnailKeys.folder(folderPath, 'game-1');
-    const previewImagesKey = detailsKeys.previewImages(folderPath);
+    const previewImagesKey = detailsKeys.previewImages(folderPath, 'game-1');
     queryClient.setQueryData(thumbnailKey, 'old-thumbnail.webp');
     queryClient.setQueryData(previewImagesKey, []);
     const { result } = renderHook(() => usePasteThumbnail(), {

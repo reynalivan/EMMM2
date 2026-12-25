@@ -1,3 +1,5 @@
+'use no memo';
+
 import type { PreviewTreeNode } from '@/entities/collection';
 import type { CollectionTreeNodeChange } from './collectionTreeStructure';
 import { useCallback, useMemo, useState } from 'react';
@@ -174,7 +176,10 @@ export function VirtualCollectionTree({
     [activeExpansion],
   );
   const rows = useMemo(() => flattenTree(nodes, isExpanded), [isExpanded, nodes]);
-  const focusedIndex = rows.findIndex((row) => row.key === focusedRowKey);
+  const focusedIndex = useMemo(
+    () => (focusedRowKey === null ? -1 : rows.findIndex((row) => row.key === focusedRowKey)),
+    [focusedRowKey, rows],
+  );
   const getRowKey = useCallback((index: number) => rows[index]!.key, [rows]);
   const rangeExtractor = useCallback(
     (range: Parameters<typeof defaultRangeExtractor>[0]) => {

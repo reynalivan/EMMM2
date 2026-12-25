@@ -49,13 +49,74 @@ pub fn is_game_running(game_exe: Option<&Path>) -> bool {
         return false;
     };
 
-    let mut system = sysinfo::System::new_all();
-    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    system.processes().values().any(|process| {
-        process
-            .exe()
-            .is_some_and(|path| same_executable_path(path, expected_path))
-    })
+    running_executables()
+        .iter()
+        .any(|path| same_executable_path(path, expected_path))
+}
+
+/// Returns the ID of the configured game whose executable currently owns the
+/// foreground window, if any.
+pub fn foreground_game_id<'a>(
+    games: impl IntoIterator<Item = (&'a str, Option<&'a Path>)>,
+) -> Option<String> {
+    let process = foreground_process()?;
+    let entries: Vec<(&str, &Path)> = games
+        .into_iter()
+        .filter_map(|(id, exe)| exe.map(|path| (id, path)))
+        .collect();
+    match_foreground_game_id(&entries, &process.executable_path)
+}
+
+fn match_foreground_game_id(games: &[(&str, &Path)], foreground_exe: &Path) -> Option<String> {
+    games
+        .iter()
+        .find(|(_, expected_path)| same_executable_path(foreground_exe, expected_path))
+        .map(|(id, _)| (*id).to_string())
+}
+
+/// Returns the IDs of all games whose resolved executable is currently running,
+/// scanning the OS process table once instead of per game.
+pub fn running_game_ids<'a>(
+    games: impl IntoIterator<Item = (&'a str, Option<&'a Path>)>,
+) -> std::collections::HashSet<String> {
+    let entries: Vec<(&str, &Path)> = games
+        .into_iter()
+        .filter_map(|(id, exe)| exe.map(|path| (id, path)))
+        .collect();
+    if entries.is_empty() {
+        return std::collections::HashSet::new();
+    }
+    let running = running_executables();
+    match_running_game_ids(&entries, &running)
+}
+
+fn running_executables() -> Vec<PathBuf> {
+    let mut system = sysinfo::System::new();
+    system.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::All,
+        true,
+        sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::OnlyIfNotSet),
+    );
+    system
+        .processes()
+        .values()
+        .filter_map(|process| process.exe().map(Path::to_path_buf))
+        .collect()
+}
+
+fn match_running_game_ids(
+    games: &[(&str, &Path)],
+    running_exes: &[PathBuf],
+) -> std::collections::HashSet<String> {
+    games
+        .iter()
+        .filter(|(_, expected_path)| {
+            running_exes
+                .iter()
+                .any(|actual| same_executable_path(actual, expected_path))
+        })
+        .map(|(id, _)| (*id).to_string())
+        .collect()
 }
 
 fn same_executable_path(actual: &Path, expected: &Path) -> bool {
@@ -219,6 +280,136 @@ fn foreground_window() -> Option<(ForegroundProcess, GameWindowGeometry)> {
     None
 }
 
+/// Attempts to focus the running game window and returns the previous foreground
+/// HWND (as `isize`) when focus actually changed so the caller can restore it.
+#[cfg(target_os = "windows")]
+pub fn focus_game_window(game_exe: Option<&Path>) -> Option<isize> {
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClientRect, GetForegroundWindow, GetWindow, GetWindowThreadProcessId,
+        IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, GW_OWNER, SW_RESTORE,
+    };
+
+    struct SearchState<'a> {
+        expected_path: &'a Path,
+        found: HWND,
+        found_area: i64,
+        found_unowned: bool,
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
+        unsafe {
+            if IsWindowVisible(hwnd) == 0 {
+                return 1;
+            }
+            let state = &mut *(lparam as *mut SearchState<'_>);
+            let mut pid = 0_u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == 0 {
+                return 1;
+            }
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return 1;
+            }
+            let mut buffer = vec![0_u16; MAX_PROCESS_IMAGE_PATH_UNITS];
+            let mut length = buffer.len() as u32;
+            let read = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut length);
+            CloseHandle(process);
+            if read == 0 || length == 0 {
+                return 1;
+            }
+            buffer.truncate(length as usize);
+            if let Ok(path_str) = String::from_utf16(&buffer) {
+                if same_executable_path(Path::new(&path_str), state.expected_path) {
+                    let unowned = GetWindow(hwnd, GW_OWNER).is_null();
+                    let mut rect = RECT {
+                        left: 0,
+                        top: 0,
+                        right: 0,
+                        bottom: 0,
+                    };
+                    let area = if IsIconic(hwnd) != 0 {
+                        1
+                    } else if GetClientRect(hwnd, &mut rect) != 0 {
+                        i64::from((rect.right - rect.left).max(0))
+                            * i64::from((rect.bottom - rect.top).max(0))
+                    } else {
+                        0
+                    };
+                    let better = state.found.is_null()
+                        || (unowned && !state.found_unowned)
+                        || (unowned == state.found_unowned && area > state.found_area);
+                    if better {
+                        state.found = hwnd;
+                        state.found_area = area;
+                        state.found_unowned = unowned;
+                    }
+                }
+            }
+            1
+        }
+    }
+
+    let expected_path = game_exe?;
+    unsafe {
+        let prev = GetForegroundWindow();
+        let mut state = SearchState {
+            expected_path,
+            found: std::ptr::null_mut(),
+            found_area: -1,
+            found_unowned: false,
+        };
+        EnumWindows(
+            Some(enum_proc),
+            (&mut state as *mut SearchState<'_>) as LPARAM,
+        );
+        if state.found.is_null() || state.found == prev {
+            return None;
+        }
+        if IsIconic(state.found) != 0 {
+            ShowWindow(state.found, SW_RESTORE);
+        }
+        if SetForegroundWindow(state.found) == 0 {
+            return None;
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        while std::time::Instant::now() < deadline {
+            if GetForegroundWindow() == state.found {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        (!prev.is_null()).then_some(prev as isize)
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn restore_foreground_window(hwnd_raw: isize) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, SetForegroundWindow};
+    if hwnd_raw == 0 {
+        return;
+    }
+    let hwnd = hwnd_raw as HWND;
+    unsafe {
+        if IsWindow(hwnd) != 0 {
+            SetForegroundWindow(hwnd);
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn focus_game_window(_game_exe: Option<&Path>) -> Option<isize> {
+    None
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn restore_foreground_window(_hwnd_raw: isize) {}
+
 #[cfg(test)]
 mod tests {
     use super::{positive_extent, same_executable_path};
@@ -259,5 +450,46 @@ mod tests {
         let other = temp.path().join("other.exe");
         std::fs::write(&other, []).unwrap();
         assert!(!same_executable_path(&executable, &other));
+    }
+
+    #[test]
+    fn match_running_game_ids_only_returns_games_with_matching_running_executable() {
+        let games = [
+            ("gimi", Path::new("C:/Games/Genshin/GenshinImpact.exe")),
+            ("zzmi", Path::new("C:/Games/ZZZ/ZenlessZoneZero.exe")),
+            ("other", Path::new("C:/Other/GenshinImpact.exe")),
+        ];
+        let running = vec![std::path::PathBuf::from(
+            "C:/Games/Genshin/GenshinImpact.exe",
+        )];
+        let matched = super::match_running_game_ids(&games, &running);
+        assert!(matched.contains("gimi"));
+        assert!(!matched.contains("zzmi"));
+        assert!(!matched.contains("other"));
+        assert_eq!(matched.len(), 1);
+    }
+
+    #[test]
+    fn match_foreground_game_id_matches_case_insensitively_and_rejects_other_dirs() {
+        let games = [
+            ("gimi", Path::new("C:/Games/Genshin/GenshinImpact.exe")),
+            ("zzmi", Path::new("C:/Games/ZZZ/ZenlessZoneZero.exe")),
+        ];
+        assert_eq!(
+            super::match_foreground_game_id(
+                &games,
+                Path::new("C:/Games/Genshin/GenshinImpact.exe")
+            ),
+            Some("gimi".to_string())
+        );
+        #[cfg(target_os = "windows")]
+        assert_eq!(
+            super::match_foreground_game_id(&games, Path::new("c:/games/zzz/zenlesszonezero.exe")),
+            Some("zzmi".to_string())
+        );
+        assert_eq!(
+            super::match_foreground_game_id(&games, Path::new("C:/Tools/GenshinImpact.exe")),
+            None
+        );
     }
 }

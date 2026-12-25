@@ -9,61 +9,28 @@
 //! - `HotkeyState` (debounce/switch_lock) is protected by `Mutex`.
 
 use crate::shared::errors::AppError;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use tauri::Manager;
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+use tauri_plugin_global_shortcut::Shortcut;
 
-use crate::modules::settings::application::config::{AppSettings, ConfigService};
+use crate::modules::settings::api::config::{AppSettings, ConfigService};
 use crate::shared::sync::lock;
 
-use super::cycle_preset::{execute_cycle_preset, CycleDirection};
+use super::cycle_preset::{execute_apply_preset_by_id, execute_cycle_preset, CycleDirection};
 use super::focus;
 use super::notice::{HotkeyActionOutcome, HotkeyNoticeKind};
+use super::validation::{build_registration, parse_os_shortcut};
+pub use super::validation::{normalize_shortcut, parse_hotkey, HotkeyTarget};
+pub(crate) use super::validation::{
+    validate_binding_configuration, validate_overlay_replay_settings,
+};
+pub(crate) use super::validation::{ShortcutRegistrationSink, TauriShortcutRegistrationSink};
 use super::{get_key_string, HotkeyAction, HotkeyConfig, HotkeyState};
-
-// ─── Key Parsing ─────────────────────────────────────────────────────────────
-
-/// Parse and normalize a user-facing key string (e.g. "F5", "Shift+F6").
-pub fn parse_hotkey(key_str: &str) -> Result<String, AppError> {
-    Ok(parse_os_shortcut(key_str)?.to_string())
-}
-
-fn parse_os_shortcut(key_str: &str) -> Result<Shortcut, AppError> {
-    let normalized = super::validate_3dmigoto_binding(key_str)?;
-    if normalized.is_empty() {
-        return Err(AppError::Internal("Hotkey cannot be empty".to_string()));
-    }
-
-    // `normalize_shortcut` already stripped every space, so a token is empty
-    // only when the string is all separators ("+", "++", …).
-    if normalized.split('+').all(str::is_empty) {
-        return Err(AppError::Internal(format!("Invalid hotkey '{key_str}'")));
-    }
-
-    if normalized
-        .split('+')
-        .any(|token| matches!(token, "no_ctrl" | "no_shift" | "no_alt"))
-    {
-        return Err(AppError::Validation(
-            "OS hotkeys cannot use NO_CTRL, NO_SHIFT, or NO_ALT modifiers".to_string(),
-        ));
-    }
-
-    normalized
-        .parse::<Shortcut>()
-        .map_err(|error| AppError::Validation(format!("Invalid OS hotkey '{key_str}': {error}")))
-}
-
-/// The one spelling of "how a shortcut string is canonicalized". Registration
-/// and keystroke replay (`reload.rs`) must agree, or we register a shortcut we
-/// cannot send.
-pub fn normalize_shortcut(key_str: &str) -> String {
-    key_str.trim().replace(' ', "").to_ascii_lowercase()
-}
+use crate::modules::automation::application::gamepad::OverlayConfig;
 
 /// `Some` for the two preset-cycling actions, `None` for everything else.
 fn preset_cycle_direction(action: HotkeyAction) -> Option<CycleDirection> {
@@ -127,57 +94,7 @@ async fn publish_action_notice(
     controller.publish(app, notice);
 }
 
-// ─── Registration Map ────────────────────────────────────────────────────────
-
-type HotkeyMap = HashMap<u32, (Shortcut, HotkeyAction)>;
-
-pub(crate) trait ShortcutRegistrationSink {
-    fn unregister_all(&mut self) -> Result<(), AppError>;
-    fn register(&mut self, shortcut: Shortcut) -> Result<(), AppError>;
-    fn unregister(&mut self, shortcut: Shortcut) -> Result<(), AppError>;
-}
-
-pub(crate) struct TauriShortcutRegistrationSink<'a> {
-    app: &'a tauri::AppHandle,
-}
-
-impl<'a> TauriShortcutRegistrationSink<'a> {
-    pub(crate) fn new(app: &'a tauri::AppHandle) -> Self {
-        Self { app }
-    }
-}
-
-impl ShortcutRegistrationSink for TauriShortcutRegistrationSink<'_> {
-    fn unregister_all(&mut self) -> Result<(), AppError> {
-        self.app
-            .global_shortcut()
-            .unregister_all()
-            .map_err(Into::into)
-    }
-
-    fn register(&mut self, shortcut: Shortcut) -> Result<(), AppError> {
-        self.app
-            .global_shortcut()
-            .register(shortcut)
-            .map_err(Into::into)
-    }
-
-    fn unregister(&mut self, shortcut: Shortcut) -> Result<(), AppError> {
-        self.app
-            .global_shortcut()
-            .unregister(shortcut)
-            .map_err(Into::into)
-    }
-}
-
-/// Build a map of (shortcut string, HotkeyAction) from the user config.
-fn build_registration(config: &HotkeyConfig) -> Result<Vec<(Shortcut, HotkeyAction)>, AppError> {
-    let entries: Vec<(Shortcut, HotkeyAction)> = HotkeyAction::OS_ACTIONS
-        .into_iter()
-        .map(|action| Ok((parse_os_shortcut(get_key_string(config, action))?, action)))
-        .collect::<Result<_, AppError>>()?;
-    Ok(entries)
-}
+type HotkeyMap = HashMap<u32, (Shortcut, HotkeyTarget)>;
 
 #[derive(Clone)]
 pub(crate) struct HotkeyGameContext {
@@ -188,8 +105,27 @@ pub(crate) struct HotkeyGameContext {
 }
 
 impl HotkeyGameContext {
+    pub(crate) fn capture_for_game(
+        settings: &crate::modules::settings::api::config::AppSettings,
+        game_id: &str,
+    ) -> Result<Self, AppError> {
+        let game = settings
+            .games
+            .iter()
+            .find(|game| game.id == game_id)
+            .ok_or_else(|| AppError::NotFound(format!("Game '{game_id}' not found")))?;
+        Ok(Self {
+            game_id: game.id.clone(),
+            game_name: game.name.clone(),
+            mods_path: game.mod_path.clone(),
+            root_proof: crate::platform::fs::file_utils::FilesystemIdentityProof::capture(
+                &game.mod_path,
+            )?,
+        })
+    }
+
     pub(crate) fn capture(
-        settings: &crate::modules::settings::application::config::AppSettings,
+        settings: &crate::modules::settings::api::config::AppSettings,
     ) -> Result<Self, AppError> {
         let game = settings
             .active_game()
@@ -220,48 +156,32 @@ impl HotkeyGameContext {
         self.root_proof.identity()
     }
 
-    pub(super) fn validate(
+    pub(super) fn validate_with_hotkey_requirement(
         &self,
-        settings: &crate::modules::settings::application::config::AppSettings,
+        settings: &crate::modules::settings::api::config::AppSettings,
+        require_hotkeys_enabled: bool,
     ) -> Result<(), AppError> {
         let current = settings.active_game().ok_or_else(|| {
-            AppError::Validation("Hotkey canceled because the selected game changed".to_string())
+            AppError::Validation("Operation canceled because the selected game changed".to_string())
         })?;
-        if !settings.hotkeys.enabled
+        if (require_hotkeys_enabled && !settings.hotkeys.enabled)
             || current.id != self.game_id
             || current.mod_path != self.mods_path
         {
             return Err(AppError::Validation(
-                "Hotkey canceled because hotkeys were disabled or the selected game changed"
+                "Operation canceled because hotkeys were disabled or the selected game changed"
                     .to_string(),
             ));
         }
         self.root_proof.validate(&self.mods_path)
     }
-}
 
-pub(crate) fn validate_overlay_replay_settings(
-    original: &AppSettings,
-    current: &AppSettings,
-) -> Result<(), AppError> {
-    let same_game = original
-        .active_game()
-        .zip(current.active_game())
-        .is_some_and(|(before, after)| {
-            before.id == after.id
-                && before.game_type == after.game_type
-                && before.game_exe == after.game_exe
-        });
-    if !current.hotkeys.enabled
-        || !same_game
-        || parse_os_shortcut(&original.hotkeys.toggle_overlay)?
-            != parse_os_shortcut(&current.hotkeys.toggle_overlay)?
-    {
-        return Err(AppError::Validation(
-            "Overlay canceled because its game or hotkey configuration changed".into(),
-        ));
+    pub(super) fn validate(
+        &self,
+        settings: &crate::modules::settings::api::config::AppSettings,
+    ) -> Result<(), AppError> {
+        self.validate_with_hotkey_requirement(settings, true)
     }
-    Ok(())
 }
 
 // ─── HotkeyManager ──────────────────────────────────────────────────────────
@@ -327,49 +247,114 @@ impl HotkeyManager {
         app: &tauri::AppHandle,
         config: &HotkeyConfig,
     ) -> Result<(), AppError> {
+        let active_game_id = app
+            .try_state::<ConfigService>()
+            .and_then(|service| service.get_settings().active_game_id);
+        self.update_bindings_for_game(app, config, active_game_id.as_deref())
+    }
+
+    pub fn update_bindings_for_game(
+        &self,
+        app: &tauri::AppHandle,
+        config: &HotkeyConfig,
+        active_game_id: Option<&str>,
+    ) -> Result<(), AppError> {
+        let overlay = app
+            .try_state::<ConfigService>()
+            .map(|service| service.get_settings().overlay);
         let lifecycle = self.registration_lifecycle();
         let mut sink = TauriShortcutRegistrationSink::new(app);
-        self.update_bindings_with_sink(&lifecycle, &mut sink, config)
+        self.update_bindings_for_game_with_sink_and_overlay(
+            &lifecycle,
+            &mut sink,
+            config,
+            active_game_id,
+            overlay.as_ref(),
+        )
     }
 
     pub(crate) fn registration_lifecycle(&self) -> MutexGuard<'_, ()> {
         lock(&self.registration_lifecycle)
     }
 
+    #[cfg(test)]
     pub(crate) fn update_bindings_with_sink(
+        &self,
+        lifecycle: &MutexGuard<'_, ()>,
+        sink: &mut impl ShortcutRegistrationSink,
+        config: &HotkeyConfig,
+    ) -> Result<(), AppError> {
+        self.update_bindings_for_game_with_sink(lifecycle, sink, config, None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn update_bindings_for_game_with_sink(
+        &self,
+        lifecycle: &MutexGuard<'_, ()>,
+        sink: &mut impl ShortcutRegistrationSink,
+        config: &HotkeyConfig,
+        active_game_id: Option<&str>,
+    ) -> Result<(), AppError> {
+        self.update_bindings_for_game_with_sink_and_overlay(
+            lifecycle,
+            sink,
+            config,
+            active_game_id,
+            None,
+        )
+    }
+
+    pub(crate) fn update_bindings_for_game_with_sink_and_overlay(
         &self,
         _lifecycle: &MutexGuard<'_, ()>,
         sink: &mut impl ShortcutRegistrationSink,
         config: &HotkeyConfig,
+        active_game_id: Option<&str>,
+        overlay: Option<&OverlayConfig>,
     ) -> Result<(), AppError> {
         validate_binding_configuration(config)?;
-        let entries = config
-            .enabled
-            .then(|| build_registration(config))
-            .transpose()?;
-        let previous: Vec<(Shortcut, HotkeyAction)> =
-            lock(&self.key_map).values().copied().collect();
+        let entries = if config.enabled {
+            Some(build_registration(config, active_game_id, overlay)?)
+        } else if let Some(overlay_cfg) = overlay.filter(|o| o.enabled) {
+            Some(vec![(
+                parse_os_shortcut(&overlay_cfg.shortcut)?,
+                HotkeyTarget::IngameOverlay,
+            )])
+        } else {
+            None
+        };
+        let previous: Vec<(Shortcut, HotkeyTarget)> = lock(&self.key_map)
+            .values()
+            .map(|(shortcut, target)| (*shortcut, target.clone()))
+            .collect();
         sink.unregister_all()?;
 
         let registration = entries.as_deref().unwrap_or_default();
         let mut registered = HashMap::new();
-        for (shortcut, action) in registration {
+        for (shortcut, target) in registration {
             if let Err(error) = sink.register(*shortcut) {
                 let _ = sink.unregister_all();
                 let mut restored = HashMap::new();
-                for (old_shortcut, old_action) in &previous {
+                for (old_shortcut, old_target) in &previous {
                     if let Err(restore_error) = sink.register(*old_shortcut) {
                         log::error!(
                             "Could not restore global hotkey '{old_shortcut}' after failed update: {restore_error}"
                         );
                         continue;
                     }
-                    restored.insert(old_shortcut.id(), (*old_shortcut, *old_action));
+                    restored.insert(old_shortcut.id(), (*old_shortcut, old_target.clone()));
                 }
                 *lock(&self.key_map) = restored;
-                return Err(error);
+                let owner = match target {
+                    HotkeyTarget::IngameOverlay => "In-Game Overlay",
+                    HotkeyTarget::System(_) => "Global Hotkey",
+                    HotkeyTarget::Preset { .. } => "Preset Shortcut",
+                };
+                return Err(AppError::Validation(format!(
+                    "Could not register '{shortcut}' ({owner}): {error}. It may already be used by another app (e.g. NVIDIA, AMD, Discord) or system shortcut."
+                )));
             }
-            registered.insert(shortcut.id(), (*shortcut, *action));
+            registered.insert(shortcut.id(), (*shortcut, target.clone()));
         }
         *lock(&self.key_map) = registered;
 
@@ -383,12 +368,19 @@ impl HotkeyManager {
         !lock(&self.key_map).is_empty()
     }
 
-    /// Look up which action corresponds to a shortcut string.
+    /// Look up which system action corresponds to a shortcut string.
     pub fn lookup_action(&self, shortcut: &str) -> Option<HotkeyAction> {
+        match self.lookup_target(shortcut)? {
+            HotkeyTarget::System(action) => Some(action),
+            HotkeyTarget::Preset { .. } | HotkeyTarget::IngameOverlay => None,
+        }
+    }
+
+    pub fn lookup_target(&self, shortcut: &str) -> Option<HotkeyTarget> {
         let shortcut = parse_os_shortcut(shortcut).ok()?;
         lock(&self.key_map)
             .get(&shortcut.id())
-            .map(|(_, action)| *action)
+            .map(|(_, target)| target.clone())
     }
 
     /// Temporarily release one OS shortcut before replaying the same key into
@@ -416,7 +408,14 @@ impl HotkeyManager {
         let binding = &original.hotkeys.toggle_overlay;
         self.suspend_shortcut_with_sink(lifecycle, sink, binding)?;
         let replay_result = replay(&settings, binding);
-        let restore_result = self.update_bindings_with_sink(lifecycle, sink, &current().hotkeys);
+        let current_settings = current();
+        let restore_result = self.update_bindings_for_game_with_sink_and_overlay(
+            lifecycle,
+            sink,
+            &current_settings.hotkeys,
+            current_settings.active_game_id.as_deref(),
+            Some(&current_settings.overlay),
+        );
         match (replay_result, restore_result) {
             (Ok(()), Ok(())) => Ok(()),
             (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
@@ -434,6 +433,11 @@ impl HotkeyManager {
     /// Release the action lock after an action completes.
     pub fn release(&self) {
         lock(&self.state).release();
+    }
+
+    pub(crate) fn try_acquire_ui_guard(&self) -> Option<UiActionGuard<'_>> {
+        self.try_acquire()
+            .then_some(UiActionGuard { manager: self })
     }
 
     fn arm_shortcut_release(&self, shortcut: &str) -> (Option<u32>, Arc<tokio::sync::Notify>) {
@@ -474,8 +478,8 @@ impl HotkeyManager {
             return;
         }
 
-        let action = match self.lookup_action(shortcut) {
-            Some(action) => action,
+        let target = match self.lookup_target(shortcut) {
+            Some(target) => target,
             None => return,
         };
 
@@ -485,11 +489,90 @@ impl HotkeyManager {
         };
 
         let settings = config_state.get_settings();
-        let telemetry =
-            crate::modules::system::application::telemetry::capture_background_telemetry(app);
-        if !settings.hotkeys.enabled {
+        let telemetry = crate::modules::system::api::telemetry::capture_background_telemetry(app);
+        if !settings.hotkeys.enabled && !matches!(target, HotkeyTarget::IngameOverlay) {
             return;
         }
+
+        let action = match target {
+            HotkeyTarget::IngameOverlay => {
+                if !settings.overlay.enabled {
+                    return;
+                }
+                if let Err(err) =
+                    crate::modules::automation::adapters::tauri::overlay_cmds::toggle_overlay_internal(app)
+                {
+                    log::warn!("In-game overlay shortcut toggle failed: {err}");
+                    crate::modules::system::application::os_notice::send_background_notice(
+                        app,
+                        "EMMM Overlay",
+                        &format!("Could not toggle overlay: {err}"),
+                    );
+                }
+                return;
+            }
+            HotkeyTarget::Preset {
+                game_id,
+                collection_id,
+            } => {
+                if settings.active_game_id.as_deref() != Some(game_id.as_str()) {
+                    return;
+                }
+                let context = match HotkeyGameContext::capture_for_game(&settings, &game_id) {
+                    Ok(context) => context,
+                    Err(error) => {
+                        log::warn!("Preset shortcut ignored: {error}");
+                        crate::modules::system::application::os_notice::send_background_notice(
+                            app,
+                            "EMMM Hotkey",
+                            &format!("Preset shortcut ignored: {error}"),
+                        );
+                        return;
+                    }
+                };
+                if !self.try_acquire() {
+                    log::debug!("Preset shortcut dropped (debounce/lock)");
+                    return;
+                }
+
+                let app_handle = app.clone();
+                let notice_settings = settings.clone();
+                let (shortcut_id, release_waiter) = self.arm_shortcut_release(shortcut);
+                let action_guard = HotkeyActionGuard {
+                    app: app_handle.clone(),
+                    shortcut_id,
+                    waiter: Arc::clone(&release_waiter),
+                };
+                tauri::async_runtime::spawn(async move {
+                    let _action_guard = action_guard;
+                    let result = match Self::wait_for_shortcut_release(release_waiter).await {
+                        Ok(()) => {
+                            execute_apply_preset_by_id(&app_handle, &collection_id, &context).await
+                        }
+                        Err(error) => Err(error),
+                    };
+                    publish_action_notice(&app_handle, &context, &notice_settings, &result).await;
+                    match result {
+                        Ok(outcome) => {
+                            log::info!(
+                                "Preset shortcut '{}' → {}",
+                                collection_id,
+                                outcome.log_summary
+                            )
+                        }
+                        Err(error) => {
+                            crate::modules::system::api::telemetry::record_background_failure(
+                                &telemetry, &error,
+                            )
+                            .await;
+                            log::error!("Preset shortcut '{collection_id}' failed: {error}");
+                        }
+                    }
+                });
+                return;
+            }
+            HotkeyTarget::System(action) => action,
+        };
 
         // Safe Mode and presets mutate the selected game's workspace globally.
         // Overlay toggling replays input, so only that action requires game focus.
@@ -527,7 +610,7 @@ impl HotkeyManager {
                 match result {
                     Ok(outcome) => log::info!("Hotkey {:?} → {}", action, outcome.log_summary),
                     Err(error) => {
-                        crate::modules::system::application::telemetry::record_background_failure(
+                        crate::modules::system::api::telemetry::record_background_failure(
                             &telemetry, &error,
                         )
                         .await;
@@ -572,7 +655,7 @@ impl HotkeyManager {
                 match result {
                     Ok(outcome) => log::info!("Hotkey {:?} → {}", action, outcome.log_summary),
                     Err(error) => {
-                        crate::modules::system::application::telemetry::record_background_failure(
+                        crate::modules::system::api::telemetry::record_background_failure(
                             &telemetry, &error,
                         )
                         .await;
@@ -637,7 +720,7 @@ impl HotkeyManager {
                 match result {
                     Ok(()) => log::info!("Hotkey {:?} replayed to the active game", action),
                     Err(error) => {
-                        crate::modules::system::application::telemetry::record_background_failure(
+                        crate::modules::system::api::telemetry::record_background_failure(
                             &telemetry, &error,
                         )
                         .await;
@@ -649,22 +732,12 @@ impl HotkeyManager {
     }
 }
 
-/// Validate every binding exposed in Settings and registered with the OS.
-pub(crate) fn validate_binding_configuration(config: &HotkeyConfig) -> Result<(), AppError> {
-    let mut configured = HashSet::new();
-    for action in HotkeyAction::ALL {
-        let key_str = get_key_string(config, action);
-        let shortcut = parse_os_shortcut(key_str)?;
-        if !configured.insert(shortcut.id()) {
-            return Err(AppError::Validation(
-                "Hotkey bindings must not use the same shortcut".to_string(),
-            ));
-        }
-        if action == HotkeyAction::ToggleOverlay {
-            super::reload::parse_chord(key_str).map_err(|err| {
-                AppError::Validation(format!("Unsupported overlay replay key '{key_str}': {err}"))
-            })?;
-        }
+pub(crate) struct UiActionGuard<'a> {
+    manager: &'a HotkeyManager,
+}
+
+impl Drop for UiActionGuard<'_> {
+    fn drop(&mut self) {
+        self.manager.release();
     }
-    Ok(())
 }

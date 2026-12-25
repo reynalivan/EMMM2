@@ -397,4 +397,52 @@ describe('bulk mod mutations', () => {
     await waitFor(() => expect(mocks.scheduleWorkspaceSwitchRefresh).toHaveBeenCalled());
     finishRefresh();
   });
+
+  it('rejects overlapping parallel bulk toggle calls until the first settles', async () => {
+    let finishFirst!: (value: typeof bulkResult) => void;
+    mocks.bulkToggleMods.mockReturnValueOnce(
+      new Promise<typeof bulkResult>((resolve) => {
+        finishFirst = resolve;
+      }),
+    );
+    const { result } = renderHook(() => useBulkToggle(), { wrapper });
+
+    let firstPromise!: Promise<unknown>;
+    let secondError: unknown;
+    await act(async () => {
+      firstPromise = result.current.mutateAsync({
+        gameId: 'game-1',
+        paths: ['E:/Mods/DISABLED Blue'],
+        enable: true,
+      });
+      await Promise.resolve();
+      try {
+        await result.current.mutateAsync({
+          gameId: 'game-1',
+          paths: ['E:/Mods/DISABLED Blue'],
+          enable: false,
+        });
+      } catch (err) {
+        secondError = err;
+      }
+    });
+
+    expect(secondError).toBeInstanceOf(Error);
+    expect(mocks.bulkToggleMods).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finishFirst(bulkResult);
+      await firstPromise;
+    });
+
+    mocks.bulkToggleMods.mockResolvedValueOnce(bulkResult);
+    await act(async () => {
+      await result.current.mutateAsync({
+        gameId: 'game-1',
+        paths: ['E:/Mods/Blue'],
+        enable: false,
+      });
+    });
+    expect(mocks.bulkToggleMods).toHaveBeenCalledTimes(2);
+  });
 });

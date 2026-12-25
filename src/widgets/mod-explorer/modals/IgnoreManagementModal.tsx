@@ -57,9 +57,9 @@ export default function IgnoreManagementModal({ open, onClose }: IgnoreManagemen
 
   return (
     <dialog ref={dialogRef} className="modal modal-bottom sm:modal-middle" onClose={onClose}>
-      <div className="modal-box max-w-2xl overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-none">
+      <div className="modal-box flex max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-2xl flex-col overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-none">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-base-content/10 bg-base-200 px-5 py-4">
+        <div className="flex shrink-0 items-center justify-between border-b border-base-content/10 bg-base-200 px-5 py-4">
           <div className="flex items-center gap-3">
             <ShieldOff className="text-base-content/60" size={18} />
             <div>
@@ -76,7 +76,7 @@ export default function IgnoreManagementModal({ open, onClose }: IgnoreManagemen
           </button>
         </div>
 
-        <div className="p-5">
+        <div className="min-h-0 flex-1 overflow-y-auto p-5">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-10 text-base-content/65">
               <span className="loading loading-spinner loading-md mb-2" />

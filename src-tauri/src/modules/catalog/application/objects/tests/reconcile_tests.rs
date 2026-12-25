@@ -8,7 +8,7 @@
 
 use crate::modules::catalog::application::objects::reconcile::ensure_object_exists;
 use crate::modules::catalog::domain::objects::{EnsureObjectInput, MatchSource};
-use crate::modules::games::domain::models::GameType;
+use crate::modules::games::api::domain::models::GameType;
 use crate::test_utils::{init_test_db, insert_test_game, TestGameFixture};
 use sqlx::SqlitePool;
 

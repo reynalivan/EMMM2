@@ -47,6 +47,12 @@ vi.mock('../../shared/lib/appError', () => ({
   formatAppError: (error: unknown) => String(error),
 }));
 
+vi.mock('@/entities/mod', () => ({
+  ModThumbnail: ({ gameId, folderPath }: { gameId: string; folderPath?: string | null }) => (
+    <div data-testid="mod-thumbnail" data-game-id={gameId} data-folder-path={folderPath} />
+  ),
+}));
+
 const conflict: ConflictInfo = {
   hash: 'abcdef12',
   section_name: 'TextureOverrideBody',
@@ -671,5 +677,55 @@ describe('ConflictModal', () => {
         hidden: true,
       }),
     ).toBeEnabled();
+  });
+
+  it('renders mod thumbnails and toggles a conflicting mod off directly via its switch', async () => {
+    render(<ConflictModal open onClose={vi.fn()} conflicts={[conflict]} gameId="game-1" />);
+
+    const thumbnails = screen.getAllByTestId('mod-thumbnail');
+    expect(thumbnails).toHaveLength(2);
+    expect(thumbnails.map((node) => node.getAttribute('data-folder-path'))).toEqual([
+      'E:/Mods/ModA',
+      'E:/Mods/ModB',
+    ]);
+
+    const modBSwitch = screen.getByRole('switch', {
+      name: 'scanner:conflict_modal.toggle_mod_active:ModB',
+      hidden: true,
+    });
+    expect(modBSwitch).toBeChecked();
+
+    fireEvent.click(modBSwitch);
+
+    await waitFor(() => {
+      expect(mocks.bulkToggle).toHaveBeenCalledWith({
+        gameId: 'game-1',
+        paths: ['E:/Mods/ModB'],
+        enable: false,
+      });
+    });
+  });
+
+  it('focuses the matching conflict group when opened with focusModPath', () => {
+    const secondConflict: ConflictInfo = {
+      ...conflict,
+      hash: '99887766',
+      mod_paths: ['E:/Mods/ModC', 'E:/Mods/ModD'],
+      evidence: [],
+    };
+
+    render(
+      <ConflictModal
+        open
+        onClose={vi.fn()}
+        conflicts={[conflict, secondConflict]}
+        gameId="game-1"
+        focusModPath={'E:\\Mods\\ModD'}
+      />,
+    );
+
+    expect(screen.getByText('scanner:conflict_modal.inspecting_mod:ModD')).toBeInTheDocument();
+    expect(screen.getByText('E:\\Mods\\ModC')).toBeInTheDocument();
+    expect(screen.getByText('E:\\Mods\\ModD')).toBeInTheDocument();
   });
 });

@@ -1,13 +1,13 @@
 import { fireEvent, render, screen, waitFor } from '@/tests/testing/test-utils';
-import { useQuery } from '@tanstack/react-query';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { describe, beforeEach, expect, it, vi } from 'vitest';
 import IntegrationsTab from './IntegrationsTab';
 
-const mockMutate = vi.fn();
-const mockMutateAsync = vi.fn();
+const mockBaseAssetsMutate = vi.fn();
+const mockBaseAssetsMutateAsync = vi.fn();
 const mockAddToast = vi.fn();
-let configuredExecutable: string | null = null;
+let configuredBaseAssetsDir: string | null = null;
+let configuredAutoDownload = false;
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({
   open: vi.fn(),
@@ -16,13 +16,16 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 vi.mock('@/entities/settings', () => ({
   useSettings: () => ({
     settings: {
+      active_game_id: 'game-gimi',
+      games: [{ id: 'game-gimi' }],
       external_tools: {
-        mod_viewer_executable: configuredExecutable,
+        mod_3d_base_assets_dir: configuredBaseAssetsDir,
+        mod_3d_auto_download_base_assets: configuredAutoDownload,
       },
     },
-    setModViewerExecutable: {
-      mutate: mockMutate,
-      mutateAsync: mockMutateAsync,
+    setMod3dBaseAssetsConfig: {
+      mutate: mockBaseAssetsMutate,
+      mutateAsync: mockBaseAssetsMutateAsync,
       isPending: false,
     },
   }),
@@ -30,8 +33,10 @@ vi.mock('@/entities/settings', () => ({
 
 vi.mock('@/shared/api/tauri/bindings', () => ({
   commands: {
-    browserOpenExternally: vi.fn(),
     checkConfiguredPathExistsCmd: vi.fn(),
+    importMod3dFaceFromFrameDumpCmd: vi.fn(),
+    getMod3dBaseAssetsCacheStatsCmd: vi.fn(),
+    clearMod3dBaseAssetsCacheCmd: vi.fn(),
   },
 }));
 
@@ -43,74 +48,88 @@ vi.mock('@/shared/ui/toast', () => ({
 }));
 
 describe('IntegrationsTab', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
-    configuredExecutable = null;
-    mockMutateAsync.mockResolvedValue(undefined);
-    vi.mocked(useQuery).mockReturnValue({
-      data: null,
-      isLoading: false,
-      error: null,
-    } as unknown as ReturnType<typeof useQuery>);
+    configuredBaseAssetsDir = null;
+    configuredAutoDownload = false;
+    mockBaseAssetsMutateAsync.mockResolvedValue(undefined);
+    const { commands } = await import('@/shared/api/tauri/bindings');
+    vi.mocked(commands.checkConfiguredPathExistsCmd).mockResolvedValue(false);
+    vi.mocked(commands.importMod3dFaceFromFrameDumpCmd).mockResolvedValue({
+      character_name: 'Amber',
+      imported_files: 2,
+      source_dir: 'C:/FrameAnalysis-Amber',
+    });
+    vi.mocked(commands.getMod3dBaseAssetsCacheStatsCmd).mockResolvedValue({
+      character_count: 1,
+      file_count: 3,
+      total_bytes: 2048,
+    });
+    vi.mocked(commands.clearMod3dBaseAssetsCacheCmd).mockResolvedValue(3);
   });
 
-  it('starts unconfigured and only saves a selected executable after disclosure acceptance', async () => {
-    vi.mocked(openDialog).mockResolvedValue('C:/Tools/Mod Viewer.exe');
+  it('lets the user configure a Base Assets folder and toggle on-demand download', async () => {
+    vi.mocked(openDialog).mockResolvedValue('C:/Assets/BaseAssets');
     render(<IntegrationsTab />);
 
-    expect(screen.getByTestId('mod-viewer-status')).toHaveTextContent('Not configured');
+    expect(screen.getByTestId('base-assets-status')).toHaveTextContent('Not configured');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select executable' }));
-    await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Select folder' }));
+    await waitFor(() =>
+      expect(mockBaseAssetsMutateAsync).toHaveBeenCalledWith({
+        dir: 'C:/Assets/BaseAssets',
+        autoDownload: false,
+      }),
+    );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(mockMutateAsync).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Select executable' }));
-    await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-
-    await waitFor(() => expect(mockMutateAsync).toHaveBeenCalledWith('C:/Tools/Mod Viewer.exe'));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Automatically fill missing faces/i }));
+    expect(mockBaseAssetsMutate).toHaveBeenCalledWith({
+      dir: null,
+      autoDownload: true,
+    });
   });
 
-  it('shows a missing configured executable without clearing it', () => {
-    configuredExecutable = 'C:/Missing/Mod Viewer.exe';
-    vi.mocked(useQuery).mockReturnValue({
-      data: false,
-      isLoading: false,
-      error: null,
-    } as unknown as ReturnType<typeof useQuery>);
-
-    render(<IntegrationsTab />);
-
-    expect(screen.getByTestId('mod-viewer-status')).toHaveTextContent(
-      'Configured executable was not found',
-    );
-    expect(screen.getByTestId('mod-viewer-executable-path')).toHaveTextContent(
-      'C:/Missing/Mod Viewer.exe',
-    );
-    expect(mockMutate).not.toHaveBeenCalled();
-  });
-
-  it('opens the GitHub latest-release page instead of downloading a binary', async () => {
+  it('imports Face assets from a selected FrameAnalysis or character folder', async () => {
+    vi.mocked(openDialog).mockResolvedValue('C:/Dumps/Amber');
     const { commands } = await import('@/shared/api/tauri/bindings');
     render(<IntegrationsTab />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'View latest release' }));
-
+    fireEvent.click(screen.getByRole('button', { name: /Import Face/i }));
     await waitFor(() =>
-      expect(commands.browserOpenExternally).toHaveBeenCalledWith(
-        'https://github.com/drelymk/mod_viewer/releases/latest',
+      expect(commands.importMod3dFaceFromFrameDumpCmd).toHaveBeenCalledWith(
+        'game-gimi',
+        'Amber',
+        'C:/Dumps/Amber',
+        null,
       ),
     );
   });
 
-  it('clears only the configuration when Remove is selected', () => {
-    configuredExecutable = 'C:/Tools/Mod Viewer.exe';
+  it('displays Base Assets cache stats and clears the cache', async () => {
+    const { commands } = await import('@/shared/api/tauri/bindings');
     render(<IntegrationsTab />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('base-assets-cache-summary')).toHaveTextContent(
+        'Cache: 1 character(s) · 3 file(s) · 2 KB',
+      ),
+    );
 
-    expect(mockMutate).toHaveBeenCalledWith(null);
+    fireEvent.click(screen.getByRole('button', { name: /Clear cache/i }));
+    await waitFor(() => expect(commands.clearMod3dBaseAssetsCacheCmd).toHaveBeenCalledOnce());
+  });
+
+  it('shows a missing configured Base Assets folder without clearing it', async () => {
+    configuredBaseAssetsDir = 'C:/Missing/Assets';
+    const { commands } = await import('@/shared/api/tauri/bindings');
+    vi.mocked(commands.checkConfiguredPathExistsCmd).mockResolvedValue(false);
+
+    render(<IntegrationsTab />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('base-assets-status')).toHaveTextContent('Folder not found'),
+    );
+    expect(screen.getByTestId('base-assets-path')).toHaveTextContent('C:/Missing/Assets');
+    expect(mockBaseAssetsMutate).not.toHaveBeenCalled();
   });
 });

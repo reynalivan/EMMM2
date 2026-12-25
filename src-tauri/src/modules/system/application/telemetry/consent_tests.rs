@@ -1,6 +1,6 @@
 use super::*;
+use crate::modules::settings::api::config::ConfigService;
 use crate::modules::settings::api::persist_telemetry_consent;
-use crate::modules::settings::application::config::ConfigService;
 
 fn event() -> TelemetryEvent {
     TelemetryEvent::new(

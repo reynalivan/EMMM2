@@ -5,10 +5,59 @@ use sqlx::SqliteConnection;
 
 use crate::modules::collections::domain::collection::CollectionPathRewrite;
 use crate::shared::errors::CollectionError;
+use crate::shared::sql::escape_like;
 
 #[path = "references_staging.rs"]
 mod references_staging;
 pub use references_staging::*;
+
+fn compute_rewritten_preview_path(
+    preview_path: &str,
+    mods_path: Option<&str>,
+    rewrites: &[CollectionPathRewrite],
+) -> Option<String> {
+    if std::path::Path::new(preview_path).is_absolute() {
+        let mods_root = mods_path.filter(|root| !root.trim().is_empty())?;
+        // Enabled/DISABLED aliases apply inside the configured root only.
+        // They must not turn a different physical root into this game's root.
+        let root_key =
+            crate::shared::path_key::exact_location_key_for_path(std::path::Path::new(mods_root));
+        let preview_key = crate::shared::path_key::exact_location_key_for_path(
+            std::path::Path::new(preview_path),
+        );
+        if preview_key != root_key && !preview_key.starts_with(&format!("{root_key}/")) {
+            return None;
+        }
+    }
+    rewrites
+        .iter()
+        .find_map(|rewrite| {
+            let suffix = crate::shared::path_key::strip_path_prefix_preserve_display(
+                preview_path,
+                &rewrite.from,
+                mods_path,
+            )?;
+            let replacement = if std::path::Path::new(preview_path).is_absolute() {
+                crate::shared::path_key::resolve_collection_path(&rewrite.to, mods_path)?
+                    .to_string_lossy()
+                    .into_owned()
+            } else {
+                rewrite.to.clone()
+            };
+            let separator = if preview_path.contains('/') || !preview_path.contains('\\') {
+                "/"
+            } else {
+                "\\"
+            };
+            let replacement = replacement.replace(['/', '\\'], separator);
+            Some(if suffix.is_empty() {
+                replacement
+            } else {
+                format!("{replacement}{separator}{}", suffix.replace('/', separator))
+            })
+        })
+        .filter(|mapped| mapped != preview_path)
+}
 
 async fn rewrite_member_preview_path(
     conn: &mut SqliteConnection,
@@ -30,47 +79,9 @@ async fn rewrite_member_preview_path(
     let Some((Some(preview_path), mods_path)) = row else {
         return Ok(());
     };
-    if std::path::Path::new(&preview_path).is_absolute() {
-        let Some(mods_root) = mods_path.as_deref().filter(|root| !root.trim().is_empty()) else {
-            return Ok(());
-        };
-        // Enabled/DISABLED aliases apply inside the configured root only.
-        // They must not turn a different physical root into this game's root.
-        let root_key =
-            crate::shared::path_key::exact_location_key_for_path(std::path::Path::new(mods_root));
-        let preview_key = crate::shared::path_key::exact_location_key_for_path(
-            std::path::Path::new(&preview_path),
-        );
-        if preview_key != root_key && !preview_key.starts_with(&format!("{root_key}/")) {
-            return Ok(());
-        }
-    }
-    let mapped = rewrites.iter().find_map(|rewrite| {
-        let suffix = crate::shared::path_key::strip_path_prefix_preserve_display(
-            &preview_path,
-            &rewrite.from,
-            mods_path.as_deref(),
-        )?;
-        let replacement = if std::path::Path::new(&preview_path).is_absolute() {
-            crate::shared::path_key::resolve_collection_path(&rewrite.to, mods_path.as_deref())?
-                .to_string_lossy()
-                .into_owned()
-        } else {
-            rewrite.to.clone()
-        };
-        let separator = if preview_path.contains('/') || !preview_path.contains('\\') {
-            "/"
-        } else {
-            "\\"
-        };
-        let replacement = replacement.replace(['/', '\\'], separator);
-        Some(if suffix.is_empty() {
-            replacement
-        } else {
-            format!("{replacement}{separator}{}", suffix.replace('/', separator))
-        })
-    });
-    if let Some(mapped) = mapped.filter(|mapped| mapped != &preview_path) {
+    if let Some(mapped) =
+        compute_rewritten_preview_path(&preview_path, mods_path.as_deref(), rewrites)
+    {
         sqlx::query(
             "UPDATE collection_mods SET preview_path = ? WHERE collection_id = ? AND mod_path = ?",
         )
@@ -123,11 +134,16 @@ pub async fn update_member_paths(
     new_object_id: Option<&str>,
 ) -> Result<u64, CollectionError> {
     let new_path_key = crate::shared::path_key::folder_path_key(new_mod_path, None);
+    let mods_path: Option<String> = sqlx::query_scalar("SELECT mods_path FROM games WHERE id = ?")
+        .bind(game_id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .flatten();
     // Collection membership is a logical set. Compare canonical keys in Rust
     // so legacy rows with a NULL/stale `mod_path_key` still merge safely when
     // an offline rename A -> B replaces a deleted B.
-    let source_collections: Vec<String> = sqlx::query_scalar(
-        r#"SELECT cm.collection_id
+    let source_rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        r#"SELECT cm.collection_id, cm.preview_path
            FROM collection_mods cm
            JOIN collections c ON c.id = cm.collection_id
            WHERE c.game_id = ? AND cm.mod_path = ?"#,
@@ -136,33 +152,77 @@ pub async fn update_member_paths(
     .bind(old_mod_path)
     .fetch_all(&mut *conn)
     .await?;
-    let mut merged = 0;
+    if source_rows.is_empty() {
+        return Ok(0);
+    }
+    let source_collection_ids: std::collections::HashSet<&str> =
+        source_rows.iter().map(|(id, _)| id.as_str()).collect();
+    let sibling_rows: Vec<(String, String)> = sqlx::query_as(
+        r#"SELECT cm.collection_id, cm.mod_path
+           FROM collection_mods cm
+           JOIN collections c ON c.id = cm.collection_id
+           WHERE c.game_id = ? AND cm.mod_path <> ?
+             AND (cm.mod_path_key = ? OR cm.mod_path_key IS NULL)"#,
+    )
+    .bind(game_id)
+    .bind(old_mod_path)
+    .bind(&new_path_key)
+    .fetch_all(&mut *conn)
+    .await?;
+    let delete_pairs: Vec<(String, String)> = sibling_rows
+        .into_iter()
+        .filter(|(collection_id, mod_path)| {
+            source_collection_ids.contains(collection_id.as_str())
+                && crate::shared::path_key::folder_path_key(mod_path, None) == new_path_key
+        })
+        .collect();
     let preview_rewrites = [CollectionPathRewrite {
         from: old_mod_path.to_string(),
         to: new_mod_path.to_string(),
     }];
-    for collection_id in source_collections {
-        let sibling_paths: Vec<String> = sqlx::query_scalar(
-            "SELECT mod_path FROM collection_mods WHERE collection_id = ? AND mod_path <> ? AND (mod_path_key = ? OR mod_path_key IS NULL)",
-        )
-        .bind(&collection_id)
-        .bind(old_mod_path)
-        .bind(&new_path_key)
-        .fetch_all(&mut *conn)
-        .await?;
-        if let Some(destination_path) = sibling_paths
-            .iter()
-            .find(|path| crate::shared::path_key::folder_path_key(path, None) == new_path_key)
-        {
-            merged +=
-                sqlx::query("DELETE FROM collection_mods WHERE collection_id = ? AND mod_path = ?")
-                    .bind(&collection_id)
-                    .bind(destination_path)
-                    .execute(&mut *conn)
-                    .await?
-                    .rows_affected();
+    let preview_updates: Vec<(String, String)> = source_rows
+        .iter()
+        .filter_map(|(collection_id, preview_path)| {
+            let preview = preview_path.as_deref()?;
+            let mapped =
+                compute_rewritten_preview_path(preview, mods_path.as_deref(), &preview_rewrites)?;
+            Some((collection_id.clone(), mapped))
+        })
+        .collect();
+
+    let mut merged = 0;
+    for chunk in delete_pairs.chunks(200) {
+        let mut del = sqlx::QueryBuilder::<sqlx::Sqlite>::new("DELETE FROM collection_mods WHERE ");
+        let mut sep = del.separated(" OR ");
+        for (collection_id, destination_path) in chunk {
+            sep.push("(collection_id = ")
+                .push_bind_unseparated(collection_id)
+                .push_unseparated(" AND mod_path = ")
+                .push_bind_unseparated(destination_path)
+                .push_unseparated(")");
         }
-        rewrite_member_preview_path(conn, &collection_id, old_mod_path, &preview_rewrites).await?;
+        merged += del.build().execute(&mut *conn).await?.rows_affected();
+    }
+    for chunk in preview_updates.chunks(200) {
+        let mut upd = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "UPDATE collection_mods SET preview_path = CASE collection_id ",
+        );
+        for (collection_id, mapped) in chunk {
+            upd.push("WHEN ")
+                .push_bind(collection_id)
+                .push(" THEN ")
+                .push_bind(mapped)
+                .push(" ");
+        }
+        upd.push("END WHERE mod_path = ")
+            .push_bind(old_mod_path)
+            .push(" AND collection_id IN (");
+        let mut sep = upd.separated(", ");
+        for (collection_id, _) in chunk {
+            sep.push_bind(collection_id);
+        }
+        upd.push(")");
+        upd.build().execute(&mut *conn).await?;
     }
     let result = sqlx::query(
         r#"UPDATE collection_mods
@@ -255,6 +315,23 @@ pub async fn rewrite_member_path(
         }],
     )
     .await?;
+    let new_path_key = crate::shared::path_key::folder_path_key(new_path, None);
+    let new_object_key = new_path_key
+        .split('/')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    sqlx::query(
+        r#"
+        DELETE FROM collection_mods
+        WHERE collection_id = ? AND mod_path_key = ? AND mod_path <> ?
+        "#,
+    )
+    .bind(collection_id)
+    .bind(&new_path_key)
+    .bind(old_path)
+    .execute(&mut *conn)
+    .await?;
     sqlx::query(
         r#"
         UPDATE collection_mods
@@ -266,13 +343,8 @@ pub async fn rewrite_member_path(
         "#,
     )
     .bind(new_path)
-    .bind(crate::shared::path_key::folder_path_key(new_path, None))
-    .bind(
-        crate::shared::path_key::folder_path_key(new_path, None)
-            .split('/')
-            .next()
-            .unwrap_or_default(),
-    )
+    .bind(&new_path_key)
+    .bind(&new_object_key)
     .bind(collection_id)
     .bind(old_path)
     .execute(&mut *conn)
@@ -339,13 +411,6 @@ pub async fn get_references_by_mod_path(
     .await?)
 }
 
-fn escape_like(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_")
-}
-
 /// Mods root for signature recomputation, retaining a missing collection error.
 pub async fn get_projection_context(
     conn: &mut SqliteConnection,
@@ -364,6 +429,86 @@ pub async fn get_projection_context(
     .await?)
 }
 
+/// Canonical path, key, and owning object ref key for a collection member.
+pub fn collection_path_keys(mod_path: &str) -> (String, String, String) {
+    let logical =
+        crate::modules::collections::application::collection::logical_collection_path(mod_path);
+    let path_key = crate::shared::path_key::folder_path_key(&logical, None);
+    let object_ref_key = path_key.split('/').next().unwrap_or_default().to_string();
+    (logical, path_key, object_ref_key)
+}
+
+/// Shared transactional helper that replaces a collection member row, clears
+/// stale `preview_path`, resets `node_type` to `FlatModRoot`, deduplicates any
+/// colliding `new_path_key`, and ensures `collection_objects` contains `new_object_id`.
+#[allow(clippy::too_many_arguments)]
+pub async fn replace_member_row_tx(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+    collection_id: &str,
+    old_mod_path: &str,
+    new_mod_id: &str,
+    new_mod_path: &str,
+    new_object_id: Option<&str>,
+    is_safe: i64,
+    safety_source: Option<&str>,
+) -> Result<(String, bool), CollectionError> {
+    let (logical_new_path, new_path_key, new_object_ref_key) = collection_path_keys(new_mod_path);
+    let old_path_key = crate::shared::path_key::folder_path_key(old_mod_path, None);
+    let deleted = sqlx::query(
+        r#"DELETE FROM collection_mods
+           WHERE collection_id = ? AND (mod_path = ? OR mod_path_key = ?)"#,
+    )
+    .bind(collection_id)
+    .bind(old_mod_path)
+    .bind(&old_path_key)
+    .execute(&mut *conn)
+    .await?;
+    if deleted.rows_affected() == 0 {
+        return Ok((logical_new_path, false));
+    }
+    sqlx::query("DELETE FROM collection_mods WHERE collection_id = ? AND mod_path_key = ?")
+        .bind(collection_id)
+        .bind(&new_path_key)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        r#"INSERT INTO collection_mods
+               (collection_id, mod_id, mod_path, mod_path_key, object_ref_key, object_id,
+                preview_path, node_type, warnings_json, is_safe, safety_source)
+           VALUES (?, ?, ?, ?, ?, ?, NULL, 'FlatModRoot', '[]', ?, ?)"#,
+    )
+    .bind(collection_id)
+    .bind(new_mod_id)
+    .bind(&logical_new_path)
+    .bind(&new_path_key)
+    .bind(&new_object_ref_key)
+    .bind(new_object_id)
+    .bind(is_safe)
+    .bind(safety_source)
+    .execute(&mut *conn)
+    .await?;
+    if let Some(obj_id) = new_object_id {
+        let obj_display_name: Option<String> =
+            sqlx::query_scalar("SELECT name FROM objects WHERE id = ? AND game_id = ?")
+                .bind(obj_id)
+                .bind(game_id)
+                .fetch_optional(&mut *conn)
+                .await?;
+        sqlx::query(
+            r#"INSERT OR IGNORE INTO collection_objects
+                   (collection_id, object_id, object_ref_key, object_display_name, is_enabled)
+               VALUES (?, ?, ?, ?, 1)"#,
+        )
+        .bind(collection_id)
+        .bind(obj_id)
+        .bind(&new_object_ref_key)
+        .bind(obj_display_name.unwrap_or_else(|| new_object_ref_key.clone()))
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok((logical_new_path, true))
+}
 
 #[cfg(test)]
 #[path = "references_tests.rs"]

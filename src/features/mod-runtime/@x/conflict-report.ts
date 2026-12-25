@@ -1,2 +1,6 @@
 export { useBulkToggle } from '../hooks/useBulkModMutations';
-export { useSetActiveModConflictGroupsIgnored } from '../hooks/useFolderMutations';
+export {
+  useActiveConflicts,
+  useIgnoredActiveModConflictGroupKeys,
+  useSetActiveModConflictGroupsIgnored,
+} from '../hooks/useFolderMutations';

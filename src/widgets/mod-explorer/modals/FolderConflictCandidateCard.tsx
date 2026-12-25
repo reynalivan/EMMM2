@@ -10,7 +10,7 @@ import {
   type RefObject,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { ModThumbnail } from '@/entities/mod';
 import type {
   FolderConflictSummary,
   FolderNameConflictCandidate,
@@ -22,6 +22,7 @@ import type { FolderConflictCandidateAction } from './folderConflictDrafts';
 interface Props {
   candidate: FolderNameConflictCandidate;
   detail?: FolderConflictSummary;
+  isContentDuplicate?: boolean;
   isKeep: boolean;
   action: FolderConflictCandidateAction;
   value: string;
@@ -137,6 +138,7 @@ function FolderConflictDetailPanel({
 export default function FolderConflictCandidateCard({
   candidate,
   detail,
+  isContentDuplicate = false,
   isKeep,
   action,
   value,
@@ -235,17 +237,12 @@ export default function FolderConflictCandidateCard({
             />
           </div>
 
-          <div className="shrink-0 w-12 h-12 rounded-lg bg-base-300/50 border border-base-content/10 overflow-hidden flex items-center justify-center shadow-sm">
-            {detail?.thumbnail_path ? (
-              <img
-                src={convertFileSrc(detail.thumbnail_path)}
-                alt=""
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <ImageIcon size={20} className="text-base-content/20" />
-            )}
-          </div>
+          <ModThumbnail
+            gameId=""
+            thumbnailSrc={detail?.thumbnail_path ?? null}
+            sizeClassName="w-12 h-12 rounded-lg border border-base-content/10 shadow-sm"
+            fallbackIcon={<ImageIcon size={20} className="text-base-content/20" />}
+          />
 
           <div className="flex-1 min-w-0 flex flex-col justify-center min-h-[3rem]">
             <div className="mb-1 flex min-w-0 items-center gap-2">
@@ -310,6 +307,11 @@ export default function FolderConflictCandidateCard({
                 <Info size={12} aria-hidden="true" />
                 {formatBytes(detail.total_size)} ·{' '}
                 {t('conflict_manager.file_count', { count: detail.file_count })}
+                {isContentDuplicate && (
+                  <span className="badge badge-xs badge-info badge-soft ml-1">
+                    {t('conflict_manager.identical_content')}
+                  </span>
+                )}
                 {detail.partial && (
                   <span className="ml-0.5 text-warning">
                     ({t('conflict_manager.partial_details')})

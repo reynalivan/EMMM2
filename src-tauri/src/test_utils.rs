@@ -103,6 +103,7 @@ pub async fn insert_test_game(
         launch_mode: "standalone".to_string(),
         xxmi_launcher_exe: None,
         launch_args: None,
+        pre_launch_json: None,
     };
 
     upsert_game(pool, &game).await

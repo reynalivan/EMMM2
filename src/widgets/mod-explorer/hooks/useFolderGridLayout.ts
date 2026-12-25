@@ -12,6 +12,10 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 // Grid layout constants
 const CARD_MIN_W = 180;
 const CARD_INFO_H = 92;
+const COMPACT_CARD_MIN_W = 200;
+const COMPACT_CARD_HEIGHT = 112;
+const CARDS_3D_MIN_W = 240;
+const CARDS_3D_INFO_H = CARD_INFO_H;
 const LIST_ROW_HEIGHT = 52;
 const GAP = 12;
 
@@ -21,6 +25,8 @@ interface FolderGridLayoutOptions {
   explorerScrollOffset: number;
   setExplorerScrollOffset: (v: number) => void;
   isGridView: boolean;
+  isCompactView?: boolean;
+  isCards3dView?: boolean;
   itemCount: number;
 }
 
@@ -28,11 +34,20 @@ export function calculateFolderGridLayout(
   containerWidth: number,
   isGridView: boolean,
   itemCount: number,
+  isCompactView = false,
+  isCards3dView = false,
 ) {
   const width = Math.max(0, Math.floor(containerWidth));
-  const columnCount = isGridView ? Math.max(1, Math.floor((width + GAP) / (CARD_MIN_W + GAP))) : 1;
+  const minWidth = isCards3dView ? CARDS_3D_MIN_W : isCompactView ? COMPACT_CARD_MIN_W : CARD_MIN_W;
+  const columnCount = isGridView ? Math.max(1, Math.floor((width + GAP) / (minWidth + GAP))) : 1;
   const cardWidth = isGridView ? Math.floor((width - GAP * (columnCount - 1)) / columnCount) : 0;
-  const cardHeight = isGridView ? Math.round(cardWidth) + CARD_INFO_H : 0;
+  const cardHeight = isGridView
+    ? isCards3dView
+      ? Math.round(cardWidth * 1.25) + CARDS_3D_INFO_H
+      : isCompactView
+        ? COMPACT_CARD_HEIGHT
+        : Math.round(cardWidth * 1.25) + CARD_INFO_H
+    : 0;
   return {
     columnCount,
     cardWidth,
@@ -47,6 +62,8 @@ export function useFolderGridLayout({
   explorerScrollOffset,
   setExplorerScrollOffset,
   isGridView,
+  isCompactView = false,
+  isCards3dView = false,
   itemCount,
 }: FolderGridLayoutOptions) {
   const [containerWidth, setContainerWidth] = useState(0);
@@ -56,6 +73,8 @@ export function useFolderGridLayout({
     containerWidth,
     isGridView,
     itemCount,
+    isCompactView,
+    isCards3dView,
   );
 
   // ── ResizeObserver ────────────────────────────────────────────────────────
@@ -92,7 +111,7 @@ export function useFolderGridLayout({
   useLayoutEffect(() => {
     const frame = requestAnimationFrame(() => rowVirtualizer.measure());
     return () => cancelAnimationFrame(frame);
-  }, [cardHeight, isGridView, rowVirtualizer]);
+  }, [cardHeight, isCards3dView, isCompactView, isGridView, rowVirtualizer]);
 
   const scrollToIndex = useCallback(
     (index: number, options?: { align?: 'start' | 'center' | 'end' | 'auto' }) => {

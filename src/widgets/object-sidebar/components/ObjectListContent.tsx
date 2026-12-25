@@ -16,6 +16,7 @@ import type { FlatItem } from '../hooks/useObjectListVirtualizer';
 import {
   buildWorkspaceObjectActionPolicy,
   maskWorkspaceNodeCapabilities,
+  normalizeWorkspacePath,
 } from '@/features/workspace-runtime';
 import type { WorkspaceObjectNode } from '@/entities/workspace';
 
@@ -63,10 +64,13 @@ interface ContentProps {
   switchDisabled?: boolean;
   isObjectSwitchPending?: (node: import('@/entities/workspace').WorkspaceObjectNode) => boolean;
   getObjectPendingDesiredEnabled?: (node: WorkspaceObjectNode) => boolean | undefined;
+  conflictingObjectPaths?: ReadonlySet<string>;
 }
 
 /** Shared props for building ObjectContextMenu */
 export interface ContextMenuHandlerProps {
+  activeGameId?: string | null;
+  objectTools?: ReadonlyArray<{ id: string; name: string }>;
   isSyncing: boolean;
   categoryNames: { name: string; label?: string }[];
   handleEdit: (id: string) => void;
@@ -77,6 +81,7 @@ export interface ContextMenuHandlerProps {
   handleRevealInExplorer?: (id: string) => void;
   handleEnableObject?: (id: string) => void;
   handleDisableObject?: (id: string) => void;
+  handleDisableObjectMods?: (id: string) => void;
 }
 
 /** Build the context menu content for an item */
@@ -84,6 +89,8 @@ function renderContextMenu(item: ContextMenuTarget, ctx: ContextMenuHandlerProps
   return (
     <ObjectContextMenu
       item={item}
+      activeGameId={ctx.activeGameId}
+      objectTools={ctx.objectTools}
       isSyncing={ctx.isSyncing}
       categories={ctx.categoryNames}
       onEditObject={ctx.handleEdit}
@@ -94,6 +101,7 @@ function renderContextMenu(item: ContextMenuTarget, ctx: ContextMenuHandlerProps
       onRevealInExplorer={ctx.handleRevealInExplorer}
       onEnableObject={ctx.handleEnableObject}
       onDisableObject={ctx.handleDisableObject}
+      onDisableObjectMods={ctx.handleDisableObjectMods}
     />
   );
 }
@@ -119,6 +127,7 @@ export default function ObjectListContent({
   switchDisabled = false,
   isObjectSwitchPending,
   getObjectPendingDesiredEnabled,
+  conflictingObjectPaths,
 }: ContentProps) {
   const { activeGame } = useActiveGame();
   const ctx = contextMenuProps;
@@ -187,10 +196,12 @@ export default function ObjectListContent({
                 }}
               >
                 <ContextMenu
-                  content={renderContextMenu(
-                    contextTarget(item.obj, mutationsDisabled, switchDisabled),
-                    ctx,
-                  )}
+                  content={() =>
+                    renderContextMenu(
+                      contextTarget(item.obj, mutationsDisabled, switchDisabled),
+                      ctx,
+                    )
+                  }
                 >
                   <ObjectRowItem
                     obj={item.obj}
@@ -205,6 +216,11 @@ export default function ObjectListContent({
                     onToggleBulkSelect={item.obj.is_registered ? onToggleBulkSelect : undefined}
                     isSwitchPending={isObjectSwitchPending?.(item.obj)}
                     pendingDesiredEnabled={getObjectPendingDesiredEnabled?.(item.obj)}
+                    hasHashConflict={Boolean(
+                      conflictingObjectPaths?.has(
+                        normalizeWorkspacePath(item.obj.folder_path).toLocaleLowerCase(),
+                      ),
+                    )}
                     activeGameId={activeGame?.id}
                     activeGameModPath={activeGame?.mod_path}
                   />
@@ -225,6 +241,7 @@ export default function ObjectListContent({
         contextMenuProps={ctx}
         mutationsDisabled={mutationsDisabled}
         switchDisabled={switchDisabled}
+        conflictingObjectPaths={conflictingObjectPaths}
       />
     </div>
   );
@@ -241,6 +258,7 @@ interface StickyRowProps {
   contextMenuProps: ContextMenuHandlerProps;
   mutationsDisabled: boolean;
   switchDisabled: boolean;
+  conflictingObjectPaths?: ReadonlySet<string>;
 }
 
 function StickyRow({
@@ -252,6 +270,7 @@ function StickyRow({
   contextMenuProps: ctx,
   mutationsDisabled,
   switchDisabled,
+  conflictingObjectPaths,
 }: StickyRowProps) {
   if (!stickyPosition || selectedIndex < 0) return null;
 
@@ -277,7 +296,17 @@ function StickyRow({
             ctx,
           )}
         >
-          <ObjectRowItem obj={item.obj} isSelected isMobile={isMobile} onClick={scrollToSelected} />
+          <ObjectRowItem
+            obj={item.obj}
+            isSelected
+            isMobile={isMobile}
+            onClick={scrollToSelected}
+            hasHashConflict={Boolean(
+              conflictingObjectPaths?.has(
+                normalizeWorkspacePath(item.obj.folder_path).toLocaleLowerCase(),
+              ),
+            )}
+          />
         </ContextMenu>
         {/* Direction indicator */}
         <div className="absolute right-3 top-1/2 -translate-y-1/2">

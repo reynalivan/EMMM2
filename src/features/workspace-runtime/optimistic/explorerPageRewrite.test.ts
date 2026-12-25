@@ -5,7 +5,11 @@ import type {
   WorkspaceExplorerPage,
   WorkspaceExplorerQuery,
 } from '@/entities/workspace';
-import { patchExplorerPagesForToggleRewrites } from './explorerPageRewrite';
+import {
+  consumePatchedToggleRewritesHandled,
+  markPatchedToggleRewritesHandled,
+  patchExplorerPagesForToggleRewrites,
+} from './explorerPageRewrite';
 
 function makeNode(overrides: Partial<WorkspaceExplorerNode>): WorkspaceExplorerNode {
   return {
@@ -146,5 +150,27 @@ describe('patchExplorerPagesForToggleRewrites', () => {
     ]);
 
     expect(patched).toBe(false);
+  });
+
+  it('tracks handled toggle rewrites once across snake_case and camelCase keys', () => {
+    markPatchedToggleRewritesHandled('game-1', [
+      { old_path: 'E:/Mods/Char/SkinA', new_path: 'E:/Mods/Char/DISABLED SkinA' },
+    ]);
+
+    expect(
+      consumePatchedToggleRewritesHandled('game-2', [
+        { oldPath: 'E:/Mods/Char/SkinA', newPath: 'E:/Mods/Char/DISABLED SkinA' },
+      ]),
+    ).toBe(false);
+    expect(
+      consumePatchedToggleRewritesHandled('game-1', [
+        { oldPath: 'e:\\mods\\char\\SkinA', newPath: 'e:\\mods\\char\\DISABLED SkinA' },
+      ]),
+    ).toBe(true);
+    expect(
+      consumePatchedToggleRewritesHandled('game-1', [
+        { old_path: 'E:/Mods/Char/SkinA', new_path: 'E:/Mods/Char/DISABLED SkinA' },
+      ]),
+    ).toBe(false);
   });
 });

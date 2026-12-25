@@ -16,6 +16,6 @@ pub(super) fn runtime_logical_path_key(folder_path: &str) -> String {
 }
 
 pub(super) fn is_runtime_prefix_transition(old_path: &str, new_path: &str) -> bool {
-    crate::modules::collections::application::collection::classify_collection_path_transition(old_path, new_path)
-        == crate::modules::collections::application::collection::CollectionPathTransitionKind::RuntimeTogglePrefix
+    crate::modules::collections::api::collection::classify_collection_path_transition(old_path, new_path)
+        == crate::modules::collections::api::collection::CollectionPathTransitionKind::RuntimeTogglePrefix
 }

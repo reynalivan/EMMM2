@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::modules::workspace::domain::workspace::WorkspacePathRewrite;
+use crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite;
 
 // ---------------------------------------------------------------------------
 // Collection — A named loadout snapshot
@@ -22,6 +22,40 @@ pub enum MemberKind {
     Object,
 }
 
+fn default_sync_ini_preferences() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CollectionSwapLockMode {
+    #[default]
+    Inherit,
+    LockGameplay,
+    LockAll,
+    Unlocked,
+}
+
+impl CollectionSwapLockMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Inherit => "inherit",
+            Self::LockGameplay => "lock_gameplay",
+            Self::LockAll => "lock_all",
+            Self::Unlocked => "unlocked",
+        }
+    }
+
+    pub fn from_db(raw: Option<&str>) -> Self {
+        match raw.map(str::trim).unwrap_or("inherit") {
+            "lock_gameplay" => Self::LockGameplay,
+            "lock_all" => Self::LockAll,
+            "unlocked" => Self::Unlocked,
+            _ => Self::Inherit,
+        }
+    }
+}
+
 /// Full collection row from the `collections` table.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct Collection {
@@ -35,6 +69,14 @@ pub struct Collection {
     pub snapshot_json: Option<String>,
     pub signature: Option<String>,
     pub display_mod_count: i32,
+    #[serde(default = "default_sync_ini_preferences")]
+    #[specta(optional)]
+    pub sync_ini_preferences: bool,
+    #[serde(default)]
+    #[specta(optional)]
+    pub swaplock_mode: CollectionSwapLockMode,
+    #[serde(default)]
+    pub is_locked: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -50,6 +92,14 @@ pub struct CollectionSummary {
     pub signature: Option<String>,
     pub updated_at: String,
     pub mod_count: i32,
+    #[serde(default = "default_sync_ini_preferences")]
+    #[specta(optional)]
+    pub sync_ini_preferences: bool,
+    #[serde(default)]
+    #[specta(optional)]
+    pub swaplock_mode: CollectionSwapLockMode,
+    #[serde(default)]
+    pub is_locked: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -164,7 +214,9 @@ pub struct ApplyResult {
     pub partial_apply: bool,
     pub skipped_missing_paths: Vec<String>,
     pub runtime_path_rewrites: Vec<WorkspacePathRewrite>,
-    pub sync_warning: Option<crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarning>,
+    pub sync_warning: Option<
+        crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarning,
+    >,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
@@ -234,6 +286,12 @@ pub struct UpdateCollectionInput {
     pub id: String,
     pub game_id: String,
     pub name: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub sync_ini_preferences: Option<bool>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub swaplock_mode: Option<CollectionSwapLockMode>,
 }
 
 /// Preview data for applying a collection (before → after).

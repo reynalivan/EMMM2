@@ -3,6 +3,7 @@
 use tauri::{AppHandle, Manager, Webview};
 use tauri_plugin_opener::OpenerExt;
 
+use super::preview::is_allowed_tab_label;
 use super::settings::normalize_url;
 use crate::shared::errors::BrowserError;
 
@@ -11,7 +12,7 @@ use crate::shared::errors::BrowserError;
 /// Every operation in this module starts here; spelling the two lookups out
 /// per function meant five copies of the same pair of error strings.
 pub(super) fn resolve_webview(app: &AppHandle, label: &str) -> Result<Webview, BrowserError> {
-    if !label.starts_with("browser-tab-") {
+    if !is_allowed_tab_label(label) {
         return Err(BrowserError::WebviewNotFound {
             label: label.to_string(),
         });
@@ -30,9 +31,21 @@ pub(super) fn resolve_webview(app: &AppHandle, label: &str) -> Result<Webview, B
 pub async fn navigate(app: AppHandle, label: &str, url: String) -> Result<(), BrowserError> {
     let webview = resolve_webview(&app, label)?;
 
-    let url_parsed = normalize_url(&url)
+    let normalized = normalize_url(&url);
+    super::settings::validate_http_url(&normalized)?;
+    let url_parsed = normalized
         .parse::<tauri::Url>()
         .map_err(|error| BrowserError::InvalidUrl(format!("{url}: {error}")))?;
+    if label.starts_with("gb-auth-")
+        && super::navigation_policy::evaluate_navigation(
+            super::navigation_policy::BrowserNavigationMode::GameBananaStrict,
+            &url_parsed,
+        ) != super::navigation_policy::NavigationDecision::Allow
+    {
+        return Err(BrowserError::InvalidUrl(
+            "Auth tab only accepts GameBanana HTTPS pages".to_string(),
+        ));
+    }
 
     webview.navigate(url_parsed)?;
     Ok(())
@@ -120,7 +133,7 @@ fn reload_all_discover_tabs(app: &AppHandle) -> Result<(), BrowserError> {
         .get_window("main")
         .ok_or(BrowserError::WindowUnavailable)?;
     for webview in window.webviews() {
-        if webview.label().starts_with("browser-tab-") {
+        if is_allowed_tab_label(webview.label()) {
             webview.reload()?;
         }
     }

@@ -4,7 +4,7 @@ fn game_config(id: &str, mod_path: std::path::PathBuf) -> GameConfig {
     GameConfig {
         id: id.to_string(),
         name: id.to_string(),
-        game_type: crate::modules::games::domain::models::GameType::Gimi,
+        game_type: crate::modules::games::api::domain::models::GameType::Gimi,
         instance_path: mod_path.clone(),
         mod_path,
         ready_to_move_path: None,
@@ -14,6 +14,7 @@ fn game_config(id: &str, mod_path: std::path::PathBuf) -> GameConfig {
         xxmi_launcher_exe: None,
         launch_args: None,
         warnings: Vec::new(),
+        pre_launch: None,
     }
 }
 
@@ -658,13 +659,13 @@ async fn scheduled_expiration_removes_orphaned_session() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 #[ignore = "manual isolated first-index session/fused-discovery/apply benchmark"]
 async fn benchmark_onboarding_session_parallelism() {
-    use crate::modules::games::domain::models::GameType;
+    use crate::modules::games::api::domain::models::GameType;
     use crate::modules::reconciliation::application::disk_reconcile::orchestrator::{
         reconcile_disk_state, DiskReconcileContext, DiskReconcileRequest, DiskReconcileState,
     };
     use crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason;
-    use crate::modules::settings::application::config::ConfigService;
-    use crate::modules::workspace::application::scanner::watcher::WatcherSuppressor;
+    use crate::modules::settings::api::config::ConfigService;
+    use crate::modules::workspace::api::scanner::watcher::WatcherSuppressor;
     use crate::platform::fs::operation_lock::OperationLock;
     use crate::test_utils::{init_test_db, insert_test_game, TestGameFixture};
 
@@ -805,8 +806,12 @@ async fn benchmark_onboarding_session_parallelism() {
                     .await
                     .expect("mod count");
                 assert_eq!(count, TOTAL_MODS as i64);
-                eprintln!("onboarding_session_fused_apply skewed={skewed} repeat={repeat} width={width} preparation_wall_ms={} apply_wall_ms={} measured_total_wall_ms={} mods={count}",
-                        preparation.as_millis(), apply.as_millis(), (preparation + apply).as_millis());
+                eprintln!(
+                    "onboarding_session_fused_apply skewed={skewed} repeat={repeat} width={width} preparation_wall_ms={} apply_wall_ms={} measured_total_wall_ms={} mods={count}",
+                    preparation.as_millis(),
+                    apply.as_millis(),
+                    (preparation + apply).as_millis()
+                );
                 drop(lease);
                 sessions
                     .cancel(&session.session_id)

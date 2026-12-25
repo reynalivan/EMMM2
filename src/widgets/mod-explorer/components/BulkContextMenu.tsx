@@ -6,6 +6,7 @@ import {
   ShieldCheck,
   ShieldOff,
   Pin,
+  Sparkles,
   ArrowRightLeft,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -23,6 +24,7 @@ interface BulkContextMenuProps {
   onSafe?: (safe: boolean) => void;
   onPin?: (pin: boolean) => void;
   onMoveToObject?: () => void;
+  onGlossySkin?: () => void;
 }
 
 export default function BulkContextMenu({
@@ -34,6 +36,7 @@ export default function BulkContextMenu({
   onSafe,
   onPin,
   onMoveToObject,
+  onGlossySkin,
 }: BulkContextMenuProps) {
   const { t } = useTranslation(['grid']);
 
@@ -77,6 +80,11 @@ export default function BulkContextMenu({
       {onMoveToObject && (
         <ContextMenuItem icon={ArrowRightLeft} onClick={onMoveToObject}>
           {t('context.move_to_object')}
+        </ContextMenuItem>
+      )}
+      {onGlossySkin && (
+        <ContextMenuItem icon={Sparkles} onClick={onGlossySkin}>
+          {t('context.glossy_skin_bulk', { count })}
         </ContextMenuItem>
       )}
       <ContextMenuSeparator />

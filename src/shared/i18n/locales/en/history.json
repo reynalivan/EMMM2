@@ -1,0 +1,149 @@
+{
+  "title": "History & Recovery",
+  "subtitle": "Undo recent changes, restore deleted mods, or roll back to a saved point.",
+  "tabs": {
+    "activity": "Activity",
+    "recovery": "Recovery"
+  },
+  "filters": {
+    "search_placeholder": "Search changes...",
+    "only_undoable": "Can Undo",
+    "all_logs": "All logs",
+    "all": "All categories",
+    "move": "Moves",
+    "toggle": "Toggles",
+    "collection": "Presets",
+    "classification": "Classify",
+    "import": "Import",
+    "delete": "Deletes",
+    "rename": "Renames",
+    "tooling": "Tools & Fixes",
+    "backup": "Backups"
+  },
+  "groups": {
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "earlier": "Earlier"
+  },
+  "status": {
+    "undoable": "Can undo",
+    "undone": "Undone",
+    "superseded": "Replaced",
+    "unavailable": "Unavailable",
+    "info_only": "Log",
+    "failed": "Failed"
+  },
+  "step_status": {
+    "applied": "Done",
+    "undone": "Reverted",
+    "skipped": "Skipped",
+    "recycle_bin_missing": "Missing in Recycle Bin",
+    "missing": "Missing",
+    "blocked": "Blocked"
+  },
+  "revision_kinds": {
+    "pre_apply": "Before applying",
+    "pre_save": "Before saving",
+    "pre_replace": "Before replacing",
+    "pre_delete": "Before deleting",
+    "manual": "Saved"
+  },
+  "actions": {
+    "undo": "Undo",
+    "redo": "Redo",
+    "restore": "Restore",
+    "delete": "Delete",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "refresh": "Refresh",
+    "cancel": "Cancel",
+    "confirm_undo": "Undo Changes",
+    "confirm_restore": "Restore Now",
+    "open_recycle_bin": "Recycle Bin",
+    "create_checkpoint": "Save Restore Point",
+    "new_checkpoint": "Save Point",
+    "snapshot_now": "Snapshot Now",
+    "restore_keyviewer": "Restore KeyViewer",
+    "skip_missing_recycle": "Skip items missing from Recycle Bin",
+    "allow_partial": "Undo available items only",
+    "more_options": "More options",
+    "back": "Back"
+  },
+  "checkpoints": {
+    "title": "Restore Points",
+    "desc": "Save your current mod states so you can roll back anytime.",
+    "label_placeholder": "Label (e.g., Before organizing)",
+    "default_label": "Restore point · {{date}}",
+    "empty": "No restore points saved yet.",
+    "pinned": "Pinned",
+    "meta": "{{mods}} mods",
+    "meta_detail": "{{mods}} mods · {{objects}} objects · {{collections}} presets · {{size}}",
+    "created": "Saved restore point: {{label}}",
+    "restored": "Restored ({{toggled}} changed, {{objects}} objects, {{collections}} presets).",
+    "deleted": "Restore point deleted.",
+    "pinned_toast": "Restore point pinned.",
+    "unpinned_toast": "Restore point unpinned.",
+    "restore_mod_states": "Mod on/off states",
+    "restore_object_metadata": "Object categories & info",
+    "restore_collections": "Unlocked presets"
+  },
+  "revisions": {
+    "title": "Preset History",
+    "desc": "Previous versions saved automatically when presets change.",
+    "empty": "No preset versions saved yet.",
+    "locked": "Locked",
+    "unlock_hint": "Unlock this preset before restoring an older version.",
+    "restored": "Restored preset {{name}}."
+  },
+  "backups": {
+    "quick_title": "Snapshots & Backups",
+    "quick_desc": "Create a full snapshot now, restore KeyViewer, or manage profile backup files.",
+    "open_settings": "Backup & migration in Settings",
+    "snapshot_created": "Created snapshot {{filename}}.",
+    "keyviewer_restored": "Restored KeyViewer.ini backup."
+  },
+  "preview": {
+    "undo_title": "Undo Change?",
+    "checkpoint_title": "Restore This Point?",
+    "loading": "Checking files and Recycle Bin...",
+    "blockers": "Can't undo automatically",
+    "warnings": "Heads up",
+    "steps": "Affected items",
+    "safe_mode_masked": "Hidden in Safe Mode",
+    "mods_to_enable": "Turn on: {{count}}",
+    "mods_to_disable": "Turn off: {{count}}",
+    "objects_to_revert": "Categories to restore: {{count}}",
+    "collections_to_restore": "Presets to restore: {{count}}",
+    "missing_mods": "Missing: {{count}}",
+    "cold_skipped": "In Cold Storage: {{count}}",
+    "locked_skipped": "Locked presets skipped: {{count}}",
+    "safe_excluded": "Hidden by Safe Mode: {{count}}",
+    "safe_mode_blocked": "Blocked by Safe Mode: {{count}}",
+    "no_changes": "Nothing needs to change — this already matches your current setup."
+  },
+  "activity": {
+    "empty": "No matching changes yet.",
+    "empty_hint": "Switch to All logs to see minor notes, links, and tool actions.",
+    "no_game": "Select a game to view its History and Recovery options.",
+    "items_count": "{{count}} item(s)",
+    "undo_success": "Reverted {{count}} item(s).",
+    "undo_failed": "Couldn't undo: {{error}}",
+    "undo_needs_review": "Please review this change in History before undoing.",
+    "redo_success": "Redid {{count}} item(s).",
+    "redo_failed": "Couldn't redo: {{error}}",
+    "redo_needs_review": "This undone action can't be redone automatically.",
+    "renamed_toast": "Renamed mod folder.",
+    "deleted_toast": "Moved mod to Recycle Bin.",
+    "moved_toast": "Moved {{count}} mod(s).",
+    "toggled_toast": "Toggled {{count}} mod(s).",
+    "details_toggle": "Details",
+    "details_loading": "Loading...",
+    "details_empty": "No file details saved for this entry.",
+    "load_more": "Show older changes"
+  },
+  "popover": {
+    "title": "Recent Changes",
+    "empty": "No recent undoable changes.",
+    "see_all": "Open History & Recovery"
+  }
+}

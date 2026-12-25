@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, Box, Clock } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { convertFileSrc } from '@tauri-apps/api/core';
 import type { GameConfig } from '@/entities/game';
 import type { DashboardPayload } from '../model/dashboard';
 import type { ActiveKeyBinding } from '@/entities/settings';
+import type { KeyViewerRuntimeDiagnostics } from '@/shared/api/tauri/bindings.gen';
 import { ModThumbnail } from '@/entities/mod';
 import { formatRelativeDate } from '../../../shared/lib/utils/formatters';
 import { ActiveKeybindingsCard } from './ActiveKeybindingsCard';
@@ -14,6 +14,7 @@ interface DashboardActivityProps {
   keybindings: ActiveKeyBinding[];
   keybindingsLoading: boolean;
   keybindingsError?: boolean;
+  keyviewerRuntime?: KeyViewerRuntimeDiagnostics;
   recentMods: DashboardPayload['recent_mods'];
   objectModCounts: DashboardPayload['object_mod_counts'];
 }
@@ -23,19 +24,26 @@ export function DashboardActivity({
   keybindings,
   keybindingsLoading,
   keybindingsError = false,
+  keyviewerRuntime,
   recentMods,
   objectModCounts,
 }: DashboardActivityProps) {
   return (
     <>
       <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2 xl:gap-6">
-        <ObjectModCountsCard key={activeGame?.id ?? 'no-game'} counts={objectModCounts} />
-        <RecentModsCard key={activeGame?.id ?? 'no-game'} recentMods={recentMods} />
+        <ObjectModCountsCard
+          key={`objects:${activeGame?.id ?? 'no-game'}`}
+          gameId={activeGame?.id ?? ''}
+          modPath={activeGame?.mod_path ?? null}
+          counts={objectModCounts}
+        />
+        <RecentModsCard key={`recent:${activeGame?.id ?? 'no-game'}`} recentMods={recentMods} />
       </div>
       <ActiveKeybindingsCard
         keybindings={keybindings}
         isLoading={keybindingsLoading}
         isError={keybindingsError}
+        keyviewerRuntime={keyviewerRuntime}
         gameId={activeGame?.id ?? ''}
       />
     </>
@@ -45,7 +53,15 @@ export function DashboardActivity({
 const OBJECTS_PER_PAGE = 10;
 const RECENT_MODS_PER_PAGE = 10;
 
-function ObjectModCountsCard({ counts }: { counts: DashboardPayload['object_mod_counts'] }) {
+function ObjectModCountsCard({
+  gameId,
+  modPath,
+  counts,
+}: {
+  gameId: string;
+  modPath: string | null;
+  counts: DashboardPayload['object_mod_counts'];
+}) {
   const { t } = useTranslation(['dashboard']);
   const [page, setPage] = useState(0);
   const pageCount = Math.max(1, Math.ceil(counts.length / OBJECTS_PER_PAGE));
@@ -61,16 +77,19 @@ function ObjectModCountsCard({ counts }: { counts: DashboardPayload['object_mod_
       {counts.length > 0 ? (
         <>
           <ol className="mt-4 flex flex-1 flex-col divide-y divide-base-content/5">
-            {visibleCounts.map(({ object_name, thumbnail_path, count }, index) => (
+            {visibleCounts.map(({ object_name, thumbnail_path, folder_path, count }, index) => (
               <li
-                key={object_name}
+                key={`${object_name}:${folder_path ?? index}`}
                 className="flex min-h-[4.5rem] flex-1 items-center gap-4 py-3 text-sm transition-colors hover:bg-base-300/30"
               >
                 <span className="w-7 shrink-0 text-xs tabular-nums text-base-content/40">
                   {(pageIndex * OBJECTS_PER_PAGE + index + 1).toString().padStart(2, '0')}
                 </span>
                 <ObjectAvatar
-                  key={`${object_name}:${thumbnail_path ?? ''}`}
+                  key={`${object_name}:${folder_path ?? ''}:${thumbnail_path ?? ''}`}
+                  gameId={gameId}
+                  modPath={modPath}
+                  folderPath={folder_path}
                   thumbnailPath={thumbnail_path}
                 />
                 <span className="min-w-0 flex-1 truncate text-base-content/80">{object_name}</span>
@@ -155,56 +174,56 @@ function DashboardPagination({
   onPageChange: (page: number) => void;
 }) {
   const { t } = useTranslation(['dashboard']);
+  if (pageCount <= 1) return null;
 
   return (
     <div className="mt-auto flex items-center justify-between border-t border-base-content/5 pt-4">
       <span className="text-xs tabular-nums text-base-content/55">
         {t('activity.pagination', { current: pageIndex + 1, total: pageCount })}
       </span>
-      {pageCount > 1 ? (
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm btn-square"
-            aria-label={t('activity.previous_page')}
-            disabled={pageIndex === 0}
-            onClick={() => onPageChange(pageIndex - 1)}
-          >
-            <ChevronLeft size={16} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm btn-square"
-            aria-label={t('activity.next_page')}
-            disabled={pageIndex + 1 >= pageCount}
-            onClick={() => onPageChange(pageIndex + 1)}
-          >
-            <ChevronRight size={16} aria-hidden="true" />
-          </button>
-        </div>
-      ) : (
-        <span className="size-8" aria-hidden="true" />
-      )}
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm btn-square"
+          aria-label={t('activity.previous_page')}
+          disabled={pageIndex === 0}
+          onClick={() => onPageChange(pageIndex - 1)}
+        >
+          <ChevronLeft size={16} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm btn-square"
+          aria-label={t('activity.next_page')}
+          disabled={pageIndex + 1 >= pageCount}
+          onClick={() => onPageChange(pageIndex + 1)}
+        >
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
+      </div>
     </div>
   );
 }
 
-function ObjectAvatar({ thumbnailPath }: { thumbnailPath: string | null }) {
-  const [hasError, setHasError] = useState(false);
-
+function ObjectAvatar({
+  gameId,
+  modPath,
+  folderPath,
+  thumbnailPath,
+}: {
+  gameId: string;
+  modPath: string | null;
+  folderPath: string | null;
+  thumbnailPath: string | null;
+}) {
+  const absFolderPath = gameId && modPath && folderPath ? `${modPath}/${folderPath}` : null;
   return (
-    <span className="relative flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-base-300/70 text-sm font-semibold text-base-content/55">
-      {thumbnailPath && !hasError ? (
-        <img
-          src={convertFileSrc(thumbnailPath)}
-          alt=""
-          aria-hidden="true"
-          className="absolute inset-0 size-full object-cover"
-          onError={() => setHasError(true)}
-        />
-      ) : (
-        <Box size={18} aria-hidden="true" className="text-base-content/30" />
-      )}
-    </span>
+    <ModThumbnail
+      gameId={gameId}
+      folderPath={absFolderPath}
+      thumbnailSrc={thumbnailPath}
+      sizeClassName="size-10"
+      fallbackIcon={<Box size={18} aria-hidden="true" className="text-base-content/30" />}
+    />
   );
 }

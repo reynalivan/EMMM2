@@ -67,33 +67,11 @@ pub(crate) fn is_scannable_extension(extension: &str) -> bool {
     SCAN_EXTENSIONS.contains(&extension)
 }
 
-/// Scan the root Mods directory and return real mod folders as candidates.
-///
-/// Recurses up to a maximum depth of 6, using `classifier::classify_folder` to determine
-/// if a path is a true mod (e.g. `ModPackRoot`, `FlatModRoot`, `VariantContainer`) or a container.
-///
-/// # Covers: TC-2.3-01 (Folder listing)
-pub fn scan_mod_folders(mods_path: &Path) -> Result<Vec<ModCandidate>, ScannerError> {
-    if !mods_path.exists() {
-        return Err(ScannerError::Validation(format!(
-            "Mods path does not exist: {}",
-            mods_path.display()
-        )));
-    }
-
-    if !mods_path.is_dir() {
-        return Err(ScannerError::Validation(format!(
-            "Mods path is not a directory: {}",
-            mods_path.display()
-        )));
-    }
-
+fn walk_mod_candidates(start: &Path, min_depth: usize, out: &mut Vec<ModCandidate>) {
     use crate::modules::workspace::domain::classifier::{self, NodeType};
 
-    let mut candidates = Vec::new();
-
-    let mut it = WalkDir::new(mods_path)
-        .min_depth(1)
+    let mut it = WalkDir::new(start)
+        .min_depth(min_depth)
         .max_depth(8)
         .follow_links(false)
         .into_iter();
@@ -136,7 +114,7 @@ pub fn scan_mod_folders(mods_path: &Path) -> Result<Vec<ModCandidate>, ScannerEr
         match node_type {
             NodeType::ModPackRoot | NodeType::FlatModRoot | NodeType::VariantContainer => {
                 let display_name = normalizer::normalize_display_name(&raw_name).into_owned();
-                candidates.push(ModCandidate {
+                out.push(ModCandidate {
                     path: path.to_path_buf(),
                     raw_name,
                     display_name,
@@ -155,82 +133,44 @@ pub fn scan_mod_folders(mods_path: &Path) -> Result<Vec<ModCandidate>, ScannerEr
             }
         }
     }
+}
 
+/// Scan the root Mods directory and return real mod folders as candidates.
+///
+/// Recurses up to a maximum depth of 6, using `classifier::classify_folder` to determine
+/// if a path is a true mod (e.g. `ModPackRoot`, `FlatModRoot`, `VariantContainer`) or a container.
+///
+/// # Covers: TC-2.3-01 (Folder listing)
+pub fn scan_mod_folders(mods_path: &Path) -> Result<Vec<ModCandidate>, ScannerError> {
+    if !mods_path.exists() {
+        return Err(ScannerError::Validation(format!(
+            "Mods path does not exist: {}",
+            mods_path.display()
+        )));
+    }
+
+    if !mods_path.is_dir() {
+        return Err(ScannerError::Validation(format!(
+            "Mods path is not a directory: {}",
+            mods_path.display()
+        )));
+    }
+
+    let mut candidates = Vec::new();
+    walk_mod_candidates(mods_path, 1, &mut candidates);
     Ok(candidates)
 }
 
 /// Scan specific subset of folders directly and deeply.
 /// Useful for drag-and-drop operations on explicit folders.
 pub fn scan_specific_folders(paths: &[PathBuf]) -> Result<Vec<ModCandidate>, ScannerError> {
-    use crate::modules::workspace::domain::classifier::{self, NodeType};
-
     let mut candidates = Vec::new();
 
     for start_path in paths {
         if !start_path.is_dir() {
             continue;
         }
-
-        let mut it = WalkDir::new(start_path)
-            .min_depth(0) // Check the dropped path itself
-            .max_depth(8)
-            .follow_links(false)
-            .into_iter();
-
-        loop {
-            let entry = match it.next() {
-                None => break,
-                Some(Ok(e)) => e,
-                Some(Err(e)) => {
-                    log::warn!("Skipping unreadable entry: {e}");
-                    continue;
-                }
-            };
-
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-
-            let raw_name = match path.file_name() {
-                Some(n) => n.to_string_lossy().to_string(),
-                None => continue,
-            };
-
-            if raw_name.starts_with('.') {
-                if entry.file_type().is_dir() {
-                    it.skip_current_dir();
-                }
-                continue;
-            }
-
-            let (node_type, _, _) = classifier::classify_folder(path);
-
-            let is_disabled = path.components().any(|comp| {
-                let comp_name = comp.as_os_str().to_string_lossy();
-                normalizer::is_disabled_folder(&comp_name)
-            });
-
-            match node_type {
-                NodeType::ModPackRoot | NodeType::FlatModRoot | NodeType::VariantContainer => {
-                    let display_name = normalizer::normalize_display_name(&raw_name).into_owned();
-                    candidates.push(ModCandidate {
-                        path: path.to_path_buf(),
-                        raw_name,
-                        display_name,
-                        is_disabled,
-                    });
-
-                    it.skip_current_dir();
-                }
-                NodeType::ContainerFolder => {
-                    // Dive in
-                }
-                NodeType::InternalAssets => {
-                    it.skip_current_dir();
-                }
-            }
-        }
+        walk_mod_candidates(start_path, 0, &mut candidates);
     }
 
     Ok(candidates)

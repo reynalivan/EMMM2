@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { validateKeyBinding } from '../utils/keybindingValidator';
+import { validateKeyBinding } from '@/shared/ui/keybind';
 import { toast } from '@/shared/ui/toast';
 import { formatAppError } from '../../../shared/lib/appError';
 import { getConflictingKeys, toFieldValueMap, toIniWritePayload } from '../utils/previewPanelUtils';
@@ -24,6 +24,8 @@ interface IniSaveConfirmation {
 interface UseIniEditorStateOptions {
   gameId: string | null;
   activePath: string | null;
+  selectedPath?: string | null;
+  filesystemIdentity?: string | null;
   documents: IniDocumentEntry[];
   readVersion: number;
   onWrite: (input: WriteModIniInput) => Promise<unknown>;
@@ -42,12 +44,13 @@ function areStringSetsEqual(left: Set<string>, right: Set<string>): boolean {
 export function useIniEditorState({
   gameId,
   activePath,
+  selectedPath = activePath,
+  filesystemIdentity = null,
   documents,
   readVersion,
   onWrite,
 }: UseIniEditorStateOptions) {
   const { t } = useTranslation(['preview']);
-  const sessionKey = `${gameId ?? ''}\0${activePath ?? ''}`;
   const snapshot = useMemo(
     () => createIniEditorSnapshot(documents, readVersion),
     [documents, readVersion],
@@ -56,6 +59,16 @@ export function useIniEditorState({
   const [draftByField, setDraftByField] = useState<Record<string, string>>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [openSectionIds, setOpenSectionIds] = useState<Set<string>>(new Set());
+  const emptySessionKey = `${gameId ?? ''}\0`;
+  const sessionKey = !selectedPath
+    ? emptySessionKey
+    : activePath
+      ? `${gameId ?? ''}\0${filesystemIdentity ?? activePath}`
+      : baselineState &&
+          baselineState.sessionKey.startsWith(emptySessionKey) &&
+          baselineState.sessionKey !== emptySessionKey
+        ? baselineState.sessionKey
+        : emptySessionKey;
   const savingSessionsRef = useRef(new Set<string>());
   const sessionRef = useRef({ key: sessionKey, epoch: 0, mounted: true });
   const pendingWritesRef = useRef(new Map<string, Map<string, IniSaveConfirmation>>());
@@ -153,7 +166,7 @@ export function useIniEditorState({
 
   const saveEditor = async (): Promise<boolean> => {
     const saveSession = sessionRef.current;
-    if (!activePath) return true;
+    if (!activePath) return !hasUnsavedEditorChanges;
     const submittedDraft = { ...currentDraftByField };
     const submittedBaseline = baseline;
     const payload = toIniWritePayload(fields, submittedDraft, baseline.values);
@@ -180,6 +193,8 @@ export function useIniEditorState({
       expectedLinesByFile.set(fileName, expectedLines);
     }
 
+    const readVersionAtSubmit = snapshotRef.current.readVersion;
+    const submitPath = activePath;
     savingSessionsRef.current.add(sessionKey);
     try {
       const results = await Promise.allSettled(
@@ -188,12 +203,13 @@ export function useIniEditorState({
             (field) => field.fileName === fileName,
           )?.sourceHash;
           if (!expectedSourceHash) throw new Error(`Missing source fingerprint for ${fileName}`);
-          await onWrite({ folderPath: activePath, fileName, expectedSourceHash, lineUpdates });
-          return { fileName, readVersion: snapshotRef.current.readVersion };
+          await onWrite({ folderPath: submitPath, fileName, expectedSourceHash, lineUpdates });
+          return { fileName, readVersion: readVersionAtSubmit };
         }),
       );
       if (!saveSession.mounted || sessionRef.current.epoch !== saveSession.epoch) return false;
 
+      const allWritesSucceeded = results.every((result) => result.status === 'fulfilled');
       const savedFiles = new Set(
         results.flatMap((result) => (result.status === 'fulfilled' ? [result.value.fileName] : [])),
       );
@@ -211,13 +227,17 @@ export function useIniEditorState({
       for (const result of results) {
         if (result.status !== 'fulfilled') continue;
         const { fileName, readVersion: startedAt } = result.value;
-        if (!confirmedFiles.has(fileName) && latestSnapshot.readVersion > startedAt)
+        if (!confirmedFiles.has(fileName) && latestSnapshot.readVersion > startedAt) {
           pending.delete(fileName);
-        else
+          if (!allWritesSucceeded) {
+            confirmedFiles.add(fileName);
+          }
+        } else {
           pending.set(fileName, {
             lines: expectedLinesByFile.get(fileName) ?? [],
             readVersion: startedAt,
           });
+        }
       }
       for (const fileName of confirmedFiles) pending.delete(fileName);
       if (pending.size > 0) pendingWritesRef.current.set(sessionKey, pending);

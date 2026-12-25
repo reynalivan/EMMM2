@@ -52,7 +52,7 @@ export function buildApplyPreviewDiff(preview: ApplyPreviewTrees): ApplyPreviewD
     if (effectiveTargetNodes.get(nodeId)?.is_effectively_active) {
       currentChanges.set(nodeId, 'unchanged');
       unchangedCount += 1;
-    } else {
+    } else if (node.is_effectively_active) {
       currentChanges.set(nodeId, 'will_disable');
       disableCount += 1;
     }
@@ -76,7 +76,10 @@ export function buildApplyPreviewDiff(preview: ApplyPreviewTrees): ApplyPreviewD
       excludedBySafeModeCount += 1;
     } else if (!effectiveTargetNodes.get(nodeId)?.is_effectively_active) {
       targetChanges.set(nodeId, 'unchanged');
-    } else if (currentNodes.get(nodeId)?.is_effectively_active) {
+    } else if (
+      currentNodes.get(nodeId)?.is_effectively_active ||
+      currentChanges.get(nodeId) === 'unchanged'
+    ) {
       targetChanges.set(nodeId, 'unchanged');
     } else {
       targetChanges.set(nodeId, 'will_enable');

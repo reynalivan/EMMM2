@@ -11,10 +11,17 @@ import * as hooks from '../hooks/useDedup';
 import type { DupScanReport, DupScanGroup, DuplicateSelection } from '@/entities/workspace';
 import { toast } from '@/shared/ui/toast';
 
+const mockUseSettings = vi.fn(() => ({ settings: undefined as unknown }));
+vi.mock('@/entities/settings', () => ({
+  useSettings: () => mockUseSettings(),
+}));
+
 // Mock the hooks
 vi.mock('../hooks/useDedup', () => ({
   useDedupReport: vi.fn(),
   useResolveDuplicates: vi.fn(),
+  useDedupMemberContexts: vi.fn(() => ({ data: [] })),
+  useInspectDuplicateGroup: vi.fn(() => ({ data: undefined, isLoading: false, error: null })),
 }));
 
 // Mock toast
@@ -275,8 +282,8 @@ describe('DuplicateReport', () => {
 
       render(<DuplicateReport />);
 
-      expect(screen.getByText(/Duplicate Scan Results/)).toBeInTheDocument();
-      expect(screen.getByText(/Found 1 duplicate group/)).toBeInTheDocument();
+      expect(screen.getByText(/1 groups/i)).toBeInTheDocument();
+      expect(screen.getByTestId('duplicate-table')).toBeInTheDocument();
     });
 
     it('renders duplicate table component', () => {
@@ -537,6 +544,117 @@ describe('DuplicateReport', () => {
 
       const applyButton = screen.getByRole('button', { name: /Applying/i });
       expect(applyButton).toBeDisabled();
+    });
+  });
+
+  describe('Auto-select & savings summary', () => {
+    it('shows reclaimable savings and auto-selects safe 100% exact groups', () => {
+      const exactReport: DupScanReport = {
+        ...mockReport,
+        groups: [
+          {
+            ...mockGroup,
+            groupId: 'group-exact',
+            confidenceScore: 100,
+          },
+        ],
+      };
+      mockDedupReport({
+        isLoading: false,
+        isSuccess: true,
+        isError: false,
+        error: null,
+        data: exactReport,
+      });
+      mockResolveDuplicates({ isPending: false, mutate: vi.fn() });
+
+      render(<DuplicateReport gameId="genshin" />);
+
+      expect(screen.getByText(/reclaimable from 100% exact duplicates/i)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /Keep one, trash extras/i }));
+      expect(screen.getByRole('button', { name: /Apply 1 Action/i })).toBeEnabled();
+      fireEvent.click(screen.getByRole('button', { name: /Clear All/i }));
+      expect(screen.getByRole('button', { name: /Apply 0 Actions/i })).toBeDisabled();
+    });
+
+    it('auto-hardlinks safe 100% exact groups when Link identical copies is clicked', () => {
+      const exactReport: DupScanReport = {
+        ...mockReport,
+        groups: [
+          {
+            ...mockGroup,
+            groupId: 'group-exact',
+            confidenceScore: 100,
+          },
+        ],
+      };
+      mockDedupReport({
+        isLoading: false,
+        isSuccess: true,
+        isError: false,
+        error: null,
+        data: exactReport,
+      });
+      mockResolveDuplicates({ isPending: false, mutate: vi.fn() });
+
+      render(<DuplicateReport gameId="genshin" />);
+
+      fireEvent.click(screen.getByRole('button', { name: /Link identical copies/i }));
+      expect(screen.getByRole('button', { name: /Apply 1 Action/i })).toBeEnabled();
+      expect(vi.mocked(toast.success)).toHaveBeenCalled();
+    });
+
+    it('hides unsafe groups when Safe Mode is active and filters by search query', () => {
+      mockUseSettings.mockReturnValue({
+        settings: {
+          safety: {
+            runtime_safe_mode_by_game: { genshin: true },
+          },
+        },
+      });
+      const mixedReport: DupScanReport = {
+        ...mockReport,
+        totalGroups: 2,
+        groups: [
+          {
+            ...mockGroup,
+            groupId: 'group-safe',
+            isUnsafe: false,
+            members: [
+              { ...mockGroup.members[0]!, displayName: 'Safe Alpha' },
+              { ...mockGroup.members[1]!, displayName: 'Safe Alpha Copy' },
+            ],
+          },
+          {
+            ...mockGroup,
+            groupId: 'group-unsafe',
+            isUnsafe: true,
+            members: [
+              { ...mockGroup.members[0]!, folderPath: '/u/1', displayName: 'Unsafe Beta' },
+              { ...mockGroup.members[1]!, folderPath: '/u/2', displayName: 'Unsafe Beta Copy' },
+            ],
+          },
+        ],
+      };
+      mockDedupReport({
+        isLoading: false,
+        isSuccess: true,
+        isError: false,
+        error: null,
+        data: mixedReport,
+      });
+      mockResolveDuplicates({ isPending: false, mutate: vi.fn() });
+
+      render(<DuplicateReport gameId="genshin" />);
+
+      expect(screen.getByText(/1 unsafe group\(s\) hidden by Safe Mode/i)).toBeInTheDocument();
+      expect(screen.getByTestId('group-group-safe')).toBeInTheDocument();
+      expect(screen.queryByTestId('group-group-unsafe')).toBeNull();
+
+      const searchInput = screen.getByPlaceholderText(/Search mod name, object, or path/i);
+      fireEvent.change(searchInput, { target: { value: 'nonexistent' } });
+      expect(screen.queryByTestId('group-group-safe')).toBeNull();
+      mockUseSettings.mockReturnValue({ settings: undefined });
     });
   });
 });

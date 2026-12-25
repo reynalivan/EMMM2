@@ -1,5 +1,5 @@
 use super::*;
-use crate::modules::workspace::application::scanner::watcher::WatcherState;
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -153,11 +153,13 @@ fn cleanup_handoff_does_not_recycle_a_recreated_recorded_path() {
         fs::read_to_string(original.join("replacement.txt")).unwrap(),
         "replacement"
     );
-    assert!(fs::read_dir(&mods).unwrap().flatten().any(|entry| entry
-        .file_name()
-        .to_string_lossy()
-        .starts_with(".emmm-trash-cleanup-")
-        && entry.path().join("owned.txt").exists()));
+    assert!(fs::read_dir(&mods).unwrap().flatten().any(|entry| {
+        entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".emmm-trash-cleanup-")
+            && entry.path().join("owned.txt").exists()
+    }));
 }
 
 #[cfg(windows)]

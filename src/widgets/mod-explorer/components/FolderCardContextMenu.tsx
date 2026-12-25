@@ -18,6 +18,7 @@ interface FolderCardContextMenuProps {
   onNavigate?: (folderName: string) => void;
   onToggleSafe?: () => void;
   onSyncWithDb?: () => void;
+  onInspectConflicts?: () => void;
   hasFolderNameConflict?: boolean;
   mutationsDisabled?: boolean;
 }
@@ -33,6 +34,7 @@ export default function FolderCardContextMenu({
   onNavigate,
   onToggleSafe,
   onSyncWithDb,
+  onInspectConflicts,
   hasFolderNameConflict = false,
   mutationsDisabled = false,
 }: FolderCardContextMenuProps) {
@@ -48,7 +50,9 @@ export default function FolderCardContextMenu({
     onOpenMoveDialog,
     onNavigateModPack: onNavigate,
     onSyncWithDb,
+    onInspectConflicts,
     onOpenExplorer: hasFolderNameConflict ? undefined : contextActions.openExplorer,
+    onOpenCodeEditor: hasFolderNameConflict ? undefined : contextActions.openCodeEditor,
     onPasteThumbnail: mutationsDisabled ? undefined : contextActions.pasteThumbnailFromClipboard,
     onImportThumbnail: mutationsDisabled ? undefined : contextActions.importThumbnail,
   });

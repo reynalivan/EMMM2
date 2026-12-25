@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@/tests/testing/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import GamesTab from './GamesTab';
 import { useSettings } from '@/entities/settings';
@@ -185,7 +185,9 @@ describe('GamesTab (TC-02)', () => {
     expect(screen.queryByTitle('Repair Index')).not.toBeInTheDocument();
   });
 
-  it('triggers Add Game flow', () => {
+  it('triggers Add Game flow and activates the first game when none is selected', async () => {
+    mockSaveSettings.mockResolvedValueOnce(undefined);
+    mockSetActiveGameId.mockResolvedValueOnce(undefined);
     render(<GamesTab />);
 
     // Confirm modal is initially closed
@@ -200,21 +202,24 @@ describe('GamesTab (TC-02)', () => {
     // Simulate saving a new game
     fireEvent.click(screen.getByTestId('modal-save'));
 
-    expect(mockSaveSettings).toHaveBeenCalledWith({
-      games: [
-        {
-          id: 'new-id',
-          name: 'New Game',
-          game_type: 'GIMI',
-          mod_path: 'C:/Mods',
-          game_exe: 'C:/Game/GenshinImpact.exe',
-          loader_exe: 'C:/Game/3dmigotoloader.exe',
-        },
-      ],
-    });
+    await waitFor(() =>
+      expect(mockSaveSettings).toHaveBeenCalledWith({
+        games: [
+          {
+            id: 'new-id',
+            name: 'New Game',
+            game_type: 'GIMI',
+            mod_path: 'C:/Mods',
+            game_exe: 'C:/Game/GenshinImpact.exe',
+            loader_exe: 'C:/Game/3dmigotoloader.exe',
+          },
+        ],
+      }),
+    );
+    await waitFor(() => expect(mockSetActiveGameId).toHaveBeenCalledWith('new-id'));
   });
 
-  it('handles game deletion and unsets activeGameId', async () => {
+  it('switches to the next remaining game when the active game is deleted', async () => {
     (useSettings as any).mockReturnValue({
       settings: {
         games: [
@@ -245,7 +250,30 @@ describe('GamesTab (TC-02)', () => {
         games: [{ id: 'g2', name: 'SRMI' }], // g1 is removed
       }),
     );
-    await waitFor(() => expect(mockSetActiveGameId).toHaveBeenCalledWith(null)); // Because g1 was active
+    await waitFor(() => expect(mockSetActiveGameId).toHaveBeenCalledWith('g2'));
+  });
+
+  it('clears activeGameId when the last remaining game is deleted', async () => {
+    (useSettings as any).mockReturnValue({
+      settings: {
+        games: [{ id: 'g1', name: 'GIMI' }],
+      },
+      saveSettingsAsync: mockSaveSettings,
+    });
+    (useAppStore as any).mockImplementation(
+      (selector: (state: Record<string, unknown>) => unknown) =>
+        selector({
+          activeGameId: 'g1',
+          setActiveGameId: mockSetActiveGameId,
+        }),
+    );
+
+    render(<GamesTab />);
+    fireEvent.click(screen.getByTitle('Remove Game'));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(mockSaveSettings).toHaveBeenCalledWith({ games: [] }));
+    await waitFor(() => expect(mockSetActiveGameId).toHaveBeenCalledWith(null));
   });
 
   it('keeps the delete dialog open and does not clear active game when saveSettingsAsync fails', async () => {

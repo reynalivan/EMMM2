@@ -87,7 +87,7 @@ async fn seed_game(pool: &SqlitePool, id: &str, name: &str) {
         &crate::test_utils::TestGameFixture {
             id,
             name,
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: &format!("/dummy/{}", id),
             mods_path: Some(&format!("/dummy/mods/{}", id)),
         },
@@ -155,7 +155,8 @@ async fn seed_mod(pool: &SqlitePool, seed: SeedMod<'_>) {
             object_id: Some(&format!("obj_{}", game_id)),
             actual_name: name,
             folder_path: &format!("/dummy/mod/{}", id),
-            status: crate::modules::games::domain::models::ItemStatus::from_str(status).unwrap(),
+            status: crate::modules::games::api::domain::models::ItemStatus::from_str(status)
+                .unwrap(),
             is_safe,
             object_type,
             mods_path: Some(&format!("/dummy/mods/{}", game_id)),
@@ -366,6 +367,70 @@ async fn duplicate_waste_uses_optimizer_report_and_current_root() {
 }
 
 #[tokio::test]
+async fn duplicate_waste_caches_on_job_row_and_invalidates_via_triggers() {
+    let pool = setup_pool().await;
+    seed_game(&pool, "g1", "Genshin").await;
+    seed_mod(&pool, SeedMod::default()).await;
+    sqlx::query("INSERT INTO dedup_jobs (id, game_id, root_path, status) VALUES ('scan', 'g1', '/dummy/mods/g1', 'completed')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let report = serde_json::json!({"members": [
+        {"totalSizeBytes": 1000},
+        {"totalSizeBytes": 2400}
+    ]});
+    sqlx::query("INSERT INTO dedup_groups (id, job_id, reasons_json, resolution_status) VALUES ('group', 'scan', ?, 'pending')")
+        .bind(report.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // First read computes and populates cached_waste_bytes.
+    assert_eq!(
+        dashboard::fetch_duplicate_waste(&pool, Some("g1"))
+            .await
+            .unwrap(),
+        2400
+    );
+    let cached: Option<i64> =
+        sqlx::query_scalar("SELECT cached_waste_bytes FROM dedup_jobs WHERE id = 'scan'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(cached, Some(2400));
+
+    // Resolving a group invalidates cached_waste_bytes via SQLite trigger.
+    sqlx::query("UPDATE dedup_groups SET resolution_status = 'resolved' WHERE id = 'group'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let invalidated: Option<i64> =
+        sqlx::query_scalar("SELECT cached_waste_bytes FROM dedup_jobs WHERE id = 'scan'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(invalidated, None);
+    assert_eq!(
+        dashboard::fetch_duplicate_waste(&pool, Some("g1"))
+            .await
+            .unwrap(),
+        0
+    );
+
+    // Deleting a mod invalidates cached_waste_bytes via SQLite trigger.
+    sqlx::query("DELETE FROM mods WHERE id = 'm1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let after_mod_delete: Option<i64> =
+        sqlx::query_scalar("SELECT cached_waste_bytes FROM dedup_jobs WHERE id = 'scan'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(after_mod_delete, None);
+}
+
+#[tokio::test]
 async fn duplicate_waste_ignores_legacy_unbound_reports() {
     let pool = setup_pool().await;
     seed_game(&pool, "g1", "Genshin").await;
@@ -438,6 +503,119 @@ async fn duplicate_waste_drops_deleted_indexed_members_from_persisted_report() {
             .await
             .unwrap(),
         0
+    );
+}
+
+#[tokio::test]
+async fn duplicate_waste_deduplicates_members_across_overlapping_groups() {
+    let pool = setup_pool().await;
+    seed_game(&pool, "g1", "Genshin").await;
+    for id in ["a", "b", "c"] {
+        seed_mod(
+            &pool,
+            SeedMod {
+                id,
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+    let make_member = |id: &str, size: u64| {
+        serde_json::json!({
+            "modId": id,
+            "version": null,
+            "folderPath": format!("/dummy/mod/{id}"),
+            "displayName": id,
+            "totalSizeBytes": size,
+            "fileCount": 1,
+            "isSafe": true,
+            "confidenceScore": 65,
+            "signals": []
+        })
+    };
+    let report: crate::modules::duplicates::api::testing::domain::dup_scan::DupScanReport =
+        serde_json::from_value(serde_json::json!({
+            "scanId": "scan",
+            "gameId": "g1",
+            "rootPath": "/dummy/mods/g1",
+            "totalGroups": 3,
+            "totalMembers": 6,
+            "groups": [
+                {
+                    "groupId": "g-ba",
+                    "confidenceScore": 65,
+                    "matchReason": "Similar",
+                    "isUnsafe": false,
+                    "signals": [],
+                    "members": [make_member("b", 500), make_member("a", 500)]
+                },
+                {
+                    "groupId": "g-cb",
+                    "confidenceScore": 65,
+                    "matchReason": "Similar",
+                    "isUnsafe": false,
+                    "signals": [],
+                    "members": [make_member("c", 500), make_member("b", 500)]
+                },
+                {
+                    "groupId": "g-ac",
+                    "confidenceScore": 65,
+                    "matchReason": "Similar",
+                    "isUnsafe": false,
+                    "signals": [],
+                    "members": [make_member("a", 500), make_member("c", 500)]
+                }
+            ]
+        }))
+        .unwrap();
+    crate::modules::duplicates::api::testing::adapters::sqlite::dedup::persist_completed_report(
+        &pool, &report,
+    )
+    .await
+    .unwrap();
+
+    // Even with a cyclic triad of overlapping pairwise groups, one mod must be
+    // kept and each duplicate counted at most once: 500 * (3 - 1) = 1000.
+    assert_eq!(
+        dashboard::fetch_duplicate_waste(&pool, Some("g1"))
+            .await
+            .unwrap(),
+        1000
+    );
+}
+
+#[tokio::test]
+async fn duplicate_waste_deduplicates_unindexed_members_by_folder_path() {
+    let pool = setup_pool().await;
+    seed_game(&pool, "g1", "Genshin").await;
+    sqlx::query("INSERT INTO dedup_jobs (id, game_id, root_path, status) VALUES ('scan', 'g1', '/dummy/mods/g1', 'completed')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (gid, left, right) in [
+        ("g1", r"E:\Mods\A", r"E:\Mods\B"),
+        ("g2", r"e:/mods/a", r"E:\Mods\C"),
+        ("g3", r"E:\Mods\B", r"E:\Mods\C"),
+    ] {
+        let report = serde_json::json!({
+            "members": [
+                {"folderPath": left, "totalSizeBytes": 400},
+                {"folderPath": right, "totalSizeBytes": 400}
+            ]
+        });
+        sqlx::query("INSERT INTO dedup_groups (id, job_id, reasons_json, resolution_status) VALUES (?, 'scan', ?, 'pending')")
+            .bind(gid)
+            .bind(report.to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(
+        dashboard::fetch_duplicate_waste(&pool, Some("g1"))
+            .await
+            .unwrap(),
+        800
     );
 }
 

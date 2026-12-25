@@ -37,6 +37,15 @@ pub struct GameExecutableCandidate {
     pub sources: Vec<GameExecutableSource>,
     pub region: Option<String>,
     pub channel: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub xxmi_importer_folder: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub suggested_mods_path: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub xxmi_launcher_exe: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]

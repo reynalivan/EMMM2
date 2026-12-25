@@ -1,18 +1,28 @@
 import {
+  Box,
+  Camera,
+  CloudDownload,
+  Copy,
+  FolderX,
   Search,
   ChevronLeft,
+  ArrowUpCircle,
   ArrowUpDown,
   FolderPlus,
   LayoutGrid,
   List,
   LoaderCircle,
+  MoreHorizontal,
+  Power,
+  CircleDot,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { SortField, SortOrder } from '@/entities/mod';
+import type { SortField, SortOrder, ViewMode } from '@/entities/mod';
 import type { WorkspaceExplorerNode } from '@/entities/workspace';
 import { LiquidSurface } from '@/shared/ui/liquid';
 import ExplorerBreadcrumbs from './Breadcrumbs';
+import ReconcileWarningsButton from './ReconcileWarningsButton';
 
 const SORT_OPTIONS = [
   { value: 'name:asc', field: 'name', order: 'asc', labelKey: 'toolbar.sort_name_asc' },
@@ -47,19 +57,36 @@ export interface FolderGridToolbarProps {
   isLoadingMorePreviousFolders?: boolean;
   loadMorePreviousFolders?: () => Promise<unknown> | void;
   handleNavigate: (folderName: string) => void;
+  handleNavigateToSibling?: (folderName: string) => void;
+  onPreviousFolderOpenChange?: (open: boolean) => void;
+  onPreviousFolderSearchChange?: (query: string) => void;
   handleGoHome: () => void;
   setMobilePane: (pane: 'sidebar' | 'grid' | 'details') => void;
   sortField: SortField;
   sortOrder: SortOrder;
   setSortField: (field: SortField) => void;
   setSortOrder: (order: SortOrder) => void;
-  viewMode: 'grid' | 'list';
-  setViewMode: (mode: 'grid' | 'list') => void;
+  viewMode: ViewMode;
+  setViewMode: (mode: ViewMode) => void;
   explorerSearchQuery: string;
   setExplorerSearch: (query: string) => void;
   canCreateFolder: boolean;
   onCreateFolder: () => void;
   isRefreshing?: boolean;
+  filterEnabledOnly?: boolean;
+  onToggleFilterEnabled?: () => void;
+  singleSelect?: boolean;
+  onToggleSingleSelect?: () => void;
+  updateCount?: number;
+  filterUpdatesOnly?: boolean;
+  onToggleFilterUpdates?: () => void;
+  onCheckUpdates?: () => void;
+  isCheckingUpdates?: boolean;
+  onGenerateCovers?: () => void;
+  onCleanUpModFiles?: () => void;
+  onCleanEmptyFolders?: () => void;
+  isActionBusy?: boolean;
+  isOffline?: boolean;
 }
 
 export default function FolderGridToolbar({
@@ -71,6 +98,9 @@ export default function FolderGridToolbar({
   isLoadingMorePreviousFolders,
   loadMorePreviousFolders,
   handleNavigate,
+  handleNavigateToSibling,
+  onPreviousFolderOpenChange,
+  onPreviousFolderSearchChange,
   handleGoHome,
   setMobilePane,
   sortField,
@@ -84,11 +114,29 @@ export default function FolderGridToolbar({
   canCreateFolder,
   onCreateFolder,
   isRefreshing = false,
+  filterEnabledOnly = false,
+  onToggleFilterEnabled,
+  singleSelect = false,
+  onToggleSingleSelect,
+  updateCount = 0,
+  filterUpdatesOnly = false,
+  onToggleFilterUpdates,
+  onCheckUpdates,
+  isCheckingUpdates = false,
+  onGenerateCovers,
+  onCleanUpModFiles,
+  onCleanEmptyFolders,
+  isActionBusy = false,
+  isOffline = false,
 }: FolderGridToolbarProps) {
   const { t } = useTranslation(['grid']);
   const [isSearchActive, setIsSearchActive] = useState(false);
   const [isSortOpen, setIsSortOpen] = useState(false);
+  const [isViewOpen, setIsViewOpen] = useState(false);
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
   const sortMenuRef = useRef<HTMLDivElement>(null);
+  const viewMenuRef = useRef<HTMLDivElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const selectedSortOption =
     SORT_OPTIONS.find((option) => option.field === sortField && option.order === sortOrder) ??
     SORT_OPTIONS[0];
@@ -103,15 +151,25 @@ export default function FolderGridToolbar({
   };
 
   useEffect(() => {
-    if (!isSortOpen) return;
+    if (!isSortOpen && !isViewOpen && !isMoreOpen) return;
 
     const closeWhenOutside = (event: MouseEvent) => {
       if (!sortMenuRef.current?.contains(event.target as Node)) {
         setIsSortOpen(false);
       }
+      if (!viewMenuRef.current?.contains(event.target as Node)) {
+        setIsViewOpen(false);
+      }
+      if (!moreMenuRef.current?.contains(event.target as Node)) {
+        setIsMoreOpen(false);
+      }
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setIsSortOpen(false);
+      if (event.key === 'Escape') {
+        setIsSortOpen(false);
+        setIsViewOpen(false);
+        setIsMoreOpen(false);
+      }
     };
 
     document.addEventListener('mousedown', closeWhenOutside);
@@ -120,7 +178,7 @@ export default function FolderGridToolbar({
       document.removeEventListener('mousedown', closeWhenOutside);
       document.removeEventListener('keydown', closeOnEscape);
     };
-  }, [isSortOpen]);
+  }, [isSortOpen, isViewOpen, isMoreOpen]);
 
   return (
     <div
@@ -128,7 +186,7 @@ export default function FolderGridToolbar({
       data-testid="folder-grid-toolbar"
     >
       <div
-        className="folder-grid-toolbar flex min-h-14 flex-col gap-1 px-4 py-2"
+        className="folder-grid-toolbar flex min-h-14 flex-col gap-1 px-4 py-2 md:flex-row md:items-center md:justify-between md:gap-3"
         data-testid="folder-grid-toolbar-layout"
       >
         <div
@@ -149,7 +207,9 @@ export default function FolderGridToolbar({
             hasMorePreviousFolders={hasMorePreviousFolders}
             isLoadingMorePreviousFolders={isLoadingMorePreviousFolders}
             loadMorePreviousFolders={loadMorePreviousFolders}
-            onNavigateToPreviousFolder={handleNavigate}
+            onNavigateToPreviousFolder={handleNavigateToSibling ?? handleNavigate}
+            onPreviousFolderOpenChange={onPreviousFolderOpenChange}
+            onPreviousFolderSearchChange={onPreviousFolderSearchChange}
             onGoHome={handleGoHome}
             isRootHidden
           />
@@ -165,7 +225,7 @@ export default function FolderGridToolbar({
         </div>
 
         <div
-          className="folder-grid-toolbar-controls flex w-full min-w-0 items-center justify-end gap-2"
+          className="folder-grid-toolbar-controls flex w-full min-w-0 items-center justify-end gap-2 md:w-auto md:shrink-0"
           data-testid="folder-grid-toolbar-controls"
         >
           <label
@@ -196,17 +256,110 @@ export default function FolderGridToolbar({
             />
           </label>
 
-          <button
-            type="button"
-            data-testid="add-folder"
-            aria-label={t('toolbar.add_folder')}
-            className="btn btn-ghost btn-sm btn-square shrink-0 text-base-content/80 hover:bg-base-content/6 hover:text-base-content"
-            onClick={onCreateFolder}
-            disabled={!canCreateFolder}
-            title={t('toolbar.add_folder')}
-          >
-            <FolderPlus size={18} strokeWidth={2} aria-hidden="true" />
-          </button>
+          {(onToggleFilterEnabled || onToggleSingleSelect) && (
+            <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-base-content/10 bg-base-200/45 p-0.5">
+              {onToggleFilterEnabled && (
+                <button
+                  type="button"
+                  data-testid="filter-enabled-pill"
+                  aria-pressed={filterEnabledOnly}
+                  onClick={onToggleFilterEnabled}
+                  className={`btn btn-xs h-7 gap-1 shrink-0 ${
+                    filterEnabledOnly
+                      ? 'btn-primary'
+                      : 'btn-ghost text-base-content/75 hover:bg-base-content/8 hover:text-base-content'
+                  }`}
+                  title={t('toolbar.filter_enabled_title')}
+                  aria-label={t('toolbar.filter_enabled')}
+                >
+                  <Power size={13} aria-hidden="true" />
+                  <span className="hidden xl:inline">{t('toolbar.filter_enabled')}</span>
+                </button>
+              )}
+
+              {onToggleSingleSelect && (
+                <button
+                  type="button"
+                  data-testid="single-select-pill"
+                  aria-pressed={singleSelect}
+                  onClick={onToggleSingleSelect}
+                  className={`btn btn-xs h-7 gap-1 shrink-0 ${
+                    singleSelect
+                      ? 'btn-primary'
+                      : 'btn-ghost text-base-content/75 hover:bg-base-content/8 hover:text-base-content'
+                  }`}
+                  title={`${t('toolbar.single_select_title')} (Space)`}
+                  aria-label={t('toolbar.single_select')}
+                >
+                  <CircleDot size={13} aria-hidden="true" />
+                  <span className="hidden xl:inline">{t('toolbar.single_select')}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {onToggleFilterUpdates && (updateCount > 0 || filterUpdatesOnly) && (
+            <button
+              type="button"
+              data-testid="filter-updates-pill"
+              aria-pressed={filterUpdatesOnly}
+              onClick={onToggleFilterUpdates}
+              className={`btn btn-xs h-8 gap-1 shrink-0 ${
+                filterUpdatesOnly
+                  ? 'btn-primary'
+                  : 'btn-ghost border border-primary/25 text-primary hover:bg-primary/10'
+              }`}
+              title={t('toolbar.filter_updates_title')}
+            >
+              <ArrowUpCircle size={13} aria-hidden="true" />
+              <span className="tabular-nums">
+                {t('toolbar.updates_pill', { count: updateCount })}
+              </span>
+            </button>
+          )}
+
+          {(onCheckUpdates || canCreateFolder) && (
+            <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-base-content/10 bg-base-200/45 p-0.5">
+              {onCheckUpdates && (
+                <button
+                  type="button"
+                  data-testid="check-mod-updates"
+                  aria-label={t('toolbar.check_updates')}
+                  className="btn btn-ghost btn-xs btn-square h-7 w-7 text-base-content/75 hover:bg-base-content/8 hover:text-base-content"
+                  onClick={onCheckUpdates}
+                  disabled={isCheckingUpdates || isOffline}
+                  title={
+                    isOffline ? t('toolbar.check_updates_offline') : t('toolbar.check_updates')
+                  }
+                >
+                  {isCheckingUpdates ? (
+                    <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <CloudDownload size={14} aria-hidden="true" />
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-testid="add-folder"
+                aria-label={t('toolbar.add_folder')}
+                className="btn btn-ghost btn-xs btn-square h-7 w-7 text-base-content/75 hover:bg-base-content/8 hover:text-base-content"
+                onClick={onCreateFolder}
+                disabled={!canCreateFolder}
+                title={t('toolbar.add_folder')}
+              >
+                <FolderPlus size={16} strokeWidth={2} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          <ReconcileWarningsButton />
+
+          <div
+            className="mx-0.5 hidden h-4 w-px shrink-0 bg-base-content/10 sm:block"
+            aria-hidden="true"
+          />
 
           <div ref={sortMenuRef} className="relative shrink-0">
             <button
@@ -258,27 +411,139 @@ export default function FolderGridToolbar({
           </div>
 
           {!isMobile && (
-            <div className="folder-grid-view-controls flex shrink-0 items-center gap-1">
+            <div ref={viewMenuRef} className="folder-grid-view-controls relative shrink-0">
+              {(() => {
+                const ActiveIcon =
+                  viewMode === 'list' ? List : viewMode === 'cards3d' ? Box : LayoutGrid;
+                return (
+                  <button
+                    type="button"
+                    data-testid="folder-view-switcher"
+                    aria-label={t('toolbar.view_grid')}
+                    aria-expanded={isViewOpen}
+                    aria-haspopup="menu"
+                    onClick={() => setIsViewOpen((open) => !open)}
+                    className="btn btn-ghost btn-square h-8 w-8 border border-base-content/12 bg-base-100/45 text-base-content hover:border-base-content/20 hover:bg-base-100/65"
+                  >
+                    <ActiveIcon size={15} aria-hidden="true" />
+                  </button>
+                );
+              })()}
+              {isViewOpen && (
+                <LiquidSurface
+                  liquidRole="overlay"
+                  className="absolute right-0 top-full z-[var(--workspace-layer-popover)] mt-2 w-40 rounded-xl shadow-xl"
+                  contentClassName="p-1"
+                >
+                  <div role="menu" className="flex flex-col gap-0.5">
+                    {(
+                      [
+                        { mode: 'grid', Icon: LayoutGrid, labelKey: 'toolbar.view_grid' },
+                        { mode: 'list', Icon: List, labelKey: 'toolbar.view_list' },
+                        { mode: 'cards3d', Icon: Box, labelKey: 'toolbar.view_cards3d' },
+                      ] as const
+                    ).map(({ mode, Icon, labelKey }) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        role="menuitem"
+                        data-testid={`view-${mode}`}
+                        aria-pressed={viewMode === mode}
+                        onClick={() => {
+                          setViewMode(mode);
+                          setIsViewOpen(false);
+                        }}
+                        className={`flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs transition-colors ${
+                          viewMode === mode
+                            ? 'bg-primary/15 font-medium text-primary'
+                            : 'text-base-content/75 hover:bg-base-content/8 hover:text-base-content'
+                        }`}
+                      >
+                        <Icon size={14} aria-hidden="true" />
+                        <span>{t(labelKey)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </LiquidSurface>
+              )}
+            </div>
+          )}
+          {(onGenerateCovers || onCleanUpModFiles || onCleanEmptyFolders) && (
+            <div ref={moreMenuRef} className="relative shrink-0">
               <button
-                data-testid="view-grid"
-                onClick={() => setViewMode('grid')}
-                aria-label={t('toolbar.view_grid')}
-                aria-pressed={viewMode === 'grid'}
-                title={t('toolbar.view_grid')}
-                className={`btn btn-ghost btn-xs btn-square ${viewMode === 'grid' ? 'text-primary' : 'text-base-content/40'}`}
+                type="button"
+                data-testid="folder-more-actions"
+                aria-label={t('toolbar.more_actions', 'More actions')}
+                title={t('toolbar.more_actions', 'More actions')}
+                aria-expanded={isMoreOpen}
+                aria-haspopup="menu"
+                onClick={() => setIsMoreOpen((open) => !open)}
+                className="btn btn-ghost btn-square h-8 w-8 border border-base-content/12 bg-base-100/45 text-base-content hover:border-base-content/20 hover:bg-base-100/65"
               >
-                <LayoutGrid size={14} />
+                {isActionBusy ? (
+                  <LoaderCircle size={15} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <MoreHorizontal size={15} aria-hidden="true" />
+                )}
               </button>
-              <button
-                data-testid="view-list"
-                onClick={() => setViewMode('list')}
-                aria-label={t('toolbar.view_list')}
-                aria-pressed={viewMode === 'list'}
-                title={t('toolbar.view_list')}
-                className={`btn btn-ghost btn-xs btn-square ${viewMode === 'list' ? 'text-primary' : 'text-base-content/40'}`}
-              >
-                <List size={14} />
-              </button>
+              {isMoreOpen && (
+                <LiquidSurface
+                  liquidRole="overlay"
+                  className="absolute right-0 top-full z-[var(--workspace-layer-popover)] mt-2 w-52 rounded-xl shadow-xl"
+                  contentClassName="p-1"
+                >
+                  <div role="menu" className="flex flex-col gap-0.5">
+                    {onGenerateCovers && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="action-auto-generate-covers"
+                        disabled={isActionBusy}
+                        onClick={() => {
+                          setIsMoreOpen(false);
+                          onGenerateCovers();
+                        }}
+                        className="flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-base-content/85 transition-colors hover:bg-base-content/8 hover:text-base-content disabled:opacity-50"
+                      >
+                        <Camera size={14} className="shrink-0 opacity-80" aria-hidden="true" />
+                        <span>{t('toolbar.auto_generate_covers', 'Auto-Generate Covers')}</span>
+                      </button>
+                    )}
+                    {onCleanUpModFiles && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="action-clean-up-mod-files"
+                        disabled={isActionBusy}
+                        onClick={() => {
+                          setIsMoreOpen(false);
+                          onCleanUpModFiles();
+                        }}
+                        className="flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-base-content/85 transition-colors hover:bg-base-content/8 hover:text-base-content disabled:opacity-50"
+                      >
+                        <Copy size={14} className="shrink-0 opacity-80" aria-hidden="true" />
+                        <span>{t('toolbar.clean_up_mod_files', 'Clean Up Mod Files')}</span>
+                      </button>
+                    )}
+                    {onCleanEmptyFolders && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="action-clean-empty-folders"
+                        disabled={isActionBusy}
+                        onClick={() => {
+                          setIsMoreOpen(false);
+                          onCleanEmptyFolders();
+                        }}
+                        className="flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-base-content/85 transition-colors hover:bg-base-content/8 hover:text-base-content disabled:opacity-50"
+                      >
+                        <FolderX size={14} className="shrink-0 opacity-80" aria-hidden="true" />
+                        <span>{t('toolbar.clean_empty_folders', 'Clean Empty Folders')}</span>
+                      </button>
+                    )}
+                  </div>
+                </LiquidSurface>
+              )}
             </div>
           )}
         </div>

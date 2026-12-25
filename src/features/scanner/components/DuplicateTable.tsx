@@ -1,12 +1,27 @@
-import { AlertCircle, CheckCircle, Info, Trash2 } from 'lucide-react';
+'use no memo';
+
+import {
+  AlertCircle,
+  CheckCircle,
+  FileDiff,
+  FolderOpen,
+  Info,
+  Layers,
+  Link2,
+  Trash2,
+  X,
+  ZoomIn,
+} from 'lucide-react';
 import { useCallback, useState, type CSSProperties } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
-import type { DupScanGroup, DuplicateSelection } from '@/entities/workspace';
+import type { DupMemberContext, DupScanGroup, DuplicateSelection } from '@/entities/workspace';
 import { formatBytes } from '../../../shared/lib/utils/formatters';
 import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import { useTranslation } from 'react-i18next';
 import { ModThumbnail } from '@/entities/mod';
+import { AppModal } from '@/shared/ui/components/ui/AppModal';
+import { getMemberCollections, isMemberDisabled } from '../utils/resolutionRequests';
 
 type RadialProgressStyle = CSSProperties & {
   '--value': number;
@@ -27,18 +42,30 @@ interface Props {
   gameId?: string;
   selections: Map<string, DuplicateSelection>;
   onSelectionChange: (groupId: string, action: DuplicateSelection) => void;
+  memberContexts?: Map<string, DupMemberContext>;
+  onInspectGroup?: (groupId: string) => void;
+  onOpenFolder?: (folderPath: string) => void;
   disabled?: boolean;
 }
+
+const HARDLINK_PREFIX = 'hardlink:';
 
 export default function DuplicateTable({
   groups,
   gameId = '',
   selections,
   onSelectionChange,
+  memberContexts,
+  onInspectGroup,
+  onOpenFolder,
   disabled,
 }: Props) {
   const { t } = useTranslation(['scanner']);
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
+  const [zoomedPreview, setZoomedPreview] = useState<{
+    folderPath: string;
+    displayName: string;
+  } | null>(null);
   const setScrollRef = useCallback((element: HTMLDivElement | null) => {
     setScrollElement(element);
   }, []);
@@ -48,7 +75,7 @@ export default function DuplicateTable({
   const virtualizer = useVirtualizer({
     count: groups.length,
     getScrollElement: () => scrollElement,
-    estimateSize: (index) => 96 + (groups[index]?.members.length ?? 1) * 76,
+    estimateSize: (index) => 112 + (groups[index]?.members.length ?? 1) * 86,
     getItemKey,
     overscan: 6,
     initialRect: { width: 0, height: 1_000 },
@@ -88,9 +115,9 @@ export default function DuplicateTable({
         <thead className="sticky top-0 z-10 bg-base-200/95 backdrop-blur-sm">
           <tr>
             <th className="w-16 text-center">{t('scanner:table.header.group')}</th>
-            <th className="w-1/3">{t('scanner:table.header.members')}</th>
-            <th className="w-1/4">{t('scanner:table.header.reason')}</th>
-            <th className="w-1/4">{t('scanner:table.header.action')}</th>
+            <th className="min-w-[16rem]">{t('scanner:table.header.members')}</th>
+            <th className="min-w-[10rem]">{t('scanner:table.header.reason')}</th>
+            <th className="min-w-[12rem]">{t('scanner:table.header.action')}</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-base-300">
@@ -101,8 +128,16 @@ export default function DuplicateTable({
           )}
           {renderedIndices.map((index) => {
             const group = groups[index]!;
-            const selectedAction = selections.get(group.groupId);
+            const selectedAction = selections.get(group.groupId) ?? null;
             const isExactMatch = group.confidenceScore === 100;
+            const selectValue =
+              selectedAction?.type === 'Keep'
+                ? selectedAction.targetPath
+                : selectedAction?.type === 'Hardlink'
+                  ? `${HARDLINK_PREFIX}${selectedAction.targetPath}`
+                  : selectedAction?.type === 'Ignore'
+                    ? 'ignore'
+                    : 'pending';
 
             return (
               <tr
@@ -111,110 +146,184 @@ export default function DuplicateTable({
                 ref={virtualizer.measureElement}
                 className="hover:bg-base-200/30 transition-colors"
               >
-                {/* ID/Index */}
                 <td className="text-center">
                   <span className="badge badge-outline font-mono text-xs text-muted">
                     {index + 1}
                   </span>
                 </td>
 
-                {/* Members List */}
                 <td>
                   <div className="flex flex-col gap-3">
-                    {group.members.map((member, mIdx) => (
-                      <div
-                        key={member.folderPath}
-                        role={!disabled ? 'button' : undefined}
-                        tabIndex={!disabled ? 0 : undefined}
-                        aria-label={
-                          !disabled
-                            ? t('scanner:table.keep_label', {
-                                id: String.fromCharCode(65 + mIdx),
-                                name: member.displayName,
+                    {group.members.map((member, mIdx) => {
+                      const isTarget =
+                        (selectedAction?.type === 'Keep' || selectedAction?.type === 'Hardlink') &&
+                        selectedAction.targetPath === member.folderPath;
+                      const isOtherAffected =
+                        (selectedAction?.type === 'Keep' || selectedAction?.type === 'Hardlink') &&
+                        selectedAction.targetPath !== member.folderPath;
+                      const memberDisabled = isMemberDisabled(member);
+                      const collections = memberContexts
+                        ? getMemberCollections(member, memberContexts)
+                        : [];
+
+                      return (
+                        <div key={member.folderPath} className="flex items-stretch gap-2">
+                          <button
+                            type="button"
+                            className="relative group/thumb shrink-0 self-center rounded-lg overflow-hidden border border-base-300 bg-base-200/40 cursor-zoom-in transition-colors hover:border-primary/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                            onClick={() =>
+                              setZoomedPreview({
+                                folderPath: member.folderPath,
+                                displayName: member.displayName,
                               })
-                            : undefined
-                        }
-                        onClick={() => {
-                          if (!disabled) {
-                            onSelectionChange(group.groupId, {
-                              type: 'Keep',
-                              targetPath: member.folderPath,
-                            });
-                          }
-                        }}
-                        onKeyDown={(event) => {
-                          if (!disabled && (event.key === 'Enter' || event.key === ' ')) {
-                            event.preventDefault();
-                            onSelectionChange(group.groupId, {
-                              type: 'Keep',
-                              targetPath: member.folderPath,
-                            });
-                          }
-                        }}
-                        className={`rounded-lg border p-3 transition-[background-color,border-color,opacity] duration-150 ${
-                          !disabled
-                            ? 'cursor-pointer hover:border-primary/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2'
-                            : ''
-                        } ${
-                          selectedAction?.type === 'Keep' &&
-                          selectedAction.targetPath === member.folderPath
-                            ? 'bg-primary/5 border-primary/30 ring-1 ring-primary/20'
-                            : selectedAction?.type === 'Keep'
-                              ? 'bg-error/5 border-error/20 opacity-60 grayscale-[0.5]'
-                              : 'bg-base-200/50 border-base-300'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span className="badge badge-sm font-bold bg-base-content text-base-100">
-                              {String.fromCharCode(65 + mIdx)}
-                            </span>
+                            }
+                            title={t('scanner:table.zoom_preview')}
+                            aria-label={`${t('scanner:table.zoom_preview')}: ${member.displayName}`}
+                          >
                             <ModThumbnail
                               gameId={gameId}
                               folderPath={member.folderPath}
-                              sizeClassName="size-10"
+                              sizeClassName="size-14"
                             />
-                            <div className="flex flex-col">
-                              <span
-                                className="font-medium text-sm truncate max-w-50"
-                                title={member.displayName}
-                              >
-                                {member.displayName}
-                              </span>
-                              <span
-                                className="text-[10px] text-base-content/50 font-mono truncate max-w-50"
-                                title={formatWindowsPath(member.folderPath)}
-                              >
-                                {formatWindowsPath(member.folderPath)}
-                              </span>
+                            <span className="absolute bottom-1 right-1 rounded bg-base-100/85 p-0.5 text-base-content/75 opacity-0 transition-opacity group-hover/thumb:opacity-100">
+                              <ZoomIn size={11} />
+                            </span>
+                          </button>
+
+                          <div
+                            role={!disabled ? 'button' : undefined}
+                            tabIndex={!disabled ? 0 : undefined}
+                            aria-label={
+                              !disabled
+                                ? t('scanner:table.keep_label', {
+                                    id: String.fromCharCode(65 + mIdx),
+                                    name: member.displayName,
+                                  })
+                                : undefined
+                            }
+                            onClick={() => {
+                              if (!disabled) {
+                                onSelectionChange(group.groupId, {
+                                  type: 'Keep',
+                                  targetPath: member.folderPath,
+                                });
+                              }
+                            }}
+                            onKeyDown={(event) => {
+                              if (!disabled && (event.key === 'Enter' || event.key === ' ')) {
+                                event.preventDefault();
+                                onSelectionChange(group.groupId, {
+                                  type: 'Keep',
+                                  targetPath: member.folderPath,
+                                });
+                              }
+                            }}
+                            className={`flex-1 min-w-0 rounded-lg border p-3 transition-[background-color,border-color,opacity] duration-150 ${
+                              !disabled
+                                ? 'cursor-pointer hover:border-primary/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2'
+                                : ''
+                            } ${
+                              isTarget
+                                ? selectedAction?.type === 'Hardlink'
+                                  ? 'bg-info/10 border-info/40 ring-1 ring-info/25'
+                                  : 'bg-primary/5 border-primary/30 ring-1 ring-primary/20'
+                                : isOtherAffected
+                                  ? selectedAction?.type === 'Hardlink'
+                                    ? 'bg-info/5 border-info/20 opacity-85'
+                                    : 'bg-error/5 border-error/20 opacity-60 grayscale-[0.5]'
+                                  : 'bg-base-200/50 border-base-300'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className="badge badge-sm font-bold bg-base-content text-base-100">
+                                  {String.fromCharCode(65 + mIdx)}
+                                </span>
+                                <div className="flex flex-col min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span
+                                      className="font-medium text-sm truncate max-w-full"
+                                      title={member.displayName}
+                                    >
+                                      {member.displayName}
+                                    </span>
+                                    <span
+                                      className={`badge badge-xs ${
+                                        memberDisabled ? 'badge-ghost' : 'badge-success/80'
+                                      }`}
+                                    >
+                                      {memberDisabled
+                                        ? t('scanner:table.member_disabled')
+                                        : t('scanner:table.member_enabled')}
+                                    </span>
+                                    {collections.length > 0 && (
+                                      <span
+                                        className="badge badge-xs badge-primary/80 gap-0.5 max-w-36 truncate"
+                                        title={t('scanner:table.in_collection', {
+                                          names: collections.join(', '),
+                                        })}
+                                      >
+                                        <Layers size={10} />
+                                        {collections[0]}
+                                        {collections.length > 1
+                                          ? ` +${collections.length - 1}`
+                                          : ''}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span
+                                    className="text-[10px] text-base-content/50 font-mono truncate max-w-full"
+                                    title={formatWindowsPath(member.folderPath)}
+                                  >
+                                    {formatWindowsPath(member.folderPath)}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <div className="flex flex-col items-end leading-tight">
+                                  <span className="text-[10px] opacity-80 font-mono">
+                                    {formatBytes(member.totalSizeBytes)}
+                                  </span>
+                                  <span className="text-[10px] opacity-55">
+                                    {t('scanner:table.file_count', { count: member.fileCount })}
+                                  </span>
+                                </div>
+                                {isTarget ? (
+                                  <CheckCircle
+                                    className="w-4 h-4 text-primary"
+                                    data-testid="check-circle-icon"
+                                  />
+                                ) : selectedAction?.type === 'Hardlink' ? (
+                                  <Link2 className="w-4 h-4 text-info" />
+                                ) : selectedAction?.type === 'Keep' ? (
+                                  <Trash2 className="w-4 h-4 text-error" data-testid="trash-icon" />
+                                ) : null}
+                              </div>
                             </div>
                           </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-[10px] opacity-70 font-mono">
-                              {formatBytes(member.totalSizeBytes)}
-                            </span>
-                            {selectedAction?.type === 'Keep' &&
-                            selectedAction.targetPath === member.folderPath ? (
-                              <CheckCircle
-                                className="w-4 h-4 text-primary"
-                                data-testid="check-circle-icon"
-                              />
-                            ) : selectedAction?.type === 'Keep' ? (
-                              <Trash2 className="w-4 h-4 text-error" data-testid="trash-icon" />
-                            ) : null}
-                          </div>
+
+                          {onOpenFolder && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-xs h-auto min-h-0 px-2 border border-base-300/60"
+                              onClick={() => onOpenFolder(member.folderPath)}
+                              title={t('scanner:table.open_folder')}
+                              aria-label={`${t('scanner:table.open_folder')}: ${member.displayName}`}
+                            >
+                              <FolderOpen size={14} />
+                            </button>
+                          )}
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </td>
 
-                {/* Reason & Stats */}
                 <td>
                   <div className="flex flex-col gap-2">
                     <div className="flex items-center gap-2">
                       <div
-                        className={`radial-progress text-primary bg-base-300 border-4 border-base-300`}
+                        className="radial-progress text-primary bg-base-300 border-4 border-base-300"
                         style={createRadialProgressStyle(group.confidenceScore)}
                         role="progressbar"
                         aria-valuenow={group.confidenceScore}
@@ -231,14 +340,14 @@ export default function DuplicateTable({
                         </span>
                         <span
                           className={`text-xs font-medium ${
-                            group.confidenceScore >= 90
+                            group.confidenceScore >= 100
                               ? 'text-success'
                               : group.confidenceScore >= 70
                                 ? 'text-primary'
                                 : 'text-warning'
                           }`}
                         >
-                          {group.confidenceScore >= 90
+                          {group.confidenceScore >= 100
                             ? t('scanner:optimizer.tabs.high')
                             : group.confidenceScore >= 70
                               ? t('scanner:optimizer.tabs.medium')
@@ -264,57 +373,103 @@ export default function DuplicateTable({
                         <span className="text-xs font-medium">{t('scanner:table.unsafe')}</span>
                       </div>
                     )}
+
+                    {onInspectGroup && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs w-fit gap-1 px-2 text-xs text-base-content/75 hover:text-base-content"
+                        onClick={() => onInspectGroup(group.groupId)}
+                      >
+                        <FileDiff size={13} />
+                        {t('scanner:table.compare_files')}
+                      </button>
+                    )}
                   </div>
                 </td>
 
-                {/* Action Controls */}
                 <td>
                   <div className="flex flex-col gap-2">
-                    <select
-                      className={`select select-sm select-bordered w-full max-w-xs transition-colors ${
-                        selectedAction?.type === 'Keep'
-                          ? 'select-primary border-primary/50'
-                          : selectedAction?.type === 'Ignore'
-                            ? 'select-warning border-warning/50'
-                            : ''
-                      }`}
-                      value={
-                        selectedAction?.type === 'Keep'
-                          ? selectedAction.targetPath
-                          : selectedAction?.type === 'Ignore'
-                            ? 'ignore'
-                            : 'pending'
-                      }
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        if (val === 'pending') {
-                          // No-op
-                        } else if (val === 'ignore') {
-                          onSelectionChange(group.groupId, { type: 'Ignore' });
-                        } else {
-                          onSelectionChange(group.groupId, { type: 'Keep', targetPath: val });
-                        }
-                      }}
-                      disabled={disabled}
-                      aria-label={t('scanner:table.header.action')}
-                    >
-                      <option value="pending" disabled>
-                        {t('scanner:table.select_action')}
-                      </option>
-                      <optgroup label={t('scanner:table.keep_one')}>
-                        {group.members.map((m, idx) => (
-                          <option key={m.folderPath} value={m.folderPath}>
-                            {t('scanner:table.keep_label', {
-                              id: String.fromCharCode(65 + idx),
-                              name: m.displayName,
-                            })}
-                          </option>
-                        ))}
-                      </optgroup>
-                      <optgroup label={t('scanner:table.general')}>
-                        <option value="ignore">{t('scanner:table.ignore')}</option>
-                      </optgroup>
-                    </select>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        className={`select select-sm select-bordered w-full max-w-xs transition-colors ${
+                          selectedAction?.type === 'Keep'
+                            ? 'select-primary border-primary/50'
+                            : selectedAction?.type === 'Hardlink'
+                              ? 'select-info border-info/50'
+                              : selectedAction?.type === 'Ignore'
+                                ? 'select-warning border-warning/50'
+                                : ''
+                        }`}
+                        value={selectValue}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === 'pending') {
+                            return;
+                          }
+                          if (val === 'clear') {
+                            onSelectionChange(group.groupId, null);
+                          } else if (val === 'ignore') {
+                            onSelectionChange(group.groupId, { type: 'Ignore' });
+                          } else if (val.startsWith(HARDLINK_PREFIX)) {
+                            onSelectionChange(group.groupId, {
+                              type: 'Hardlink',
+                              targetPath: val.slice(HARDLINK_PREFIX.length),
+                            });
+                          } else {
+                            onSelectionChange(group.groupId, { type: 'Keep', targetPath: val });
+                          }
+                        }}
+                        disabled={disabled}
+                        aria-label={t('scanner:table.header.action')}
+                      >
+                        <option value="pending" disabled>
+                          {t('scanner:table.select_action')}
+                        </option>
+                        <optgroup label={t('scanner:table.keep_one')}>
+                          {group.members.map((m, idx) => (
+                            <option key={m.folderPath} value={m.folderPath}>
+                              {t('scanner:table.keep_label', {
+                                id: String.fromCharCode(65 + idx),
+                                name: m.displayName,
+                              })}
+                            </option>
+                          ))}
+                        </optgroup>
+                        {isExactMatch && (
+                          <optgroup label={t('scanner:table.hardlink_group')}>
+                            {group.members.map((m, idx) => (
+                              <option
+                                key={`hardlink-${m.folderPath}`}
+                                value={`${HARDLINK_PREFIX}${m.folderPath}`}
+                              >
+                                {t('scanner:table.hardlink_label', {
+                                  id: String.fromCharCode(65 + idx),
+                                  name: m.displayName,
+                                })}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        <optgroup label={t('scanner:table.general')}>
+                          <option value="ignore">{t('scanner:table.ignore')}</option>
+                          {selectedAction && (
+                            <option value="clear">{t('scanner:table.clear_action')}</option>
+                          )}
+                        </optgroup>
+                      </select>
+
+                      {selectedAction && !disabled && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm btn-square shrink-0"
+                          onClick={() => onSelectionChange(group.groupId, null)}
+                          title={t('scanner:table.clear_action')}
+                          aria-label={t('scanner:table.clear_action')}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </div>
 
                     {!isExactMatch && (
                       <span className="text-[10px] text-warning flex items-center gap-1 px-1">
@@ -329,6 +484,13 @@ export default function DuplicateTable({
                         {t('scanner:table.will_delete', { count: group.members.length - 1 })}
                       </span>
                     )}
+
+                    {selectedAction?.type === 'Hardlink' && (
+                      <span className="text-[10px] text-info flex items-center gap-1 px-1">
+                        <Link2 size={10} />
+                        {t('scanner:table.will_hardlink', { count: group.members.length - 1 })}
+                      </span>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -341,6 +503,25 @@ export default function DuplicateTable({
           )}
         </tbody>
       </table>
+
+      <AppModal
+        open={Boolean(zoomedPreview)}
+        size="xs"
+        portalTarget="body"
+        title={zoomedPreview?.displayName ?? ''}
+        ariaLabel={zoomedPreview?.displayName}
+        onClose={() => setZoomedPreview(null)}
+      >
+        {zoomedPreview && (
+          <div className="flex items-center justify-center rounded-lg bg-base-200 p-3">
+            <ModThumbnail
+              gameId={gameId}
+              folderPath={zoomedPreview.folderPath}
+              sizeClassName="size-64 sm:size-72"
+            />
+          </div>
+        )}
+      </AppModal>
     </div>
   );
 }

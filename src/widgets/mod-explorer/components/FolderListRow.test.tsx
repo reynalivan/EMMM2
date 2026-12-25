@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent } from '@/tests/testing/test-utils';
 import { describe, it, expect, vi } from 'vitest';
 import FolderListRow from './FolderListRow';
 import type { WorkspaceCapabilities, WorkspaceExplorerNode } from '@/entities/workspace';
@@ -185,5 +185,53 @@ describe('FolderListRow', () => {
     fireEvent.click(screen.getByText('Folder 1'));
     expect(onActivate).not.toHaveBeenCalled();
     expect(toggleSelection).not.toHaveBeenCalled();
+  });
+
+  it('navigates on double-click only when navigable and hides type chip when locked by parent', () => {
+    const onNavigate = vi.fn();
+    const navigableContainer = {
+      ...dummyFolder,
+      name: 'Characters',
+      display_name: 'Characters',
+      folder_name: 'DISABLED Characters',
+      node_type: 'ContainerFolder' as const,
+      node_kind: 'container' as const,
+      display_mode: 'container_folder' as const,
+      type_chip: null,
+      can_navigate: true,
+    };
+
+    const { rerender } = render(
+      <FolderListRow
+        item={navigableContainer}
+        isSelected={false}
+        toggleSelection={vi.fn()}
+        onNavigate={onNavigate}
+      />,
+    );
+
+    fireEvent.doubleClick(screen.getByText('Characters'));
+    expect(onNavigate).toHaveBeenCalledWith('DISABLED Characters');
+
+    onNavigate.mockClear();
+    rerender(
+      <FolderListRow
+        item={{
+          ...dummyFolder,
+          node_type: 'InternalAssets',
+          display_mode: 'internal_assets',
+          type_chip: 'mod_pack',
+          can_navigate: true,
+        }}
+        isSelected={false}
+        toggleSelection={vi.fn()}
+        onNavigate={onNavigate}
+        isLockedByParent
+      />,
+    );
+
+    fireEvent.doubleClick(screen.getByText('Folder 1'));
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(screen.queryByText('Mod Pack')).not.toBeInTheDocument();
   });
 });

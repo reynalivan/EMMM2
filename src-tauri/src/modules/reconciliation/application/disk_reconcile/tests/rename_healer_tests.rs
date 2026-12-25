@@ -1,7 +1,7 @@
 use super::*;
 use std::path::PathBuf;
 
-use crate::modules::games::domain::models::{GameType, ItemStatus};
+use crate::modules::games::api::domain::models::{GameType, ItemStatus};
 use crate::test_utils::{
     init_test_db, insert_test_game, insert_test_mod, insert_test_object, TestGameFixture,
     TestModFixture, TestObjectFixture,
@@ -91,12 +91,15 @@ async fn run_healer(
     let mut change_summary = ChangeSummaryBuilder::default();
 
     let mut tx = pool.begin().await.expect("tx begin");
+    let empty_protected = std::collections::HashSet::new();
     apply_watcher_rename_hints(WatcherRenameHintsApplyRequest {
         conn: &mut tx,
         game_id: "game-1",
         mods_path,
         safe_mode_keywords: &[],
         watcher_events: events,
+        protected_object_keys: &empty_protected,
+        protected_mod_keys: &empty_protected,
         path_updates: &mut path_updates,
         collection_reference_impact: &mut impact,
         change_summary: &mut change_summary,
@@ -406,7 +409,12 @@ async fn explicit_rename_resolution_heals_missing_identity_and_backfills_identit
 
     let events = vec![ModWatchEvent::RenameResolution {
         group_id: "group-1".to_string(),
-        from: Some(mods_path.join("Alice/Old Mod").to_string_lossy().to_string()),
+        from: Some(
+            mods_path
+                .join("Alice/Old Mod")
+                .to_string_lossy()
+                .to_string(),
+        ),
         to: Some(
             mods_path
                 .join("Alice/Confirmed Mod")
@@ -425,7 +433,10 @@ async fn explicit_rename_resolution_heals_missing_identity_and_backfills_identit
     .await
     .unwrap();
     assert_eq!(PathBuf::from(row.0), PathBuf::from("Alice/Confirmed Mod"));
-    assert_eq!(row.1, 0, "is_safe must be preserved on explicit rename heal");
+    assert_eq!(
+        row.1, 0,
+        "is_safe must be preserved on explicit rename heal"
+    );
     assert!(row.2.is_some(), "filesystem_identity must be backfilled");
 }
 
@@ -438,11 +449,7 @@ async fn simultaneous_parent_object_and_child_mod_rename_heals_both() {
     seed_game_object_mod(&ctx.pool, &mods_path, "Alice/Old Mod").await;
 
     std::fs::rename(mods_path.join("Alice"), mods_path.join("Bob")).unwrap();
-    std::fs::rename(
-        mods_path.join("Bob/Old Mod"),
-        mods_path.join("Bob/New Mod"),
-    )
-    .unwrap();
+    std::fs::rename(mods_path.join("Bob/Old Mod"), mods_path.join("Bob/New Mod")).unwrap();
 
     let events = vec![
         ModWatchEvent::Renamed {
@@ -450,7 +457,10 @@ async fn simultaneous_parent_object_and_child_mod_rename_heals_both() {
             to: mods_path.join("Bob").to_string_lossy().to_string(),
         },
         ModWatchEvent::Renamed {
-            from: mods_path.join("Alice/Old Mod").to_string_lossy().to_string(),
+            from: mods_path
+                .join("Alice/Old Mod")
+                .to_string_lossy()
+                .to_string(),
             to: mods_path.join("Bob/New Mod").to_string_lossy().to_string(),
         },
     ];

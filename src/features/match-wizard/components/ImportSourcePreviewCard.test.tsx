@@ -82,9 +82,41 @@ describe('ImportSourcePreviewCard', () => {
       expect(loadPreview).toHaveBeenCalledExactlyOnceWith(item);
       if (interaction === 'hover') fireEvent.mouseLeave(button.parentElement!);
       else fireEvent.blur(button);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
       expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
     },
   );
+
+  it('stays open and interactive when moving the pointer onto the preview card', async () => {
+    const loadPreview = vi.fn<LoadPreview>().mockResolvedValue(preview);
+    render(
+      <ImportSourcePreviewCard item={item} loadPreview={loadPreview}>
+        <button>Source</button>
+      </ImportSourcePreviewCard>,
+    );
+    const button = screen.getByRole('button');
+    fireEvent.mouseEnter(button.parentElement!);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    const card = screen.getByRole('complementary');
+    expect(card).toHaveClass('pointer-events-auto');
+
+    fireEvent.mouseLeave(button.parentElement!);
+    fireEvent.mouseEnter(card);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(screen.getByRole('complementary')).toBeInTheDocument();
+
+    fireEvent.mouseLeave(card);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+  });
 
   it('cancels overlapping mouse and focus timers after both interactions end', async () => {
     const loadPreview = vi.fn<LoadPreview>().mockResolvedValue(preview);
@@ -159,4 +191,47 @@ describe('ImportSourcePreviewCard', () => {
       } else expect(omissionNotice).not.toBeInTheDocument();
     },
   );
+
+  it('drops in-flight preview updates on hover-out and hides when disabled', async () => {
+    let resolvePreview: (value: ImportSourcePreview) => void = () => undefined;
+    const loadPreview = vi.fn<LoadPreview>(
+      () => new Promise<ImportSourcePreview>((resolve) => (resolvePreview = resolve)),
+    );
+    const view = render(
+      <ImportSourcePreviewCard item={item} loadPreview={loadPreview}>
+        <button>Source</button>
+      </ImportSourcePreviewCard>,
+    );
+    const trigger = screen.getByRole('button');
+    fireEvent.mouseEnter(trigger);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(loadPreview).toHaveBeenCalledTimes(1);
+
+    fireEvent.mouseLeave(trigger);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+      resolvePreview(preview);
+    });
+    expect(screen.queryByText('source_preview.summary')).not.toBeInTheDocument();
+
+    view.rerender(
+      <ImportSourcePreviewCard item={item} disabled loadPreview={loadPreview}>
+        <button>Source</button>
+      </ImportSourcePreviewCard>,
+    );
+    fireEvent.mouseEnter(trigger);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(loadPreview).toHaveBeenCalledTimes(1);
+
+    view.rerender(
+      <ImportSourcePreviewCard item={item} disabled={false} loadPreview={loadPreview}>
+        <button>Source</button>
+      </ImportSourcePreviewCard>,
+    );
+    expect(screen.queryByText('source_preview.summary')).not.toBeInTheDocument();
+  });
 });

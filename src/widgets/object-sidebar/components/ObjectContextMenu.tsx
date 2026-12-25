@@ -13,8 +13,15 @@ import {
   Move,
   ToggleLeft,
   ToggleRight,
+  FolderX,
+  CircleDot,
+  Terminal,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { commands } from '@/shared/api/tauri/bindings';
+import { formatAppError } from '@/shared/lib/appError';
+import { getObjectSingleSelect, setObjectSingleSelect } from '@/shared/lib/singleSelectPreference';
+import { toast } from '@/shared/ui/toast';
 import type { CategoryDef } from '@/entities/game-object';
 import type { WorkspaceCapabilities } from '@/entities/workspace';
 import type { WorkspaceObjectActionPolicy } from '@/features/workspace-runtime';
@@ -22,6 +29,7 @@ import type { WorkspaceObjectActionPolicy } from '@/features/workspace-runtime';
 export interface ContextMenuTarget {
   id: string;
   name: string;
+  folderPath?: string | null;
   isEnabled: boolean;
   isPinned: boolean;
   capabilities: WorkspaceCapabilities;
@@ -30,6 +38,8 @@ export interface ContextMenuTarget {
 
 interface ObjectContextMenuProps {
   item: ContextMenuTarget;
+  activeGameId?: string | null;
+  objectTools?: ReadonlyArray<{ id: string; name: string }>;
   isSyncing: boolean;
   categories: Pick<CategoryDef, 'name' | 'label'>[];
   onEditObject: (id: string) => void;
@@ -40,10 +50,13 @@ interface ObjectContextMenuProps {
   onRevealInExplorer?: (id: string) => void;
   onEnableObject?: (id: string) => void;
   onDisableObject?: (id: string) => void;
+  onDisableObjectMods?: (id: string) => void;
 }
 
 export function ObjectContextMenu({
   item,
+  activeGameId = null,
+  objectTools = [],
   isSyncing,
   categories,
   onEditObject,
@@ -54,8 +67,10 @@ export function ObjectContextMenu({
   onRevealInExplorer,
   onEnableObject,
   onDisableObject,
+  onDisableObjectMods,
 }: ObjectContextMenuProps) {
   const { t } = useTranslation(['objects']);
+  const singleSelectEnabled = getObjectSingleSelect(activeGameId, item.id);
   const actionPolicy = item.actionPolicy ?? {
     canEdit: item.capabilities.can_edit_metadata || item.capabilities.can_rename,
     canReveal: item.capabilities.can_reveal_in_explorer,
@@ -93,6 +108,47 @@ export function ObjectContextMenu({
         <ContextMenuItem icon={ToggleRight} onClick={() => onEnableObject(item.id)}>
           {t('context.enable')}
         </ContextMenuItem>
+      ) : null}
+      {item.capabilities.can_toggle && onDisableObjectMods ? (
+        <ContextMenuItem icon={FolderX} onClick={() => onDisableObjectMods(item.id)}>
+          {t('context.disable_all_mods')}
+        </ContextMenuItem>
+      ) : null}
+      {activeGameId ? (
+        <ContextMenuItem
+          icon={CircleDot}
+          onClick={() => setObjectSingleSelect(activeGameId, item.id, !singleSelectEnabled)}
+        >
+          {singleSelectEnabled
+            ? t('context.single_select_on', 'Single-Select: On')
+            : t('context.single_select_off', 'Single-Select: Off')}
+        </ContextMenuItem>
+      ) : null}
+      {activeGameId && objectTools.length > 0 && item.folderPath ? (
+        <ContextMenuSub label={t('context.run_tool', 'Run Tool')} icon={Terminal}>
+          {objectTools.map((tool) => (
+            <ContextMenuItem
+              key={tool.id}
+              icon={Terminal}
+              onClick={() => {
+                const target = item.folderPath ?? null;
+                void commands
+                  .runCustomExternalTool(activeGameId, tool.id, target)
+                  .then((res) =>
+                    toast.info(
+                      t('context.run_tool_started', {
+                        name: res.tool_name,
+                        defaultValue: `Started ${res.tool_name}`,
+                      }),
+                    ),
+                  )
+                  .catch((error) => toast.error(formatAppError(error)));
+              }}
+            >
+              {tool.name}
+            </ContextMenuItem>
+          ))}
+        </ContextMenuSub>
       ) : null}
       {actionPolicy.canMoveCategory ? (
         <ContextMenuSub label={t('context.move_category')} icon={Move}>

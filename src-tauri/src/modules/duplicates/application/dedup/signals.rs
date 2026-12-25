@@ -46,6 +46,7 @@ pub(super) mod weights {
     /// Bonuses applied before clamping.
     pub const RECOLOR_BONUS: f64 = 25.0;
     pub const LOGICAL_OVERLAP_BONUS: f64 = 15.0;
+    pub const SHARED_CONTENT_MAX_BONUS: f64 = 55.0;
 
     /// Thresholds.
     pub const RECOLOR_MIN_SIZE_RATIO: f64 = 0.95;
@@ -120,12 +121,34 @@ pub(crate) fn aggregate_signals(
         + (physical * w::TIER_PHYSICAL)
         + (supporting * w::TIER_SUPPORTING);
 
+    let shared_content_bytes = compute_shared_content_bytes(left, right, left_hash, right_hash);
+    let min_size = left.total_size_bytes.min(right.total_size_bytes);
+    let shared_content_ratio = if min_size == 0 {
+        0.0
+    } else {
+        (shared_content_bytes as f64 / min_size as f64).clamp(0.0, 1.0)
+    };
+    let has_shared_reorganized_content = shared_content_bytes > 0
+        && (shared_content_bytes >= super::hashing::PARTIAL_HASH_THRESHOLD_BYTES
+            || shared_content_ratio >= 0.5)
+        && hash_score < 1.0;
+
     if is_potential_recolor {
         weighted += w::RECOLOR_BONUS;
     }
 
     if logical_overlap > w::LOGICAL_OVERLAP_BONUS_MIN {
         weighted += w::LOGICAL_OVERLAP_BONUS;
+    }
+
+    if has_shared_reorganized_content {
+        weighted = weighted.max((shared_content_ratio * 85.0).max(
+            if shared_content_bytes >= super::hashing::PARTIAL_HASH_THRESHOLD_BYTES {
+                w::MIN_REPORTED_SCORE as f64
+            } else {
+                0.0
+            },
+        )) + (shared_content_ratio * w::SHARED_CONTENT_MAX_BONUS * 0.25);
     }
 
     let mut score = weighted.round().clamp(0.0, w::MAX_INEXACT_SCORE) as u8;
@@ -157,6 +180,17 @@ pub(crate) fn aggregate_signals(
         ),
     ];
 
+    if has_shared_reorganized_content {
+        signals.push(build_signal(
+            "shared_content",
+            &format!(
+                "Shared {:.1} MB of identical asset contents",
+                shared_content_bytes as f64 / (1024.0 * 1024.0)
+            ),
+            shared_content_ratio.max(0.5),
+        ));
+    }
+
     if logical_overlap > 0.0 {
         signals.push(build_signal(
             "logical_overlap",
@@ -169,6 +203,8 @@ pub(crate) fn aggregate_signals(
         "Potential Recolor / Retexture Variant".to_string()
     } else if is_version_upgrade {
         "Version Upgrade Detected".to_string()
+    } else if has_shared_reorganized_content {
+        "Shared identical assets (different layout)".to_string()
     } else if logical_overlap > w::LOGICAL_OVERLAP_BONUS_MIN {
         "Logical INI Hash Override Conflict".to_string()
     } else if score >= w::HIGH_SIMILARITY_SCORE {
@@ -178,6 +214,41 @@ pub(crate) fn aggregate_signals(
     };
 
     (score, signals, reason)
+}
+
+fn compute_shared_content_bytes(
+    left: &ModSnapshot,
+    right: &ModSnapshot,
+    left_hash: &HashProfile,
+    right_hash: &HashProfile,
+) -> u64 {
+    let mut left_buckets: HashMap<(&str, u64), usize> = HashMap::new();
+    for file in &left.files {
+        if file.size_bytes == 0 {
+            continue;
+        }
+        if let Some(hash) = left_hash.file_hashes.get(&file.rel_path) {
+            *left_buckets
+                .entry((hash.as_str(), file.size_bytes))
+                .or_insert(0) += 1;
+        }
+    }
+
+    let mut shared_bytes = 0_u64;
+    for file in &right.files {
+        if file.size_bytes == 0 {
+            continue;
+        }
+        if let Some(hash) = right_hash.file_hashes.get(&file.rel_path) {
+            if let Some(remaining) = left_buckets.get_mut(&(hash.as_str(), file.size_bytes)) {
+                if *remaining > 0 {
+                    *remaining -= 1;
+                    shared_bytes = shared_bytes.saturating_add(file.size_bytes);
+                }
+            }
+        }
+    }
+    shared_bytes
 }
 
 fn phase2_name_and_structure(left: &ModSnapshot, right: &ModSnapshot) -> (f64, f64) {

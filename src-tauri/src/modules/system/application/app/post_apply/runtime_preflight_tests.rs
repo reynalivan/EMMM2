@@ -1,5 +1,5 @@
 use super::*;
-use crate::modules::games::domain::models::GameType;
+use crate::modules::games::api::domain::models::GameType;
 use tempfile::TempDir;
 
 #[test]
@@ -171,7 +171,7 @@ fn profile_keyviewer_commit(
     mods: &Path,
     optimized: bool,
 ) -> (KeyViewerLockProfile, Vec<PathBuf>) {
-    use crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState;
+    use crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState;
     use std::sync::Barrier;
     use std::time::Instant;
     let state = Arc::new(DiskReconcileState::new());
@@ -260,7 +260,7 @@ fn profile_keyviewer_commit(
 #[test]
 #[ignore = "manual owned-fixture KeyViewer traversal/commit lock contention audit"]
 fn benchmark_keyviewer_traversal_publication_lock() {
-    let _activation_guard = crate::modules::reconciliation::application::disk_reconcile::orchestrator::activation_epoch_test_guard();
+    let _activation_guard = crate::modules::reconciliation::api::disk_reconcile::orchestrator::activation_epoch_test_guard();
     for (topology, mod_count, disabled, owned_duplicates) in [
         ("small_active", 32, false, true),
         ("large_active_no_duplicates", 2048, false, false),
@@ -431,7 +431,7 @@ fn baseline_snapshot(importer_root: &Path, mods_root: &Path) -> Option<RuntimePr
         let content = std::fs::read(entry.path()).ok()?;
         files.push(RuntimePreflightFileSnapshot {
             path: crate::shared::path_key::canonical_path_key_for_path(entry.path()),
-            identity: crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(entry.path()),
+            identity: crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(entry.path()),
             len: metadata.len(),
             modified: metadata.modified().ok(),
             content_digest: format!("{:x}", Sha256::digest(content)),
@@ -439,8 +439,14 @@ fn baseline_snapshot(importer_root: &Path, mods_root: &Path) -> Option<RuntimePr
     }
     files.sort_by(|left, right| left.path.cmp(&right.path));
     Some(RuntimePreflightSnapshot {
-        importer_identity: crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(importer_root),
-        mods_identity: crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(mods_root),
+        importer_identity:
+            crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+                importer_root,
+            ),
+        mods_identity:
+            crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+                mods_root,
+            ),
         files,
     })
 }
@@ -571,7 +577,10 @@ fn benchmark_runtime_preflight_pruning() {
                 .unwrap();
                 let elapsed_us = started.elapsed().as_micros();
                 assert_eq!(snapshot, expected);
-                println!("PREFLIGHT_BENCH {{\"topology\":\"{topology}\",\"pair\":{pair},\"variant\":\"{variant}\",\"elapsed_us\":{elapsed_us},\"mods\":{mod_count},\"assets_per_mod\":{assets_per_mod},\"baseline_entries\":{baseline_entries},\"pruned_entries\":{pruned_entries},\"configuration_files\":{}}}", snapshot.files.len());
+                println!(
+                    "PREFLIGHT_BENCH {{\"topology\":\"{topology}\",\"pair\":{pair},\"variant\":\"{variant}\",\"elapsed_us\":{elapsed_us},\"mods\":{mod_count},\"assets_per_mod\":{assets_per_mod},\"baseline_entries\":{baseline_entries},\"pruned_entries\":{pruned_entries},\"configuration_files\":{}}}",
+                    snapshot.files.len()
+                );
             }
         }
     }

@@ -16,7 +16,21 @@ pub async fn build_mod_inbox_snapshot(
     root: &Path,
 ) -> Result<ModInboxSnapshot, AppError> {
     let processed_sources = build_processed_sources(db, game_id).await?;
-    if !root.exists() {
+    let root_for_probe = root.to_path_buf();
+    let Some(canonical_root) = tokio::task::spawn_blocking(move || {
+        if !root_for_probe.exists() {
+            return Ok(None);
+        }
+        if !root_for_probe.is_dir() {
+            return Err(AppError::Validation(format!(
+                "Mod Inbox path is not a directory: {}",
+                root_for_probe.display()
+            )));
+        }
+        Ok(Some(root_for_probe.canonicalize()?))
+    })
+    .await??
+    else {
         return Ok(ModInboxSnapshot {
             game_id: game_id.to_string(),
             root_path: root.to_string_lossy().into_owned(),
@@ -24,15 +38,7 @@ pub async fn build_mod_inbox_snapshot(
             ready_entries: Vec::new(),
             processed_sources,
         });
-    }
-    if !root.is_dir() {
-        return Err(AppError::Validation(format!(
-            "Mod Inbox path is not a directory: {}",
-            root.display()
-        )));
-    }
-
-    let canonical_root = root.canonicalize()?;
+    };
     let active = import_batch::list_active_mod_inbox_sources(db, game_id).await?;
     let active_by_path = active
         .into_iter()
@@ -74,23 +80,22 @@ pub async fn create_mod_inbox_batch(
             "Mod Inbox selection contains duplicate entries".to_string(),
         ));
     }
-    if !root.exists() {
-        return Err(AppError::Validation(
-            "Create the Mod Inbox folder before importing".to_string(),
-        ));
-    }
-    if !root.is_dir() {
-        return Err(AppError::Validation(format!(
-            "Mod Inbox path is not a directory: {}",
-            root.display()
-        )));
-    }
-
-    let canonical_root = root.canonicalize()?;
     let requested_keys = entry_keys.to_vec();
-    let root_for_worker = canonical_root.clone();
+    let root_for_worker = root.to_path_buf();
     let mut entries = tokio::task::spawn_blocking(move || {
-        discover_selected_entries(&root_for_worker, &requested_keys)
+        if !root_for_worker.exists() {
+            return Err(AppError::Validation(
+                "Create the Mod Inbox folder before importing".to_string(),
+            ));
+        }
+        if !root_for_worker.is_dir() {
+            return Err(AppError::Validation(format!(
+                "Mod Inbox path is not a directory: {}",
+                root_for_worker.display()
+            )));
+        }
+        let canonical_root = root_for_worker.canonicalize()?;
+        discover_selected_entries(&canonical_root, &requested_keys)
     })
     .await??;
     let selected_paths = entries
@@ -146,10 +151,9 @@ pub async fn delete_processed_sources(
     if source_ids.is_empty() {
         return build_mod_inbox_snapshot(db, game_id, root).await;
     }
-    let snapshot = build_mod_inbox_snapshot(db, game_id, root).await?;
+    let processed_sources = build_processed_sources(db, game_id).await?;
     let requested = source_ids.iter().collect::<std::collections::BTreeSet<_>>();
-    let selected = snapshot
-        .processed_sources
+    let selected = processed_sources
         .iter()
         .filter(|source| requested.contains(&source.source_id))
         .collect::<Vec<_>>();
@@ -158,12 +162,7 @@ pub async fn delete_processed_sources(
             "One or more Processed sources are stale; refresh and try again".to_string(),
         ));
     }
-    let canonical_root = root.canonicalize()?;
-    let processed_root = root.join("Processed").canonicalize().map_err(|error| {
-        AppError::Validation(format!("Processed folder is unavailable: {error}"))
-    })?;
-    validate_processed_root(&canonical_root, &processed_root)?;
-    let targets = selected
+    let prepared_inputs = selected
         .into_iter()
         .map(|source| {
             if source.source_deleted_at.is_some() {
@@ -178,30 +177,84 @@ pub async fn delete_processed_sources(
                     source.name
                 ))
             })?;
-            let canonical = Path::new(stored_path).canonicalize().map_err(|error| {
-                AppError::Validation(format!(
-                    "Processed source '{}' is unavailable: {error}",
-                    source.name
-                ))
-            })?;
-            if canonical.parent() != Some(processed_root.as_path()) {
-                return Err(AppError::Security(format!(
-                    "Processed source escaped the Mod Inbox: {}",
-                    canonical.display()
-                )));
-            }
-            Ok((source, canonical))
+            Ok((
+                source.source_id.clone(),
+                source.name.clone(),
+                PathBuf::from(stored_path),
+            ))
         })
         .collect::<Result<Vec<_>, AppError>>()?;
 
-    for (source, canonical) in targets {
-        crate::platform::fs::recycle_bin::move_path_to_recycle_bin(&canonical)?;
-        if import_batch::mark_mod_inbox_source_deleted(db, game_id, &source.source_id).await? == 0 {
-            return Err(AppError::Internal(format!(
-                "Processed source history '{}' could not be updated",
-                source.source_id
-            )));
+    let root_for_worker = root.to_path_buf();
+    let targets = tokio::task::spawn_blocking(move || {
+        let canonical_root = root_for_worker.canonicalize()?;
+        let processed_root = root_for_worker
+            .join("Processed")
+            .canonicalize()
+            .map_err(|error| {
+                AppError::Validation(format!("Processed folder is unavailable: {error}"))
+            })?;
+        validate_processed_root(&canonical_root, &processed_root)?;
+        prepared_inputs
+            .into_iter()
+            .map(|(source_id, name, stored_path)| {
+                let link_meta = std::fs::symlink_metadata(&stored_path).map_err(|error| {
+                    AppError::Validation(format!(
+                        "Processed source '{name}' is unavailable: {error}"
+                    ))
+                })?;
+                if crate::platform::fs::file_utils::is_reparse_or_symlink(&link_meta) {
+                    return Err(AppError::Security(format!(
+                        "Processed source symlink or reparse point is not allowed: {}",
+                        stored_path.display()
+                    )));
+                }
+                let canonical = stored_path.canonicalize().map_err(|error| {
+                    AppError::Validation(format!(
+                        "Processed source '{name}' is unavailable: {error}"
+                    ))
+                })?;
+                if canonical.parent() != Some(processed_root.as_path()) {
+                    return Err(AppError::Security(format!(
+                        "Processed source escaped the Mod Inbox: {}",
+                        canonical.display()
+                    )));
+                }
+                Ok((source_id, canonical))
+            })
+            .collect::<Result<Vec<_>, AppError>>()
+    })
+    .await??;
+
+    let (recycled_ids, recycle_error) = tokio::task::spawn_blocking(move || {
+        let mut deleted = Vec::with_capacity(targets.len());
+        for (source_id, canonical) in targets {
+            if let Err(error) =
+                crate::platform::fs::recycle_bin::move_path_to_recycle_bin(&canonical)
+            {
+                return (deleted, Some(error));
+            }
+            deleted.push(source_id);
         }
+        (deleted, None)
+    })
+    .await
+    .map_err(|error| AppError::Io(format!("Processed inbox recycle task failed: {error}")))?;
+    if !recycled_ids.is_empty() {
+        let mut tx = db.begin().await?;
+        for source_id in &recycled_ids {
+            if import_batch::mark_mod_inbox_source_deleted_tx(&mut tx, game_id, source_id).await?
+                == 0
+            {
+                return Err(AppError::Internal(format!(
+                    "Processed source history '{source_id}' could not be updated",
+                )));
+            }
+        }
+        tx.commit().await?;
+    }
+    if let Some(error) = recycle_error {
+        return Err(error);
     }
     build_mod_inbox_snapshot(db, game_id, root).await
 }
@@ -211,16 +264,54 @@ fn discover_entries(
     active_by_path: &BTreeMap<String, String>,
 ) -> Result<Vec<ModInboxEntry>, AppError> {
     let mut entries = Vec::new();
+    let mut seen_paths = BTreeSet::new();
     for entry in std::fs::read_dir(root)? {
-        let entry = entry?;
+        let Ok(entry) = entry else {
+            continue;
+        };
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') || name.eq_ignore_ascii_case("Processed") {
             continue;
         }
         let path = entry.path();
-        let canonical_path = path.canonicalize()?;
-        validate_inbox_entry_containment(root, &canonical_path)?;
-        let metadata = entry.metadata()?;
+        let Ok(link_meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if crate::platform::fs::file_utils::is_reparse_or_symlink(&link_meta) {
+            log::warn!(
+                "Skipping symlink or reparse entry in Mod Inbox: {}",
+                path.display()
+            );
+            continue;
+        }
+        let canonical_path = match path.canonicalize() {
+            Ok(path) => path,
+            Err(error) => {
+                log::warn!(
+                    "Skipping unreadable Mod Inbox entry '{}': {error}",
+                    path.display()
+                );
+                continue;
+            }
+        };
+        if let Err(error) = validate_inbox_entry_containment(root, &canonical_path) {
+            log::warn!("{error}");
+            continue;
+        }
+        let canonical_key = canonical_path.to_string_lossy().into_owned();
+        if !seen_paths.insert(canonical_key) {
+            continue;
+        }
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                log::warn!(
+                    "Skipping unreadable Mod Inbox metadata '{}': {error}",
+                    path.display()
+                );
+                continue;
+            }
+        };
         if let Some(entry) =
             build_inbox_entry(name.clone(), name, canonical_path, metadata, active_by_path)
         {
@@ -267,13 +358,31 @@ fn canonicalize_selected_entry(root: &Path, entry_key: &str) -> Result<PathBuf, 
             "Mod Inbox entry is not a direct child of the configured inbox: {entry_key}"
         )));
     }
-    if entry_key.starts_with('.') || entry_key.eq_ignore_ascii_case("Processed") {
+    if entry_key.starts_with('.')
+        || entry_key.eq_ignore_ascii_case("Processed")
+        || entry_key.ends_with('.')
+        || entry_key.ends_with(' ')
+        || crate::platform::fs::file_utils::is_reserved_windows_name(entry_key)
+    {
         return Err(stale_entry_error());
     }
-    let canonical_path = root
-        .join(entry_key)
-        .canonicalize()
-        .map_err(|_| stale_entry_error())?;
+    let candidate = root.join(entry_key);
+    let metadata = std::fs::symlink_metadata(&candidate).map_err(|_| stale_entry_error())?;
+    if crate::platform::fs::file_utils::is_reparse_or_symlink(&metadata) {
+        return Err(AppError::Security(format!(
+            "Mod Inbox entry must not be a symlink or reparse point: {entry_key}"
+        )));
+    }
+    let canonical_path = candidate.canonicalize().map_err(|_| stale_entry_error())?;
+    let canonical_name = canonical_path
+        .file_name()
+        .map(|value| value.to_string_lossy());
+    if canonical_name
+        .as_deref()
+        .is_some_and(|name| name.starts_with('.') || name.eq_ignore_ascii_case("Processed"))
+    {
+        return Err(stale_entry_error());
+    }
     validate_inbox_entry_containment(root, &canonical_path)?;
     Ok(canonical_path)
 }
@@ -293,13 +402,18 @@ fn build_inbox_entry(
 ) -> Option<ModInboxEntry> {
     let kind = if canonical_path.is_dir() {
         ModInboxEntryKind::Folder
-    } else if canonical_path.is_file()
-        && crate::modules::library::application::mods::archive::ArchiveFormat::detect(
-            &canonical_path,
-        )
-        .is_some()
-    {
-        ModInboxEntryKind::Archive
+    } else if canonical_path.is_file() {
+        use crate::modules::library::api::mods::archive::{split, ArchiveFormat};
+        if let Some((_base, part_num)) = split::parse_numeric_split_part(&canonical_path) {
+            if part_num > 1 {
+                return None;
+            }
+        }
+        if ArchiveFormat::detect_or_split(&canonical_path).is_some() {
+            ModInboxEntryKind::Archive
+        } else {
+            return None;
+        }
     } else {
         return None;
     };
@@ -354,10 +468,22 @@ fn classify_layout(path: &Path, kind: ModInboxEntryKind) -> (ModInboxLayout, u32
     if kind == ModInboxEntryKind::Archive {
         return (ModInboxLayout::Unknown, 0);
     }
-    let roots = crate::modules::library::application::mods::archive::classify::find_mod_roots(
-        path,
-        crate::modules::library::application::mods::archive::classify::MOD_ROOT_MAX_DEPTH,
-    );
+    let roots =
+        match crate::modules::library::api::mods::archive::classify::find_mod_roots_with_limits(
+            path,
+            crate::modules::library::api::mods::archive::classify::MOD_ROOT_MAX_DEPTH,
+            crate::modules::library::api::mods::archive::classify::MOD_ROOT_MAX_ENTRIES,
+            None,
+        ) {
+            Ok(search) => search.roots,
+            Err(error) => {
+                log::warn!(
+                    "Mod Inbox layout classification fell back to Unknown for '{}': {error}",
+                    path.display()
+                );
+                return (ModInboxLayout::Unknown, 0);
+            }
+        };
     let count = roots.len() as u32;
     match roots.as_slice() {
         [] => (ModInboxLayout::Unknown, 0),
@@ -368,8 +494,8 @@ fn classify_layout(path: &Path, kind: ModInboxEntryKind) -> (ModInboxLayout, u32
 }
 
 fn archive_format_label(path: &Path) -> Option<String> {
-    use crate::modules::library::application::mods::archive::ArchiveFormat;
-    match ArchiveFormat::detect(path)? {
+    use crate::modules::library::api::mods::archive::ArchiveFormat;
+    match ArchiveFormat::detect_or_split(path)? {
         ArchiveFormat::Zip => Some("zip".to_string()),
         ArchiveFormat::SevenZ => Some("7z".to_string()),
         ArchiveFormat::Rar => Some("rar".to_string()),
@@ -419,7 +545,8 @@ async fn build_processed_sources(
 
 fn inbox_kind_from_path(path: &str) -> ModInboxEntryKind {
     let path = PathBuf::from(path);
-    if crate::modules::library::application::mods::archive::ArchiveFormat::detect(&path).is_some() {
+    if crate::modules::library::api::mods::archive::ArchiveFormat::detect_or_split(&path).is_some()
+    {
         ModInboxEntryKind::Archive
     } else {
         ModInboxEntryKind::Folder

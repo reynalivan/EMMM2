@@ -209,15 +209,12 @@ export function FileInUseDialog() {
                   data-process-pid={process.pid}
                   className="space-y-1 text-sm"
                 >
-                  <p className="font-medium">
+                  <p className="font-medium" title={process.executable ?? undefined}>
                     {process.name}{' '}
-                    <span className="text-base-content/60">
+                    <span className="text-xs text-base-content/55">
                       {t('file_in_use.process_pid', { pid: process.pid })}
                     </span>
                   </p>
-                  {process.executable && (
-                    <p className="text-xs break-all text-base-content/60">{process.executable}</p>
-                  )}
                   <div className="flex flex-wrap gap-2">
                     <button
                       className="btn btn-sm btn-outline"
@@ -256,9 +253,16 @@ export function FileInUseDialog() {
             <p className="text-xs text-base-content/70">{t(`file_in_use.scan_${report.status}`)}</p>
           )}
           {report?.message && <p className="text-xs text-base-content/70">{report.message}</p>}
-          <div data-testid="file-lock-status" role="status" aria-live="polite" className="text-sm">
-            {busy ? t('file_in_use.working') : status}
-          </div>
+          {(busy || status) && (
+            <div
+              data-testid="file-lock-status"
+              role="status"
+              aria-live="polite"
+              className="text-sm"
+            >
+              {busy ? t('file_in_use.working') : status}
+            </div>
+          )}
           {!retryAllowed && (
             <p className="text-sm text-warning">{t('file_in_use.retry_blocked')}</p>
           )}

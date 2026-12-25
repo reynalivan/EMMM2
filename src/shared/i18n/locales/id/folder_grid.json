@@ -5,13 +5,7 @@
     "resolution_desc": "Pilih mod yang ingin Anda biarkan aktif, atau abaikan peringatan untuk mengizinkan kombinasi spesifik ini.",
     "incoming": "Masuk",
     "keep_selected": "Aktifkan Hanya yang Dipilih",
-    "ignore_warning": "Abaikan Peringatan",
-    "toast": {
-      "resolved": "Konflik teratasi: hanya mod terpilih yang diaktifkan.",
-      "ignored": "Konflik diabaikan untuk kombinasi ini.",
-      "resolve_failed": "Resolusi gagal: {{error}}",
-      "ignore_failed": "Gagal mengabaikan: {{error}}"
-    }
+    "ignore_warning": "Abaikan Peringatan"
   },
   "conflict_manager": {
     "title": "Konflik nama folder",
@@ -56,6 +50,7 @@
     "next": "Lanjut",
     "file_count_one": "{{count}} file",
     "file_count_other": "{{count}} file",
+    "identical_content": "Konten identik",
     "loading": "Memuat detail folder...",
     "details_unavailable": "Detail folder tidak tersedia",
     "read_only_until_resolved": "Folder ini tidak dapat dibuka atau diubah sampai konflik penamaan diselesaikan.",
@@ -172,7 +167,10 @@
     "reviewed": "Sudah ditinjau",
     "groups": "Grup rename",
     "progress": "{{completed}} dari {{total}} ditinjau",
-    "kind": { "Object": "Folder object", "Mod": "Folder mod" },
+    "kind": {
+      "Object": "Folder object",
+      "Mod": "Folder mod"
+    },
     "reason": {
       "MissingIdentity": "Identity filesystem tidak tersedia, sehingga aplikasi tidak dapat membuktikan apakah ini rename atau delete dan add yang terpisah.",
       "AmbiguousIdentity": "Lebih dari satu folder memiliki identity tersimpan yang sama. Pilih path lama dan path baru yang tepat."
@@ -188,8 +186,8 @@
     "ready": "Semua grup siap diterapkan.",
     "review_all": "Pilih tindakan untuk setiap grup.",
     "apply": "Terapkan semua keputusan",
-    "resolved": "Perubahan folder eksternal berhasil direconcile.",
-    "resolve_failed": "Gagal mereconcile perubahan folder eksternal: {{error}}",
+    "resolved": "Perubahan folder dari luar sudah disinkronkan.",
+    "resolve_failed": "Gagal menyinkronkan perubahan folder dari luar: {{error}}",
     "candidates_truncated_notice": "Terlalu banyak kandidat folder terdeteksi di grup ini sehingga opsi rename dinonaktifkan. Perlakukan sebagai delete dan add yang terpisah.",
     "duplicate_previous_path": "Setiap keputusan Rename harus memilih path sebelumnya yang berbeda.",
     "close": "Tutup"

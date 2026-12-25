@@ -1,11 +1,11 @@
 use crate::modules::catalog::application::objects::query::{
     get_category_counts_service, get_object_by_id_service,
 };
-use crate::modules::games::domain::models::{GameType, ItemStatus};
-use crate::modules::reconciliation::application::disk_reconcile::reconcile::{
+use crate::modules::games::api::domain::models::{GameType, ItemStatus};
+use crate::modules::reconciliation::api::disk_reconcile::reconcile::{
     reconcile_disk_projection, ReconcileDiskProjectionRequest,
 };
-use crate::modules::reconciliation::application::disk_reconcile::types::{
+use crate::modules::reconciliation::api::disk_reconcile::types::{
     DiskReconcileReason, DiskReconcileStatus,
 };
 use crate::test_utils::{
@@ -23,7 +23,7 @@ async fn run_full_disk_reconcile(
     pool: &sqlx::SqlitePool,
     game_id: &str,
     mods_path: &std::path::Path,
-) -> crate::modules::reconciliation::application::disk_reconcile::reconcile::ReconcileOutcome {
+) -> crate::modules::reconciliation::api::disk_reconcile::reconcile::ReconcileOutcome {
     reconcile_disk_projection(ReconcileDiskProjectionRequest {
         pool,
         game_id,

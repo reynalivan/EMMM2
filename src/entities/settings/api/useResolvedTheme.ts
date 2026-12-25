@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { useSettings } from './useSettings';
+import { useSettingsValue } from './useSettings';
 import { useCustomThemes } from './useCustomThemes';
 import { normalizeThemeSetting, resolveTheme } from '@/shared/lib/themeOptions';
 
@@ -19,7 +19,7 @@ function subscribeToColorScheme(onChange: () => void) {
  * time goes stale as soon as the OS switches.
  */
 export function useResolvedTheme(): string {
-  const { settings } = useSettings();
+  const { settings } = useSettingsValue();
   const { customThemeIds } = useCustomThemes(settings?.theme === 'dark');
   const prefersDark = useSyncExternalStore(
     subscribeToColorScheme,

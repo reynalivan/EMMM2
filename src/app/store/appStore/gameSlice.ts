@@ -14,6 +14,7 @@ import {
   activationStatusInformationScore,
   EMPTY_DISK_RECONCILE,
   ensureRuntimeStatusListeners,
+  resolveStartupGameId,
   runtimePhaseOrder,
   type DiskReconcileEntry,
   type FolderConflictReport,
@@ -39,12 +40,14 @@ function patchDiskReconcile(
 }
 
 function buildInitialReconcilePatch(
+  state: GameSlice,
   gameId: string,
   report: DiskReconcileResult,
 ): Partial<GameSlice> {
   const revision = report.reconcile_revision;
   return {
     diskReconcileByGame: {
+      ...state.diskReconcileByGame,
       [gameId]: {
         at: report.status === 'Applied' ? Date.now() : 0,
         pending: false,
@@ -56,8 +59,12 @@ function buildInitialReconcilePatch(
         revision,
       },
     },
-    folderConflictsByGame: { [gameId]: report.folder_conflicts },
+    folderConflictsByGame: {
+      ...state.folderConflictsByGame,
+      [gameId]: report.folder_conflicts,
+    },
     folderConflictReportsByGame: {
+      ...state.folderConflictReportsByGame,
       [gameId]: {
         revision,
         groups: report.folder_conflicts,
@@ -68,7 +75,10 @@ function buildInitialReconcilePatch(
         reason: report.reason,
       },
     },
-    renameConfirmationsByGame: { [gameId]: report.rename_confirmations },
+    renameConfirmationsByGame: {
+      ...state.renameConfirmationsByGame,
+      [gameId]: report.rename_confirmations,
+    },
   };
 }
 export type {
@@ -126,6 +136,7 @@ export const createGameSlice: AppSliceCreator<GameSlice> = (set, get) => ({
   activeGameId: null,
   requestedGameId: null,
   startupRecoveryGameId: null,
+  startupStoreInitializing: false,
   autoCloseLauncher: false,
 
   diskReconcileByGame: {},
@@ -142,61 +153,79 @@ export const createGameSlice: AppSliceCreator<GameSlice> = (set, get) => ({
       startupActivationRequest.requestSequence === activeGameRequestSequence
     )
       return Promise.resolve();
+    set({ startupStoreInitializing: true });
     storeInitialization = (async () => {
-      const [runtimeListener, activationListener] = await ensureRuntimeStatusListeners(get);
+      const startupReportsByGame = new Map<string, DiskReconcileResult>();
+      let startupInitialized = false;
+      const initRequestSequence = activeGameRequestSequence;
+
+      const listenForStartupReconcile = startupReconcileHandlerReady
+        ? Promise.resolve(null)
+        : listen<DiskReconcileResult>('disk_reconcile:result', (event) => {
+            if (startupReconcileHandlerReady) {
+              return;
+            }
+            if (startupInitialized) {
+              queueStartupReconcileResult(event.payload);
+              return;
+            }
+
+            const current = startupReportsByGame.get(event.payload.game_id);
+            if (!current || event.payload.reconcile_revision > current.reconcile_revision) {
+              startupReportsByGame.set(event.payload.game_id, event.payload);
+            }
+          }).catch((error: unknown) => {
+            console.error('Failed to register startup disk reconcile listener', error);
+            return null;
+          });
+
+      const [settingsResult, [runtimeListener, activationListener], unlisten] = await Promise.all([
+        commands.getSettings().then(
+          (value) => ({ ok: true as const, value }),
+          (error: unknown) => ({ ok: false as const, error }),
+        ),
+        ensureRuntimeStatusListeners(get),
+        listenForStartupReconcile,
+      ]);
+
       if (runtimeListener.status === 'rejected') {
         console.error('Failed to register runtime status listener', runtimeListener.reason);
       }
       if (activationListener.status === 'rejected') {
         console.error('Failed to register game activation listener', activationListener.reason);
       }
-      const startupReportsByGame = new Map<string, DiskReconcileResult>();
-      let startupInitialized = false;
-      if (!startupReconcileHandlerReady) {
-        const unlisten = await listen<DiskReconcileResult>('disk_reconcile:result', (event) => {
-          if (startupReconcileHandlerReady) {
-            return;
-          }
-          if (startupInitialized) {
-            queueStartupReconcileResult(event.payload);
-            return;
-          }
-
-          const current = startupReportsByGame.get(event.payload.game_id);
-          if (!current || event.payload.reconcile_revision > current.reconcile_revision) {
-            startupReportsByGame.set(event.payload.game_id, event.payload);
-          }
-        }).catch(() => null);
-        if (unlisten) {
-          if (startupReconcileHandlerReady) {
-            unlisten();
-          } else {
-            startupReconcileUnlisten?.();
-            startupReconcileUnlisten = unlisten;
-          }
+      if (unlisten) {
+        if (startupReconcileHandlerReady) {
+          unlisten();
+        } else {
+          startupReconcileUnlisten?.();
+          startupReconcileUnlisten = unlisten;
         }
       }
       try {
-        const initRequestSequence = activeGameRequestSequence;
-        const settings = await commands.getSettings();
+        if (!settingsResult.ok) {
+          throw settingsResult.error;
+        }
+        const settings = settingsResult.value;
         if (initRequestSequence !== activeGameRequestSequence) {
           startupInitialized = true;
           return;
         }
-        const activeGameId = settings.active_game_id;
+        const activeGameId = resolveStartupGameId(settings.active_game_id, settings.games);
         const needsActivation = activeGameId !== null && get().activeGameId !== activeGameId;
         publishSettingsSnapshot(queryClient, settings);
         const activeReport = activeGameId ? (startupReportsByGame.get(activeGameId) ?? null) : null;
 
-        set({
+        set((state) => ({
           ...(needsActivation
             ? { requestedGameId: activeGameId, startupRecoveryGameId: activeGameId }
             : { activeGameId }),
+          startupStoreInitializing: false,
           autoCloseLauncher: settings.auto_close_launcher ?? false,
           ...(activeGameId && activeReport
-            ? buildInitialReconcilePatch(activeGameId, activeReport)
+            ? buildInitialReconcilePatch(state, activeGameId, activeReport)
             : {}),
-        });
+        }));
         startupInitialized = true;
         if (activeGameId && needsActivation) {
           const request: StartupActivationRequest = {
@@ -239,23 +268,15 @@ export const createGameSlice: AppSliceCreator<GameSlice> = (set, get) => ({
                 runtime_sync_generation: null,
                 error: formatAppError(error),
               });
+              // The activation will not complete, so neither marker may keep pointing at it.
+              set({
+                startupRecoveryGameId: null,
+                requestedGameId:
+                  get().requestedGameId === activeGameId ? null : get().requestedGameId,
+              });
               console.error('Failed to activate startup game', error);
               toast.error(formatAppError(error));
             });
-        }
-        if (activeGameId) {
-          void Promise.all([
-            queryClient.prefetchQuery({
-              queryKey: collectionRuntimeKeys.descriptor(activeGameId),
-              queryFn: () => commands.getCollectionRuntimeDescriptor(activeGameId),
-            }),
-            queryClient.prefetchQuery({
-              queryKey: collectionKeys.list(activeGameId),
-              queryFn: () => commands.listCollections(activeGameId),
-            }),
-          ]).catch((error: unknown) => {
-            console.error('Failed to warm collection cache during startup', error);
-          });
         }
       } catch (err) {
         startupInitialized = true;
@@ -265,6 +286,9 @@ export const createGameSlice: AppSliceCreator<GameSlice> = (set, get) => ({
       }
     })().finally(() => {
       storeInitialization = null;
+      if (get().startupStoreInitializing) {
+        set({ startupStoreInitializing: false });
+      }
     });
     return storeInitialization;
   },
@@ -334,6 +358,7 @@ export const createGameSlice: AppSliceCreator<GameSlice> = (set, get) => ({
         objectMetaFilters: {},
         objectSortBy: 'name',
         objectStatusFilter: 'all',
+        objectHasUpdatesOnly: false,
       });
       if (id && !options?.deferWorkspacePrefetch) {
         await Promise.all([
@@ -390,6 +415,8 @@ export const createGameSlice: AppSliceCreator<GameSlice> = (set, get) => ({
         pending: progress !== null,
       }),
     ),
+  setDiskReconcileWarnings: (gameId, warnings) =>
+    set((state) => patchDiskReconcile(state, gameId, { warnings })),
   markDiskReconcilePending: (gameId, dirty) =>
     set((state) => patchDiskReconcile(state, gameId, { pending: dirty })),
   setDiskSourceUnavailable: (gameId, message) =>
@@ -498,10 +525,14 @@ export const createGameSlice: AppSliceCreator<GameSlice> = (set, get) => ({
       const newerRevision =
         nextRevision !== null && (currentRevision === null || nextRevision > currentRevision);
       const olderRevision =
-        currentRevision !== null && (nextRevision === null || nextRevision < currentRevision);
+        currentRevision !== null &&
+        (nextRevision === null
+          ? nextPhaseOrder <= currentPhaseOrder && status.phase !== 'failed'
+          : nextRevision < currentRevision);
       const sameGenerationOutdated =
         olderRevision ||
         (!newerRevision &&
+          !(status.phase === 'failed' && current?.phase !== 'failed') &&
           (currentPhaseOrder > nextPhaseOrder ||
             (currentPhaseOrder === nextPhaseOrder &&
               current !== undefined &&

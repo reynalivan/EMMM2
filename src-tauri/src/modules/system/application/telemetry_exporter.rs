@@ -17,7 +17,7 @@ const AUTHORIZATION_VALUE: Option<&str> = option_env!("EMMM_GRAFANA_OTLP_AUTHORI
 
 #[derive(Clone)]
 pub struct TelemetryExporter {
-    client: Client,
+    client: Option<Client>,
     endpoint: Option<Url>,
     authorization: Option<String>,
 }
@@ -32,19 +32,24 @@ impl TelemetryExporter {
             .filter(|value| !value.is_empty())
             .map(ToOwned::to_owned);
 
+        let client = Client::builder()
+            .timeout(Duration::from_secs(3))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| {
+                log::warn!("Telemetry HTTP client initialization failed; export disabled: {error}");
+            })
+            .ok();
+
         Self {
-            client: Client::builder()
-                .timeout(Duration::from_secs(3))
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .unwrap_or_else(|_| Client::new()),
+            client,
             endpoint,
             authorization,
         }
     }
 
     pub fn is_configured(&self) -> bool {
-        self.endpoint.is_some() && self.authorization.is_some()
+        self.client.is_some() && self.endpoint.is_some() && self.authorization.is_some()
     }
 
     /// Sends each queued counter delta once. Failures are recorded locally and
@@ -99,12 +104,17 @@ impl TelemetryExporter {
                         Utc::now(),
                     )
                     .await;
-                log::warn!("Anonymous diagnostics export failed; it will wait until the next daily lifecycle attempt");
+                log::warn!(
+                    "Anonymous diagnostics export failed; it will wait until the next daily lifecycle attempt"
+                );
             }
         }
     }
 
     async fn send_rollups(&self, rollups: &[TelemetryRollup]) -> Result<(), ()> {
+        let Some(client) = &self.client else {
+            return Err(());
+        };
         let Some(endpoint) = &self.endpoint else {
             return Err(());
         };
@@ -112,8 +122,7 @@ impl TelemetryExporter {
             return Err(());
         };
 
-        let response = self
-            .client
+        let response = client
             .post(endpoint.clone())
             .header(AUTHORIZATION, authorization)
             .json(&otlp_metrics_payload(rollups))

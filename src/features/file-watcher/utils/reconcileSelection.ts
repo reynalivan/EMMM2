@@ -89,13 +89,13 @@ export function isPreviewAffected(
 
   const selectedPath = normalizeWorkspacePath(selectedModPath);
   const selectedObjectPath = appStore.selectedObjectFolderPath
-    ? normalizeWorkspacePath(appStore.selectedObjectFolderPath)
+    ? normalizeWorkspacePath(joinModPath(activeGame.mod_path, appStore.selectedObjectFolderPath))
     : null;
 
   for (const update of result.path_updates) {
+    const absoluteFrom = joinModPath(activeGame.mod_path, update.from);
+    const absoluteTo = joinModPath(activeGame.mod_path, update.to);
     if (update.kind === 'Mod') {
-      const absoluteFrom = joinModPath(activeGame.mod_path, update.from);
-      const absoluteTo = joinModPath(activeGame.mod_path, update.to);
       if (
         rewritePath(selectedPath, absoluteFrom, absoluteTo) ||
         pathStartsWith(absoluteTo, selectedPath)
@@ -105,12 +105,15 @@ export function isPreviewAffected(
       continue;
     }
 
-    const absoluteFrom = joinModPath(activeGame.mod_path, update.from);
-    const absoluteTo = joinModPath(activeGame.mod_path, update.to);
     const objectRewrite = selectedObjectPath
       ? rewritePath(selectedObjectPath, absoluteFrom, absoluteTo)
       : null;
-    if (objectRewrite || (selectedObjectPath && pathStartsWith(absoluteTo, selectedObjectPath))) {
+    if (
+      objectRewrite ||
+      (selectedObjectPath && pathStartsWith(absoluteTo, selectedObjectPath)) ||
+      rewritePath(selectedPath, absoluteFrom, absoluteTo) ||
+      pathStartsWith(absoluteTo, selectedPath)
+    ) {
       return true;
     }
   }
@@ -124,17 +127,17 @@ export function isPreviewAffected(
 
   for (const changedRoot of result.changed_roots) {
     const absoluteRoot = joinModPath(activeGame.mod_path, changedRoot);
-    if (pathStartsWith(absoluteRoot, selectedPath)) {
+    if (pathStartsWith(absoluteRoot, selectedPath) || pathStartsWith(selectedPath, absoluteRoot)) {
       return true;
     }
   }
 
   for (const thumbnailRoot of result.thumbnail_roots) {
     const absoluteRoot = joinModPath(activeGame.mod_path, thumbnailRoot);
-    if (pathStartsWith(absoluteRoot, selectedPath)) {
+    if (pathStartsWith(absoluteRoot, selectedPath) || pathStartsWith(selectedPath, absoluteRoot)) {
       return true;
     }
   }
 
-  return false;
+  return result.scan_scope === 'Full' && (result.objects_changed || result.folders_changed);
 }

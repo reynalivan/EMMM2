@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::types::{ModSubtreeEntry, ReconcileModRow};
-use crate::modules::system::domain::mod_path::ModFolderPath;
+use crate::modules::system::api::domain::mod_path::ModFolderPath;
 use crate::modules::workspace::api::is_effectively_enabled_path;
 use crate::shared::path_key::folder_path_key;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
@@ -178,6 +178,7 @@ pub struct SafetyClassification {
 }
 
 /// Last-known safety classification keyed by the canonical relative mod path.
+#[allow(dead_code)]
 pub async fn get_safety_by_folder_path_key(
     pool: &SqlitePool,
     game_id: &str,
@@ -273,15 +274,47 @@ pub async fn get_enabled_mods_paths(
         .collect())
 }
 
-/// Canonical stored paths for every indexed terminal mod in one game.
-pub async fn get_folder_paths_for_game(
+/// Filters sibling paths for `EnableOnlyThis` so mods targeting a different
+/// concrete sub-skin stay enabled alongside the target mod.
+/// Shared/untagged target mods (target_skin = None) fall back to disabling all siblings.
+pub fn filter_sibling_paths_by_target_skin(
+    target_skin: Option<&str>,
+    siblings: Vec<(String, Option<String>)>,
+) -> Vec<String> {
+    let normalized_target = target_skin
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    siblings
+        .into_iter()
+        .filter(|(_, sibling_skin)| match &normalized_target {
+            None => true,
+            Some(target) => match sibling_skin
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                None => true,
+                Some(sib) => sib.eq_ignore_ascii_case(target),
+            },
+        })
+        .map(|(path, _)| path)
+        .collect()
+}
+
+pub async fn get_mod_target_skin(
     pool: &SqlitePool,
     game_id: &str,
-) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT folder_path FROM mods WHERE game_id = ? ORDER BY folder_path_key")
-        .bind(game_id)
-        .fetch_all(pool)
-        .await
+    mod_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, Option<String>>(
+        "SELECT target_skin FROM mods WHERE game_id = ? AND id = ?",
+    )
+    .bind(game_id)
+    .bind(mod_id)
+    .fetch_optional(pool)
+    .await
+    .map(Option::flatten)
 }
 
 pub async fn get_enabled_siblings_paths(
@@ -290,8 +323,18 @@ pub async fn get_enabled_siblings_paths(
     game_id: &str,
     exclude_mod_id: Option<&str>,
 ) -> Result<Vec<String>, sqlx::Error> {
-    let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT folder_path FROM mods
+    get_enabled_siblings_paths_for_skin(pool, object_id, game_id, exclude_mod_id, None).await
+}
+
+pub async fn get_enabled_siblings_paths_for_skin(
+    pool: &SqlitePool,
+    object_id: &str,
+    game_id: &str,
+    exclude_mod_id: Option<&str>,
+    target_skin: Option<&str>,
+) -> Result<Vec<String>, sqlx::Error> {
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT folder_path, target_skin FROM mods
          WHERE object_id = ? AND game_id = ? AND status = 1
          AND (? IS NULL OR id != ?)",
     )
@@ -301,23 +344,35 @@ pub async fn get_enabled_siblings_paths(
     .bind(exclude_mod_id)
     .fetch_all(pool)
     .await?;
-    Ok(rows
+    let active = rows
         .into_iter()
-        .filter(|path| is_effectively_enabled_path(path))
-        .collect())
+        .filter(|(path, _)| is_effectively_enabled_path(path))
+        .collect();
+    Ok(filter_sibling_paths_by_target_skin(target_skin, active))
 }
 
 /// All terminal mod paths owned by an Object, including rows currently hidden
 /// below a disabled ancestor. Randomizer exclusive activation needs this to
 /// prevent an ancestor rename from exposing sibling mods at the same time.
+#[allow(dead_code)]
 pub async fn get_object_mod_paths(
     pool: &SqlitePool,
     game_id: &str,
     object_id: &str,
     exclude_mod_id: Option<&str>,
 ) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT folder_path FROM mods
+    get_object_mod_paths_for_skin(pool, game_id, object_id, exclude_mod_id, None).await
+}
+
+pub async fn get_object_mod_paths_for_skin(
+    pool: &SqlitePool,
+    game_id: &str,
+    object_id: &str,
+    exclude_mod_id: Option<&str>,
+    target_skin: Option<&str>,
+) -> Result<Vec<String>, sqlx::Error> {
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT folder_path, target_skin FROM mods
          WHERE object_id = ? AND game_id = ? AND (? IS NULL OR id != ?)
          ORDER BY folder_path_key",
     )
@@ -326,7 +381,31 @@ pub async fn get_object_mod_paths(
     .bind(exclude_mod_id)
     .bind(exclude_mod_id)
     .fetch_all(pool)
-    .await
+    .await?;
+    Ok(filter_sibling_paths_by_target_skin(target_skin, rows))
+}
+
+#[cfg(test)]
+mod skin_isolation_tests {
+    use super::filter_sibling_paths_by_target_skin;
+
+    #[test]
+    fn target_skin_only_disables_matching_and_shared_siblings() {
+        let siblings = vec![
+            ("Amber/DefaultMod".to_string(), Some("Default".to_string())),
+            (
+                "Amber/OutriderMod".to_string(),
+                Some("100% Outrider".to_string()),
+            ),
+            ("Amber/SharedMod".to_string(), None),
+        ];
+        let to_disable =
+            filter_sibling_paths_by_target_skin(Some("100% Outrider"), siblings.clone());
+        assert_eq!(to_disable, vec!["Amber/OutriderMod", "Amber/SharedMod"]);
+
+        let fallback = filter_sibling_paths_by_target_skin(None, siblings);
+        assert_eq!(fallback.len(), 3);
+    }
 }
 
 /// Effective active mod names for one Object. A terminal row under a disabled
@@ -336,17 +415,45 @@ pub async fn get_effectively_enabled_mod_names(
     game_id: &str,
     object_id: &str,
 ) -> Result<Vec<String>, sqlx::Error> {
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT actual_name, folder_path FROM mods WHERE game_id = ? AND object_id = ? AND status = 1 ORDER BY folder_path_key",
+    get_effectively_enabled_mod_names_for_skin(pool, game_id, object_id, None).await
+}
+
+pub async fn get_effectively_enabled_mod_names_for_skin(
+    pool: &SqlitePool,
+    game_id: &str,
+    object_id: &str,
+    target_skin: Option<&str>,
+) -> Result<Vec<String>, sqlx::Error> {
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT actual_name, folder_path, target_skin FROM mods WHERE game_id = ? AND object_id = ? AND status = 1 ORDER BY folder_path_key",
     )
     .bind(game_id)
     .bind(object_id)
     .fetch_all(pool)
     .await?;
+    let normalized_target = target_skin
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
     Ok(rows
         .into_iter()
-        .filter(|(_, path)| is_effectively_enabled_path(path))
-        .map(|(name, _)| name)
+        .filter(|(_, path, sibling_skin)| {
+            if !is_effectively_enabled_path(path) {
+                return false;
+            }
+            match &normalized_target {
+                None => true,
+                Some(target) => match sibling_skin
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    None => true,
+                    Some(sib) => sib.eq_ignore_ascii_case(target),
+                },
+            }
+        })
+        .map(|(name, _, _)| name)
         .collect())
 }
 

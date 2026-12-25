@@ -1,45 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { ExternalLink, Terminal } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { commands } from '../../../../shared/api/tauri/bindings';
 import { formatAppError } from '../../../../shared/lib/appError';
-import { ExternalLink, RefreshCcw } from 'lucide-react';
+import { OPEN_LOG_DRAWER_EVENT } from '@/shared/lib/logLevel';
 import { useToastStore } from '@/shared/ui/toast';
 import { SettingsSection } from '../SettingsLayout';
-
-type LogLevel = 'ALL' | 'INFO' | 'WARN' | 'ERROR';
-
-function detectLevel(line: string): Exclude<LogLevel, 'ALL'> | null {
-  const upper = line.toUpperCase();
-  if (upper.includes('[ERROR]') || upper.includes(' ERROR ')) {
-    return 'ERROR';
-  }
-  if (upper.includes('[WARN]') || upper.includes(' WARN ')) {
-    return 'WARN';
-  }
-  if (upper.includes('[INFO]') || upper.includes(' INFO ')) {
-    return 'INFO';
-  }
-  return null;
-}
 
 export default function LogsTab() {
   const { t } = useTranslation(['settings', 'common']);
   const addToast = useToastStore((state) => state.addToast);
-  const [level, setLevel] = useState<LogLevel>('ALL');
-
-  // Logs are read on demand, so they are never cached across mounts.
-  const {
-    data: lines = [],
-    isFetching: isLoading,
-    error,
-    refetch: loadLogs,
-  } = useQuery<string[]>({
-    queryKey: ['app-logs'],
-    queryFn: () => commands.getLogs(300, null),
-    staleTime: 0,
-    gcTime: 0,
-  });
 
   const openLogFolder = async () => {
     try {
@@ -50,19 +19,9 @@ export default function LogsTab() {
     }
   };
 
-  useEffect(() => {
-    if (error) {
-      console.error(error);
-      addToast('error', t('settings:logs.load_failed', { error: formatAppError(error) }));
-    }
-  }, [error, addToast, t]);
-
-  const visibleLines = useMemo(() => {
-    if (level === 'ALL') {
-      return lines;
-    }
-    return lines.filter((line) => detectLevel(line) === level);
-  }, [level, lines]);
+  const openLiveViewer = () => {
+    window.dispatchEvent(new CustomEvent(OPEN_LOG_DRAWER_EVENT));
+  };
 
   return (
     <SettingsSection
@@ -71,26 +30,9 @@ export default function LogsTab() {
       description={t('settings:logs.desc')}
       action={
         <div className="flex items-center gap-2">
-          <select
-            className="select select-bordered select-sm"
-            value={level}
-            onChange={(event) => setLevel(event.target.value as LogLevel)}
-            aria-label={t('settings:logs.filter_label')}
-          >
-            <option value="ALL">{t('settings:logs.levels.all')}</option>
-            <option value="INFO">{t('settings:logs.levels.info')}</option>
-            <option value="WARN">{t('settings:logs.levels.warn')}</option>
-            <option value="ERROR">{t('settings:logs.levels.error')}</option>
-          </select>
-
-          <button
-            type="button"
-            className="btn btn-sm btn-neutral gap-2"
-            onClick={() => void loadLogs()}
-            disabled={isLoading}
-          >
-            <RefreshCcw size={14} className={isLoading ? 'animate-spin' : ''} />
-            {t('settings:logs.refresh')}
+          <button type="button" className="btn btn-sm btn-primary gap-2" onClick={openLiveViewer}>
+            <Terminal size={14} aria-hidden="true" />
+            {t('settings:logs.open_viewer')}
           </button>
 
           <button
@@ -98,24 +40,14 @@ export default function LogsTab() {
             className="btn btn-sm btn-outline gap-2"
             onClick={() => void openLogFolder()}
           >
-            <ExternalLink size={14} />
+            <ExternalLink size={14} aria-hidden="true" />
             {t('settings:logs.open_folder')}
           </button>
         </div>
       }
     >
-      <div className="mt-2 border border-base-300 bg-base-200/20 p-3">
-        <div className="max-h-112 overflow-auto font-mono text-xs leading-5">
-          {visibleLines.length === 0 ? (
-            <p className="text-base-content/60">{t('settings:logs.empty')}</p>
-          ) : (
-            visibleLines.map((line, index) => (
-              <div key={`${index}-${line.slice(0, 16)}`} className="whitespace-pre-wrap break-all">
-                {line}
-              </div>
-            ))
-          )}
-        </div>
+      <div className="mt-2 rounded-lg border border-base-300 bg-base-200/25 p-4 text-sm text-base-content/75">
+        <p>{t('settings:logs.unified_hint')}</p>
       </div>
     </SettingsSection>
   );

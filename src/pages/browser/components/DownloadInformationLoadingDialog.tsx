@@ -47,6 +47,12 @@ export function DownloadInformationLoadingDialog({
       aria-modal="true"
       aria-labelledby="download-information-title"
       aria-describedby="download-information-description"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && isFailure) {
+          event.preventDefault();
+          onDismiss();
+        }
+      }}
       onCancel={(event) => {
         event.preventDefault();
         if (isFailure) onDismiss();

@@ -1,12 +1,12 @@
 //! Bulk enable/disable across many mod folders.
 
 use super::types::{BulkActionError, BulkProgressPayload, BulkResult};
-use crate::modules::collections::domain::collection::CollectionReferenceImpact;
+use crate::modules::collections::api::domain::collection::CollectionReferenceImpact;
 use crate::modules::library::application::mods::core_ops::{
     plan_toggle_rename_with_sibling_index, SiblingNameIndex, ToggleRenamePlan,
 };
-use crate::modules::workspace::application::scanner::watcher::WatcherState;
-use crate::modules::workspace::domain::workspace::WorkspacePathRewrite;
+use crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite;
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::shared::errors::AppError;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -100,7 +100,7 @@ impl PreparedBulkToggle {
 
     pub fn validate_identities(&self) -> Result<(), AppError> {
         for step in self.planned_steps_with_identity() {
-            let actual = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&step.old_path);
+            let actual = crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(&step.old_path);
             if actual.as_deref() != Some(step.expected_identity.as_str()) {
                 return Err(AppError::Io(format!(
                     "Folder changed while preparing the bulk toggle: {}",
@@ -431,21 +431,22 @@ mod tests {
 
     #[test]
     fn silent_chunk_executor_accepts_the_operation_retry_budget() {
-        let _check_contract = |app: &tauri::AppHandle,
-                               state: &crate::modules::workspace::application::scanner::watcher::WatcherState| {
-            let prepared = prepare_bulk_toggle(&[], true);
-            let cancel = std::sync::atomic::AtomicBool::new(true);
-            let mut budget = crate::platform::fs::retry::RetryBudget::default();
-            let execution = super::execute_prepared_bulk_toggle_silent(
-                app,
-                state,
-                &prepared,
-                &cancel,
-                "budget-contract",
-                &mut budget,
-            );
-            drop(execution);
-        };
+        let _check_contract =
+            |app: &tauri::AppHandle,
+             state: &crate::modules::workspace::api::scanner::watcher::WatcherState| {
+                let prepared = prepare_bulk_toggle(&[], true);
+                let cancel = std::sync::atomic::AtomicBool::new(true);
+                let mut budget = crate::platform::fs::retry::RetryBudget::default();
+                let execution = super::execute_prepared_bulk_toggle_silent(
+                    app,
+                    state,
+                    &prepared,
+                    &cancel,
+                    "budget-contract",
+                    &mut budget,
+                );
+                drop(execution);
+            };
     }
 
     #[cfg(windows)]

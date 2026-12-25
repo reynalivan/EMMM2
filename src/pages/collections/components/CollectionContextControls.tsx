@@ -1,21 +1,34 @@
-import { ApplyCollectionModal } from './ApplyCollectionModal';
-import { SaveCollectionModal } from './SaveCollectionModal';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useCollectionRuntimeDescriptor } from '../hooks/useCollectionRuntime';
 import { useCollections } from '../hooks/useCollections';
 import { getCollectionDisplayName, useRuntimeLabels } from '@/shared/lib/runtimeLabels';
-import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/app/store';
+import { useIdleReady } from '@/shared/lib/hooks/useIdleReady';
 import { Save, Loader2, Layers, ChevronDown } from 'lucide-react';
 import { LiquidSurface } from '@/shared/ui/liquid';
+
+const ApplyCollectionModal = lazy(() =>
+  import('./ApplyCollectionModal').then((m) => ({ default: m.ApplyCollectionModal })),
+);
+const SaveCollectionModal = lazy(() =>
+  import('./SaveCollectionModal').then((m) => ({ default: m.SaveCollectionModal })),
+);
 
 export default function ContextControls() {
   const { t } = useTranslation('layout');
   const activeGameId = useAppStore((state) => state.activeGameId);
   const setWorkspaceView = useAppStore((state) => state.setWorkspaceView);
-  const { data: collections = [], isLoading } = useCollections(activeGameId);
-  const runtimeQuery = useCollectionRuntimeDescriptor(activeGameId);
+  const [dropdownRequested, setDropdownRequested] = useState(false);
+  const descriptorReady = useIdleReady(350, Boolean(activeGameId));
+  const collectionsIdleReady = useIdleReady(900, Boolean(activeGameId));
+  const { data: collections = [], isLoading } = useCollections(activeGameId, {
+    enabled: dropdownRequested || collectionsIdleReady,
+  });
+  const runtimeQuery = useCollectionRuntimeDescriptor(activeGameId, {
+    enabled: dropdownRequested || descriptorReady,
+  });
 
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [applyModalCollectionId, setApplyModalCollectionId] = useState<string | null>(null);
@@ -38,10 +51,15 @@ export default function ContextControls() {
     setMoreMenuTarget(document.getElementById('topbar-more-collection-portal'));
   }, []);
 
+  useEffect(() => {
+    setSaveModalOpen(false);
+    setApplyModalCollectionId(null);
+  }, [activeGameId]);
+
   const handleApplyClick = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     if (!activeGameId) return;
-    if (activeNamedCollectionId === id) return;
+    if (activeNamedCollectionId === id && runtimeStatus === 'clean') return;
 
     setApplyModalCollectionId(id);
     if (document.activeElement instanceof HTMLElement) {
@@ -52,22 +70,20 @@ export default function ContextControls() {
   return (
     <>
       <div className="hidden items-center xl:flex">
-        <div className="dropdown dropdown-bottom dropdown-end">
+        <div className="dropdown dropdown-bottom dropdown-start">
           <button
             type="button"
             tabIndex={0}
-            className={`flex min-w-40 max-w-52 cursor-pointer flex-col items-center rounded-md border-0 bg-transparent px-2.5 py-1 text-center transition-[background-color,color] duration-150 hover:bg-base-content/5 ${activeNamedCollectionId === null && (collections || []).length > 0 ? 'italic opacity-90' : ''}`}
+            onPointerEnter={() => setDropdownRequested(true)}
+            onFocus={() => setDropdownRequested(true)}
+            onClick={() => setDropdownRequested(true)}
+            className={`flex max-w-44 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-transparent px-2 py-1.5 text-xs font-medium text-base-content/80 transition-[background-color,color] duration-150 hover:bg-base-content/5 ${activeNamedCollectionId === null && (collections || []).length > 0 ? 'italic opacity-90' : ''}`}
             title={`${t('context.active_collection', 'Active collection')}: ${triggerText}`}
             aria-label={`${t('context.active_collection', 'Active collection')}: ${triggerText}`}
           >
-            <span className="text-[11px] font-medium text-base-content/55">
-              {t('nav.mods_manager')}
-            </span>
-            <span className="flex min-w-0 items-center justify-center gap-1.5 text-xs font-medium text-base-content/80">
-              <Layers size={13} className="shrink-0 text-base-content/45" aria-hidden="true" />
-              <span className="truncate">{triggerText}</span>
-              <ChevronDown size={13} className="shrink-0 text-base-content/45" aria-hidden="true" />
-            </span>
+            <Layers size={13} className="shrink-0 text-base-content/45" aria-hidden="true" />
+            <span className="truncate">{triggerText}</span>
+            <ChevronDown size={13} className="shrink-0 text-base-content/45" aria-hidden="true" />
           </button>
           <LiquidSurface
             liquidRole="overlay"
@@ -117,7 +133,7 @@ export default function ContextControls() {
                                 : 'hover:bg-base-content/10'
                             }`}
                             onClick={(e) => handleApplyClick(e, c.id)}
-                            disabled={activeNamedCollectionId === c.id}
+                            disabled={activeNamedCollectionId === c.id && runtimeStatus === 'clean'}
                           >
                             <span className="truncate max-w-32.5">{c.name}</span>
                             <span className="badge badge-xs badge-ghost opacity-75">
@@ -193,7 +209,7 @@ export default function ContextControls() {
                           ? 'bg-base-content/5 font-medium text-base-content'
                           : 'text-base-content/70 hover:bg-base-content/10 hover:text-base-content'
                       }`}
-                      disabled={isActive}
+                      disabled={isActive && runtimeStatus === 'clean'}
                       aria-current={isActive ? 'true' : undefined}
                       onClick={(event) => handleApplyClick(event, collection.id)}
                     >
@@ -222,12 +238,16 @@ export default function ContextControls() {
           moreMenuTarget,
         )}
 
-      {saveModalOpen && <SaveCollectionModal onClose={() => setSaveModalOpen(false)} />}
-      {applyModalCollectionId && (
-        <ApplyCollectionModal
-          collectionId={applyModalCollectionId}
-          onClose={() => setApplyModalCollectionId(null)}
-        />
+      {(saveModalOpen || applyModalCollectionId) && (
+        <Suspense fallback={null}>
+          {saveModalOpen && <SaveCollectionModal onClose={() => setSaveModalOpen(false)} />}
+          {applyModalCollectionId && (
+            <ApplyCollectionModal
+              collectionId={applyModalCollectionId}
+              onClose={() => setApplyModalCollectionId(null)}
+            />
+          )}
+        </Suspense>
       )}
     </>
   );

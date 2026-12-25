@@ -1,5 +1,5 @@
 use crate::modules::dashboard::application::dashboard;
-use crate::modules::games::adapters::sqlite::game::{upsert_game, GameRow};
+use crate::modules::games::api::sqlite::game::{upsert_game, GameRow};
 use crate::test_utils;
 
 #[tokio::test]
@@ -20,7 +20,7 @@ async fn test_dashboard_cmds_delegation() {
         &GameRow {
             id: "fake_game".into(),
             name: "Fake".into(),
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:\\Fake".into(),
             mods_path: Some("C:\\Mods".into()),
             ready_to_move_path: None,
@@ -30,6 +30,7 @@ async fn test_dashboard_cmds_delegation() {
             launch_mode: "standalone".into(),
             xxmi_launcher_exe: None,
             launch_args: None,
+            pre_launch_json: None,
         },
     )
     .await
@@ -49,7 +50,7 @@ async fn test_active_keybindings_delegation() {
         &GameRow {
             id: "fake_gen".into(),
             name: "Genshin".into(),
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:\\Genshin".into(),
             mods_path: Some("C:\\Mods".into()),
             ready_to_move_path: None,
@@ -59,6 +60,7 @@ async fn test_active_keybindings_delegation() {
             launch_mode: "standalone".into(),
             xxmi_launcher_exe: None,
             launch_args: None,
+            pre_launch_json: None,
         },
     )
     .await

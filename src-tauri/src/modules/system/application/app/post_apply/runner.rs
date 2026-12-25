@@ -40,7 +40,7 @@ pub(super) async fn run_post_apply_tasks_with_options(
         return Ok(PostApplyPublication::Skipped);
     }
 
-    let game_type = crate::modules::games::adapters::sqlite::game::get_game_type(pool, game_id)
+    let game_type = crate::modules::games::api::sqlite::game::get_game_type(pool, game_id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Game {game_id} not found")))?;
     let importer_root = sqlx::query("SELECT path FROM games WHERE id = ?")
@@ -74,7 +74,14 @@ pub(super) async fn run_post_apply_tasks_with_options(
     for diagnostic in &runtime_preflight.diagnostics {
         log::warn!("[post_apply] {diagnostic}");
     }
-    if importer_root.join("d3dx.ini").is_file() && !runtime_preflight.renderer_available {
+    let requires_text_renderer = ctx.hotkeys.preset_status_overlay_enabled
+        || (ctx.keyviewer.enabled
+            && ctx.keyviewer.render_mode
+                == crate::modules::automation::api::hotkeys::KeyViewerRenderMode::TextOnly);
+    if requires_text_renderer
+        && importer_root.join("d3dx.ini").is_file()
+        && !runtime_preflight.renderer_available
+    {
         return Err(AppError::Validation(
             "RendererUnsupported: package text renderer is unavailable; KeyViewer was not published"
                 .to_string(),
@@ -99,7 +106,7 @@ pub(super) async fn run_post_apply_tasks_with_options(
     }
     let manifest_file = manifest_path(&emmm_data_dir);
     let _ = generator::recover_atomic_write(&manifest_file)?;
-    if !ctx.keyviewer_enabled && !ctx.hotkeys.preset_status_overlay_enabled {
+    if !ctx.keyviewer.enabled && !ctx.hotkeys.preset_status_overlay_enabled {
         let duplicates =
             duplicate_keyviewer_entrypoints(&runtime_preflight.runtime_include_roots, mods_path);
         if !duplicates.is_empty() {
@@ -132,10 +139,6 @@ pub(super) async fn run_post_apply_tasks_with_options(
         });
     }
 
-    let harvest_capabilities = harvester::HarvestCapabilities::from_callback_slots(
-        runtime_preflight.callback_slots.iter(),
-    );
-    let harvest_metrics_before = harvester::harvest_cache_metrics();
     let is_current = || {
         runtime_sync_request_is_current(
             game_id,
@@ -143,75 +146,91 @@ pub(super) async fn run_post_apply_tasks_with_options(
             activation_authority.as_ref(),
         )
     };
-    let Some(prepared) = prepare_mod_composition(
-        pool,
-        game_id,
-        mods_path,
-        &harvest_capabilities,
-        request,
-        &is_current,
-    )
-    .await?
-    else {
-        return Ok(PostApplyPublication::Skipped);
-    };
-    if !runtime_sync_request_is_current(
-        game_id,
-        expected_sync_revision,
-        activation_authority.as_ref(),
-    )? {
-        store_mod_composition(game_id, &prepared)?;
-        return Ok(PostApplyPublication::Skipped);
-    }
-    let cache_committed = match expected_sync_revision {
-        Some(revision) => commit_if_current_sync_revision(
+    let (
+        panels,
+        effective_ini_fingerprints,
+        catalog_checksum,
+        harvest_ms,
+        catalog_load_ms,
+        matching_ms,
+    ) = if ctx.keyviewer.enabled {
+        let harvest_capabilities = harvester::HarvestCapabilities::from_callback_slots(
+            runtime_preflight.callback_slots.iter(),
+        );
+        let harvest_metrics_before = harvester::harvest_cache_metrics();
+        let Some(prepared) = prepare_mod_composition(
+            pool,
             game_id,
-            revision,
+            mods_path,
+            &harvest_capabilities,
+            request,
+            &is_current,
+        )
+        .await?
+        else {
+            return Ok(PostApplyPublication::Skipped);
+        };
+        if !runtime_sync_request_is_current(
+            game_id,
+            expected_sync_revision,
             activation_authority.as_ref(),
-            || store_mod_composition(game_id, &prepared),
-        )?,
-        None => Some(store_mod_composition(game_id, &prepared)?),
-    };
-    if cache_committed.is_none() {
-        store_mod_composition(game_id, &prepared)?;
-        return Ok(PostApplyPublication::Skipped);
-    }
-    let harvest_metrics_after = harvester::harvest_cache_metrics();
-    log::info!(
-        "[post_apply] KeyViewer composition game={game_id} mode={:?} visited_mods={} total_mods={} cache_hits={} cache_misses={} harvested_count={} estimated_retained_entries={}",
-        prepared.mode,
-        prepared.harvested_mods,
-        prepared.cache.mods.len(),
-        harvest_metrics_after
-            .cache_hits
-            .saturating_sub(harvest_metrics_before.cache_hits),
-        harvest_metrics_after
-            .cache_misses
-            .saturating_sub(harvest_metrics_before.cache_misses),
-        harvest_metrics_after
-            .harvested_mods
-            .saturating_sub(harvest_metrics_before.harvested_mods),
-        harvest_metrics_after.retained_entries,
-    );
+        )? {
+            return Ok(PostApplyPublication::Skipped);
+        }
+        let cache_committed = match expected_sync_revision {
+            Some(revision) => commit_if_current_sync_revision(
+                game_id,
+                revision,
+                activation_authority.as_ref(),
+                || store_mod_composition(game_id, &prepared),
+            )?,
+            None => Some(store_mod_composition(game_id, &prepared)?),
+        };
+        if cache_committed.is_none() {
+            return Ok(PostApplyPublication::Skipped);
+        }
+        let harvest_metrics_after = harvester::harvest_cache_metrics();
+        log::info!(
+            "[post_apply] KeyViewer composition game={game_id} mode={:?} visited_mods={} total_mods={} cache_hits={} cache_misses={} harvested_count={} estimated_retained_entries={}",
+            prepared.mode,
+            prepared.harvested_mods,
+            prepared.cache.mods.len(),
+            harvest_metrics_after
+                .cache_hits
+                .saturating_sub(harvest_metrics_before.cache_hits),
+            harvest_metrics_after
+                .cache_misses
+                .saturating_sub(harvest_metrics_before.cache_misses),
+            harvest_metrics_after
+                .harvested_mods
+                .saturating_sub(harvest_metrics_before.harvested_mods),
+            harvest_metrics_after.retained_entries,
+        );
 
-    let Some(assembled) = assemble_keyviewer_panels(
-        pool,
-        game_id,
-        game_type,
-        &runtime_preflight,
-        &prepared,
-        &is_current,
-    )
-    .await?
-    else {
-        return Ok(PostApplyPublication::Skipped);
+        let Some(assembled) = assemble_keyviewer_panels(
+            pool,
+            game_id,
+            game_type,
+            &runtime_preflight,
+            &prepared,
+            &is_current,
+        )
+        .await?
+        else {
+            return Ok(PostApplyPublication::Skipped);
+        };
+        (
+            assembled.panels,
+            assembled.effective_ini_fingerprints,
+            assembled.catalog_checksum,
+            assembled.harvest_ms,
+            assembled.catalog_load_ms,
+            assembled.matching_ms,
+        )
+    } else {
+        remove_mod_composition(game_id)?;
+        (Vec::new(), Vec::new(), String::new(), 0, 0, 0)
     };
-    let panels = assembled.panels;
-    let effective_ini_fingerprints = assembled.effective_ini_fingerprints;
-    let catalog_checksum = assembled.catalog_checksum;
-    let harvest_ms = assembled.harvest_ms;
-    let catalog_load_ms = assembled.catalog_load_ms;
-    let matching_ms = assembled.matching_ms;
     let publish_started = std::time::Instant::now();
     if !runtime_sync_request_is_current(
         game_id,
@@ -262,7 +281,7 @@ pub(super) async fn run_post_apply_tasks_with_options(
     let mut status = generator::StatusFields {
         safe_mode: ctx.safe_mode,
         preset_name,
-        keyviewer_enabled: ctx.keyviewer_enabled,
+        keyviewer_enabled: ctx.keyviewer.enabled,
         reload_binding: generator::discover_reload_key(&importer_root.join("d3dx.ini"))
             .ok()
             .map(|config| config.reload_config_key),
@@ -287,7 +306,7 @@ pub(super) async fn run_post_apply_tasks_with_options(
     let expected_resources = ExpectedKeyViewerResources {
         panels: &panels,
         toggle_key: &ctx.hotkeys.toggle_overlay,
-        keyviewer_enabled: ctx.keyviewer_enabled,
+        keyviewer: ctx.keyviewer.clone(),
         status_text: ctx
             .hotkeys
             .preset_status_overlay_enabled
@@ -329,17 +348,81 @@ pub(super) async fn run_post_apply_tasks_with_options(
     // Stage one immutable content-addressed generation. The entrypoint is the
     // only runtime pointer and is replaced last, so a crash cannot expose a
     // half-written resource tree or create a no-artifact window.
-    let generation_id = select_generation_id(&emmm_data_dir, &fingerprint, &expected_resources);
+    let mut effective_keyviewer = ctx.keyviewer.clone();
+    let mut effective_fingerprint = fingerprint;
+    let prepared_cards: Option<Vec<Vec<Vec<u8>>>> = if ctx.keyviewer.enabled
+        && ctx.keyviewer.render_mode
+            == crate::modules::automation::api::hotkeys::KeyViewerRenderMode::CardImage
+    {
+        match expected_resources.render_card_dds_pages() {
+            Ok(cards) => Some(cards),
+            Err(error) => {
+                log::warn!(
+                    "[post_apply] KeyViewer card image render failed; falling back to text_only: {error}"
+                );
+                effective_keyviewer.render_mode =
+                    crate::modules::automation::api::hotkeys::KeyViewerRenderMode::TextOnly;
+                let mut fallback_ctx = ctx.clone();
+                fallback_ctx.keyviewer = effective_keyviewer.clone();
+                effective_fingerprint = runtime_input_fingerprint(
+                    &fallback_ctx,
+                    &importer_root,
+                    &runtime_preflight,
+                    &panels,
+                    &status,
+                    &effective_ini_fingerprints,
+                    &catalog_checksum,
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let expected_resources = ExpectedKeyViewerResources {
+        keyviewer: effective_keyviewer,
+        ..expected_resources
+    };
+    let generation_id =
+        select_generation_id(&emmm_data_dir, &effective_fingerprint, &expected_resources);
     let generations_dir = emmm_data_dir.join(KEYVIEWER_RESOURCE_ROOT);
     let generation_dir = generations_dir.join(&generation_id);
     let kv_ini_content = expected_resources.entrypoint_text(&generation_id)?;
     let staging_artifacts = generator::create_staging_directory(&generation_dir)?;
     let staging_keybinds = staging_artifacts.join("keybinds").join("active");
     let staging_status = staging_artifacts.join("status");
-    if ctx.keyviewer_enabled {
-        if let Err(write_error) =
-            generator::write_keybind_files(&staging_keybinds, &panels, &ctx.hotkeys.toggle_overlay)
-        {
+    if ctx.keyviewer.enabled {
+        if let Some(ref card_panels) = prepared_cards {
+            if let Err(error) = generator::write_card_shader(&staging_artifacts) {
+                return Err(cleanup_staging_after_error(&staging_artifacts, error));
+            }
+            if let Err(error) = std::fs::create_dir_all(&staging_keybinds) {
+                return Err(cleanup_staging_after_error(
+                    &staging_artifacts,
+                    error.into(),
+                ));
+            }
+            for (panel_index, pages) in card_panels.iter().enumerate() {
+                for (page_index, dds_bytes) in pages.iter().enumerate() {
+                    let file_path = staging_keybinds
+                        .join(generator::keybind_card_file_name(panel_index, page_index));
+                    if let Err(error) = generator::atomic_write_bytes(&file_path, dds_bytes) {
+                        return Err(cleanup_staging_after_error(&staging_artifacts, error));
+                    }
+                }
+            }
+        } else if let Err(write_error) = generator::write_keybind_files_with_config(
+            &staging_keybinds,
+            &panels,
+            &ctx.hotkeys.toggle_overlay,
+            &ctx.keyviewer.page_prev_key,
+            &ctx.keyviewer.page_next_key,
+            generator::KeybindTextOptions {
+                compact: ctx.keyviewer.compact_text,
+                skip_keyless: true,
+                show_cycle_summary: ctx.keyviewer.show_cycle_summary,
+            },
+        ) {
             return Err(cleanup_staging_after_error(&staging_artifacts, write_error));
         }
     }
@@ -351,7 +434,7 @@ pub(super) async fn run_post_apply_tasks_with_options(
     }
     let manifest = KeyViewerManifest {
         version: KEYVIEWER_MANIFEST_VERSION,
-        fingerprint,
+        fingerprint: effective_fingerprint,
         generation_id: generation_id.clone(),
     };
     let manifest_content = serde_json::to_string_pretty(&manifest).map_err(|error| {

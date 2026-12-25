@@ -77,6 +77,13 @@ fn test_extract_ignores_invalid_hash() {
 }
 
 #[test]
+fn test_extract_ignores_16byte_non_ascii_hash_without_panicking() {
+    let text = "hash = éééééééé\nhash = 12345678";
+    let hashes = extract_hashes_from_ini_text(text);
+    assert_eq!(hashes, vec!["12345678"]);
+}
+
+#[test]
 fn test_extract_ignores_non_hash_keys() {
     let text = "[TextureOverride]\nhashing = 12345678\nvalue = abc";
     let hashes = extract_hashes_from_ini_text(text);
@@ -291,7 +298,7 @@ fn test_stacked_section_prefixes_are_all_stripped() {
 }
 
 use crate::modules::matching::application::deep_matcher::MatchMode;
-use crate::modules::workspace::application::scanner::core::walker;
+use crate::modules::workspace::api::scanner::core::walker;
 
 fn write_ini(path: &std::path::Path, hash: &str, section_token: &str, path_token: &str) {
     let text = format!(
@@ -388,7 +395,7 @@ path = mods\Ayaka\head.dds
 "#;
 
     let defaults = IniTokenizationConfig::default().prepare();
-    let schema = crate::modules::games::application::game::schema_loader::load_schema(
+    let schema = crate::modules::games::api::game::schema_loader::load_schema(
         std::path::Path::new("resources"),
         0,
     );
@@ -408,4 +415,88 @@ path = mods\Ayaka\head.dds
         assert!(gimi_buckets.key_tokens.contains(&key.to_string()));
     }
     assert!(gimi_buckets.path_tokens.contains(&"ayaka".to_string()));
+}
+
+#[test]
+fn test_extract_hashes_skips_shader_override_and_strips_inline_comments() {
+    let text = r#"
+        [ShaderOverrideBody]
+        hash = 0123456789abcdef
+        hash = 9999aaaa ; shader hash must stay skipped
+
+        [TextureOverrideRaidenBody]
+        hash = deadbeef ; Raiden diffuse
+        hash = 0xcafe1234 # alternate hash
+    "#;
+
+    let hashes = extract_hashes_from_ini_text(text);
+    assert_eq!(hashes, vec!["deadbeef".to_string(), "cafe1234".to_string()]);
+}
+
+#[test]
+fn test_tokenizer_extracts_rhs_paths_on_unlisted_keys_and_transliterates_non_ascii() {
+    let text = r#"
+        [TextureOverrideSlot]
+        ps-t0 = Textures/宵宫_body.webp ; diffuse hint
+        vb0 = Meshes/ayaka_main.vb
+        ib = Meshes/ayaka_head.ib
+    "#;
+
+    let buckets = extract_structural_ini_tokens(text, &IniTokenizationConfig::default().prepare());
+
+    assert!(buckets.path_tokens.contains(&"xiao".to_string()));
+    assert!(buckets.path_tokens.contains(&"gong".to_string()));
+    assert!(buckets.path_tokens.contains(&"ayaka".to_string()));
+    assert!(!buckets.path_tokens.contains(&"diffuse".to_string()));
+    assert!(!buckets.path_tokens.contains(&"hint".to_string()));
+}
+
+#[test]
+fn test_ini_reference_tokens_multi_hash_and_priority_selection() {
+    let text = r#"
+        [TextureOverrideSlot]
+        hash = deadbeef, cafe1234
+        run = CommandListAyakaHair
+        ps-t0 = ResourceRaidenDiffuse
+    "#;
+
+    let hashes = extract_hashes_from_ini_text(text);
+    assert_eq!(hashes, vec!["deadbeef".to_string(), "cafe1234".to_string()]);
+
+    let buckets = extract_structural_ini_tokens(text, &IniTokenizationConfig::default().prepare());
+    assert!(buckets.section_tokens.contains(&"ayaka".to_string()));
+    assert!(buckets.section_tokens.contains(&"raiden".to_string()));
+    assert!(buckets.section_strings.contains(&"AyakaHair".to_string()));
+
+    let dir = TempDir::new().unwrap();
+    fs::create_dir_all(dir.path().join("backup")).unwrap();
+    fs::write(dir.path().join("desktop.ini"), "[.ShellClassInfo]").unwrap();
+    fs::write(
+        dir.path().join("backup/alt_00.ini"),
+        "[TextureOverrideDummy]\nhash = bbbb2222\n",
+    )
+    .unwrap();
+    for idx in 0..9 {
+        fs::write(
+            dir.path().join(format!("extra_{idx:02}.ini")),
+            "[TextureOverrideExtra]\nhash = 11110000\n",
+        )
+        .unwrap();
+    }
+    fs::write(
+        dir.path().join("mod.ini"),
+        "[TextureOverrideAyaka]\nhash = aaaa1111\n",
+    )
+    .unwrap();
+
+    let content =
+        crate::modules::workspace::api::scanner::core::walker::scan_folder_content(dir.path(), 3);
+    let signals = collect_deep_signals(
+        dir.path(),
+        &content,
+        crate::modules::matching::application::deep_matcher::MatchMode::FullScoring,
+        &IniTokenizationConfig::default().prepare(),
+    );
+    assert!(signals.ini_hashes.contains(&"aaaa1111".to_string()));
+    assert!(!signals.ini_hashes.contains(&"bbbb2222".to_string()));
 }

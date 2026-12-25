@@ -20,7 +20,10 @@ export function getFileUrl(path: string | null | undefined): string {
   // desktop bridge or cached entry can already supply a loadable URI. Never
   // send an existing URI through `convertFileSrc`, which would otherwise
   // produce an invalid image source.
-  if (/^(?:https?|asset|file|data|blob):/i.test(path)) {
+  if (
+    /^(?:https?|asset|file|blob):/i.test(path) ||
+    /^data:image\/(?:png|jpeg|webp|gif);/i.test(path)
+  ) {
     return path;
   }
 
@@ -37,4 +40,12 @@ export function getFileUrl(path: string | null | undefined): string {
 
   // Relative path or unknown format — returning '' prevents broken image renders.
   return '';
+}
+
+export function withImageRefreshKey(url: string, refreshKey: number): string {
+  if (!url || refreshKey <= 0 || /^(?:data|blob):/i.test(url)) {
+    return url;
+  }
+  const separator = url.includes('?') ? '&' : '?';
+  return `${url}${separator}v=${refreshKey}`;
 }

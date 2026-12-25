@@ -12,6 +12,7 @@ fn installation(base: &Path, game: GameType) -> PathBuf {
         GameType::Srmi => "StarRail_Data",
         GameType::Zzmi => "ZenlessZoneZero_Data",
         GameType::Efmi => "Endfield_Data",
+        GameType::Himi => "BH3_Data",
         GameType::Wwmi => "Engine",
     };
     fs::create_dir_all(root.join(marker)).unwrap();
@@ -121,7 +122,7 @@ fn xxmi_reads_only_allowlisted_game_folder_fields_and_merges_sources() {
     );
     let result = context.finish();
     assert!(result.complete);
-    assert_eq!(result.candidates.len(), 5);
+    assert_eq!(result.candidates.len(), GameType::ALL.len());
     assert!(result
         .candidates
         .iter()
@@ -586,4 +587,60 @@ fn xxmi_root_inputs_resolve_repository_supported_launcher_and_importer_layouts()
         assert!(result.complete, "{input:?}");
         assert_eq!(result.candidates.len(), 1, "{input:?}");
     }
+}
+
+#[test]
+fn xxmi_importer_folder_populates_suggested_mods_path_and_launcher_exe() {
+    let temp = tempfile::tempdir().unwrap();
+    let executable = installation(temp.path(), GameType::Gimi);
+    let root = temp.path().join("XXMI");
+    let importer = root.join("GIMI");
+    let mods = importer.join("Mods");
+    fs::create_dir_all(&mods).unwrap();
+    let launcher = root.join("Resources/Bin/XXMI Launcher.exe");
+    fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+    fs::write(&launcher, []).unwrap();
+    write_json(
+        &root.join("XXMI Launcher Config.json"),
+        serde_json::json!({
+            "Importers": {
+                "GIMI": {
+                    "Importer": {
+                        "game_folder": executable.parent().unwrap(),
+                        "importer_folder": "GIMI"
+                    }
+                }
+            }
+        }),
+    );
+
+    let mut context = DiscoveryContext::new(vec![GameType::Gimi], Instant::now());
+    discover_configuration(
+        &mut context,
+        DiscoveryLocations {
+            roaming: None,
+            xxmi_roots: vec![root.clone()],
+        },
+    );
+    let result = context.finish();
+    assert_eq!(result.candidates.len(), 1);
+    let candidate = &result.candidates[0];
+    assert_eq!(
+        candidate
+            .suggested_mods_path
+            .as_deref()
+            .map(|p| crate::platform::process::strip_windows_verbatim_prefix(Path::new(p))),
+        Some(crate::platform::process::strip_windows_verbatim_prefix(
+            &mods
+        ))
+    );
+    assert_eq!(
+        candidate
+            .xxmi_launcher_exe
+            .as_deref()
+            .map(|p| crate::platform::process::strip_windows_verbatim_prefix(Path::new(p))),
+        Some(crate::platform::process::strip_windows_verbatim_prefix(
+            &launcher
+        ))
+    );
 }

@@ -7,6 +7,7 @@ export function buildObjectContextMenuTarget(obj: WorkspaceObjectNode): ContextM
   return {
     id: obj.id,
     name: obj.name,
+    folderPath: obj.folder_path,
     isEnabled: isWorkspaceSwitchChecked(obj),
     isPinned: obj.is_pinned,
     capabilities: obj.capabilities,

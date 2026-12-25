@@ -60,12 +60,13 @@ export function BrowserTabBar({
       className="browser-tab-strip flex h-11 shrink-0 items-end gap-1 overflow-x-auto overflow-y-hidden border-b border-base-content/10 bg-base-200/80 px-2.5 pt-1.5"
       role="tablist"
       aria-label={t('tabs.discover')}
+      onContextMenu={(event) => event.preventDefault()}
     >
       {tabs.map((tab) => {
         const displayLabel = tabDisplayLabel(tab) ?? t('tabs.new_tab');
         const active = activeTabId === tab.id;
         const className = `
-            group relative flex h-9 max-w-56 items-center gap-2 rounded-t-md border border-b-0 px-3 text-sm transition-[background-color,border-color,color] duration-150 focus-within:outline focus-within:outline-2 focus-within:outline-primary
+            group relative flex h-9 min-w-28 max-w-56 shrink-0 items-center gap-2 rounded-t-md border border-b-0 px-3 text-sm transition-[background-color,border-color,color] duration-150 focus-within:outline focus-within:outline-2 focus-within:outline-primary
             ${
               active
                 ? '-mb-px border-base-content/15 bg-base-100 font-medium text-base-content'
@@ -160,13 +161,14 @@ export function BrowserTabContextMenu({
   };
 
   return (
-    <div data-testid="browser-tab-context-menu" className="w-full max-w-sm">
+    <div data-testid="browser-tab-context-menu" className="w-fit min-w-44">
       <LiquidSurface liquidRole="overlay" className="rounded-box shadow-sm">
-        <ul className="menu p-2" role="menu" aria-label={t('tabs.tab_menu')}>
+        <ul className="menu flex-nowrap p-1.5" role="menu" aria-label={t('tabs.tab_menu')}>
           <li>
             <button
               type="button"
               role="menuitem"
+              className="whitespace-nowrap"
               disabled={!canRestoreLastClosedTab}
               onClick={() => {
                 onClose();
@@ -181,6 +183,7 @@ export function BrowserTabContextMenu({
             <button
               type="button"
               role="menuitem"
+              className="whitespace-nowrap"
               disabled={tab.isNewTab}
               onClick={() => runTabAction(onReloadTab)}
             >
@@ -189,13 +192,23 @@ export function BrowserTabContextMenu({
             </button>
           </li>
           <li>
-            <button type="button" role="menuitem" onClick={() => runTabAction(onDuplicateTab)}>
+            <button
+              type="button"
+              role="menuitem"
+              className="whitespace-nowrap"
+              onClick={() => runTabAction(onDuplicateTab)}
+            >
               <Copy size={16} />
               {t('tabs.duplicate_tab')}
             </button>
           </li>
           <li>
-            <button type="button" role="menuitem" onClick={() => runTabAction(onCloseTab)}>
+            <button
+              type="button"
+              role="menuitem"
+              className="whitespace-nowrap"
+              onClick={() => runTabAction(onCloseTab)}
+            >
               <X size={16} />
               {t('tabs.close_tab')}
             </button>

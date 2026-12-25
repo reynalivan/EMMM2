@@ -11,7 +11,7 @@ import type {
 import { seedGameAndOpenDashboard } from '../support/app.js';
 import { createObject, waitForWorkspaceCoreReady } from '../support/data.js';
 import { createMockGame, scheduleMockGameRemoval, type MockGame } from '../support/fixtures.js';
-import { invokeInApp } from '../support/ipc.js';
+import { invokeInApp, invokeWithChannel } from '../support/ipc.js';
 
 describe('Ingestion package boundaries and Utility Skip', function () {
   this.timeout(90_000);
@@ -51,9 +51,11 @@ describe('Ingestion package boundaries and Utility Skip', function () {
         sources: [{ path: source, sourceKind: 'ready_to_move' }],
       },
     });
-    const analyzed = await invokeInApp<ImportBatch>('analyze_import_batch', {
-      batchId: created.id,
-    });
+    const { value: analyzed } = await invokeWithChannel<ImportBatch>(
+      'analyze_import_batch_with_options',
+      { input: { batchId: created.id, password: null, unpackNested: true } },
+      'onProgress',
+    );
     for (const item of analyzed.items) {
       if (item.status === 'awaiting_category') {
         await invokeInApp('set_import_item_classification', {
@@ -101,7 +103,8 @@ describe('Ingestion package boundaries and Utility Skip', function () {
       expect(report.moved).toBe(1);
       expect(report.failed).toBe(0);
       await waitForWorkspaceCoreReady(gameId);
-      const installed = path.join(game.modsPath, `${name}Target`, item.plannedName);
+      const physicalName = item.plannedName.replace(/^DISABLED\s+/i, '');
+      const installed = path.join(game.modsPath, `${name}Target`, physicalName);
       expect(await fs.readFile(path.join(installed, 'Shared/texture.dds'), 'utf8')).toBe(name);
       for (const root of roots) {
         expect(await fs.readFile(path.join(installed, root, reference), 'utf8')).toBe(name);

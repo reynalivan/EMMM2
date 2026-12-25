@@ -77,7 +77,10 @@ fn rollback_rename(
                 .map_err(|error| std::io::Error::other(error.to_string()))
         })
         .transpose()?;
-    let actual = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&rename.new_path);
+    let actual =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &rename.new_path,
+        );
     if actual.as_deref() != Some(rename.expected_identity.as_str()) {
         return Err(std::io::Error::other(format!(
             "Rollback folder changed after rename (step {}): {}",
@@ -157,25 +160,25 @@ pub(super) async fn reconcile_after_mutation_failure(ctx: &mut ApplyContext) {
     let rename_events = ctx
         .runtime_path_rewrites
         .iter()
-        .map(|rewrite| {
-            crate::modules::workspace::application::scanner::watcher::ModWatchEvent::Renamed {
+        .map(
+            |rewrite| crate::modules::workspace::api::scanner::watcher::ModWatchEvent::Renamed {
                 from: rewrite.old_path.clone(),
                 to: rewrite.new_path.clone(),
-            }
-        })
+            },
+        )
         .collect::<Vec<_>>();
     let changed_paths = ctx
         .runtime_path_rewrites
         .iter()
         .flat_map(|rewrite| [rewrite.old_path.clone(), rewrite.new_path.clone()])
         .collect::<Vec<_>>();
-    let outcome = crate::modules::reconciliation::application::disk_reconcile::reconcile::reconcile_disk_projection(
-        crate::modules::reconciliation::application::disk_reconcile::reconcile::ReconcileDiskProjectionRequest {
+    let outcome = crate::modules::reconciliation::api::disk_reconcile::reconcile::reconcile_disk_projection(
+        crate::modules::reconciliation::api::disk_reconcile::reconcile::ReconcileDiskProjectionRequest {
             pool: &ctx.pool,
             game_id: &ctx.game_id,
             mods_path: &ctx.mods_path,
             safe_mode_keywords: &ctx.settings.safety.keywords,
-            reason: &crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason::InternalMutation,
+            reason: &crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileReason::InternalMutation,
             changed_paths: &changed_paths,
             force_full: true,
             watcher_events: (!rename_events.is_empty()).then_some(rename_events.as_slice()),
@@ -191,16 +194,13 @@ pub(super) async fn reconcile_after_mutation_failure(ctx: &mut ApplyContext) {
         Err(error) => format!("Full disk reconcile failed after failed mutation: {error}"),
     };
     ctx.warnings.push(recovery_message);
-    crate::modules::library::application::apply_progress::set_warnings(
-        &ctx.game_id,
-        ctx.warnings.clone(),
-    );
+    crate::modules::library::api::apply_progress::set_warnings(&ctx.game_id, ctx.warnings.clone());
 }
 
 #[cfg(test)]
 mod tests {
     use super::{rollback_renamed_paths, AppliedRename};
-    use crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity;
+    use crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity;
 
     #[cfg(any(windows, target_os = "linux"))]
     #[test]

@@ -1,11 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Image, Search } from 'lucide-react';
-import { convertFileSrc } from '@tauri-apps/api/core';
 import { useTranslation } from 'react-i18next';
+import { ModThumbnail } from '@/entities/mod';
 import type {
-  ConfidenceTier,
-  DestinationMatchMethod,
   DestinationSuggestion,
   ImportBatch,
   ImportDecision,
@@ -13,31 +11,31 @@ import type {
 } from '../../../shared/api/tauri/bindings.gen';
 import type { ObjectSummary } from '@/entities/game-object';
 import { destinationDecision } from '../utils/importBatchDecision';
+import {
+  confidenceBadgeClass,
+  effectiveMatchMethod,
+  resolveDisplayedDestination,
+} from '../utils/importBatchDisplay';
 import { LiquidSurface } from '@/shared/ui/liquid';
+import { useFloatingPopoverPosition } from './useFloatingPopoverPosition';
 
 type Props = {
   batch: ImportBatch;
   item: ImportItem;
   objects: ObjectSummary[];
+  objectById?: Map<string, ObjectSummary>;
   busy: boolean;
   openRequestToken?: number;
   onChooseDestination: (
     item: ImportItem,
     suggestion: DestinationSuggestion,
     decision: ImportDecision,
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   onChooseManualTarget: (
     item: ImportItem,
     objectId: string,
     decision?: ImportDecision,
-  ) => Promise<void>;
-};
-
-type PopoverPosition = {
-  left: number;
-  top: number;
-  width: number;
-  maxHeight: number;
+  ) => Promise<boolean | void>;
 };
 
 export function ImportBatchWizardDestinationPanel({
@@ -46,35 +44,29 @@ export function ImportBatchWizardDestinationPanel({
   openRequestToken = 0,
   item,
   objects,
+  objectById: providedObjectById,
   onChooseDestination,
   onChooseManualTarget,
 }: Props) {
   const { t } = useTranslation('match_wizard');
   const containerRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [popoverPosition, setPopoverPosition] = useState<PopoverPosition | null>(null);
-  const objectById = useMemo(
-    () => new Map(objects.map((object) => [object.id, object])),
-    [objects],
+  const { triggerRef, popoverRef, popoverPosition, portalContainer } =
+    useFloatingPopoverPosition<HTMLButtonElement>({
+      open,
+      minWidth: 280,
+      maxWidth: 384,
+      maxHeight: 384,
+      minHeight: 160,
+    });
+  const fallbackObjectById = useMemo(
+    () => (providedObjectById ? null : new Map(objects.map((object) => [object.id, object]))),
+    [objects, providedObjectById],
   );
+  const objectById = providedObjectById ?? fallbackObjectById!;
   const suggestions = item.destinationSuggestions;
-  const proposed = suggestions[0] ?? null;
-  const selectedSuggestion = suggestions.find((suggestion) => {
-    if (item.destinationObjectId) return suggestion.objectId === item.destinationObjectId;
-    if (item.destinationPath) return suggestion.targetPath === item.destinationPath;
-    return (
-      suggestion.kind === 'create_canonical' &&
-      item.selectedEntryKey !== null &&
-      suggestion.canonicalEntryKey === item.selectedEntryKey
-    );
-  });
-  const hasPersistedDestination = Boolean(
-    item.destinationObjectId || item.destinationPath || item.selectedEntryKey,
-  );
-  const displayedSuggestion = selectedSuggestion ?? (hasPersistedDestination ? null : proposed);
+  const { displayedSuggestion } = resolveDisplayedDestination(item);
   const selectedObject = item.destinationObjectId
     ? (objectById.get(item.destinationObjectId) ?? null)
     : displayedSuggestion?.objectId
@@ -84,59 +76,58 @@ export function ImportBatchWizardDestinationPanel({
     selectedObject?.name ??
     displayedSuggestion?.folderName ??
     destinationFolderName(item.destinationPath);
-  const suggestionByObjectId = new Map(
-    suggestions.flatMap((suggestion) =>
-      suggestion.objectId ? [[suggestion.objectId, suggestion] as const] : [],
-    ),
+  const suggestionByObjectId = useMemo(
+    () =>
+      open
+        ? new Map(
+            suggestions.flatMap((suggestion) =>
+              suggestion.objectId ? [[suggestion.objectId, suggestion] as const] : [],
+            ),
+          )
+        : new Map<string, DestinationSuggestion>(),
+    [open, suggestions],
   );
   const normalizedQuery = query.trim().toLocaleLowerCase();
-  const allObjects = objects
-    .filter((object) => {
+  const filteredSuggestions = useMemo(() => {
+    if (!open) return [];
+    const potentialSuggestions = suggestions.filter(
+      (suggestion) =>
+        suggestion.kind !== 'existing_object' || suggestion.confidencePercentage >= 45,
+    );
+    return potentialSuggestions.filter((suggestion) => {
       if (!normalizedQuery) return true;
-      return [object.name, object.object_type, object.tags]
+      const object = suggestion.objectId ? objectById.get(suggestion.objectId) : null;
+      return [suggestion.folderName, object?.name, object?.object_type]
+        .filter(Boolean)
         .join(' ')
         .toLocaleLowerCase()
         .includes(normalizedQuery);
-    })
-    .sort((a, b) => {
-      const confidenceDifference =
-        (suggestionByObjectId.get(b.id)?.confidencePercentage ?? 0) -
-        (suggestionByObjectId.get(a.id)?.confidencePercentage ?? 0);
-      return confidenceDifference || a.name.localeCompare(b.name);
-    })
-    .slice(0, 50);
-  const potentialSuggestions = suggestions.filter(
-    (suggestion) => suggestion.kind !== 'existing_object' || suggestion.confidencePercentage >= 45,
-  );
-  const filteredSuggestions = potentialSuggestions.filter((suggestion) => {
-    if (!normalizedQuery) return true;
-    const object = suggestion.objectId ? objectById.get(suggestion.objectId) : null;
-    return [suggestion.folderName, object?.name, object?.object_type]
-      .filter(Boolean)
-      .join(' ')
-      .toLocaleLowerCase()
-      .includes(normalizedQuery);
-  });
-
-  const updatePopoverPosition = useCallback(() => {
-    const trigger = triggerRef.current;
-    if (!trigger) return;
-    const rect = trigger.getBoundingClientRect();
-    const viewportMargin = 8;
-    const gap = 6;
-    const width = Math.min(384, window.innerWidth - viewportMargin * 2);
-    const left = Math.min(
-      Math.max(viewportMargin, rect.left),
-      window.innerWidth - width - viewportMargin,
+    });
+  }, [normalizedQuery, objectById, open, suggestions]);
+  const allObjects = useMemo(() => {
+    if (!open) return [];
+    const suggestedIds = new Set(
+      filteredSuggestions
+        .map((suggestion) => suggestion.objectId)
+        .filter((id): id is string => Boolean(id)),
     );
-    const below = window.innerHeight - rect.bottom - viewportMargin - gap;
-    const above = rect.top - viewportMargin - gap;
-    const openAbove = below < 280 && above > below;
-    const availableHeight = openAbove ? above : below;
-    const maxHeight = Math.max(160, Math.min(384, availableHeight));
-    const top = openAbove ? rect.top - maxHeight - gap : rect.bottom + gap;
-    setPopoverPosition({ left, top, width, maxHeight });
-  }, []);
+    return objects
+      .filter((object) => {
+        if (suggestedIds.has(object.id)) return false;
+        if (!normalizedQuery) return true;
+        return [object.name, object.object_type, object.tags]
+          .join(' ')
+          .toLocaleLowerCase()
+          .includes(normalizedQuery);
+      })
+      .sort((a, b) => {
+        const confidenceDifference =
+          (suggestionByObjectId.get(b.id)?.confidencePercentage ?? 0) -
+          (suggestionByObjectId.get(a.id)?.confidencePercentage ?? 0);
+        return confidenceDifference || a.name.localeCompare(b.name);
+      })
+      .slice(0, 50);
+  }, [filteredSuggestions, normalizedQuery, objects, open, suggestionByObjectId]);
 
   useEffect(() => {
     if (!open) return;
@@ -144,34 +135,58 @@ export function ImportBatchWizardDestinationPanel({
       const target = event.target as Node;
       if (!containerRef.current?.contains(target) && !popoverRef.current?.contains(target)) {
         setOpen(false);
+        setQuery('');
       }
     };
-    updatePopoverPosition();
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setOpen(false);
+        setQuery('');
+        triggerRef.current?.focus();
+      }
+    };
     document.addEventListener('mousedown', closeOutside);
-    window.addEventListener('resize', updatePopoverPosition);
-    window.addEventListener('scroll', updatePopoverPosition, true);
+    document.addEventListener('keydown', closeOnEscape);
     return () => {
       document.removeEventListener('mousedown', closeOutside);
-      window.removeEventListener('resize', updatePopoverPosition);
-      window.removeEventListener('scroll', updatePopoverPosition, true);
+      document.removeEventListener('keydown', closeOnEscape);
     };
-  }, [open, updatePopoverPosition]);
+  }, [open, popoverRef, triggerRef]);
 
   useEffect(() => {
     if (openRequestToken > 0) setOpen(true);
   }, [openRequestToken]);
 
   const chooseSuggestion = async (suggestion: DestinationSuggestion) => {
-    await onChooseDestination(item, suggestion, destinationDecision(batch, suggestion));
-    setOpen(false);
-    setQuery('');
+    if (busy) return;
+    const saved = await onChooseDestination(
+      item,
+      suggestion,
+      destinationDecision(batch, suggestion),
+    );
+    if (saved !== false) {
+      setOpen(false);
+      setQuery('');
+    }
   };
 
   const chooseObject = async (objectId: string) => {
-    await onChooseManualTarget(item, objectId);
-    setOpen(false);
-    setQuery('');
+    if (busy) return;
+    const saved = await onChooseManualTarget(item, objectId);
+    if (saved !== false) {
+      setOpen(false);
+      setQuery('');
+    }
   };
+
+  const formatObjectType = (objectType: string | null | undefined): string | null => {
+    if (!objectType || objectType === 'Other') return null;
+    return t(`categories.${objectType}`, { defaultValue: objectType });
+  };
+  const triggerType = formatObjectType(selectedObject?.object_type);
+  const subtext =
+    triggerType ?? (!selectedObject && !displayedSuggestion ? t('destination.search_hint') : null);
 
   return (
     <div ref={containerRef} className="min-w-0">
@@ -188,12 +203,9 @@ export function ImportBatchWizardDestinationPanel({
           <span className="block truncate text-sm font-semibold">
             {selectedName ?? t('no_destination')}
           </span>
-          <span className="block truncate text-xs text-base-content/60">
-            {selectedObject?.object_type ??
-              (displayedSuggestion
-                ? t(`match_methods.${effectiveMatchMethod(displayedSuggestion)}`)
-                : t('destination.search_hint'))}
-          </span>
+          {subtext && (
+            <span className="block truncate text-xs text-base-content/55">{subtext}</span>
+          )}
         </span>
         <ChevronDown size={15} className="shrink-0 text-base-content/45" aria-hidden="true" />
       </button>
@@ -204,25 +216,31 @@ export function ImportBatchWizardDestinationPanel({
           <div
             ref={popoverRef}
             className="fixed z-[calc(var(--workspace-layer-modal)+1)]"
-            style={popoverPosition}
+            style={{
+              left: popoverPosition.left,
+              ...(popoverPosition.openAbove
+                ? { bottom: popoverPosition.bottom }
+                : { top: popoverPosition.top }),
+              width: popoverPosition.width,
+              maxHeight: popoverPosition.maxHeight,
+            }}
           >
             <LiquidSurface
               liquidRole="overlay"
               className="w-full overflow-hidden rounded-xl border border-base-content/10 shadow-sm"
             >
-              <label className="relative block border-b border-base-content/10 p-2">
-                <Search
-                  size={14}
-                  className="absolute left-5 top-1/2 -translate-y-1/2 text-base-content/40"
-                />
-                <input
-                  className="input input-sm input-bordered w-full pl-8"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={t('destination.search_placeholder')}
-                  autoFocus
-                />
-              </label>
+              <div className="border-b border-base-content/10 p-2">
+                <label className="input input-sm input-bordered flex w-full items-center gap-2">
+                  <Search size={14} className="shrink-0 text-base-content/45" aria-hidden="true" />
+                  <input
+                    className="min-w-0 grow bg-transparent"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder={t('destination.search_placeholder')}
+                    autoFocus
+                  />
+                </label>
+              </div>
               <div
                 className="overflow-y-auto px-1.5 pb-1.5"
                 style={{ maxHeight: Math.max(96, popoverPosition.maxHeight - 53) }}
@@ -238,6 +256,7 @@ export function ImportBatchWizardDestinationPanel({
                     <button
                       key={`${suggestion.kind}:${suggestion.objectId ?? suggestion.canonicalEntryKey}`}
                       type="button"
+                      disabled={busy}
                       className="workspace-interactive flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-base-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-1"
                       onClick={() => void chooseSuggestion(suggestion)}
                     >
@@ -246,10 +265,16 @@ export function ImportBatchWizardDestinationPanel({
                         <span className="block truncate text-sm font-semibold">
                           {object?.name ?? suggestion.folderName}
                         </span>
-                        <span className="block truncate text-xs text-base-content/60">
-                          {object?.object_type ??
-                            t(`match_methods.${effectiveMatchMethod(suggestion)}`)}
-                        </span>
+                        {(() => {
+                          const rowSubtext =
+                            formatObjectType(object?.object_type) ??
+                            t(`match_methods.${effectiveMatchMethod(suggestion)}`);
+                          return (
+                            <span className="block truncate text-xs text-base-content/60">
+                              {rowSubtext}
+                            </span>
+                          );
+                        })()}
                       </span>
                       <span
                         className={`badge badge-sm tabular-nums ${confidenceBadgeClass(
@@ -271,27 +296,43 @@ export function ImportBatchWizardDestinationPanel({
                     <button
                       key={object.id}
                       type="button"
+                      disabled={busy}
                       className="workspace-interactive flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-base-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-1"
                       onClick={() => void chooseObject(object.id)}
                     >
                       <DestinationAvatar object={object} />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium">{object.name}</span>
-                        <span className="block truncate text-xs text-base-content/60">
-                          {object.object_type} ·{' '}
-                          {t(`match_methods.${effectiveMatchMethod(suggestion)}`)}
+                        {(() => {
+                          const typeLabel = formatObjectType(object.object_type);
+                          const methodLabel = suggestion
+                            ? t(`match_methods.${effectiveMatchMethod(suggestion)}`)
+                            : null;
+                          const rowSubtext = [typeLabel, methodLabel].filter(Boolean).join(' · ');
+                          return rowSubtext ? (
+                            <span className="block truncate text-xs text-base-content/60">
+                              {rowSubtext}
+                            </span>
+                          ) : null;
+                        })()}
+                      </span>
+                      {suggestion && (
+                        <span
+                          className={`badge badge-sm tabular-nums ${confidenceBadgeClass(
+                            suggestion.confidenceTier,
+                          )}`}
+                        >
+                          {suggestion.confidencePercentage}%
                         </span>
-                      </span>
-                      <span
-                        className={`badge badge-sm tabular-nums ${confidenceBadgeClass(
-                          suggestion?.confidenceTier ?? 'no_match',
-                        )}`}
-                      >
-                        {suggestion?.confidencePercentage ?? 0}%
-                      </span>
+                      )}
                     </button>
                   );
                 })}
+                {allObjects.length === 50 && (
+                  <p className="px-3 py-2 text-center text-[11px] text-base-content/50">
+                    {t('destination.search_hint')}
+                  </p>
+                )}
                 {filteredSuggestions.length === 0 && allObjects.length === 0 && (
                   <p className="px-3 py-6 text-center text-sm text-base-content/50">
                     {t('destination.no_results')}
@@ -300,7 +341,7 @@ export function ImportBatchWizardDestinationPanel({
               </div>
             </LiquidSurface>
           </div>,
-          document.body,
+          portalContainer ?? document.body,
         )}
     </div>
   );
@@ -314,13 +355,6 @@ function DestinationGroupLabel({ children }: { children: string }) {
   );
 }
 
-function confidenceBadgeClass(tier: ConfidenceTier): string {
-  if (tier === 'high') return 'badge-success';
-  if (tier === 'medium') return 'badge-warning';
-  if (tier === 'low') return 'badge-info';
-  return 'badge-ghost';
-}
-
 function destinationFolderName(path: string | null): string | null {
   if (!path) return null;
   return (
@@ -331,33 +365,13 @@ function destinationFolderName(path: string | null): string | null {
   );
 }
 
-function effectiveMatchMethod(
-  suggestion: DestinationSuggestion | undefined,
-): DestinationMatchMethod {
-  if (!suggestion) return 'no_name_match';
-  if (
-    suggestion.matchMethod === 'no_name_match' &&
-    (suggestion.kind === 'create_canonical' ||
-      (suggestion.canonicalEntryKey !== null && suggestion.confidencePercentage >= 75))
-  ) {
-    return 'canonical_identity';
-  }
-  return suggestion.matchMethod ?? 'no_name_match';
-}
-
 function DestinationAvatar({ object }: { object: ObjectSummary | null }) {
-  if (object?.thumbnail_path) {
-    return (
-      <img
-        src={convertFileSrc(object.thumbnail_path)}
-        alt=""
-        className="h-8 w-8 shrink-0 rounded-lg bg-base-300 object-cover"
-      />
-    );
-  }
   return (
-    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-base-300 text-base-content/35">
-      <Image size={15} aria-hidden="true" />
-    </span>
+    <ModThumbnail
+      gameId=""
+      thumbnailSrc={object?.thumbnail_path ?? null}
+      sizeClassName="h-8 w-8 rounded-lg"
+      fallbackIcon={<Image size={15} aria-hidden="true" className="text-base-content/35" />}
+    />
   );
 }

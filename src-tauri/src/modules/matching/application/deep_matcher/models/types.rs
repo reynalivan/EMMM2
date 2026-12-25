@@ -119,6 +119,8 @@ pub enum Reason {
     IniContentToken { token: String },
     /// AI re-ranking score (optional, future).
     AiRerank { ai_score: f32 },
+    /// Mechanical metadata / heuristic tiebreaker rerank.
+    MechanicalRerank { reason: String },
     /// Penalizes conflicting strong tokens that point away from candidate.
     NegativeEvidence { foreign_strong_hits: u32 },
     /// Substring match in file stem / subfolder name (early stage F3).

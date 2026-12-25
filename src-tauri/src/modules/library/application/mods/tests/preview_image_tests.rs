@@ -95,3 +95,34 @@ fn save_preview_image_rejects_excessive_dimensions_before_allocating() {
         .expect_err("oversized dimension image must be rejected");
     assert!(err.to_string().contains("Invalid preview image data"));
 }
+
+#[test]
+fn next_preview_filename_bounds_very_long_object_names() {
+    let tmp = TempDir::new().unwrap();
+    let long_name = "a".repeat(250);
+    let file_name = next_preview_filename(tmp.path(), &long_name).unwrap();
+    assert!(file_name.len() <= 80, "got {}", file_name.len());
+    assert!(file_name.starts_with("preview_"));
+    assert!(file_name.ends_with(".webp"));
+}
+
+#[tokio::test]
+async fn preview_url_download_rejects_non_https_and_private_hosts() {
+    for bad_url in [
+        "http://example.com/pic.png",
+        "https://user:pass@example.com/pic.png",
+        "https://localhost/pic.png",
+        "https://127.0.0.1/pic.png",
+        "https://192.168.1.10/pic.png",
+        "https://[::1]/pic.png",
+        "javascript:alert(1)",
+    ] {
+        let err = super::download_bounded_preview_image_from_url(bad_url)
+            .await
+            .expect_err("unsafe preview URL must be rejected");
+        assert!(
+            !matches!(err, crate::shared::errors::AppError::Internal(_)),
+            "unexpected internal error for {bad_url}: {err}"
+        );
+    }
+}

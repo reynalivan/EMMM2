@@ -268,7 +268,7 @@ async fn collection_journal_fixture() -> CollectionJournalFixture {
 async fn collection_journal_fixture_in(
     parent: Option<&std::path::Path>,
 ) -> CollectionJournalFixture {
-    use crate::modules::games::domain::models::{GameType, ItemStatus};
+    use crate::modules::games::api::domain::models::{GameType, ItemStatus};
     use crate::test_utils::{
         insert_test_game, insert_test_mod, insert_test_object, TestGameFixture, TestModFixture,
         TestObjectFixture,
@@ -296,7 +296,7 @@ async fn collection_journal_fixture_in(
         .await
         .unwrap();
     sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-    crate::modules::system::adapters::sqlite::utils::unicode_keys::ensure_unicode_keys(&pool)
+    crate::modules::system::api::sqlite::utils::unicode_keys::ensure_unicode_keys(&pool)
         .await
         .unwrap();
     let root_text = mods_path.to_string_lossy().to_string();
@@ -427,11 +427,11 @@ async fn collection_apply_journal_retains_original_root_identity() {
 #[tokio::test]
 async fn collection_replaced_root_cannot_finalize_completed_task() {
     let mut fixture = collection_journal_fixture().await;
-    crate::modules::workspace::adapters::sqlite::task::create_claimed_task(
+    crate::modules::workspace::api::sqlite::task::create_claimed_task(
         &fixture.context.pool,
         "task-replaced-root",
         "epoch-game",
-        crate::modules::workspace::domain::task::TASK_TYPE_APPLY_COLLECTION,
+        crate::modules::workspace::api::domain::task::TASK_TYPE_APPLY_COLLECTION,
         Some("epoch-collection"),
     )
     .await
@@ -447,7 +447,7 @@ async fn collection_replaced_root_cannot_finalize_completed_task() {
     finalize_apply(&fixture.context, "task-replaced-root", TaskStatus::Running)
         .await
         .expect_err("replacement root must not be finalized");
-    let task = crate::modules::workspace::adapters::sqlite::task::get_task_by_id(
+    let task = crate::modules::workspace::api::sqlite::task::get_task_by_id(
         &fixture.context.pool,
         "task-replaced-root",
     )
@@ -464,11 +464,11 @@ async fn completed_collection_task_does_not_rollback_disk_after_journal_gap() {
         OperationStatus, RecoveryRoots, RecoveryRunner,
     };
     let mut fixture = collection_journal_fixture().await;
-    crate::modules::workspace::adapters::sqlite::task::create_claimed_task(
+    crate::modules::workspace::api::sqlite::task::create_claimed_task(
         &fixture.context.pool,
         "task-journal-gap",
         "epoch-game",
-        crate::modules::workspace::domain::task::TASK_TYPE_APPLY_COLLECTION,
+        crate::modules::workspace::api::domain::task::TASK_TYPE_APPLY_COLLECTION,
         Some("epoch-collection"),
     )
     .await
@@ -480,7 +480,7 @@ async fn completed_collection_task_does_not_rollback_disk_after_journal_gap() {
     finalize_apply(&fixture.context, "task-journal-gap", TaskStatus::Running)
         .await
         .unwrap();
-    let task = crate::modules::workspace::adapters::sqlite::task::get_task_by_id(
+    let task = crate::modules::workspace::api::sqlite::task::get_task_by_id(
         &fixture.context.pool,
         "task-journal-gap",
     )
@@ -512,7 +512,7 @@ async fn completed_collection_task_does_not_rollback_disk_after_journal_gap() {
         OperationStatus::Completed
     );
     assert!(
-        crate::modules::mutation::adapters::sqlite::projection_receipts::get(
+        crate::modules::mutation::api::sqlite::projection_receipts::get(
             &fixture.context.pool,
             &fixture.journal.entries()[0].id,
         )
@@ -530,11 +530,11 @@ async fn collection_receipt_exit_worker() {
     };
     let parent = PathBuf::from(parent);
     let mut fixture = collection_journal_fixture_in(Some(&parent)).await;
-    crate::modules::workspace::adapters::sqlite::task::create_claimed_task(
+    crate::modules::workspace::api::sqlite::task::create_claimed_task(
         &fixture.context.pool,
         "task-abrupt-exit",
         "epoch-game",
-        crate::modules::workspace::domain::task::TASK_TYPE_APPLY_COLLECTION,
+        crate::modules::workspace::api::domain::task::TASK_TYPE_APPLY_COLLECTION,
         Some("epoch-collection"),
     )
     .await
@@ -626,16 +626,14 @@ async fn collection_receipt_survives_abrupt_exit_and_reopen() {
     assert!(mods_path.join("Object/DISABLED Mod/mesh.buf").is_file());
     assert!(!mods_path.join("Object/Mod").exists());
     assert_eq!(journal.entries()[0].status, OperationStatus::Completed);
-    let task = crate::modules::workspace::adapters::sqlite::task::get_task_by_id(
-        &pool,
-        "task-abrupt-exit",
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    let task =
+        crate::modules::workspace::api::sqlite::task::get_task_by_id(&pool, "task-abrupt-exit")
+            .await
+            .unwrap()
+            .unwrap();
     assert_eq!(task.status, TaskStatus::Completed);
     assert!(
-        crate::modules::mutation::adapters::sqlite::projection_receipts::get(
+        crate::modules::mutation::api::sqlite::projection_receipts::get(
             &pool,
             &journal.entries()[0].id,
         )
@@ -651,11 +649,11 @@ async fn failed_collection_finalization_has_no_receipt_and_recovers_precommit_di
         OperationStatus, RecoveryRoots, RecoveryRunner,
     };
     let mut fixture = collection_journal_fixture().await;
-    crate::modules::workspace::adapters::sqlite::task::create_claimed_task(
+    crate::modules::workspace::api::sqlite::task::create_claimed_task(
         &fixture.context.pool,
         "task-finalize-fails",
         "epoch-game",
-        crate::modules::workspace::domain::task::TASK_TYPE_APPLY_COLLECTION,
+        crate::modules::workspace::api::domain::task::TASK_TYPE_APPLY_COLLECTION,
         Some("epoch-collection"),
     )
     .await
@@ -678,7 +676,7 @@ async fn failed_collection_finalization_has_no_receipt_and_recovers_precommit_di
             .is_err()
     );
     let operation_id = fixture.journal.entries()[0].id.clone();
-    let receipt = crate::modules::mutation::adapters::sqlite::projection_receipts::get(
+    let receipt = crate::modules::mutation::api::sqlite::projection_receipts::get(
         &fixture.context.pool,
         &operation_id,
     )
@@ -750,7 +748,7 @@ async fn mismatched_collection_receipt_preserves_disk_for_repair() {
         OperationStatus::FailedNeedsRepair
     );
     assert!(
-        crate::modules::mutation::adapters::sqlite::projection_receipts::get(
+        crate::modules::mutation::api::sqlite::projection_receipts::get(
             &fixture.context.pool,
             &operation_id,
         )
@@ -882,7 +880,7 @@ async fn finalization_failure_rolls_back_active_baseline_and_task_completion_tog
         &crate::test_utils::TestGameFixture {
             id: "game-atomic-finalize",
             name: "Atomic finalize",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "E:/Games/Atomic",
             mods_path: Some("E:/Mods/Atomic"),
         },
@@ -908,11 +906,11 @@ async fn finalization_failure_rolls_back_active_baseline_and_task_completion_tog
     )
     .await
     .expect("seed active baseline");
-    crate::modules::workspace::adapters::sqlite::task::create_claimed_task(
+    crate::modules::workspace::api::sqlite::task::create_claimed_task(
         &test_db.pool,
         "task-atomic-finalize",
         "game-atomic-finalize",
-        crate::modules::workspace::domain::task::TASK_TYPE_APPLY_COLLECTION,
+        crate::modules::workspace::api::domain::task::TASK_TYPE_APPLY_COLLECTION,
         Some("baseline-after"),
     )
     .await
@@ -956,7 +954,7 @@ async fn finalization_failure_rolls_back_active_baseline_and_task_completion_tog
         Some("baseline-before"),
         "active baseline update must roll back with failed task completion"
     );
-    let task = crate::modules::workspace::adapters::sqlite::task::get_task_by_id(
+    let task = crate::modules::workspace::api::sqlite::task::get_task_by_id(
         &test_db.pool,
         "task-atomic-finalize",
     )

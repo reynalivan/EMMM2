@@ -6,8 +6,10 @@ import { commands } from '@/shared/api/tauri/bindings';
 import { toast } from '@/shared/ui/toast';
 import type { BrowserChromeTray } from '../components/BrowserChromeTrayPanel';
 import type { ConfirmationRequest } from '../components/BrowserOverlays';
-import { normalizeBrowserUrl } from '../utils/browserUrl';
+import { hasActiveDownloadForTab } from '../downloadPresentation';
+import { isAllowedBrowserScheme, normalizeBrowserUrl } from '../utils/browserUrl';
 import { openBrowserTabForSession } from '../utils/openBrowserTab';
+import type { BrowserDownloadItem } from '../types';
 
 function navigationWarningKey(
   url: string,
@@ -33,6 +35,7 @@ interface UseBrowserTabActionsParams {
   tabs: BrowserTab[];
   activeTabId: string | null;
   activeTab: BrowserTab | undefined;
+  downloads: BrowserDownloadItem[];
   recentlyClosedTabs: ReadonlyArray<{ url: string; title: string }>;
   findQuery: string;
   adblockEnabled: boolean;
@@ -41,6 +44,7 @@ interface UseBrowserTabActionsParams {
   setChromeTray: (tray: BrowserChromeTray) => void;
   setNavigationError: (error: { label: string; url: string; status: number } | null) => void;
   requestConfirmation: (message: string, onConfirm: ConfirmationRequest['onConfirm']) => void;
+  setActiveTab?: (id: string) => void;
   addTab: (tab: BrowserTab) => void;
   removeTab: (id: string) => void;
   recordClosedTab: (tab: BrowserTab) => void;
@@ -53,6 +57,7 @@ export function useBrowserTabActions({
   tabs,
   activeTabId,
   activeTab,
+  downloads,
   recentlyClosedTabs,
   findQuery,
   adblockEnabled,
@@ -61,6 +66,7 @@ export function useBrowserTabActions({
   setChromeTray,
   setNavigationError,
   requestConfirmation,
+  setActiveTab,
   addTab,
   removeTab,
   recordClosedTab,
@@ -102,6 +108,10 @@ export function useBrowserTabActions({
   const handleNavigate = useCallback(
     async (url: string, asNewTab: boolean = false) => {
       const normalized = normalizeBrowserUrl(url);
+      if (!isAllowedBrowserScheme(normalized)) {
+        toast.error(t('tabs.invalid_url'));
+        return;
+      }
       const warning = navigationWarningKey(normalized);
       if (warning) {
         requestConfirmation(t(warning), () => performNavigate(normalized, asNewTab));
@@ -204,7 +214,7 @@ export function useBrowserTabActions({
     try {
       await commands.browserSetAdblockEnabled(nextEnabled);
       setAdblockEnabled(nextEnabled);
-      await handleReload();
+      if (activeTabId) await handleReloadTab(activeTabId);
       toast.success(t(nextEnabled ? 'tabs.adblock_enabled' : 'tabs.adblock_disabled'));
     } catch (error) {
       console.error('Failed to update Discover ad-block setting:', error);
@@ -270,7 +280,7 @@ export function useBrowserTabActions({
     }
   };
 
-  const handleCloseTab = useCallback(
+  const closeTabConfirmed = useCallback(
     async (id: string) => {
       const tab = tabs.find((candidate) => candidate.id === id);
       if (!tab?.isNewTab) {
@@ -287,6 +297,17 @@ export function useBrowserTabActions({
     [recordClosedTab, removeTab, tabs],
   );
 
+  const handleCloseTab = useCallback(
+    async (id: string) => {
+      if (hasActiveDownloadForTab(downloads, id)) {
+        requestConfirmation(t('tabs.close_active_download_confirm'), () => closeTabConfirmed(id));
+        return;
+      }
+      await closeTabConfirmed(id);
+    },
+    [closeTabConfirmed, downloads, requestConfirmation, t],
+  );
+
   const handleSearchGoogle = useCallback(
     (query: string) => {
       void handleNavigate(`https://www.google.com/search?q=${encodeURIComponent(query)}`);
@@ -296,19 +317,42 @@ export function useBrowserTabActions({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey)) return;
+      if (event.defaultPrevented || !(event.ctrlKey || event.metaKey)) return;
+      if (document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const isEditable =
+        target !== null &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
       const lower = event.key.toLowerCase();
-      if (lower === 'f' && activeTabId && !activeTab?.isNewTab) {
-        event.preventDefault();
-        setChromeTray({ kind: 'find' });
-      }
       if (lower === 'l') {
         event.preventDefault();
         document.getElementById('browser-url-input')?.focus();
+        return;
+      }
+      if (lower === 'f' && activeTabId && !activeTab?.isNewTab) {
+        event.preventDefault();
+        setChromeTray({ kind: 'find' });
+        return;
+      }
+      if (isEditable) return;
+      if (event.shiftKey && lower === 't') {
+        event.preventDefault();
+        void handleRestoreLastClosedTab();
+        return;
       }
       if (lower === 't') {
         event.preventDefault();
         void handleNewTab();
+      }
+      if (event.key === 'Tab' && tabs.length > 1 && setActiveTab) {
+        event.preventDefault();
+        const currentIndex = tabs.findIndex((tab) => tab.id === activeTabId);
+        const delta = event.shiftKey ? -1 : 1;
+        const nextIndex = (currentIndex + delta + tabs.length) % tabs.length;
+        setActiveTab(tabs[nextIndex].id);
       }
       if (lower === 'r' && activeTabId && !activeTab?.isNewTab) {
         event.preventDefault();
@@ -321,7 +365,17 @@ export function useBrowserTabActions({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab?.isNewTab, activeTabId, handleCloseTab, handleNewTab, handleReload, setChromeTray]);
+  }, [
+    activeTab?.isNewTab,
+    activeTabId,
+    handleCloseTab,
+    handleNewTab,
+    handleReload,
+    handleRestoreLastClosedTab,
+    setActiveTab,
+    setChromeTray,
+    tabs,
+  ]);
 
   return {
     isNavigating,

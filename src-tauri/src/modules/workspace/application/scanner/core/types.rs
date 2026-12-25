@@ -1,4 +1,4 @@
-use crate::modules::matching::application::deep_matcher::{
+use crate::modules::matching::api::deep_matcher::{
     Candidate, Confidence, MatchStatus, StagedMatchResult,
 };
 use serde::{Deserialize, Serialize};
@@ -112,4 +112,4 @@ fn confidence_value_label(confidence: &Confidence) -> &'static str {
 #[path = "tests/types_tests.rs"]
 mod tests;
 
-pub use crate::modules::games::domain::models::GameObject;
+pub use crate::modules::games::api::domain::models::GameObject;

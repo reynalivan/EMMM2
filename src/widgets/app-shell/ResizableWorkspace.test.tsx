@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ResizableWorkspace from './ResizableWorkspace';
+import { clampWorkspacePanelWidths } from './workspaceLayout';
 
 const fixture = vi.hoisted(() => ({
   isMobile: false,
@@ -100,5 +101,18 @@ describe('ResizableWorkspace gesture cleanup', () => {
 
     expect(document.body.style.cursor).toBe('wait');
     expect(document.body.style.userSelect).toBe('all');
+  });
+
+  it('clamps sidebar widths on narrow or zoomed viewports while leaving wide viewports untouched', () => {
+    expect(clampWorkspacePanelWidths(0, 260, 320, true)).toEqual({ left: 260, right: 320 });
+    expect(clampWorkspacePanelWidths(1440, 260, 320, true)).toEqual({ left: 260, right: 320 });
+
+    const zoomed = clampWorkspacePanelWidths(800, 420, 460, true);
+    expect(zoomed.left + zoomed.right).toBeLessThanOrEqual(800 - 280);
+    expect(zoomed.left).toBeGreaterThan(0);
+    expect(zoomed.right).toBeGreaterThan(0);
+
+    const previewClosed = clampWorkspacePanelWidths(440, 400, 320, false);
+    expect(previewClosed.left).toBeLessThanOrEqual(440 - 176);
   });
 });

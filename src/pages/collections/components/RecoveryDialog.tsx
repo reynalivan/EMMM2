@@ -1,21 +1,28 @@
 import { useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { commands } from '../../../shared/api/tauri/bindings';
-import { AlertTriangle, Loader2, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Loader2, RotateCcw, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { PipelineTask, RecoveryAction } from '@/entities/task';
 import { toast } from '@/shared/ui/toast';
 import { formatAppError } from '../../../shared/lib/appError';
+import {
+  isFolderConflictMutationError,
+  notifyFolderConflictMutationError,
+  openFolderConflictsForGame,
+} from '@/features/workspace-runtime';
 import { useDialogSync } from '@/shared/lib/hooks/useDialogSync';
 
 interface RecoveryDialogProps {
   tasks: PipelineTask[];
   onResolved: (remainingTasks: PipelineTask[]) => void;
+  onClose?: () => void;
 }
 
-export function RecoveryDialog({ tasks, onResolved }: RecoveryDialogProps) {
-  const { t } = useTranslation('collections');
+export function RecoveryDialog({ tasks, onResolved, onClose }: RecoveryDialogProps) {
+  const { t } = useTranslation(['collections', 'folder_grid', 'common']);
   const [pendingAction, setPendingAction] = useState<RecoveryAction | null>(null);
+  const [conflictError, setConflictError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const primaryTask = tasks[0] ?? null;
 
@@ -24,7 +31,20 @@ export function RecoveryDialog({ tasks, onResolved }: RecoveryDialogProps) {
   const resolveMutation = useMutation({
     mutationFn: async ({ taskId, action }: { taskId: string; action: RecoveryAction }) => {
       await commands.resolveRecoveryTask(taskId, action);
-      return commands.appStartupCheck();
+      try {
+        return await commands.appStartupCheck();
+      } catch (checkError) {
+        console.warn('Could not refresh startup recovery tasks after resolution:', checkError);
+        toast.error(
+          t('recovery.toast.refresh_failed', {
+            error: formatAppError(checkError),
+            defaultValue:
+              'Recovery task resolved, but remaining tasks could not be refreshed: {{error}}',
+          }),
+          5000,
+        );
+        return tasks.filter((task) => task.id !== taskId);
+      }
     },
   });
 
@@ -34,6 +54,7 @@ export function RecoveryDialog({ tasks, onResolved }: RecoveryDialogProps) {
     }
 
     setPendingAction(action);
+    setConflictError(null);
     try {
       const remainingTasks = await resolveMutation.mutateAsync({
         taskId: primaryTask.id,
@@ -48,16 +69,31 @@ export function RecoveryDialog({ tasks, onResolved }: RecoveryDialogProps) {
       toast.success(t(successKey), 5000);
       onResolved(remainingTasks);
     } catch (e) {
+      const formattedError = formatAppError(e);
+      if (isFolderConflictMutationError(e)) {
+        setConflictError(formattedError);
+        notifyFolderConflictMutationError(e, primaryTask.game_id, {
+          onOpen: onClose,
+        });
+        return;
+      }
       const failureKey =
         action === 'RETRY'
           ? 'recovery.toast.resume_failed'
           : action === 'ROLLBACK'
             ? 'recovery.toast.rollback_failed'
             : 'recovery.toast.ignore_failed';
-      toast.error(t(failureKey, { error: formatAppError(e) }), 5000);
+      toast.error(t(failureKey, { error: formattedError }), 5000);
     } finally {
       setPendingAction(null);
     }
+  };
+
+  const handleDismiss = () => {
+    if (pendingAction !== null) {
+      return;
+    }
+    onClose?.();
   };
 
   if (tasks.length === 0) return null;
@@ -67,22 +103,41 @@ export function RecoveryDialog({ tasks, onResolved }: RecoveryDialogProps) {
       ref={dialogRef}
       className="modal modal-bottom sm:modal-middle"
       aria-labelledby="recovery-dialog-title"
-      onCancel={(event) => event.preventDefault()}
+      onCancel={(event) => {
+        event.preventDefault();
+        handleDismiss();
+      }}
     >
-      <div className="modal-box w-full max-w-lg overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-none">
-        <div className="flex items-start gap-3 border-b border-base-content/10 p-5">
-          <div className="shrink-0 rounded-md bg-base-200 p-1.5 text-warning">
-            <AlertTriangle size={18} />
+      <div className="modal-box flex max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-lg flex-col overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-none">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-base-content/10 p-5">
+          <div className="flex items-start gap-3">
+            <div className="shrink-0 rounded-md bg-base-200 p-1.5 text-warning">
+              <AlertTriangle size={18} />
+            </div>
+            <div>
+              <h2
+                id="recovery-dialog-title"
+                className="mb-1 text-base font-medium text-base-content"
+              >
+                {t('recovery.title')}
+              </h2>
+              <p className="text-base-content/70 text-sm">{t('recovery.desc')}</p>
+            </div>
           </div>
-          <div>
-            <h2 id="recovery-dialog-title" className="mb-1 text-base font-medium text-base-content">
-              {t('recovery.title')}
-            </h2>
-            <p className="text-base-content/70 text-sm">{t('recovery.desc')}</p>
-          </div>
+          {onClose && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm btn-square shrink-0"
+              onClick={handleDismiss}
+              disabled={pendingAction !== null}
+              aria-label={t('common:actions.close', 'Close')}
+            >
+              <X size={16} />
+            </button>
+          )}
         </div>
 
-        <div className="p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto p-6">
           <h3 className="font-semibold mb-3">{t('recovery.pending', { count: tasks.length })}</h3>
           <div className="bg-base-200 rounded-lg p-3 max-h-40 overflow-y-auto custom-scrollbar mb-6 border border-base-300 space-y-2">
             {tasks.map((task) => (
@@ -90,17 +145,16 @@ export function RecoveryDialog({ tasks, onResolved }: RecoveryDialogProps) {
                 key={task.id}
                 className="flex flex-col text-sm bg-base-100 p-2 rounded border border-base-300"
               >
-                <div className="flex justify-between">
-                  <span className="font-mono text-xs opacity-70">
-                    {t('recovery.labels.id')} {task.id.slice(0, 8)}...
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-medium text-base-content" title={task.id}>
+                    {task.task_type}
                   </span>
-                  <span className="badge badge-warning badge-sm">{task.status}</span>
-                </div>
-                <div className="font-medium mt-1">
-                  {t('recovery.labels.type')} {task.task_type}
+                  <span className="badge badge-warning badge-soft badge-sm shrink-0">
+                    {task.status}
+                  </span>
                 </div>
                 {task.target_id && (
-                  <div className="text-xs opacity-60 mt-1">
+                  <div className="mt-1 truncate text-xs text-base-content/60">
                     {t('recovery.labels.target')} {task.target_id}
                   </div>
                 )}
@@ -114,6 +168,24 @@ export function RecoveryDialog({ tasks, onResolved }: RecoveryDialogProps) {
             </span>
             {t('recovery.warning')}
           </p>
+
+          {conflictError && primaryTask && (
+            <div className="mb-5 flex flex-col gap-2 rounded-md border border-error/25 bg-error/10 p-3 text-sm text-base-content">
+              <p className="text-error">{conflictError}</p>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  className="btn btn-error btn-sm"
+                  onClick={() => {
+                    onClose?.();
+                    void openFolderConflictsForGame(primaryTask.game_id);
+                  }}
+                >
+                  {t('folder_grid:conflict_manager.resolve')}
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="flex justify-end gap-2">
             <button
@@ -161,6 +233,18 @@ export function RecoveryDialog({ tasks, onResolved }: RecoveryDialogProps) {
           </div>
         </div>
       </div>
+      {onClose && (
+        <form method="dialog" className="modal-backdrop">
+          <button
+            type="button"
+            onClick={handleDismiss}
+            disabled={pendingAction !== null}
+            aria-label={t('collections:recovery.close_backdrop', 'Close backdrop')}
+          >
+            {t('collections:recovery.close_lower', 'close')}
+          </button>
+        </form>
+      )}
     </dialog>
   );
 }

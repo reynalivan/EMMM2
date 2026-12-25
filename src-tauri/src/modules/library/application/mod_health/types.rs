@@ -25,6 +25,9 @@ pub struct ModHealthIssue {
     pub section: Option<String>,
     #[specta(type = Option<f64>)]
     pub line: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub library_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -41,6 +44,9 @@ pub struct ModAssetEntry {
     #[specta(type = f64)]
     pub size_bytes: u64,
     pub source_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub asset_role: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
@@ -85,6 +91,33 @@ pub struct ModControl {
     pub default_value: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ModPerfTier {
+    Light,
+    Medium,
+    Heavy,
+    Overkill,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct ModPerfProfile {
+    pub tier: ModPerfTier,
+    #[specta(type = f64)]
+    pub est_vram_bytes: u64,
+    #[specta(type = f64)]
+    pub mesh_buffer_bytes: u64,
+    pub texture_count: u32,
+    pub large_texture_count: u32,
+    pub missing_mipmap_count: u32,
+    pub peak_texture_dim: u32,
+    pub ini_hook_count: u32,
+    pub can_optimize_textures: bool,
+    pub recommended_max_dim: Option<u32>,
+    #[specta(type = f64)]
+    pub est_savable_vram_bytes: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct ModHealthReport {
     pub support_level: ModHealthSupportLevel,
@@ -92,19 +125,34 @@ pub struct ModHealthReport {
     pub manifest: ModAssetManifest,
     pub file_manifest: Vec<ModFileManifestEntry>,
     pub controls: Vec<ModControl>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub perf_profile: Option<ModPerfProfile>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-pub struct ModViewerLaunchReceipt {
-    pub game_id: String,
-    pub mod_folder: String,
-    pub file_manifest: Vec<ModFileManifestEntry>,
+pub struct GameModDiagnosticsReport {
+    #[specta(type = f64)]
+    pub scanned_ini_count: u64,
+    pub issues: Vec<ModHealthIssue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-pub struct ModViewerCompatibilityPlan {
-    pub relative_ini_path: String,
-    pub source_hash: String,
-    pub section_name: String,
-    pub prepared_section_name: String,
+pub struct HeavyModSummaryDto {
+    pub relative_path: String,
+    pub name: String,
+    pub profile: ModPerfProfile,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct GameHeavyModsReportDto {
+    pub scanned_mod_count: u32,
+    pub heavy_count: u32,
+    pub overkill_count: u32,
+    pub medium_count: u32,
+    #[specta(type = f64)]
+    pub total_est_vram_bytes: u64,
+    #[specta(type = f64)]
+    pub total_savable_vram_bytes: u64,
+    pub heavy_mods: Vec<HeavyModSummaryDto>,
 }

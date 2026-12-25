@@ -1,64 +1,146 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { File, Folder, Image } from 'lucide-react';
-import { convertFileSrc } from '@tauri-apps/api/core';
 import { useTranslation } from 'react-i18next';
+import { getFileUrl } from '@/shared/lib/utils';
+import { formatBytes } from '@/shared/lib/utils/formatters';
+import { stripDisabledPrefix } from '@/shared/lib/disabledPrefix';
 import type { ImportItem, ImportSourcePreview } from '../../../shared/api/tauri/bindings.gen';
 
 type Props = {
   item: ImportItem;
+  disabled?: boolean;
   loadPreview?: (item: ImportItem) => Promise<ImportSourcePreview>;
   children: ReactNode;
 };
 
 const PREVIEW_ENTRY_LIMIT = 12;
 
-export function ImportSourcePreviewCard({ children, item, loadPreview }: Props) {
+export function ImportSourcePreviewCard({ children, disabled = false, item, loadPreview }: Props) {
   const { t } = useTranslation('match_wizard');
   const timer = useRef<number | null>(null);
+  const hideTimer = useRef<number | null>(null);
+  const requestSeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [preview, setPreview] = useState<ImportSourcePreview | null>(null);
-  const [position, setPosition] = useState({ left: 24, top: 24 });
+  const [failedUrls, setFailedUrls] = useState<Set<string>>(() => new Set());
+  const [prevCacheKey, setPrevCacheKey] = useState(
+    `${item.id}:${item.analysisRevision}:${item.sourcePath}`,
+  );
+  const [prevDisabled, setPrevDisabled] = useState(disabled);
+  const [position, setPosition] = useState<{
+    left: number;
+    top: number;
+    container: HTMLElement | null;
+  }>({ left: 24, top: 24, container: null });
 
-  useEffect(
-    () => () => {
+  const cacheKey = `${item.id}:${item.analysisRevision}:${item.sourcePath}`;
+  if (prevCacheKey !== cacheKey) {
+    setPrevCacheKey(cacheKey);
+    setOpen(false);
+    setPreview(null);
+    setLoading(false);
+    setFailedUrls(new Set());
+  }
+  if (prevDisabled !== disabled) {
+    setPrevDisabled(disabled);
+    if (disabled) setOpen(false);
+  }
+
+  useEffect(() => {
+    if (!disabled) return;
+    requestSeqRef.current += 1;
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+    if (hideTimer.current !== null) {
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    }
+  }, [disabled]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    requestSeqRef.current += 1;
+    return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
       if (timer.current !== null) {
         window.clearTimeout(timer.current);
         timer.current = null;
       }
-    },
-    [],
-  );
+      if (hideTimer.current !== null) {
+        window.clearTimeout(hideTimer.current);
+        hideTimer.current = null;
+      }
+    };
+  }, [cacheKey]);
+
+  const cancelHide = () => {
+    if (hideTimer.current !== null) {
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    }
+  };
 
   const show = (element: HTMLElement) => {
+    if (disabled) return;
+    cancelHide();
+    if (open) return;
     if (timer.current !== null) window.clearTimeout(timer.current);
     const rect = element.getBoundingClientRect();
     const cardWidth = 384;
     const cardHeight = 420;
-    const gap = 12;
+    const gap = 8;
     const fitsRight = window.innerWidth - rect.right >= cardWidth + gap;
     setPosition({
       left: fitsRight ? rect.right + gap : Math.max(12, rect.left - cardWidth - gap),
       top: Math.max(12, Math.min(rect.top, window.innerHeight - cardHeight - 12)),
+      container: element.closest('dialog') ?? document.body,
     });
+    const requestSeq = ++requestSeqRef.current;
     timer.current = window.setTimeout(() => {
       timer.current = null;
+      if (!mountedRef.current || requestSeqRef.current !== requestSeq) {
+        return;
+      }
       setOpen(true);
       if (!preview && loadPreview) {
         setLoading(true);
         void loadPreview(item)
-          .then(setPreview)
-          .catch(() => setPreview(null))
-          .finally(() => setLoading(false));
+          .then((result) => {
+            if (mountedRef.current && requestSeqRef.current === requestSeq) {
+              setPreview(result);
+            }
+          })
+          .catch(() => {
+            if (mountedRef.current && requestSeqRef.current === requestSeq) {
+              setPreview(null);
+            }
+          })
+          .finally(() => {
+            if (mountedRef.current && requestSeqRef.current === requestSeq) {
+              setLoading(false);
+            }
+          });
       }
     }, 300);
   };
 
   const hide = () => {
-    if (timer.current !== null) window.clearTimeout(timer.current);
-    timer.current = null;
-    setOpen(false);
+    cancelHide();
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+    hideTimer.current = window.setTimeout(() => {
+      hideTimer.current = null;
+      requestSeqRef.current += 1;
+      if (mountedRef.current) setOpen(false);
+    }, 180);
   };
 
   return (
@@ -70,18 +152,25 @@ export function ImportSourcePreviewCard({ children, item, loadPreview }: Props) 
       onBlur={hide}
     >
       {children}
-      {open &&
+      {!disabled &&
+        open &&
         createPortal(
           <aside
-            className="fixed z-[1100] w-96 rounded-xl border border-base-300 bg-base-100 p-3 shadow-2xl"
-            style={position}
+            className="pointer-events-auto fixed z-[calc(var(--workspace-layer-modal)+1)] w-96 rounded-xl border border-base-300 bg-base-100 p-3 shadow-2xl"
+            style={{ left: position.left, top: position.top }}
+            onMouseEnter={cancelHide}
+            onMouseLeave={hide}
           >
             <div className="flex gap-3">
-              {preview?.thumbnailPath ? (
+              {preview?.thumbnailPath &&
+              getFileUrl(preview.thumbnailPath) &&
+              !failedUrls.has(preview.thumbnailPath) ? (
                 <img
-                  src={convertFileSrc(preview.thumbnailPath)}
+                  src={getFileUrl(preview.thumbnailPath)}
                   alt=""
+                  decoding="async"
                   className="h-24 w-28 rounded-lg bg-base-300 object-cover"
+                  onError={() => setFailedUrls((prev) => new Set(prev).add(preview.thumbnailPath!))}
                 />
               ) : (
                 <span className="grid h-24 w-28 place-items-center rounded-lg bg-base-300 text-base-content/25">
@@ -89,7 +178,9 @@ export function ImportSourcePreviewCard({ children, item, loadPreview }: Props) 
                 </span>
               )}
               <div className="min-w-0 flex-1">
-                <h4 className="truncate font-semibold">{item.plannedName}</h4>
+                <h4 className="truncate font-semibold">
+                  {stripDisabledPrefix(item.plannedName) || item.plannedName}
+                </h4>
                 {loading ? (
                   <span className="loading loading-spinner loading-sm mt-5 text-primary" />
                 ) : preview ? (
@@ -128,29 +219,26 @@ export function ImportSourcePreviewCard({ children, item, loadPreview }: Props) 
                   </p>
                 )}
                 {preview.imageThumbnails.length > 0 && (
-                  <div className="mt-3 flex gap-2 overflow-hidden">
-                    {preview.imageThumbnails.map((path) => (
-                      <img
-                        key={path}
-                        src={convertFileSrc(path)}
-                        alt=""
-                        className="h-14 w-16 rounded-md bg-base-300 object-cover"
-                      />
-                    ))}
+                  <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+                    {preview.imageThumbnails
+                      .filter((path) => Boolean(getFileUrl(path)) && !failedUrls.has(path))
+                      .map((path) => (
+                        <img
+                          key={path}
+                          src={getFileUrl(path)}
+                          alt=""
+                          decoding="async"
+                          className="h-14 w-16 rounded-md bg-base-300 object-cover"
+                          onError={() => setFailedUrls((prev) => new Set(prev).add(path))}
+                        />
+                      ))}
                   </div>
                 )}
               </>
             )}
           </aside>,
-          document.body,
+          position.container ?? document.body,
         )}
     </div>
   );
-}
-
-function formatBytes(value: number): string {
-  if (value < 1024) return `${value} B`;
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
-  if (value < 1024 * 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`;
-  return `${(value / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }

@@ -1,10 +1,22 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { FileArchive } from 'lucide-react';
+import { commands } from '@/shared/api/tauri/bindings';
+import { toast } from '@/shared/ui/toast';
 import { DOWNLOAD_STATUS_BADGE } from '../downloadStatusBadge';
 import {
   buildQueuePositionMap,
   getDownloadFailureMessageKey,
   getDownloadProgress,
+  isClearableDownloadItem,
+  isDownloadFileMissing,
+  resolveDownloadThumbnailSrc,
 } from '../downloadPresentation';
+import {
+  extractDownloadDomain,
+  formatDownloadTimestamp,
+  formatRemainingEta,
+  getDownloadSpeedBps,
+} from '@/entities/browser';
 import { useShallow } from 'zustand/react/shallow';
 import { useBrowserStore } from '@/entities/browser';
 import { useAppStore } from '@/app/store';
@@ -12,13 +24,10 @@ import { useDownloads } from '../hooks/useDownloads';
 import { useTranslation } from 'react-i18next';
 import type { BrowserDownloadItem } from '../types';
 import { formatBytes } from '@/shared/lib/utils/formatters';
-import { RefreshCw, X } from 'lucide-react';
-import VirtualList from '@/shared/ui/components/ui/VirtualList';
 import WorkspacePanelSkeleton from '@/shared/ui/components/ui/WorkspacePanelSkeleton';
+import { DownloadsSidebar } from '@/shared/ui/components/downloads/DownloadsSidebar';
 import type { BrowserSidePanelLayout } from '../browserSurfacePresentation';
 import { DownloadTransferActions } from './DownloadTransferActions';
-
-const getDownloadItemKey = (item: BrowserDownloadItem) => item.id;
 
 interface DownloadManagerPanelProps {
   layout: BrowserSidePanelLayout;
@@ -39,160 +48,96 @@ export function DownloadManagerPanel({ layout }: DownloadManagerPanelProps) {
     cancelDownload,
     pauseDownload,
     resumeDownload,
-    refreshDownloadLink,
-    openDownloadSource,
-    renameDownload,
     openDownloadFile,
     openDownloadLocation,
+    clearFinishedDownloads,
+    isClearingFinished,
     retryDownload,
     refreshDownloads,
     isLoading,
     isRefreshing,
-  } = useDownloads(activeGameId, { subscribe: false });
+  } = useDownloads(activeGameId, { subscribe: false, refetchOnWindowFocus: true });
   const queuePositionById = useMemo(() => buildQueuePositionMap(downloads), [downloads]);
-  const usesVirtualList = downloads.length > 80;
+  const hasClearable = useMemo(
+    () => downloads.some((item) => isClearableDownloadItem(item)),
+    [downloads],
+  );
+  const [isSuspended, setIsSuspended] = useState(false);
+  const [isTogglingSuspend, setIsTogglingSuspend] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void commands
+      .browserGetDownloadsSuspended()
+      .then((value) => {
+        if (active) setIsSuspended(value);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+  const handleToggleSuspendAll = async () => {
+    setIsTogglingSuspend(true);
+    try {
+      setIsSuspended(await commands.browserSetDownloadsSuspended(!isSuspended));
+    } catch {
+      toast.error(t('downloads.feedback.suspend_failed'));
+    } finally {
+      setIsTogglingSuspend(false);
+    }
+  };
+
+  const numericQueuePositions = useMemo(() => {
+    const map = new Map<string, number>();
+    queuePositionById.forEach((value, key) => {
+      if (typeof value === 'number') map.set(key, value);
+    });
+    return map;
+  }, [queuePositionById]);
 
   return (
-    <aside
-      id="download-manager-panel"
-      aria-label={t('downloads.title')}
-      className={`
-        flex h-full min-h-0 flex-col border-l border-base-300 bg-base-200
-        ${layout === 'docked' ? 'w-[400px] shrink-0' : 'w-full'}
-      `}
-    >
-      <div className="flex items-center justify-between px-4 py-3 border-b border-base-300">
-        <div className="flex items-center gap-2">
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            className="w-5 h-5 text-primary"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            aria-hidden="true"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
-            />
-          </svg>
-          <h2 className="font-semibold text-base-content">
-            {t('downloads.title')}
-            {downloads.length > 0 && (
-              <span className="ml-2 badge badge-primary badge-sm">{downloads.length}</span>
-            )}
-          </h2>
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            className="btn btn-ghost btn-xs btn-square"
-            onClick={() => void refreshDownloads()}
-            disabled={isRefreshing}
-            title={t('downloads.refresh')}
-            aria-label={t('downloads.refresh')}
-          >
-            <RefreshCw size={14} className={isRefreshing ? 'animate-spin' : undefined} />
-          </button>
-          <button
-            className="btn btn-ghost btn-xs text-primary"
-            onClick={() => {
-              useAppStore.getState().setWorkspaceView('downloads');
-              closeDownloadPanel();
-            }}
-            title={t('downloads.view_detail')}
-          >
-            {t('downloads.view_detail')}
-          </button>
-          <button
-            id="download-panel-close-btn"
-            className="btn btn-ghost btn-sm btn-circle"
-            onClick={closeDownloadPanel}
-            aria-label={t('downloads.close')}
-          >
-            <X size={16} />
-          </button>
-        </div>
-      </div>
-
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden py-2">
-        {isLoading ? (
-          <WorkspacePanelSkeleton variant="list" />
-        ) : downloads.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full gap-3 text-base-content/40">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              className="w-12 h-12"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              aria-hidden="true"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={1}
-                d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"
-              />
-            </svg>
-            <p className="text-sm">{t('downloads.empty')}</p>
-          </div>
-        ) : usesVirtualList ? (
-          <VirtualList
-            items={downloads}
-            getItemKey={getDownloadItemKey}
-            estimateSize={() => 92}
-            ariaLabel={t('downloads.title')}
-            className="scrollbar-thin scrollbar-track-transparent scrollbar-thumb-base-content/20"
-            renderItem={(item) => (
-              <DownloadRow
-                item={item}
-                queuePosition={queuePositionById.get(item.id) ?? null}
-                onRemoveFromList={() => deleteDownload({ id: item.id, deleteFile: false })}
-                onDeleteFile={() => deleteDownload({ id: item.id, deleteFile: true })}
-                onRename={(filename) => renameDownload({ id: item.id, filename })}
-                onOpenFile={() => openDownloadFile(item.id)}
-                onOpenLocation={() => openDownloadLocation(item.id)}
-                onCancel={() => cancelDownload(item.id)}
-                onPause={() => pauseDownload(item.id)}
-                onResume={() => resumeDownload(item.id)}
-                onRefreshLink={() => refreshDownloadLink(item.id)}
-                onOpenSource={() => openDownloadSource(item.id)}
-                onRetry={() => retryDownload(item.id)}
-              />
-            )}
-          />
-        ) : (
-          <div className="overflow-y-auto">
-            {downloads.map((item) => (
-              <DownloadRow
-                key={item.id}
-                item={item}
-                queuePosition={queuePositionById.get(item.id) ?? null}
-                onRemoveFromList={() => deleteDownload({ id: item.id, deleteFile: false })}
-                onDeleteFile={() => deleteDownload({ id: item.id, deleteFile: true })}
-                onRename={(filename) => renameDownload({ id: item.id, filename })}
-                onOpenFile={() => openDownloadFile(item.id)}
-                onOpenLocation={() => openDownloadLocation(item.id)}
-                onCancel={() => cancelDownload(item.id)}
-                onPause={() => pauseDownload(item.id)}
-                onResume={() => resumeDownload(item.id)}
-                onRefreshLink={() => refreshDownloadLink(item.id)}
-                onOpenSource={() => openDownloadSource(item.id)}
-                onRetry={() => retryDownload(item.id)}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-    </aside>
+    <DownloadsSidebar
+      open
+      layout={layout === 'docked' ? 'docked' : 'sheet'}
+      downloads={downloads}
+      queuePositionById={numericQueuePositions}
+      title={t('downloads.title')}
+      emptyLabel={t('downloads.empty')}
+      openFullLabel={t('downloads.view_detail')}
+      clearLabel={t('downloads.clear_history')}
+      loadingSlot={<WorkspacePanelSkeleton variant="list" />}
+      isLoading={isLoading}
+      isRefreshing={isRefreshing}
+      isSuspended={isSuspended}
+      isTogglingSuspend={isTogglingSuspend}
+      clearPending={isClearingFinished}
+      onPause={(id) => pauseDownload(id)}
+      onResume={(id) => resumeDownload(id)}
+      onCancel={(id) => cancelDownload(id)}
+      onRetry={(id) => retryDownload(id)}
+      onRemove={(id) => deleteDownload({ id, deleteFile: false })}
+      onOpenFile={(id) => openDownloadFile(id)}
+      onOpenLocation={(id) => openDownloadLocation(id)}
+      onToggleSuspendAll={() => void handleToggleSuspendAll()}
+      onRefresh={() => void refreshDownloads()}
+      onClearFinished={hasClearable ? () => clearFinishedDownloads(downloads) : undefined}
+      onOpenFullDownloads={() => {
+        useAppStore.getState().setWorkspaceView('downloads');
+        closeDownloadPanel();
+      }}
+      onOpenModInbox={() => {
+        useAppStore.getState().setWorkspaceView('mod-inbox');
+        closeDownloadPanel();
+      }}
+      onClose={closeDownloadPanel}
+    />
   );
 }
 
 interface RowProps {
   item: BrowserDownloadItem;
   queuePosition: number | null;
+  variant?: 'compact' | 'full';
   onRemoveFromList: () => void;
   onDeleteFile: () => void;
   onRename: (filename: string) => Promise<unknown>;
@@ -201,14 +146,46 @@ interface RowProps {
   onCancel: () => void;
   onPause: () => void;
   onResume: () => void;
+  onMoveToTop?: () => void;
   onRefreshLink: () => void;
   onOpenSource: () => void;
   onRetry: () => void;
+  onOpenModInbox?: () => void;
+}
+
+function DownloadThumbnail({ path }: { path: string }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [path]);
+
+  if (failed) {
+    return (
+      <span
+        aria-hidden="true"
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-base-300 bg-base-200 text-base-content/50"
+      >
+        <FileArchive size={16} />
+      </span>
+    );
+  }
+
+  return (
+    <img
+      src={resolveDownloadThumbnailSrc(path)}
+      alt=""
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className="h-10 w-10 shrink-0 rounded-lg border border-base-300 bg-base-200 object-cover"
+    />
+  );
 }
 
 export function DownloadRow({
   item,
   queuePosition,
+  variant = 'compact',
   onRemoveFromList,
   onDeleteFile,
   onRename,
@@ -217,47 +194,110 @@ export function DownloadRow({
   onCancel,
   onPause,
   onResume,
+  onMoveToTop,
   onRefreshLink,
   onOpenSource,
   onRetry,
+  onOpenModInbox,
 }: RowProps) {
   const { t } = useTranslation(['browser']);
-  const badge = DOWNLOAD_STATUS_BADGE[item.status];
+  const fileMissing = isDownloadFileMissing(item);
+  const badge = fileMissing
+    ? {
+        labelKey: 'downloads.status.missing',
+        cls: 'badge-warning',
+        icon: DOWNLOAD_STATUS_BADGE.failed.icon,
+        spin: false,
+      }
+    : (DOWNLOAD_STATUS_BADGE[item.status] ?? DOWNLOAD_STATUS_BADGE.requested);
+  const BadgeIcon = badge.icon;
   const progress = getDownloadProgress(item);
+  const speedBps = item.status === 'in_progress' ? getDownloadSpeedBps(item.id) : 0;
+  const remainingEta =
+    item.status === 'in_progress' && item.bytes_total && item.bytes_total > item.bytes_received
+      ? formatRemainingEta(item.bytes_total - item.bytes_received, speedBps)
+      : null;
+  const domain = extractDownloadDomain(item.source_url);
+  const timestamp = formatDownloadTimestamp(item.finished_at ?? item.started_at);
+  const metaParts = [domain, timestamp].filter(Boolean) as string[];
+  const compactMetaTooltip = [item.filename, ...metaParts, item.category_name]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
-    <div className="flex items-start gap-3 px-4 py-3 border-b border-base-300/50 hover:bg-base-300/30 transition-colors">
+    <div className="flex items-start gap-3 px-4 py-3 border-b border-base-300/50 last:border-b-0 hover:bg-base-300/30 transition-colors">
+      {item.thumbnail_path && <DownloadThumbnail path={item.thumbnail_path} />}
       <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2">
-          <p className="text-sm font-medium text-base-content truncate max-w-50">{item.filename}</p>
-          <span className={`badge badge-sm ${badge.cls}`}>{t(badge.labelKey)}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <p
+            className={`text-sm font-medium text-base-content truncate ${
+              variant === 'full' ? 'max-w-md' : 'max-w-50'
+            }`}
+            title={variant === 'compact' ? compactMetaTooltip : item.filename}
+          >
+            {item.filename}
+          </p>
+          <span className={`badge badge-sm ${badge.cls} gap-1`}>
+            {BadgeIcon && (
+              <BadgeIcon size={11} className={badge.spin ? 'animate-spin' : undefined} />
+            )}
+            {t(badge.labelKey)}
+          </span>
+          {variant === 'full' && item.category_name && (
+            <span className="badge badge-xs badge-ghost">{item.category_name}</span>
+          )}
         </div>
 
+        {variant === 'full' && metaParts.length > 0 && (
+          <p className="mt-0.5 truncate text-[11px] text-base-content/50">
+            {metaParts.join(' · ')}
+          </p>
+        )}
+
         {item.status === 'requested' && queuePosition !== null && (
-          <p className="text-xs text-base-content/50 mt-1">
+          <p className="text-xs text-base-content/55 mt-1">
             {t('downloads.queue_position', { position: queuePosition })}
           </p>
         )}
 
         {item.status === 'in_progress' && (
-          <div className="mt-1">
+          <div className="mt-1.5">
             <progress
-              className="progress progress-primary w-full h-1"
+              className="progress progress-primary w-full h-1.5"
               {...(progress === null ? {} : { value: progress, max: 100 })}
             />
-            <p className="text-xs text-base-content/50 mt-0.5">
-              {t('downloads.progress_received', {
-                received: formatBytes(item.bytes_received),
-                total: item.bytes_total
-                  ? formatBytes(item.bytes_total)
-                  : t('downloads.unknown_size'),
-              })}
-            </p>
+            <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 text-xs text-base-content/60 tabular-nums">
+              <span>
+                {t('downloads.progress_received', {
+                  received: formatBytes(item.bytes_received),
+                  total: item.bytes_total
+                    ? formatBytes(item.bytes_total)
+                    : t('downloads.unknown_size'),
+                })}
+                {speedBps > 0 && ` · ${t('downloads.speed_rate', { rate: formatBytes(speedBps) })}`}
+                {remainingEta && ` · ${t('downloads.eta', { time: remainingEta })}`}
+              </span>
+              {progress !== null && <span>{progress}%</span>}
+            </div>
           </div>
         )}
 
-        {item.status === 'paused' && (
-          <p className="mt-1 text-xs text-base-content/55">{t('downloads.status.paused')}</p>
+        {item.status !== 'in_progress' &&
+          item.status !== 'requested' &&
+          variant === 'full' &&
+          Boolean(item.bytes_total || item.bytes_received) && (
+            <p className="mt-1 text-xs text-base-content/55 tabular-nums">
+              {formatBytes(item.bytes_total ?? item.bytes_received)}
+            </p>
+          )}
+
+        {item.status === 'paused' && item.bytes_received > 0 && (
+          <p className="mt-1 text-xs text-base-content/55 tabular-nums">
+            {t('downloads.progress_received', {
+              received: formatBytes(item.bytes_received),
+              total: item.bytes_total ? formatBytes(item.bytes_total) : t('downloads.unknown_size'),
+            })}
+          </p>
         )}
 
         {item.status === 'failed' && (
@@ -265,10 +305,16 @@ export function DownloadRow({
             {t(getDownloadFailureMessageKey(item.error_msg))}
           </p>
         )}
+
+        {fileMissing && (
+          <p className="mt-1 text-xs text-warning">{t('downloads.file_missing_hint')}</p>
+        )}
       </div>
 
       <DownloadTransferActions
         item={item}
+        variant={variant}
+        queuePosition={queuePosition}
         onRemoveFromList={onRemoveFromList}
         onDeleteFile={onDeleteFile}
         onRename={onRename}
@@ -277,9 +323,11 @@ export function DownloadRow({
         onCancel={onCancel}
         onPause={onPause}
         onResume={onResume}
+        onMoveToTop={onMoveToTop}
         onRefreshLink={onRefreshLink}
         onOpenSource={onOpenSource}
         onRetry={onRetry}
+        onOpenModInbox={onOpenModInbox}
       />
     </div>
   );

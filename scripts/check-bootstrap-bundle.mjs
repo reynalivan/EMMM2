@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { build } from 'vite';
 import { pathToFileURL } from 'node:url';
 
+/** Max raw JS bytes of every chunk statically reachable from the app entry. */
+export const BOOTSTRAP_BUDGET_BYTES = 1_400_000;
+
 export function selectMainBootstrapEntry(chunks) {
   const matches = chunks.filter(
     (chunk) => chunk.isEntry && /(?:^|[\\/])index\.html$/.test(chunk.facadeModuleId ?? ''),
@@ -54,12 +57,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
             chunk.imports.forEach(visit);
           };
           visit(entry.fileName);
-          assert.ok(
-            [...chunks.values()].some((chunk) =>
-              Object.keys(chunk.modules).some((id) => /node_modules[\\/]recharts[\\/]/.test(id)),
-            ),
-            'Charts must remain available to the lazily loaded Dashboard',
+          const totalBytes = [...visited].reduce(
+            (sum, name) => sum + Buffer.byteLength(chunks.get(name).code),
+            0,
           );
+          assert.ok(
+            totalBytes <= BOOTSTRAP_BUDGET_BYTES,
+            `Bootstrap JS is ${totalBytes} bytes, over the ${BOOTSTRAP_BUDGET_BYTES} byte budget`,
+          );
+          console.info(`Bootstrap JS: ${(totalBytes / 1024).toFixed(0)} KB`);
           verified = true;
           console.info(`Bootstrap dependency guard passed: ${visited.size} static chunks`);
         },

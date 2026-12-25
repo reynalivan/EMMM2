@@ -1,11 +1,11 @@
 use super::*;
-use crate::modules::games::domain::models::{GameType, ItemStatus};
-use crate::modules::settings::application::config::{AppSettings, ConfigService, GameConfig};
-use crate::modules::workspace::application::scanner::watcher::WatcherState;
+use crate::modules::games::api::domain::models::{GameType, ItemStatus};
+use crate::modules::settings::api::config::{AppSettings, ConfigService, GameConfig};
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::platform::fs::guard::validate_path;
 use crate::platform::fs::operation_lock::OperationLock;
 use crate::test_utils::{
-    insert_test_collection, insert_test_game, insert_test_mod, insert_test_object,
+    init_test_db, insert_test_collection, insert_test_game, insert_test_mod, insert_test_object,
     TestCollectionFixture, TestGameFixture, TestModFixture, TestObjectFixture,
 };
 use std::path::PathBuf;
@@ -480,12 +480,13 @@ async fn organizer_move_leaves_projection_and_collection_reference_for_terminal_
                 instance_path: PathBuf::from(mods_root),
                 mod_path: PathBuf::from(mods_root),
                 ready_to_move_path: None,
-                launch_mode: crate::modules::games::domain::models::LaunchMode::Standalone,
+                launch_mode: crate::modules::games::api::domain::models::LaunchMode::Standalone,
                 game_exe: Some(PathBuf::from(mods_root)),
                 loader_exe: None,
                 xxmi_launcher_exe: None,
                 launch_args: None,
                 warnings: Vec::new(),
+                pre_launch: None,
             }],
             ..AppSettings::default()
         })
@@ -564,20 +565,20 @@ async fn organizer_move_leaves_projection_and_collection_reference_for_terminal_
         .path_hints
         .iter()
         .map(
-            |hint| crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcilePathHint {
+            |hint| crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcilePathHint {
                 old_path: hint.old_path.clone(),
                 new_path: hint.new_path.clone(),
                 target_object_id: hint.target_object_id.clone(),
             },
         )
         .collect::<Vec<_>>();
-    crate::modules::reconciliation::application::disk_reconcile::reconcile::reconcile_disk_projection(
-        crate::modules::reconciliation::application::disk_reconcile::reconcile::ReconcileDiskProjectionRequest {
+    crate::modules::reconciliation::api::disk_reconcile::reconcile::reconcile_disk_projection(
+        crate::modules::reconciliation::api::disk_reconcile::reconcile::ReconcileDiskProjectionRequest {
             pool: &pool,
             game_id: "game",
             mods_path: mods_root,
             safe_mode_keywords: &[],
-            reason: &crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason::InternalMutation,
+            reason: &crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileReason::InternalMutation,
             changed_paths: &changed_paths,
             force_full: false,
             watcher_events: None,
@@ -606,4 +607,127 @@ async fn organizer_move_leaves_projection_and_collection_reference_for_terminal_
     .await
     .expect("healed collection reference");
     assert_eq!(normalized_path(&healed_collection_path), "Target/Old Mod");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prepare_move_mods_to_object_rejects_duplicate_destinations_and_allows_verbatim_only_enable(
+) {
+    let ctx = init_test_db().await;
+    let pool = ctx.pool.clone();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mods_root = temp.path().join("Mods");
+    let target_dir = mods_root.join("Target");
+    let mod_a = target_dir.join("DISABLED Alpha");
+    let mod_b = target_dir.join("Beta");
+    let other_dir = mods_root.join("Source").join("Alpha");
+    for dir in [&mod_a, &mod_b, &other_dir] {
+        std::fs::create_dir_all(dir).expect("create mod dirs");
+    }
+
+    let mods_root_text = mods_root.to_string_lossy().to_string();
+    insert_test_game(
+        &pool,
+        &TestGameFixture {
+            id: "game",
+            name: "Game",
+            game_type: GameType::Gimi,
+            path: &mods_root_text,
+            mods_path: Some(&mods_root_text),
+        },
+    )
+    .await
+    .expect("insert game");
+    insert_test_object(
+        &pool,
+        &TestObjectFixture {
+            id: "target",
+            game_id: "game",
+            name: "Target",
+            folder_path: "Target",
+            object_type: "Character",
+        },
+    )
+    .await
+    .expect("insert object");
+    for (id, actual_name, folder_path, status) in [
+        (
+            "mod-a",
+            "Alpha",
+            "Target/DISABLED Alpha",
+            ItemStatus::Disabled,
+        ),
+        ("mod-b", "Beta", "Target/Beta", ItemStatus::Enabled),
+    ] {
+        insert_test_mod(
+            &pool,
+            &TestModFixture {
+                id,
+                game_id: "game",
+                object_id: Some("target"),
+                actual_name,
+                folder_path,
+                status,
+                is_safe: true,
+                object_type: Some("Character"),
+                mods_path: Some(&mods_root_text),
+            },
+        )
+        .await
+        .expect("insert mod");
+    }
+
+    let config = ConfigService::new_for_test_async(pool.clone()).await;
+    config
+        .save_settings(AppSettings {
+            games: vec![GameConfig {
+                id: "game".to_string(),
+                name: "Game".to_string(),
+                game_type: GameType::Gimi,
+                instance_path: mods_root.clone(),
+                mod_path: mods_root.clone(),
+                ready_to_move_path: None,
+                launch_mode: crate::modules::games::api::domain::models::LaunchMode::Standalone,
+                game_exe: Some(mods_root.clone()),
+                loader_exe: None,
+                xxmi_launcher_exe: None,
+                launch_args: None,
+                warnings: Vec::new(),
+                pre_launch: None,
+            }],
+            ..AppSettings::default()
+        })
+        .expect("save settings");
+
+    let same_target = validate_path(&config, "game", &mod_a.to_string_lossy()).expect("mod_a");
+    let prepared =
+        crate::modules::library::application::mods::organizer_move::prepare_move_mods_to_object(
+            &pool,
+            MoveModsToObjectParams {
+                game_id: "game",
+                folder_paths: &[same_target],
+                target_object_id: "target",
+                target_subpath: None,
+                status: Some("only-enable"),
+            },
+        )
+        .await
+        .expect("verbatim same-target only-enable must succeed");
+    assert_eq!(prepared.renames.len(), 2);
+
+    let first = validate_path(&config, "game", &mod_a.to_string_lossy()).expect("first");
+    let second = validate_path(&config, "game", &other_dir.to_string_lossy()).expect("second");
+    let err =
+        crate::modules::library::application::mods::organizer_move::prepare_move_mods_to_object(
+            &pool,
+            MoveModsToObjectParams {
+                game_id: "game",
+                folder_paths: &[first, second],
+                target_object_id: "target",
+                target_subpath: None,
+                status: Some("disabled"),
+            },
+        )
+        .await
+        .expect_err("duplicate disabled destination in one batch must error");
+    assert!(err.to_string().contains("Duplicate move destination"));
 }

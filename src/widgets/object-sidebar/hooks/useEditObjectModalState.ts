@@ -1,5 +1,5 @@
-import { convertFileSrc } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { getFileUrl } from '@/shared/lib/utils';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FilterDef, ModFolder, ObjectSummary } from '@/entities/game-object';
 import { useActiveGame } from '@/entities/game';
@@ -162,18 +162,10 @@ export function useEditObjectModalState(
   const displayThumbnail = useMemo(() => {
     if (thumbnailAction === 'delete') return null;
     if (thumbnailAction === 'update' && selectedThumbnailPath) {
-      try {
-        return convertFileSrc(selectedThumbnailPath);
-      } catch {
-        return `asset://${selectedThumbnailPath}`;
-      }
+      return getFileUrl(selectedThumbnailPath) || null;
     }
     if (thumbnailAction === 'keep' && existingThumbnail) {
-      try {
-        return convertFileSrc(existingThumbnail);
-      } catch {
-        return `asset://${existingThumbnail}`;
-      }
+      return getFileUrl(existingThumbnail) || null;
     }
     return null;
   }, [thumbnailAction, selectedThumbnailPath, existingThumbnail]);

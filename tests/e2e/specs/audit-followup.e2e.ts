@@ -10,7 +10,7 @@ import {
 } from '../support/fixtures.js';
 import { seedGameAndOpenDashboard, gotoWorkspaceView } from '../support/app.js';
 import { createObject, reconcile, waitForWorkspaceCoreReady } from '../support/data.js';
-import { invokeInApp } from '../support/ipc.js';
+import { invokeInApp, invokeWithChannel } from '../support/ipc.js';
 import { waitForVisibleButton, waitForVisibleElement } from '../support/ui.js';
 import type { ImportBatch, ImportBatchReport } from '../../../src/shared/api/tauri/bindings.gen.js';
 
@@ -189,13 +189,9 @@ describe('Audit follow-up — native import and randomizer regressions', () => {
     });
     expect(report.moved).toBe(1);
     await waitForWorkspaceCoreReady(gameId);
-    expect(await listDir(path.join(game.modsPath, 'AuditA', 'Variants'))).toContain(
-      'DISABLED GridSource',
-    );
+    expect(await listDir(path.join(game.modsPath, 'AuditA', 'Variants'))).toContain('GridSource');
     expect(
-      await fs.stat(
-        path.join(game.modsPath, 'AuditA', 'Variants', 'DISABLED GridSource', 'mod.ini'),
-      ),
+      await fs.stat(path.join(game.modsPath, 'AuditA', 'Variants', 'GridSource', 'mod.ini')),
     ).toBeDefined();
   });
 
@@ -213,12 +209,22 @@ describe('Audit follow-up — native import and randomizer regressions', () => {
         sources: [{ path: source, sourceKind: 'folder' }],
       },
     });
-    await expect(invokeInApp('analyze_import_batch', { batchId: batch.id })).rejects.toThrow();
+    await expect(
+      invokeWithChannel(
+        'analyze_import_batch_with_options',
+        { input: { batchId: batch.id, password: null, unpackNested: true } },
+        'onProgress',
+      ),
+    ).rejects.toThrow();
     const failed = await invokeInApp<ImportBatch>('get_import_batch', { batchId: batch.id });
     expect(failed.status).toBe('partial');
     expect(failed.items[0].status).toBe('failed');
     await fs.unlink(rejectedFile);
-    const retried = await invokeInApp<ImportBatch>('analyze_import_batch', { batchId: batch.id });
+    const { value: retried } = await invokeWithChannel<ImportBatch>(
+      'analyze_import_batch_with_options',
+      { input: { batchId: batch.id, password: null, unpackNested: true } },
+      'onProgress',
+    );
     expect(retried.status).toBe('awaiting_review');
     expect(retried.items[0].status).not.toBe('failed');
     await invokeInApp('cancel_import_batch', { batchId: batch.id });

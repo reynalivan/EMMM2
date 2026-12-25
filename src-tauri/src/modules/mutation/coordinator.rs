@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crate::modules::mutation::journal::{OperationJournal, OperationPlan};
 use crate::modules::mutation::task_registry::TaskRegistry;
@@ -10,6 +11,7 @@ use crate::shared::errors::AppError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MutationExemption {
     CatalogProjection,
+    ColdStorage,
     CollectionMetadata,
     DuplicateIgnoreRules,
     ExternalToolLaunch,
@@ -51,10 +53,19 @@ struct IntentKey {
     target: IntentTarget,
 }
 
+/// Pruning only starts once the registry holds this many revision entries.
+const INTENT_PRUNE_THRESHOLD: usize = 4096;
+/// IPC reordering is measured in milliseconds; a key idle this long can no longer
+/// receive a stale request that still needs to be rejected.
+const INTENT_IDLE_TTL: Duration = Duration::from_secs(600);
+
 #[derive(Default)]
 struct IntentRegistry {
     revisions: HashMap<IntentKey, u64>,
     aliases: HashMap<IntentKey, IntentTarget>,
+    /// Keys held by a live `IntentAdmission`; these must never be evicted.
+    active: HashMap<IntentKey, usize>,
+    touched: HashMap<IntentKey, Instant>,
 }
 
 impl IntentKey {
@@ -76,6 +87,68 @@ fn location_key(path: &Path) -> String {
 }
 
 impl IntentRegistry {
+    fn retain_keys(&mut self, keys: &[IntentKey], now: Instant) {
+        for key in keys {
+            *self.active.entry(key.clone()).or_insert(0) += 1;
+            self.touched.insert(key.clone(), now);
+        }
+        if self.revisions.len() > INTENT_PRUNE_THRESHOLD {
+            self.prune_idle(now, INTENT_IDLE_TTL);
+        }
+    }
+
+    fn release_keys(&mut self, keys: &[IntentKey]) {
+        for key in keys {
+            let Some(count) = self.active.get_mut(key) else {
+                continue;
+            };
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.active.remove(key);
+            }
+        }
+    }
+
+    /// Drops idle high-water marks and the aliases that only pointed at them.
+    /// Keys with a live admission are kept: `is_current` treats a missing key as superseded.
+    fn prune_idle(&mut self, now: Instant, ttl: Duration) {
+        let active = &self.active;
+        let touched = &self.touched;
+        self.revisions.retain(|key, _| {
+            active.contains_key(key)
+                || touched
+                    .get(key)
+                    .is_none_or(|at| now.saturating_duration_since(*at) < ttl)
+        });
+        let revisions = &self.revisions;
+        self.touched.retain(|key, _| revisions.contains_key(key));
+        self.aliases.retain(|location, target| {
+            let key = IntentKey {
+                target: target.clone(),
+                ..location.clone()
+            };
+            revisions.contains_key(&key) || active.contains_key(&key)
+        });
+    }
+
+    fn resolve_with_identity(
+        &mut self,
+        game_id: &str,
+        source_epoch: Option<&str>,
+        target: IntentTarget,
+        path_identity: Option<String>,
+    ) -> IntentKey {
+        let location = IntentKey::new(game_id, source_epoch, target);
+        let target = path_identity
+            .map(|id| IntentTarget::ModPath(format!("identity:{id}")))
+            .or_else(|| self.aliases.get(&location).cloned())
+            .unwrap_or_else(|| location.target.clone());
+        if target != location.target {
+            self.aliases.insert(location.clone(), target.clone());
+        }
+        IntentKey { target, ..location }
+    }
+
     fn resolve(
         &mut self,
         game_id: &str,
@@ -88,15 +161,7 @@ impl IntentRegistry {
             }
             IntentTarget::ObjectId(_) => None,
         };
-        let location = IntentKey::new(game_id, source_epoch, target);
-        let target = path_identity
-            .map(|id| IntentTarget::ModPath(format!("identity:{id}")))
-            .or_else(|| self.aliases.get(&location).cloned())
-            .unwrap_or_else(|| location.target.clone());
-        if target != location.target {
-            self.aliases.insert(location.clone(), target.clone());
-        }
-        IntentKey { target, ..location }
+        self.resolve_with_identity(game_id, source_epoch, target, path_identity)
     }
 }
 
@@ -106,6 +171,12 @@ pub struct IntentAdmission {
     latest: Arc<Mutex<IntentRegistry>>,
     source_epoch: Option<String>,
     path_targets: HashMap<String, IntentKey>,
+}
+
+impl Drop for IntentAdmission {
+    fn drop(&mut self) {
+        crate::shared::sync::lock(&self.latest).release_keys(&self.keys);
+    }
 }
 
 impl IntentAdmission {
@@ -163,18 +234,20 @@ impl IntentAdmission {
         let Some(revision) = self.revision else {
             return true;
         };
+        if let Some(key) = self.path_targets.get(&location_key(path)) {
+            return crate::shared::sync::lock(&self.latest)
+                .revisions
+                .get(key)
+                .is_none_or(|latest| *latest <= revision);
+        }
+        let path_identity = crate::platform::fs::file_utils::filesystem_identity(path);
         let mut latest = crate::shared::sync::lock(&self.latest);
-        let key = self
-            .path_targets
-            .get(&location_key(path))
-            .cloned()
-            .unwrap_or_else(|| {
-                latest.resolve(
-                    game_id,
-                    self.source_epoch.as_deref(),
-                    IntentTarget::ModPath(path.to_string_lossy().into_owned()),
-                )
-            });
+        let key = latest.resolve_with_identity(
+            game_id,
+            self.source_epoch.as_deref(),
+            IntentTarget::ModPath(path.to_string_lossy().into_owned()),
+            path_identity,
+        );
         latest
             .revisions
             .get(&key)
@@ -344,6 +417,7 @@ impl MutationCoordinator {
                     .or_insert(revision);
             }
         }
+        latest.retain_keys(&keys, Instant::now());
         IntentAdmission {
             revision,
             keys,
@@ -454,11 +528,8 @@ impl MutationCoordinator {
                 ));
             }
         }
-        for id in operation_ids {
-            self.journal()?.mark_repaired_projection_committed(id)?;
-            self.journal()?.complete(id)?;
-        }
-        Ok(())
+        self.journal()?
+            .complete_repaired_disk_projection(operation_ids)
     }
 
     pub fn pending_toggle_disk_commit_ids(&self, game_id: &str) -> Result<Vec<String>, AppError> {
@@ -927,5 +998,115 @@ mod architecture_tests {
             "durable mutation architecture violations:\n{}",
             violations.join("\n")
         );
+    }
+}
+
+#[cfg(test)]
+mod intent_registry_pruning_tests {
+    use super::*;
+
+    fn object(id: &str) -> IntentTarget {
+        IntentTarget::ObjectId(id.to_string())
+    }
+
+    fn far_future() -> Instant {
+        Instant::now() + Duration::from_secs(3600)
+    }
+
+    fn registry_len(coordinator: &MutationCoordinator) -> (usize, usize, usize) {
+        let registry = crate::shared::sync::lock(&coordinator.latest_intents);
+        (
+            registry.revisions.len(),
+            registry.active.len(),
+            registry.touched.len(),
+        )
+    }
+
+    #[test]
+    fn live_admission_key_survives_pruning() {
+        let coordinator = MutationCoordinator::unconfigured();
+        let admission = coordinator.admit_intents("g", Some(5), [object("a")]);
+
+        crate::shared::sync::lock(&coordinator.latest_intents)
+            .prune_idle(far_future(), Duration::ZERO);
+
+        assert!(admission.is_current());
+        assert_eq!(registry_len(&coordinator), (1, 1, 1));
+    }
+
+    #[test]
+    fn idle_key_is_pruned_after_ttl_once_admission_drops() {
+        let coordinator = MutationCoordinator::unconfigured();
+        drop(coordinator.admit_intents("g", Some(5), [object("a")]));
+        assert_eq!(registry_len(&coordinator), (1, 0, 1));
+
+        crate::shared::sync::lock(&coordinator.latest_intents)
+            .prune_idle(far_future(), INTENT_IDLE_TTL);
+
+        assert_eq!(registry_len(&coordinator), (0, 0, 0));
+    }
+
+    #[test]
+    fn stale_request_inside_ttl_stays_superseded() {
+        let coordinator = MutationCoordinator::unconfigured();
+        drop(coordinator.admit_intents("g", Some(10), [object("a")]));
+
+        crate::shared::sync::lock(&coordinator.latest_intents)
+            .prune_idle(Instant::now(), INTENT_IDLE_TTL);
+
+        let stale = coordinator.admit_intents("g", Some(3), [object("a")]);
+        assert!(!stale.is_current());
+    }
+
+    #[test]
+    fn overlapping_admissions_release_independently() {
+        let coordinator = MutationCoordinator::unconfigured();
+        let first = coordinator.admit_intents("g", Some(1), [object("a")]);
+        let second = coordinator.admit_intents("g", Some(2), [object("a")]);
+        assert_eq!(registry_len(&coordinator).1, 1);
+        drop(first);
+        crate::shared::sync::lock(&coordinator.latest_intents)
+            .prune_idle(far_future(), Duration::ZERO);
+        assert!(second.is_current());
+        drop(second);
+        assert_eq!(registry_len(&coordinator).1, 0);
+    }
+
+    #[test]
+    fn aliases_follow_their_target_lifetime() {
+        let mut registry = IntentRegistry::default();
+        let target = IntentTarget::ModPath("p".to_string());
+        let key = registry.resolve_with_identity("g", None, target.clone(), Some("id1".into()));
+        assert_eq!(registry.aliases.len(), 1);
+
+        registry.revisions.insert(key.clone(), 1);
+        registry.touched.insert(key.clone(), Instant::now());
+        registry.prune_idle(Instant::now(), INTENT_IDLE_TTL);
+        assert_eq!(registry.aliases.len(), 1, "fresh target keeps its alias");
+
+        registry.prune_idle(far_future(), INTENT_IDLE_TTL);
+        assert!(registry.revisions.is_empty());
+        assert!(registry.aliases.is_empty(), "idle target drops its alias");
+    }
+
+    #[test]
+    fn exceeding_threshold_prunes_idle_keys_on_next_admission() {
+        let coordinator = MutationCoordinator::unconfigured();
+        {
+            let mut registry = crate::shared::sync::lock(&coordinator.latest_intents);
+            let long_ago = Instant::now()
+                .checked_sub(INTENT_IDLE_TTL * 2)
+                .unwrap_or_else(Instant::now);
+            for index in 0..=INTENT_PRUNE_THRESHOLD {
+                let key = IntentKey::new("g", None, object(&format!("old-{index}")));
+                registry.revisions.insert(key.clone(), 1);
+                registry.touched.insert(key, long_ago);
+            }
+        }
+
+        let admission = coordinator.admit_intents("g", Some(2), [object("fresh")]);
+
+        assert!(admission.is_current());
+        assert_eq!(registry_len(&coordinator), (1, 1, 1));
     }
 }

@@ -18,6 +18,22 @@ pub(super) struct NativeDownloadPublication {
     parent: crate::platform::fs::rename::PinnedDirectory,
 }
 
+fn map_native_publish_io_error(error: std::io::Error) -> BrowserError {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => {
+            BrowserError::Download("download.missing_staged_file".to_string())
+        }
+        std::io::ErrorKind::PermissionDenied => {
+            BrowserError::Download("download.file_locked".to_string())
+        }
+        _ => match error.raw_os_error() {
+            Some(5 | 32 | 33) => BrowserError::Download("download.file_locked".to_string()),
+            Some(39 | 112) => BrowserError::Download("download.disk_full".to_string()),
+            _ => error.into(),
+        },
+    }
+}
+
 impl NativeDownloadFile {
     pub(super) fn new(destination: &Path) -> Result<Self, BrowserError> {
         let parent = destination.parent().ok_or_else(|| {
@@ -57,7 +73,8 @@ impl NativeDownloadFile {
             .access_mode(DELETE | FILE_READ_ATTRIBUTES)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(&self.staging)?;
+            .open(&self.staging)
+            .map_err(map_native_publish_io_error)?;
         let metadata = file.metadata()?;
         if !metadata.is_file() || metadata.file_type().is_symlink() {
             return Err(BrowserError::Download(
@@ -68,7 +85,8 @@ impl NativeDownloadFile {
             .destination
             .file_name()
             .ok_or_else(|| BrowserError::Download("Download destination has no filename".into()))?;
-        crate::platform::fs::rename::rename_handle_into(&file, &parent, name)?;
+        crate::platform::fs::rename::rename_handle_into(&file, &parent, name)
+            .map_err(map_native_publish_io_error)?;
         Ok(NativeDownloadPublication { file, parent })
     }
 

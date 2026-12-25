@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::modules::workspace::application::scanner::watcher::ModWatchEvent;
+use crate::modules::workspace::api::scanner::watcher::ModWatchEvent;
 
 #[derive(Debug, Clone, Default)]
 pub struct WatcherRenameHints {
@@ -109,7 +109,7 @@ pub fn collect_rename_hints(mods_path: &Path, events: &[ModWatchEvent]) -> Watch
 #[cfg(test)]
 mod tests {
     use super::{collect_changed_paths, collect_rename_hints};
-    use crate::modules::workspace::application::scanner::watcher::ModWatchEvent;
+    use crate::modules::workspace::api::scanner::watcher::ModWatchEvent;
     use std::path::Path;
 
     #[cfg(windows)]

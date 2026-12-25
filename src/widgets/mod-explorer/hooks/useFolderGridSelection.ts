@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ModFolder } from '@/entities/game-object';
-import type { WorkspaceExplorerSelectionModel } from '@/entities/workspace';
+import type { WorkspaceExplorerNode, WorkspaceExplorerSelectionModel } from '@/entities/workspace';
 import {
   isWorkspaceExplorerPathSelected,
   workspaceExplorerSelectionCount,
@@ -15,6 +15,21 @@ import { normalizeWorkspacePath } from '@/features/workspace-runtime';
 import { openFolderConflictManagerDialog } from '@/features/workspace-runtime';
 
 const getFolderPath = (folder: ModFolder) => folder.path;
+
+function isNavigableExplorerItem(
+  item: ModFolder & Partial<Pick<WorkspaceExplorerNode, 'can_navigate' | 'display_mode'>>,
+): boolean {
+  if (!item.is_directory) {
+    return false;
+  }
+  if (item.display_mode === 'internal_assets' || item.node_type === 'InternalAssets') {
+    return false;
+  }
+  return (
+    item.can_navigate ??
+    (item.node_type === 'ContainerFolder' || item.node_type === 'VariantContainer')
+  );
+}
 
 interface UseFolderGridSelectionOptions {
   sortedFolders: ModFolder[];
@@ -109,13 +124,15 @@ export function useFolderGridSelection({
   }, [anchorId, selection, setAnchorId, sortedFolders, visiblePathKeys]);
 
   const selectionRef = useRef(selection);
-  selectionRef.current = selection;
   const sortedFoldersRef = useRef(sortedFolders);
-  sortedFoldersRef.current = sortedFolders;
   const selectedModPathRef = useRef(selectedModPath);
-  selectedModPathRef.current = selectedModPath;
   const getRangeRef = useRef(getRange);
-  getRangeRef.current = getRange;
+  useEffect(() => {
+    selectionRef.current = selection;
+    sortedFoldersRef.current = sortedFolders;
+    selectedModPathRef.current = selectedModPath;
+    getRangeRef.current = getRange;
+  }, [selection, sortedFolders, selectedModPath, getRange]);
 
   const handleActivateItem = useCallback(
     (path: string) => {
@@ -234,7 +251,9 @@ export function useFolderGridSelection({
     onNavigate: (item: ModFolder) => {
       if (item.conflict_group_id) {
         openFolderConflictManagerDialog(item.conflict_group_id);
-      } else {
+        return;
+      }
+      if (isNavigableExplorerItem(item)) {
         handleNavigate(item.folder_name);
       }
     },

@@ -1,22 +1,26 @@
 {
+  "title": "匹配向导",
+  "review_title": "检查匹配",
   "importing": "正在导入模组…",
   "result": {
     "success": "导入完成",
     "partial": "导入需要处理",
-    "review_remaining": "查看剩余项目"
+    "review_remaining": "查看剩余项目",
+    "imported_one": "已导入 {{count}} 个模组",
+    "imported_other": "已导入 {{count}} 个模组",
+    "skipped": "已跳过 {{count}} 个",
+    "collisions": "{{count}} 个名称冲突",
+    "pending": "{{count}} 个仍在收尾",
+    "failed": "{{count}} 个失败"
   },
-  "resume_import": "继续导入（{{count}} 项）",
-  "title": "匹配向导",
-  "review_title": "检查匹配",
-  "review_summary": "{{count}} 个模组 · {{ready}} 个继续 · {{skipped}} 个跳过 · {{errors}} 个错误",
   "search_placeholder": "搜索来源模组…",
   "no_filtered_items": "没有符合此筛选条件的导入项。",
+  "resume_import_one": "继续导入（{{count}} 个模组）",
+  "resume_import_other": "继续导入（{{count}} 个模组）",
   "classification_title": "设置已有模组对象",
   "classification_no_move": "在目录中查找对象，或自行设置其类型。模组文件夹不会被移动。",
   "classification_disable_after_apply": "应用后禁用文件夹",
   "classification_disable_help": "仅当您希望在设置完成后禁用这些模组时启用此项。",
-  "classification_after_category": "从目录中选择对象，或自行设置其类型。",
-  "classification_match_objects": "在目录中查找对象",
   "classification_apply": "应用更改",
   "classification_apply_selected": "应用更改 ({{count}})",
   "classification_confidence_tier": "匹配度 {{score}}% · {{tier}}",
@@ -44,13 +48,6 @@
     "review": "检查 {{count}} 个",
     "refresh_failed": "对象库已更新，但无法刷新导入匹配：{{error}}"
   },
-  "batch_summary": "{{count}} 个项目 · {{flow}}",
-  "flows": {
-    "auto_import": "自动导入",
-    "specific_import": "导入到指定目标",
-    "browser": "浏览器导入",
-    "ready_to_move": "准备移动"
-  },
   "analyzing": "正在检查来源并生成分类依据…",
   "checking_library": "正在检查对象库准备状态…",
   "refreshing_matches": "正在刷新导入匹配…",
@@ -66,10 +63,15 @@
   },
   "summary": {
     "label": "批次状态",
-    "items": "{{count}} 个模组",
-    "needs_review": "{{count}} 个待检查",
+    "single_needs_review": "1 个模组需要确认",
+    "items_one": "{{count}} 个模组",
+    "items_other": "{{count}} 个模组",
+    "needs_review_one": "{{count}} 个待检查",
+    "needs_review_other": "{{count}} 个待检查",
     "ready": "{{count}} 个已准备",
     "skipped": "{{count}} 个已跳过",
+    "errors_one": "{{count}} 个问题",
+    "errors_other": "{{count}} 个问题",
     "completed": "{{count}} 个已完成"
   },
   "bulk": {
@@ -118,7 +120,7 @@
     "category": "分类",
     "subcategory": "子分类",
     "optional": "可选",
-    "canonical": "标准对象",
+    "canonical": "目录匹配",
     "manual_target": "手动选择",
     "selected_target": "已选目标",
     "decision": "决定",
@@ -143,15 +145,14 @@
     "confirm": "已确认",
     "keep_specific_target": "保留目标",
     "reallocate": "重新分配",
-    "create_canonical": "创建标准对象",
+    "create_canonical": "新建条目",
     "keep_separate": "单独保留",
     "skip": "已跳过"
   },
-  "destination_hint": "选择建议的目标，或手动选择已有目标。",
   "columns": {
     "source": "来源模组",
     "category": "分类",
-    "canonical": "标准对象",
+    "canonical": "目录匹配",
     "destination": "目标",
     "confidence": "置信度 / 依据",
     "decision": "决定",
@@ -169,33 +170,39 @@
     "keep_separate": "另存为 {{name}}",
     "set_proceed": "设为继续",
     "set_skip": "设为跳过",
+    "skip_failed": "跳过 {{count}} 个失败项",
     "view_destination": "查看目标",
     "retry": "重新生成建议",
     "resume": "继续导入",
     "open": "在资源管理器中打开",
     "more": "更多操作",
-    "import": "导入 {{count}} 个项目"
+    "import_none": "导入",
+    "import_one": "导入 {{count}} 个模组",
+    "import_other": "导入 {{count}} 个模组"
   },
   "footer": {
     "finished": "此批次已完成。",
-    "resolve_first": "{{count}} 个待决定",
-    "ready": "{{count}} 个可导入",
-    "recovery": "{{count}} 个需要恢复元数据",
-    "no_items": "没有可导入项目"
+    "resolve_first_one": "请为 {{count}} 个模组选择导入或跳过",
+    "resolve_first_other": "请为 {{count}} 个模组选择导入或跳过",
+    "ready_one": "{{count}} 个模组可导入",
+    "ready_other": "{{count}} 个模组可导入",
+    "recovery_one": "{{count}} 个模组需要修复",
+    "recovery_other": "{{count}} 个模组需要修复",
+    "no_items": "没有可导入项目",
+    "relink_collections": "更新收藏集引用",
+    "relink_collections_hint": "将未锁定收藏集中指向旧模组的引用重新链接至本次导入的更新"
   },
-  "choose_existing": "选择已有目标…",
-  "specific_warning": "目标匹配度不足，需要明确确认",
-  "no_match": "没有标准匹配",
+  "no_match": "无目录匹配",
   "no_destination": "尚未选择目标",
   "target_comparison": {
     "already_installed": "已安装：所有来源文件的内容相同。",
     "target_has_additional_files": "目标包含 {{additional}} 个额外文件。请在导入前检查。",
     "same_name_different_content": "同名目标内容不同（{{changed}} 个已变更，{{missing}} 个缺失）。请在导入前检查。",
-    "incomplete": "无法完整验证现有目标。请在导入前检查。"
+    "incomplete": "无法完整验证现有目标。系统不会自动合并；请选择其他目标或另存此导入。"
   },
   "review_reasons": {
     "identity_needs_confirmation": "角色身份需要明确决定。",
-    "identity_no_match": "未找到可靠的角色身份。",
+    "identity_no_match": "未找到可靠的角色身份。请手动选择目标位置以继续。",
     "package_bundle": "包根目录可能相互依赖，因此会保留在一起。",
     "incomplete_inspection": "包检查不完整；请检查来源依据。",
     "utility_requires_destination": "工具包需要明确的目标位置。",
@@ -203,7 +210,7 @@
     "foreign_game_package": "此包似乎属于其他游戏。",
     "target_has_additional_files": "匹配的目标包含额外文件。",
     "target_name_conflict": "同名目标的内容不同。",
-    "target_comparison_incomplete": "无法安全比较现有目标。"
+    "target_comparison_incomplete": "无法安全比较现有目标。请选择其他目标或另存此导入。"
   },
   "content_kind": {
     "skin": "外观模组",
@@ -216,6 +223,12 @@
     "single": "单个包",
     "composite": "组合包",
     "bundle": "捆绑包"
+  },
+  "framework": {
+    "shared": "共享框架",
+    "shared_hint": "已被已安装模组引用 — 请保持启用作为共享库",
+    "candidate": "候选框架",
+    "candidate_hint": "包含共享 INI 命名空间/全局变量且无独立资产"
   },
   "diagnostics": {
     "root_too_deep": "模组根目录超过支持的搜索深度。请展开外层文件夹后重试。",
@@ -231,14 +244,14 @@
     "ini_decode_incomplete": "部分 INI 文件无法完整解码。请手动确认该包。"
   },
   "evidence": "依据",
-  "evidence_none": "没有匹配依据",
-  "match_column": "匹配",
   "import_as_column": "来源",
   "review": {
     "required": "需检查",
     "fix_source": "修复来源",
     "details": "详情 ({{count}})",
-    "duplicate": "重复"
+    "duplicate": "重复",
+    "more": "还有 {{count}} 项",
+    "less": "收起"
   },
   "source": {
     "identified": "识别为 {{name}} · {{score}}%",
@@ -247,48 +260,31 @@
     "duplicate_of": "与 {{name}} 重复；将跳过此项目",
     "edit_name": "编辑导入后的文件夹名称",
     "destination_preview": "将放置到：{{destination}}/{{name}}",
-    "source_unchanged": "来源压缩包或文件夹不会被修改"
+    "source_unchanged": "来源压缩包或文件夹不会被修改",
+    "open_folder": "打开文件夹"
   },
   "match_methods": {
-    "canonical_identity": "标准匹配",
+    "canonical_identity": "精确匹配",
     "exact_name": "名称一致",
     "exact_alias": "别名一致",
-    "name_substring": "名称包含",
-    "alias_substring": "别名包含",
-    "token_substring": "名称词元",
+    "name_substring": "按名称",
+    "alias_substring": "按别名",
+    "token_substring": "按名称",
     "fuzzy_name": "名称相近",
-    "no_name_match": "名称不匹配"
+    "no_name_match": "无匹配"
   },
   "match_tooltip": {
     "manual": "手动选择",
     "category_warning": "目标类型与检测到的来源类型不同",
     "score": "匹配分数"
   },
-  "evidence_sources": {
-    "deep_matcher": "内容分析",
-    "manual": "手动目标",
-    "other": "匹配信号"
-  },
-  "evidence_messages": {
-    "hash_overlap": "{{overlap}} 个相同哈希（{{unique}} 个唯一）",
-    "alias": "别名“{{value}}”完全匹配",
-    "name": "名称包含“{{value}}”",
-    "similarity": "名称相似度 {{percent}}%",
-    "deep_name": "在文件或文件夹名称中发现“{{value}}”",
-    "ini_section": "在 INI 节中发现“{{value}}”",
-    "ini_content": "在 INI 内容中发现“{{value}}”",
-    "ai_score": "AI 相关度 {{percent}}%",
-    "conflict": "{{count}} 个强信号冲突",
-    "substring": "在 {{source}} 中发现“{{value}}”",
-    "folder_name": "文件夹名称包含“{{value}}”",
-    "fuzzy_name": "文件夹名称类似“{{value}}”（{{percent}}%）",
-    "manual_selected": "已手动选择“{{name}}”"
-  },
   "result_summary": "已移动 {{moved}}，重新分配 {{reallocated}}，新建 {{created}}，跳过 {{skipped}}，冲突 {{collisions}}，元数据待处理 {{pending}}，失败 {{failed}}。",
   "errors": {
     "archive": {
       "dictionary_too_large": "此压缩包使用的压缩字典过大，无法安全解压。请使用标准设置重新压缩，或手动解压后导入文件夹。",
-      "unsupported_compression": "此压缩包使用了不支持的压缩设置。请使用标准 ZIP、7Z 或 RAR 设置重新压缩，或手动解压后导入文件夹。"
+      "unsupported_compression": "此压缩包使用了不支持的压缩设置。请使用标准 ZIP、7Z 或 RAR 设置重新压缩，或手动解压后导入文件夹。",
+      "password_required": "此压缩包需要密码。",
+      "password_incorrect": "压缩包密码不正确。"
     },
     "launch": "无法打开匹配向导：{{error}}",
     "update": "无法更新项目：{{error}}",

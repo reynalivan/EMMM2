@@ -12,20 +12,34 @@ pub(crate) mod test_support;
 
 use std::path::Path;
 
-use crate::modules::games::application::game::schema_loader;
-use crate::modules::matching::application::deep_matcher::analysis::content::{
+use crate::modules::games::api::game::schema_loader;
+use crate::modules::matching::api::deep_matcher::analysis::content::{
     IniTokenizationConfig, PreparedTokenFilters,
 };
-use crate::modules::matching::application::deep_matcher::{DbEntry, EntryKind, MasterDb};
+use crate::modules::matching::api::deep_matcher::{DbEntry, EntryKind, MasterDb};
 use crate::modules::workspace::application::scanner::master_db::asset_pack::CatalogPack;
-/// Load and parse the MasterDB JSON for a given game type from `resource_dir`.
+/// Load and parse the MasterDB JSON for a given game type from `app_data_dir`.
 pub fn load_master_db_entries(
     app_data_dir: &Path,
     game_type: i32,
 ) -> Result<Vec<DbEntry>, ScannerError> {
-    match CatalogPack::load(app_data_dir).and_then(|pack| pack.entries_for(game_type)) {
-        Ok(entries) => Ok(entries),
-        Err(error) if error.to_string().contains("not installed") => Ok(Vec::new()),
+    load_master_db_entries_with_pack_info(app_data_dir, game_type).map(|(_, entries)| entries)
+}
+
+pub(crate) fn load_master_db_entries_with_pack_info(
+    app_data_dir: &Path,
+    game_type: i32,
+) -> Result<(Option<PackIdentity>, Vec<DbEntry>), ScannerError> {
+    match CatalogPack::load(app_data_dir) {
+        Ok(pack) => {
+            let identity = PackIdentity {
+                id: pack.id().to_string(),
+                version: pack.version().to_string(),
+            };
+            let entries = pack.entries_for(game_type)?;
+            Ok((Some(identity), entries))
+        }
+        Err(error) if error.to_string().contains("not installed") => Ok((None, Vec::new())),
         Err(error) => Err(error),
     }
 }
@@ -101,27 +115,8 @@ pub fn fuzzy_score(query: &str, target: &str) -> f32 {
     lcs / (std::cmp::min(m, n) as f32)
 }
 
-/// Rewrite the entry's resource-relative thumbnail paths to absolute ones for
-/// the frontend. Applied only to entries that survive scoring.
-fn absolutize_thumbnails(mut entry: DbEntry, resource_dir: &Path) -> DbEntry {
-    if let Some(ref thumb) = entry.thumbnail_path {
-        if let Some(abs_path) = resource_dir.join(thumb).to_str() {
-            entry.thumbnail_path = Some(abs_path.to_string());
-        }
-    }
-    for skin in &mut entry.custom_skins {
-        if let Some(ref thumb) = skin.thumbnail_skin_path {
-            if let Some(abs_path) = resource_dir.join(thumb).to_str() {
-                skin.thumbnail_skin_path = Some(abs_path.to_string());
-            }
-        }
-    }
-    entry
-}
-
 pub fn search_master_db_service(
     db: &MasterDb,
-    resource_dir: &Path,
     query: &str,
     object_type: Option<&str>,
 ) -> Vec<SearchResultEntry> {
@@ -145,7 +140,7 @@ pub fn search_master_db_service(
         // custom_skins and hash_db, and most entries are discarded below.
         if query_lower.is_empty() {
             results.push(SearchResultEntry {
-                item: absolutize_thumbnails(entry.clone(), resource_dir),
+                item: entry.clone(),
                 score: 1.0,
             });
             continue;
@@ -191,7 +186,7 @@ pub fn search_master_db_service(
 
         if score >= fuzzy_threshold {
             results.push(SearchResultEntry {
-                item: absolutize_thumbnails(entry.clone(), resource_dir),
+                item: entry.clone(),
                 score,
             });
         }
@@ -209,7 +204,10 @@ pub fn search_master_db_service(
 
 mod cache;
 pub(crate) use cache::committed_object_removal;
-pub use cache::{get_cached, MasterDbCache};
+pub use cache::{
+    get_cached, get_cached_canonical, get_cached_with_pack_and_canonical,
+    get_cached_with_pack_info, MasterDbCache, PackIdentity,
+};
 pub(crate) mod asset_pack;
 pub use asset_pack::{CatalogKeyviewerEntry, CatalogPackRefreshResult, CatalogPackStatus};
 pub(crate) mod catalog_update;

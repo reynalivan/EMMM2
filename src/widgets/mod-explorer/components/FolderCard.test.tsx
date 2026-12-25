@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '../../../tests/testing/test-utils';
+import { render, screen, fireEvent, createEvent } from '../../../tests/testing/test-utils';
 import FolderCard from './FolderCard';
 import { beforeEach, vi, describe, it, expect } from 'vitest';
 import type { WorkspaceCapabilities, WorkspaceExplorerNode } from '@/entities/workspace';
@@ -7,12 +7,6 @@ import type { WorkspaceCapabilities, WorkspaceExplorerNode } from '@/entities/wo
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
   convertFileSrc: vi.fn((path) => `asset://${path}`),
-}));
-
-vi.mock('@tauri-apps/plugin-fs', () => ({
-  readFile: vi.fn(),
-  readDir: vi.fn(),
-  exists: vi.fn(),
 }));
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({
@@ -122,7 +116,7 @@ describe('FolderCard', () => {
     const typeIcon = screen.getByRole('img', { name: 'Mod Pack' });
     expect(typeIcon).toHaveClass('tooltip', 'z-50');
     expect(typeIcon).toHaveAttribute('data-tip', 'Mod Pack');
-    expect(document.querySelector('.aspect-square')?.contains(typeIcon)).toBe(false);
+    expect(document.querySelector('.aspect-\\[4\\/5\\]')?.contains(typeIcon)).toBe(false);
   });
 
   it('distinguishes active and selected cards', () => {
@@ -497,5 +491,118 @@ describe('FolderCard', () => {
     fireEvent.blur(input);
     expect(onRenameCancel).toHaveBeenCalledTimes(2);
     expect(onRenameSubmit).not.toHaveBeenCalled();
+  });
+
+  it('renders compact status badges and touch-accessible favorite/checkbox controls', () => {
+    const { rerender } = render(
+      <FolderCard
+        folder={mockFolder}
+        isSelected={false}
+        compact
+        hasUpdate
+        hasConflict
+        isLockedByParent
+        onNavigate={vi.fn()}
+        toggleSelection={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('img', { name: /shared hash/i })).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /update available/i })).not.toBeInTheDocument();
+    expect(screen.getByTitle('Favorite')).toHaveClass('opacity-100', 'sm:opacity-0');
+    expect(screen.getAllByRole('checkbox')[0]).toHaveClass('opacity-100', 'sm:opacity-0');
+
+    rerender(
+      <FolderCard
+        folder={mockFolder}
+        isSelected={false}
+        compact
+        hasUpdate
+        onNavigate={vi.fn()}
+        toggleSelection={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('img', { name: /update available/i })).toBeInTheDocument();
+
+    rerender(
+      <FolderCard
+        folder={{ ...mockFolder, warnings: ['Missing texture'] }}
+        isSelected={false}
+        compact
+        onNavigate={vi.fn()}
+        toggleSelection={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('img', { name: /corrupt/i })).toBeInTheDocument();
+  });
+
+  it('preserves URL drop highlight on dragLeave into a child and clears it when leaving the card', () => {
+    render(
+      <FolderCard
+        folder={mockFolder}
+        isSelected={false}
+        onNavigate={vi.fn()}
+        toggleSelection={vi.fn()}
+        onDropImageUrl={vi.fn()}
+      />,
+    );
+
+    const card = screen.getByRole('gridcell');
+    const title = screen.getByText('Test Mod');
+    fireEvent.dragOver(card, {
+      dataTransfer: { types: ['text/uri-list'], dropEffect: 'none' },
+    });
+    expect(card).toHaveAttribute('data-drop-target', 'true');
+
+    const childLeave = createEvent.dragLeave(card);
+    Object.defineProperty(childLeave, 'relatedTarget', { value: title });
+    fireEvent(card, childLeave);
+    expect(card).toHaveAttribute('data-drop-target', 'true');
+
+    const outsideLeave = createEvent.dragLeave(card);
+    Object.defineProperty(outsideLeave, 'relatedTarget', { value: document.body });
+    fireEvent(card, outsideLeave);
+    expect(card).not.toHaveAttribute('data-drop-target');
+  });
+
+  it('accepts only https dropped image URLs and ignores http/javascript URLs', () => {
+    const onDropImageUrl = vi.fn();
+    render(
+      <FolderCard
+        folder={mockFolder}
+        isSelected={false}
+        onNavigate={vi.fn()}
+        toggleSelection={vi.fn()}
+        onDropImageUrl={onDropImageUrl}
+      />,
+    );
+
+    const card = screen.getByRole('gridcell');
+    fireEvent.drop(card, {
+      dataTransfer: {
+        files: [],
+        getData: (type: string) => (type === 'text/uri-list' ? 'http://example.com/a.png' : ''),
+      },
+    });
+    fireEvent.drop(card, {
+      dataTransfer: {
+        files: [],
+        getData: (type: string) => (type === 'text/uri-list' ? 'javascript:alert(1)' : ''),
+      },
+    });
+    expect(onDropImageUrl).not.toHaveBeenCalled();
+
+    fireEvent.drop(card, {
+      dataTransfer: {
+        files: [],
+        getData: (type: string) =>
+          type === 'text/uri-list' ? 'https://images.gamebanana.com/cover.png' : '',
+      },
+    });
+    expect(onDropImageUrl).toHaveBeenCalledWith(
+      mockFolder.path,
+      mockFolder.name,
+      'https://images.gamebanana.com/cover.png',
+    );
   });
 });

@@ -9,6 +9,9 @@
     "clear_all": "Hapus",
     "filter_category": "Kategori: {{category}}",
     "filter_status": "Status: {{status}}",
+    "filter_has_updates": "Ada Pembaruan",
+    "filter_no_previews": "Tanpa Pratinjau",
+    "backfill_previews_link": "Backfill",
     "filter_meta": "{{label}}: {{value}}",
     "click_to_clear": "klik untuk menghapus",
     "click_to_remove": "klik untuk membuang"
@@ -19,6 +22,8 @@
     "status_all": "Semua",
     "status_active": "Aktif",
     "status_disabled": "Nonaktif",
+    "has_updates": "Ada Pembaruan",
+    "no_previews": "Tanpa Pratinjau",
     "all_types": "Semua Tipe",
     "clear_filter": "Hapus {{label}}",
     "clear_meta": "Hapus",
@@ -48,39 +53,27 @@
     "resolve": "Selesaikan",
     "disabled_overlay": "Nonaktif",
     "conflict_tooltip": "Konflik penamaan: versi aktif dan nonaktif keduanya ada",
+    "hash_conflict_tooltip": "Konflik aktif: berbagi hash shader/resource dengan mod aktif lain",
     "matched_alias": "Alias: {{alias}}",
     "badge_existing": "Ada",
     "badge_edited": "Diubah",
     "status_unmatched": "Tidak Cocok",
-    "empty_folder": "Folder kosong"
+    "empty_folder": "Folder kosong",
+    "updates_available_one": "{{count}} pembaruan mod tersedia",
+    "updates_available_other": "{{count}} pembaruan mod tersedia"
   },
   "context": {
     "edit_meta": "Ubah Metadata",
     "reveal_explorer": "Lihat di File Explorer",
-    "sync": {
-      "title": "Sinkronisasi dengan Database",
-      "subtitle": "Cocokkan file Anda dengan data game yang diidentifikasi",
-      "search_placeholder": "Cari karakter, senjata...",
-      "reset_match": "Kembalikan ke pencocokan asli",
-      "edit_manually": "Ubah Manual",
-      "apply_match": "Terapkan Kecocokan",
-      "apply_edited": "Terapkan Perubahan",
-      "comparison_header": "Perbandingan Field (klik nilai baru untuk mengubah)",
-      "no_match_found": "Tidak ada kecocokan ditemukan untuk {{name}} di database.",
-      "no_match_hint": "Anda dapat mengubah metadata secara manual sebagai gantinya.",
-      "matching_name": "Mencocokkan {{name}}...",
-      "toast": {
-        "complete": "Sinkronisasi selesai: {{moved}} diatur, {{skipped}} dilewati, {{duplicates}} duplikat",
-        "collisions": "{{count}} folder sudah ada di tujuan",
-        "details": "Detail",
-        "destination_exists": "Tujuan sudah ada: {{dest}}. Silakan ganti nama folder atau lewati.",
-        "commit_failed": "Gagal menerapkan: {{error}}"
-      }
-    },
     "unpin": "Lepas Sematan Objek",
     "pin_top": "Sematkan ke Atas",
     "enable": "Aktifkan",
     "disable": "Nonaktifkan",
+    "disable_all_mods": "Nonaktifkan Semua Mod di Folder",
+    "single_select_on": "Satu Pilihan: Aktif",
+    "single_select_off": "Satu Pilihan: Nonaktif",
+    "run_tool": "Jalankan Tool",
+    "run_tool_started": "Menjalankan {{name}}",
     "move_category": "Pindahkan Kategori...",
     "sync_db": "Sinkronkan dengan DB",
     "syncing": "Menyinkronkan...",
@@ -131,7 +124,7 @@
       "name_too_long": "Nama dapat memiliki maksimal 255 karakter.",
       "object_type_required": "Pilih tipe objek."
     },
-    "metadata": "Metadata",
+    "metadata": "Detail",
     "thumbnail": {
       "label": "Thumbnail",
       "alt": "Thumbnail terpilih",
@@ -140,13 +133,15 @@
       "remove": "Hapus",
       "url_placeholder": "URL gambar",
       "use_url": "Tambah",
+      "invalid_url": "Masukkan URL gambar HTTPS yang valid.",
       "no_clipboard_image": "Tidak ada gambar di clipboard.",
       "file_error": "Gagal memilih gambar: {{error}}",
       "paste_error": "Gagal menempel gambar: {{error}}"
     },
     "success_message": "Berhasil membuat \"{{name}}\".",
     "error_message": "Gagal membuat objek: {{error}}",
-    "submit": "Buat Objek"
+    "submit": "Buat Objek",
+    "error_generic": "Gagal membuat objek."
   },
   "edit_modal": {
     "title": "Ubah Objek",
@@ -192,6 +187,10 @@
       "delete_title": "Hapus thumbnail",
       "selected": "Thumbnail terpilih",
       "will_delete": "Thumbnail ini akan dihapus saat Anda menyimpan."
+    },
+    "error_message": "Gagal memperbarui objek: {{error}}",
+    "validation": {
+      "path_invalid": "Jalur folder tidak valid."
     }
   },
   "delete_dialog": {
@@ -202,16 +201,8 @@
     "message_object": "Hapus \"{{name}}\"? Folder dan isinya akan dipindahkan ke tempat sampah.",
     "title_mods": "Pindahkan Mod ke Tempat Sampah?",
     "message_mods": "\"{{name}}\" masih berisi {{count}} mod terpasang. Menghapus objek ini juga akan menghapus semua mod-nya secara permanen.",
-    "confirm_mods": "Hapus {{count}} Mod"
-  },
-  "auto_organize": {
-    "toast_none": "Tidak ditemukan folder mod pada objek yang dipilih.",
-    "toast_success": "Berhasil mengatur {{count}} mod secara otomatis.",
-    "toast_failed": "Gagal mengatur {{count}} mod.",
-    "toast_error": "Gagal mengatur otomatis: {{error}}",
-    "dialog_title": "Atur Otomatis Ketidakcocokan?",
-    "dialog_message": "Apakah Anda yakin ingin membiarkan sistem mengatur otomatis {{count}} folder? Ini akan memindahkannya ke Objek yang paling cocok.",
-    "confirm": "Atur Otomatis"
+    "confirm_mods": "Hapus {{count}} Mod",
+    "success_bulk": "{{name}} berhasil dihapus"
   },
   "classify_match": {
     "toast_none": "Pilih setidaknya satu objek untuk diklasifikasi dan dicocokkan."
@@ -230,6 +221,9 @@
     "enabled_other": "Berhasil mengaktifkan {{count}} objek",
     "disabled_one": "Berhasil menonaktifkan {{count}} objek",
     "disabled_other": "Berhasil menonaktifkan {{count}} objek",
+    "disabled_mods_one": "Berhasil menonaktifkan {{count}} mod di folder",
+    "disabled_mods_other": "Berhasil menonaktifkan {{count}} mod di folder",
+    "no_enabled_mods": "Tidak ada mod aktif untuk dinonaktifkan di folder ini",
     "mark_safe": "Menandai {{count}} objek sebagai Aman",
     "mark_unsafe": "Menandai {{count}} objek sebagai Tidak Aman",
     "tags_added": "Menambahkan {{count}} tag ke {{items}}",
@@ -244,17 +238,6 @@
     "remove_description": "Pilih tag yang ingin dihapus dari objek yang dipilih.",
     "empty": "Tidak ada tag untuk dihapus."
   },
-  "drop_confirm": {
-    "validating": "Memvalidasi target folder...",
-    "validating_description": "Memeriksa kecocokan objek terbaik untuk {{folderName}}.",
-    "skip_validation": "Lewati validasi",
-    "title": "Pindahkan Folder?",
-    "description": "Pindahkan folder ini ke {{targetName}}?",
-    "match_score": "Skor kecocokan: {{score}}%",
-    "suggested_target": "Target yang disarankan",
-    "move_anyway": "Tetap Pindahkan",
-    "move_to": "Pindahkan ke {{targetName}}"
-  },
   "auto_setup_modal": {
     "toast_partial": "Berhasil menambahkan {{successCount}} folder. {{failedCount}} gagal.",
     "toast_success": "Berhasil menambahkan {{count}} folder.",
@@ -268,9 +251,5 @@
     "no_results": "Tidak ada objek yang cocok dengan \"{{query}}\".",
     "no_thumbnail": "Tidak ada thumbnail",
     "add_selected": "Tambahkan yang Dipilih"
-  },
-  "folder_tooltip": {
-    "preview_alt": "Pratinjau folder",
-    "contents": "Isi"
   }
 }

@@ -1,5 +1,5 @@
 import { useState, useCallback, type KeyboardEvent } from 'react';
-import { isEditableKeyboardTarget } from '@/shared/lib/isEditableKeyboardTarget';
+import { isEditableKeyboardTarget } from '@/shared/lib/isEditableTarget';
 
 export interface FolderNavigationProps<T> {
   items: T[];

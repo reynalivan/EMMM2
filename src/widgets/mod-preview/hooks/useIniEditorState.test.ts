@@ -60,4 +60,53 @@ describe('useIniEditorState', () => {
     rerender({ activePath: 'E:/Mods/Char/ModB' });
     expect(result.current.hasUnsavedEditorChanges).toBe(false);
   });
+
+  it('preserves unsaved INI draft across enable/disable path rename when filesystemIdentity matches', async () => {
+    const documents = [doc];
+    const onWrite = vi.fn(async () => undefined);
+    const { result, rerender } = renderHook(
+      ({ activePath, selectedPath }: { activePath: string | null; selectedPath: string | null }) =>
+        useIniEditorState({
+          gameId: 'g-1',
+          activePath,
+          selectedPath,
+          filesystemIdentity: 'inode-1',
+          documents,
+          readVersion: 1,
+          onWrite,
+        }),
+      {
+        initialProps: {
+          activePath: 'E:/Mods/Char/ModA' as string | null,
+          selectedPath: 'E:/Mods/Char/ModA' as string | null,
+        },
+      },
+    );
+
+    const fieldId = result.current.keyBindSections[0]?.sections[0]?.fields[0]?.id;
+    expect(fieldId).toBeDefined();
+    act(() => result.current.updateEditorField(fieldId!, 'CTRL+['));
+    expect(result.current.hasUnsavedEditorChanges).toBe(true);
+
+    rerender({ activePath: null, selectedPath: 'E:/Mods/Char/DISABLED ModA' });
+    expect(result.current.hasUnsavedEditorChanges).toBe(true);
+    expect(result.current.draftByField[fieldId!]).toBe('CTRL+[');
+
+    rerender({
+      activePath: 'E:/Mods/Char/DISABLED ModA',
+      selectedPath: 'E:/Mods/Char/DISABLED ModA',
+    });
+    expect(result.current.hasUnsavedEditorChanges).toBe(true);
+    expect(result.current.draftByField[fieldId!]).toBe('CTRL+[');
+
+    await act(async () => {
+      expect(await result.current.saveEditor()).toBe(true);
+    });
+    expect(onWrite).toHaveBeenCalledWith(
+      expect.objectContaining({
+        folderPath: 'E:/Mods/Char/DISABLED ModA',
+        lineUpdates: [{ line_idx: 1, content: 'key = CTRL+[' }],
+      }),
+    );
+  });
 });

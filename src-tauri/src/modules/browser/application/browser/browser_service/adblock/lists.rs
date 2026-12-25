@@ -24,15 +24,15 @@ const FILTER_HOST: &str = "easylist.to";
 const MAX_FILTER_BYTES: usize = 5 * 1024 * 1024;
 pub(super) const UPDATE_INTERVAL_SECONDS: i64 = 7 * 24 * 60 * 60;
 const SETTING_ENABLED: &str = "adblock_enabled";
-const SETTING_LAST_SUCCESS: &str = "adblock_last_success_at";
+pub(super) const SETTING_LAST_SUCCESS: &str = "adblock_last_success_at";
 const SETTING_EASYLIST_ETAG: &str = "adblock_easylist_etag";
 const SETTING_EASYLIST_MODIFIED: &str = "adblock_easylist_last_modified";
 const SETTING_EASYLIST_FILE: &str = "adblock_easylist_file";
 const SETTING_EASYPRIVACY_ETAG: &str = "adblock_easyprivacy_etag";
 const SETTING_EASYPRIVACY_MODIFIED: &str = "adblock_easyprivacy_last_modified";
 const SETTING_EASYPRIVACY_FILE: &str = "adblock_easyprivacy_file";
-const MAX_BASE64_SELECTION_CHARS: usize = 1_000_000;
-const MAX_BASE64_DECODED_BYTES: usize = 750_000;
+const MAX_BASE64_SELECTION_CHARS: usize = 64_000;
+const MAX_BASE64_DECODED_BYTES: usize = 48_000;
 
 const BUNDLED_EASYLIST: &str = include_str!("../../../../../../../resources/adblock/easylist.txt");
 const BUNDLED_EASYPRIVACY: &str =
@@ -44,7 +44,10 @@ pub(super) fn decode_base64_text(selection: &str) -> Option<String> {
         if character.is_ascii_whitespace() {
             continue;
         }
-        if normalized.len().saturating_add(character.len_utf8()) > MAX_BASE64_SELECTION_CHARS {
+        if !matches!(character, 'A'..='Z' | 'a'..='z' | '0'..='9' | '+' | '/' | '-' | '_' | '=') {
+            return None;
+        }
+        if normalized.len().saturating_add(1) > MAX_BASE64_SELECTION_CHARS {
             return None;
         }
         normalized.push(character);
@@ -149,17 +152,23 @@ impl BrowserAdblockState {
             Some(Arc::new(engine));
 
         if update_is_due(db).await && !self.update_in_flight.swap(true, Ordering::AcqRel) {
+            struct UpdateFlagGuard<'a>(&'a AtomicBool);
+            impl Drop for UpdateFlagGuard<'_> {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::Release);
+                }
+            }
             let app = app.clone();
             let db = db.clone();
             tauri::async_runtime::spawn(async move {
                 let state = app.state::<BrowserAdblockState>();
+                let _flag_guard = UpdateFlagGuard(&state.update_in_flight);
                 if let Err(error) = update_filter_lists(state.inner(), &app, &db).await {
                     log::warn!(
                         "Discover ad-block list update failed; keeping the prior list: {error}"
                     );
                     let _ = app.emit("browser:adblock-update-failed", ());
                 }
-                state.update_in_flight.store(false, Ordering::Release);
             });
         }
 
@@ -248,6 +257,11 @@ async fn load_cached_lists(db: &SqlitePool, cache_dir: &Path) -> Option<(String,
         .ok()??;
     let easylist_path = safe_cache_file(cache_dir, &easylist_name)?;
     let easyprivacy_path = safe_cache_file(cache_dir, &easyprivacy_name)?;
+    let easylist_len = tokio::fs::metadata(&easylist_path).await.ok()?.len();
+    let easyprivacy_len = tokio::fs::metadata(&easyprivacy_path).await.ok()?.len();
+    if easylist_len > MAX_FILTER_BYTES as u64 || easyprivacy_len > MAX_FILTER_BYTES as u64 {
+        return None;
+    }
     let easylist = tokio::fs::read_to_string(easylist_path).await.ok()?;
     let easyprivacy = tokio::fs::read_to_string(easyprivacy_path).await.ok()?;
     validate_filter_body(&easylist).ok()?;
@@ -311,40 +325,58 @@ pub(super) async fn update_filter_lists(
     let previous_easyprivacy_file = browser::get_setting(db, SETTING_EASYPRIVACY_FILE).await?;
     let easylist_file = write_atomic_new_file(&cache_dir, "easylist", &next_easylist).await?;
     let easyprivacy_file =
-        write_atomic_new_file(&cache_dir, "easyprivacy", &next_easyprivacy).await?;
-    let mut transaction = db.begin().await?;
-    set_setting_in_transaction(&mut transaction, SETTING_EASYLIST_FILE, &easylist_file).await?;
-    set_setting_in_transaction(
-        &mut transaction,
-        SETTING_EASYPRIVACY_FILE,
-        &easyprivacy_file,
-    )
-    .await?;
-    if let Some(value) = easylist.etag.as_deref() {
-        set_setting_in_transaction(&mut transaction, SETTING_EASYLIST_ETAG, value).await?;
+        match write_atomic_new_file(&cache_dir, "easyprivacy", &next_easyprivacy).await {
+            Ok(file) => file,
+            Err(error) => {
+                let _ = tokio::fs::remove_file(cache_dir.join(&easylist_file)).await;
+                return Err(error);
+            }
+        };
+    let commit_result: Result<(), BrowserError> = async {
+        let mut transaction = db.begin().await?;
+        set_setting_in_transaction(&mut transaction, SETTING_EASYLIST_FILE, &easylist_file).await?;
+        set_setting_in_transaction(
+            &mut transaction,
+            SETTING_EASYPRIVACY_FILE,
+            &easyprivacy_file,
+        )
+        .await?;
+        if let Some(value) = easylist.etag.as_deref() {
+            set_setting_in_transaction(&mut transaction, SETTING_EASYLIST_ETAG, value).await?;
+        }
+        if let Some(value) = easylist.last_modified.as_deref() {
+            set_setting_in_transaction(&mut transaction, SETTING_EASYLIST_MODIFIED, value).await?;
+        }
+        if let Some(value) = easyprivacy.etag.as_deref() {
+            set_setting_in_transaction(&mut transaction, SETTING_EASYPRIVACY_ETAG, value).await?;
+        }
+        if let Some(value) = easyprivacy.last_modified.as_deref() {
+            set_setting_in_transaction(&mut transaction, SETTING_EASYPRIVACY_MODIFIED, value)
+                .await?;
+        }
+        set_setting_in_transaction(
+            &mut transaction,
+            SETTING_LAST_SUCCESS,
+            &chrono::Utc::now().timestamp().to_string(),
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(())
     }
-    if let Some(value) = easylist.last_modified.as_deref() {
-        set_setting_in_transaction(&mut transaction, SETTING_EASYLIST_MODIFIED, value).await?;
+    .await;
+    if let Err(error) = commit_result {
+        let _ = tokio::fs::remove_file(cache_dir.join(&easylist_file)).await;
+        let _ = tokio::fs::remove_file(cache_dir.join(&easyprivacy_file)).await;
+        return Err(error);
     }
-    if let Some(value) = easyprivacy.etag.as_deref() {
-        set_setting_in_transaction(&mut transaction, SETTING_EASYPRIVACY_ETAG, value).await?;
-    }
-    if let Some(value) = easyprivacy.last_modified.as_deref() {
-        set_setting_in_transaction(&mut transaction, SETTING_EASYPRIVACY_MODIFIED, value).await?;
-    }
-    set_setting_in_transaction(
-        &mut transaction,
-        SETTING_LAST_SUCCESS,
-        &chrono::Utc::now().timestamp().to_string(),
-    )
-    .await?;
-    transaction.commit().await?;
     for (previous, current_name) in [
         (previous_easylist_file, &easylist_file),
         (previous_easyprivacy_file, &easyprivacy_file),
     ] {
         if let Some(old_name) = previous.filter(|name| name != current_name) {
-            let _ = tokio::fs::remove_file(cache_dir.join(old_name)).await;
+            if let Some(safe_path) = safe_cache_file(&cache_dir, &old_name) {
+                let _ = tokio::fs::remove_file(safe_path).await;
+            }
         }
     }
     *state
@@ -386,11 +418,18 @@ async fn fetch_filter(
         .map_err(|error| BrowserError::InvalidUrl(format!("filter source: {error}")))?;
     validate_filter_source(&url)?;
 
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|error| BrowserError::Download(format!("build filter client: {error}")))?;
+    static FILTER_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = match FILTER_CLIENT.get() {
+        Some(client) => client,
+        None => {
+            let built = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .map_err(|error| BrowserError::Download(format!("build filter client: {error}")))?;
+            FILTER_CLIENT.get_or_init(|| built)
+        }
+    };
     let mut request = client.get(url);
     if let Some(etag) = etag {
         request = request.header(reqwest::header::IF_NONE_MATCH, etag);
@@ -456,7 +495,15 @@ async fn fetch_filter(
 }
 
 pub(super) fn validate_filter_source(url: &reqwest::Url) -> Result<(), BrowserError> {
-    if url.scheme() != "https" || url.host_str() != Some(FILTER_HOST) {
+    let valid_host = url.host_str().is_some_and(|host| {
+        crate::platform::net::normalize_host(host).eq_ignore_ascii_case(FILTER_HOST)
+    });
+    if url.scheme() != "https"
+        || !matches!(url.port(), None | Some(443))
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || !valid_host
+    {
         return Err(BrowserError::InvalidUrl(
             "filter source must be HTTPS on easylist.to".to_string(),
         ));

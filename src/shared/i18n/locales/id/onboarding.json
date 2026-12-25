@@ -17,7 +17,9 @@
       "options": {
         "en": "English",
         "id": "Bahasa Indonesia",
-        "zh": "中文"
+        "zh": "中文",
+        "ko": "한국어",
+        "ja": "日本語"
       }
     }
   },
@@ -94,15 +96,6 @@
     "progress_label": "Progres pengindeksan",
     "estimating": "Menghitung estimasi dari kecepatan scan…",
     "estimated_remaining": "Sekitar {{duration}} tersisa",
-    "phases": {
-      "discovering": "1/4 Mencari Folder",
-      "scanning": "2/4 Memindai Metadata",
-      "projecting": "3/4 Sinkronisasi Database",
-      "finalizing": "4/4 Finalisasi",
-      "completed": "Selesai",
-      "failed": "Gagal",
-      "starting": "Memulai mesin"
-    },
     "finishing_up": "Menyelesaikan proses",
     "first_game_not_ready": "{{game}} tidak dapat diindeks. Perbaiki masalahnya lalu coba lagi sebelum membuka dasbor.",
     "initializing": "Menginisialisasi workspace",

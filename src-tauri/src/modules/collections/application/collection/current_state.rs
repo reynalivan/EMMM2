@@ -7,7 +7,7 @@ use crate::modules::collections::adapters::sqlite as collection;
 use crate::modules::collections::domain::collection::{
     CollectionMod, CollectionObject, CollectionSummary,
 };
-use crate::modules::workspace::application::projected_state;
+use crate::modules::workspace::api::projected_state;
 use crate::shared::errors::CollectionError;
 use sqlx::SqlitePool;
 
@@ -24,6 +24,7 @@ pub async fn replace_collection_with_current_state(
             "Cannot replace an unsaved collection snapshot".to_string(),
         ));
     }
+    super::crud::ensure_unlocked(&collection)?;
 
     let mods_path = load_game_mods_path(pool, game_id).await?;
     let (mods, objects) = load_live_runtime_state(pool, game_id).await?;
@@ -76,11 +77,5 @@ pub async fn replace_collection_with_current_state(
     }
     tx.commit().await?;
 
-    let updated = require_collection(pool, &collection.id).await?;
-    let runtime = collection::runtime::get(pool, game_id).await?;
-    let active_id = runtime
-        .as_ref()
-        .and_then(|state| state.active_collection_id.as_deref());
-
-    Ok(collection::to_summary(&updated, active_id))
+    super::crud::load_collection_summary(pool, game_id, &collection.id).await
 }

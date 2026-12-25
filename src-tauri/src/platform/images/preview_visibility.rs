@@ -18,7 +18,7 @@ fn load_state(root: &Path) -> Result<VisibilityState, AppError> {
     let metadata = match std::fs::symlink_metadata(&state_path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(VisibilityState::default())
+            return Ok(VisibilityState::default());
         }
         Err(error) => return Err(error.into()),
     };
@@ -42,14 +42,7 @@ fn load_state(root: &Path) -> Result<VisibilityState, AppError> {
             let path = Path::new(value);
             value.is_empty()
                 || path.is_absolute()
-                || !path
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .is_some_and(|extension| {
-                        super::IMAGE_EXTENSIONS
-                            .iter()
-                            .any(|allowed| extension.eq_ignore_ascii_case(allowed))
-                    })
+                || !super::has_supported_image_extension(path)
                 || path
                     .components()
                     .any(|part| !matches!(part, Component::Normal(_)))
@@ -116,15 +109,7 @@ fn image_key_with_canonical_root(canonical_root: &Path, image: &Path) -> Result<
             "Preview image must be a regular file".to_string(),
         ));
     }
-    if !image
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            super::IMAGE_EXTENSIONS
-                .iter()
-                .any(|allowed| extension.eq_ignore_ascii_case(allowed))
-        })
-    {
+    if !super::has_supported_image_extension(&image) {
         return Err(AppError::Validation(
             "Preview visibility requires an image file".to_string(),
         ));
@@ -143,10 +128,8 @@ pub(crate) fn set_hidden(root: &Path, images: &[PathBuf], hide: bool) -> Result<
         if hide {
             state.managed_paths.insert(key.clone());
             state.hidden_paths.insert(key);
-        } else {
-            if state.hidden_paths.remove(&key) {
-                state.managed_paths.insert(key);
-            }
+        } else if state.hidden_paths.remove(&key) {
+            state.managed_paths.insert(key);
         }
     }
     if state.hidden_paths == previous.0 && state.managed_paths == previous.1 {

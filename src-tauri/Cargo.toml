@@ -1,9 +1,10 @@
 [package]
 name = "emmm"
-version = "2.0.2"
+version = "3.0.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
+license = "GPL-3.0-only"
 default-run = "emmm"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -18,8 +19,18 @@ devtools = ["tauri/devtools"]
 # The `_lib` suffix may seem redundant but it is necessary
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+# Desktop-only Tauri app: only `rlib` is needed (`staticlib`/`cdylib` are for mobile targets
+# and triple dev/test build output size on Windows).
 name = "emmm_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
+
+[[bin]]
+name = "emmm"
+path = "src/main.rs"
+
+[[bin]]
+name = "emmm-mcp"
+path = "src/bin/emmm-mcp.rs"
 
 [build-dependencies]
 embed-resource = "3.0.7"
@@ -28,7 +39,7 @@ tauri-build = { version = "~2.6.0", features = [] }
 [dependencies]
 # `with_webview` exposes native WebView2 handles, which are sensitive to Tauri
 # minor-version changes. Keep this aligned with the direct WebView2 binding below.
-tauri = { version = "~2.11.0", features = ["protocol-asset", "unstable"] }
+tauri = { version = "~2.11.0", features = ["protocol-asset", "unstable", "tray-icon"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -36,11 +47,12 @@ base64 = "0.22"
 serde_repr = "0.1.19"
 tauri-plugin-log = "~2.9.0"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros", "json"] }
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 tauri-plugin-dialog = "~2.7.3"
+tauri-plugin-notification = "2"
 uuid = { version = "1.22.0", features = ["v4"] }
+url = "2"
 thiserror = "2.0.18"
-anyhow = "1.0.101"
 log = "0.4.29"
 chrono = "0.4"
 specta = { version = "=2.0.0-rc.22", features = ["serde_json"] }
@@ -51,12 +63,18 @@ tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }
 # Epic 2: Scanner Core
 walkdir = "2"
 regex = "1"
+tree-sitter = "0.26"
+tree-sitter-migoto = "0.9.4"
 deunicode = "1"
 strsim = "0.11"
 blake3 = "1"
 sha2 = "0.10"
+md-5 = "0.10.6"
 rayon = "1"
-image = { version = "0.25", default-features = false, features = ["gif", "png", "jpeg", "webp"] }
+image = { version = "0.25", default-features = false, features = ["dds", "gif", "png", "jpeg", "webp"] }
+image_dds = { version = "0.7.2", default-features = false, features = ["ddsfile", "image", "encode"] }
+tiny-skia = "0.11"
+ab_glyph = "0.2"
 keyring = "4.2.0"
 secrecy = "0.10.3"
 
@@ -68,31 +86,57 @@ lru = "0.18.2"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 rand = "0.8"
 sysinfo = "0.33"
-reqwest = { version = "0.13.2", features = ["blocking", "json", "stream"] }
-fs_extra = "1.3.0"
+reqwest = { version = "0.13.2", features = ["blocking", "json", "stream", "gzip"] }
 urlencoding = "2.1.3"
 # Published updates use signed MSI/NSIS files, not legacy ZIP installer archives.
 tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls"] }
 encoding_rs = "0.8.35"
 tauri-plugin-global-shortcut = "2"
 futures-util = "0.3.32"
-enigo = "0.6"
 notify-debouncer-full = "0.7"
 trash = "5.2.6"
 file-id = "0.2.3"
 adblock = { version = "0.13.3", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 ed25519-dalek = "2.1"
 semver = "1"
+tauri-plugin-deep-link = "~2.4.0"
+zip = { version = "9", default-features = false, features = ["deflate-flate2", "bzip2", "zstd", "aes-crypto"] }
+
+# Dev/test storage tuning: keep panic line numbers while preventing multi-GB PDB and
+# incremental snapshot accumulation in `target/debug/`.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 2
+
+[profile.test]
+debug = "line-tables-only"
+incremental = false
+
+# Release tuning: thin LTO + single codegen unit shrink the binary and speed up hot paths.
+# `panic = "abort"` is intentionally NOT set: tokio isolates panics per task, so a single
+# failing command must not take down the whole app. `strip = "debuginfo"` keeps symbol
+# names so panic-hook backtraces in diagnostics stay readable.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
 
 [dev-dependencies]
 env_logger = "0.11.9"
 filetime = "0.2.27"
-zip = { version = "9", default-features = false, features = ["deflate-flate2", "bzip2", "zstd", "aes-crypto"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-single-instance = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+enigo = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_RestartManager", "Win32_Security", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_System_WindowsProgramming"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_RestartManager", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Console", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_System_WindowsProgramming"] }
 webview2-com = "0.38.2"
-windows = { version = "0.61", features = ["Win32_System_Com", "Win32_UI_Input_KeyboardAndMouse"] }
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Input_KeyboardAndMouse"] }

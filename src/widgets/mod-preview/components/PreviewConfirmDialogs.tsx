@@ -10,6 +10,7 @@ interface PreviewConfirmDialogsProps {
   confirmClearOpen: boolean;
   showUnsavedModal: boolean;
   isSaving: boolean;
+  hasValidationErrors?: boolean;
   modName?: string;
   categoryName?: string;
   changedIniFields: IniChange[];
@@ -28,6 +29,7 @@ export default function PreviewConfirmDialogs({
   confirmClearOpen,
   showUnsavedModal,
   isSaving,
+  hasValidationErrors = false,
   modName,
   categoryName,
   changedIniFields,
@@ -67,6 +69,7 @@ export default function PreviewConfirmDialogs({
       <UnsavedIniChangesModal
         open={showUnsavedModal}
         isSaving={isSaving}
+        hasValidationErrors={hasValidationErrors}
         modName={modName}
         categoryName={categoryName}
         changedIniFields={changedIniFields}

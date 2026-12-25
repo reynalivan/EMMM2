@@ -15,7 +15,9 @@ export function CrashRecoveryDialog() {
     void commands
       .getPendingCrashReport()
       .then(setReport)
-      .catch(() => undefined);
+      .catch((error) => {
+        console.warn('Failed to read pending crash report:', error);
+      });
   }, []);
 
   const discard = async () => {

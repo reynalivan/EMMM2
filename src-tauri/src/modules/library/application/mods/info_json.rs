@@ -33,6 +33,45 @@ where
     }
 }
 
+/// Normalized focal crop/zoom coordinates persisted non-destructively in `info.json`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, specta::Type)]
+pub struct ThumbnailCrop {
+    pub x: f32,
+    pub y: f32,
+    pub scale: f32,
+}
+
+impl ThumbnailCrop {
+    pub fn clamped(self) -> Self {
+        Self {
+            x: if self.x.is_finite() {
+                self.x.clamp(0.0, 1.0)
+            } else {
+                0.5
+            },
+            y: if self.y.is_finite() {
+                self.y.clamp(0.0, 1.0)
+            } else {
+                0.5
+            },
+            scale: if self.scale.is_finite() {
+                self.scale.clamp(1.0, 4.0)
+            } else {
+                1.0
+            },
+        }
+    }
+}
+
+/// Explicit tri-state NSFW override stored in `info.json`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum NsfwOverride {
+    Auto,
+    Sfw,
+    Nsfw,
+}
+
 /// The standard mod metadata structure stored in `info.json`.
 ///
 /// Matches the default template from Epic 4 cross-cutting requirements:
@@ -61,6 +100,18 @@ pub struct ModInfo {
     pub preset_name: Vec<String>,
     #[serde(default)]
     pub metadata: std::collections::HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub thumbnail_crop: Option<ThumbnailCrop>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub target_skin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub personal_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub nsfw_override: Option<NsfwOverride>,
 }
 
 fn default_author() -> String {
@@ -88,6 +139,10 @@ impl ModInfo {
             is_auto_sync: false,
             preset_name: Vec::new(),
             metadata: std::collections::HashMap::new(),
+            thumbnail_crop: None,
+            target_skin: None,
+            personal_note: None,
+            nsfw_override: None,
         }
     }
 }
@@ -105,12 +160,12 @@ fn default_info_for_folder(mod_path: &Path) -> Result<ModInfo, MetadataError> {
         .ok_or_else(|| MetadataError::Validation("Invalid folder path".to_string()))?
         .to_string_lossy();
     let clean_name =
-        crate::modules::workspace::domain::normalizer::normalize_display_name(&folder_name);
+        crate::modules::workspace::api::domain::normalizer::normalize_display_name(&folder_name);
 
     Ok(ModInfo::from_folder_name(&clean_name))
 }
 
-fn write_info_json(mod_path: &Path, info: &ModInfo) -> Result<(), MetadataError> {
+pub fn write_info_json(mod_path: &Path, info: &ModInfo) -> Result<(), MetadataError> {
     let json = serde_json::to_string_pretty(info)
         .map_err(|error| MetadataError::Validation(format!("Failed to serialize: {error}")))?;
     let info_path = mod_path.join("info.json");
@@ -177,6 +232,27 @@ pub struct ModInfoUpdate {
     pub preset_name_add: Option<Vec<String>>,
     pub preset_name_remove: Option<Vec<String>>,
     pub metadata: Option<std::collections::HashMap<String, String>>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub metadata_remove: Option<Vec<String>>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub thumbnail_crop: Option<ThumbnailCrop>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub clear_thumbnail_crop: Option<bool>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub target_skin: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub clear_target_skin: Option<bool>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub personal_note: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub nsfw_override: Option<NsfwOverride>,
 }
 
 fn apply_update(info: &mut ModInfo, update: &ModInfoUpdate) {
@@ -236,6 +312,37 @@ fn apply_update(info: &mut ModInfo, update: &ModInfoUpdate) {
     if let Some(ref metadata) = update.metadata {
         for (key, value) in metadata {
             info.metadata.insert(key.clone(), value.clone());
+        }
+    }
+    if let Some(ref remove_keys) = update.metadata_remove {
+        for key in remove_keys {
+            info.metadata.remove(key);
+        }
+    }
+    if update.clear_thumbnail_crop == Some(true) {
+        info.thumbnail_crop = None;
+    } else if let Some(crop) = update.thumbnail_crop {
+        info.thumbnail_crop = Some(crop.clamped());
+    }
+    if update.clear_target_skin == Some(true) {
+        info.target_skin = None;
+    } else if let Some(ref skin) = update.target_skin {
+        let trimmed = skin.trim();
+        info.target_skin = (!trimmed.is_empty()).then(|| trimmed.to_string());
+    }
+    if let Some(ref note) = update.personal_note {
+        let trimmed = note.trim();
+        info.personal_note = (!trimmed.is_empty()).then(|| trimmed.to_string());
+    }
+    if let Some(override_state) = update.nsfw_override {
+        info.nsfw_override = match override_state {
+            NsfwOverride::Auto => None,
+            other => Some(other),
+        };
+        match override_state {
+            NsfwOverride::Sfw => info.is_safe = true,
+            NsfwOverride::Nsfw => info.is_safe = false,
+            NsfwOverride::Auto => {}
         }
     }
 }

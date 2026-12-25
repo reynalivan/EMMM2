@@ -1,7 +1,5 @@
 use super::*;
-use crate::modules::games::adapters::sqlite::game::{
-    count_games, get_all_games, upsert_game, GameRow,
-};
+use crate::modules::games::api::sqlite::game::{count_games, get_all_games, upsert_game, GameRow};
 use sqlx::SqlitePool;
 
 async fn setup_pool() -> SqlitePool {
@@ -55,7 +53,7 @@ async fn test_reset_all_data() {
     let game = GameRow {
         id: "g1".into(),
         name: "Game 1".into(),
-        game_type: crate::modules::games::domain::models::GameType::Gimi,
+        game_type: crate::modules::games::api::domain::models::GameType::Gimi,
         path: "C:\\Game1".into(),
         mods_path: Some("C:\\Mods".into()),
         ready_to_move_path: None,
@@ -65,6 +63,7 @@ async fn test_reset_all_data() {
         launch_mode: "standalone".into(),
         xxmi_launcher_exe: None,
         launch_args: None,
+        pre_launch_json: None,
     };
     upsert_game(&pool, &game).await.unwrap();
     set_setting(&pool, "theme", "dark").await.unwrap();

@@ -3,6 +3,7 @@ import { convertFileSrc } from '@tauri-apps/api/core';
 import { useCustomTheme, useResolvedTheme } from '@/entities/settings';
 import { type CustomTheme } from '../../../../shared/api/tauri/bindings';
 import { BUILTIN_THEMES } from '@/shared/lib/themeOptions';
+import { sanitizeThemeCssValue } from './sanitizeThemeCss';
 
 /**
  * DynamicThemeInjector
@@ -43,29 +44,41 @@ export const DynamicThemeInjector: React.FC = () => {
   return null;
 };
 
+const SAFE_CSS_VAR_KEY_RE = /^[a-z0-9-]+$/i;
+
+function escapeThemeSelector(id: string): string {
+  return id.replace(/["\\]/g, '\\$&');
+}
+
 /**
  * Generates CSS variable overrides for a custom theme.
  * Reuses the same semantic variable names defined in App.css.
  */
 function generateThemeCss(theme: CustomTheme): string {
   const { id, config } = theme;
-  let css = `[data-theme="${id}"] {\n`;
+  let css = `[data-theme="${escapeThemeSelector(id)}"] {\n`;
 
   // Custom Color Overrides
   if (config.colors) {
     for (const [key, value] of Object.entries(config.colors)) {
-      css += `  --color-${key}: ${value};\n`;
+      if (!SAFE_CSS_VAR_KEY_RE.test(key)) continue;
+      const safeValue = sanitizeThemeCssValue(value);
+      if (safeValue) {
+        css += `  --color-${key}: ${safeValue};\n`;
+      }
     }
   }
 
   // Glass Overrides
   if (config.glass) {
-    if (config.glass.bg) css += `  --glass-bg: ${config.glass.bg};\n`;
-    if (config.glass.border) css += `  --glass-border: ${config.glass.border};\n`;
+    const safeBg = sanitizeThemeCssValue(config.glass.bg);
+    const safeBorder = sanitizeThemeCssValue(config.glass.border);
+    if (safeBg) css += `  --glass-bg: ${safeBg};\n`;
+    if (safeBorder) css += `  --glass-border: ${safeBorder};\n`;
   }
 
   // Default Glass behavior if missing
-  if (!config.glass?.bg) {
+  if (!sanitizeThemeCssValue(config.glass?.bg)) {
     // Fallback: semi-transparent base-100
     css += `  --glass-bg: color-mix(in srgb, var(--color-base-100) 40%, transparent);\n`;
   }
@@ -78,16 +91,24 @@ function generateThemeCss(theme: CustomTheme): string {
   }
 
   const { background } = config;
-  css += `  --theme-shell-dim-opacity: ${background.dim_opacity};\n`;
+  const safeDim = Number.isFinite(background.dim_opacity)
+    ? Math.max(0, Math.min(1, background.dim_opacity))
+    : 0;
+  css += `  --theme-shell-dim-opacity: ${safeDim};\n`;
   if (background.kind === 'image') {
-    css += `  --theme-shell-background-image: url("${convertFileSrc(background.value)}");\n`;
+    const imageUrl = convertFileSrc(background.value).replace(/["\\]/g, '');
+    css += `  --theme-shell-background-image: url("${imageUrl}");\n`;
     css += `  --theme-shell-background-color: var(--color-base-100);\n`;
   } else if (background.kind === 'gradient') {
-    css += `  --theme-shell-background-image: ${background.value};\n`;
+    const safeGradient = sanitizeThemeCssValue(background.value);
+    if (safeGradient) {
+      css += `  --theme-shell-background-image: ${safeGradient};\n`;
+    }
     css += `  --theme-shell-background-color: var(--color-base-100);\n`;
   } else {
+    const safeColor = sanitizeThemeCssValue(background.value) ?? 'var(--color-base-100)';
     css += `  --theme-shell-background-image: none;\n`;
-    css += `  --theme-shell-background-color: ${background.value};\n`;
+    css += `  --theme-shell-background-color: ${safeColor};\n`;
   }
 
   css += `}\n`;

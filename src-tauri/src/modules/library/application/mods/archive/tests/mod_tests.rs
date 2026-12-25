@@ -125,39 +125,11 @@ fn test_format_detection() {
     assert_eq!(ArchiveFormat::detect(Path::new("mod.txt")), None);
 }
 
-// Covers: US-2.1 Pre-Extraction Analysis (ZIP)
 #[test]
-fn test_analyze_zip_archive() {
-    let dir = TempDir::new().unwrap();
-    let zip_path = create_test_zip(
-        dir.path(),
-        "test.zip",
-        &[
-            ("config.ini", b"[TextureOverride]\nkey=val"),
-            ("texture.dds", b"binary data"),
-        ],
-    );
-
-    let analysis = analyze_archive(&zip_path).unwrap();
-    assert_eq!(analysis.format, ArchiveFormat::Zip);
-    assert_eq!(analysis.file_count, 2);
-    assert!(analysis.has_ini);
-}
-
-#[test]
-fn test_analyze_zip_single_root() {
-    let dir = TempDir::new().unwrap();
-    let zip_path = create_test_zip(
-        dir.path(),
-        "wrapped.zip",
-        &[
-            ("ModFolder/config.ini", b"[TextureOverride]\ndata"),
-            ("ModFolder/tex.dds", b"data"),
-        ],
-    );
-
-    let analysis = analyze_archive(&zip_path).unwrap();
-    assert_eq!(analysis.single_root_folder, Some("ModFolder".to_string()));
+fn test_unsupported_format() {
+    let error = extract_archive_to_staging(Path::new("file.tar.gz"), Path::new("unused-staging"))
+        .unwrap_err();
+    assert!(matches!(error, AppError::Validation(_)));
 }
 
 fn create_encrypted_zip(
@@ -259,11 +231,7 @@ fn staging_propagates_the_supplied_password_to_nested_archives() {
         .exists());
 }
 
-#[test]
-fn test_unsupported_format() {
-    let result = analyze_archive(Path::new("file.tar.gz"));
-    assert!(result.is_err());
-}
+// unsupported format tested above
 
 #[test]
 fn staging_extracts_flat_mod_without_mutating_the_source_archive() {
@@ -462,8 +430,6 @@ fn extracts_every_generated_configured_compression_method() {
         writer.write_all(b"[TextureOverride]\n").unwrap();
         writer.finish().unwrap();
 
-        let analysis = analyze_archive(&archive_path).unwrap();
-        assert_eq!(analysis.file_count, 1, "{method:?}");
         let destination = dir.path().join(format!("{method:?}-out"));
         let staged = extract_archive_to_staging(&archive_path, &destination).unwrap();
         assert_eq!(staged.files_extracted, 1, "{method:?}");
@@ -476,7 +442,7 @@ fn extracts_every_generated_configured_compression_method() {
 }
 
 #[test]
-fn aes_zip_is_detected_as_encrypted_and_reports_unsupported_crypto_cleanly() {
+fn aes_zip_reports_unsupported_crypto_cleanly() {
     let dir = TempDir::new().unwrap();
     let archive_path = dir.path().join("aes.zip");
     let file = fs::File::create(&archive_path).unwrap();
@@ -488,8 +454,6 @@ fn aes_zip_is_detected_as_encrypted_and_reports_unsupported_crypto_cleanly() {
     writer.write_all(b"[TextureOverride]\n").unwrap();
     writer.finish().unwrap();
 
-    let analysis = analyze_archive(&archive_path).unwrap();
-    assert!(analysis.is_encrypted);
     let destination = dir.path().join("aes-out");
     let error = extract_archive_to_staging_with_options(
         &archive_path,
@@ -501,11 +465,14 @@ fn aes_zip_is_detected_as_encrypted_and_reports_unsupported_crypto_cleanly() {
     )
     .unwrap_err();
 
-    assert!(matches!(
-        error,
-        AppError::Validation(ref message)
-            if message.contains("Encrypted archive is not supported by the bundled extractor")
-    ), "{error}");
+    assert!(
+        matches!(
+            error,
+            AppError::Validation(ref message)
+                if message.contains("Encrypted archive is not supported by the bundled extractor")
+        ),
+        "{error}"
+    );
     assert!(!destination.exists());
 }
 
@@ -565,7 +532,10 @@ fn staging_decodes_utf8_flagged_zip_names_as_utf8() {
     let zip_path = create_test_zip(
         dir.path(),
         "utf8-name.zip",
-        &[("é.dds", b"texture"), ("config.ini", b"[TextureOverride]\n")],
+        &[
+            ("é.dds", b"texture"),
+            ("config.ini", b"[TextureOverride]\n"),
+        ],
     );
     let staging_dir = dir.path().join("staging");
 
@@ -580,7 +550,10 @@ fn staging_decodes_unmarked_non_utf8_cp437_zip_names() {
     let zip_path = create_test_zip(
         dir.path(),
         "cp437-single-byte.zip",
-        &[("A.dds", b"texture"), ("config.ini", b"[TextureOverride]\n")],
+        &[
+            ("A.dds", b"texture"),
+            ("config.ini", b"[TextureOverride]\n"),
+        ],
     );
     let mut bytes = fs::read(&zip_path).unwrap();
     let placeholder = b"A.dds";

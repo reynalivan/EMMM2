@@ -29,6 +29,7 @@ export function useGameSwitch() {
         includeDashboard: true,
       }),
       'active',
+      { gameId },
     );
   };
 

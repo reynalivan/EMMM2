@@ -96,6 +96,7 @@ mod tests {
             xxmi_launcher_exe: None,
             launch_args: None,
             warnings: Vec::new(),
+            pre_launch: None,
         };
         let store = OnboardingIndexingSessionStore::new();
         let session = store

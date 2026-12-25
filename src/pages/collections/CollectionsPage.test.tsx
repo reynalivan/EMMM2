@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@/tests/testing/test-utils';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CollectionsPage from './CollectionsPage';
@@ -53,6 +53,7 @@ vi.mock('./hooks/useCollections', () => ({
         is_active: true,
         mod_count: 2,
         object_count: 1,
+        is_locked: false,
         updated_at: '2026-01-01',
       },
     ],
@@ -60,6 +61,8 @@ vi.mock('./hooks/useCollections', () => ({
   }),
   useDeleteCollection: () => ({ mutateAsync: mocks.deleteMutateAsync, isPending: false }),
   useUpdateCollection: () => ({ mutate: mocks.updateMutate, isPending: false }),
+  useSetCollectionLocked: () => ({ mutate: vi.fn(), isPending: false }),
+  useReplaceCollectionModMember: () => ({ mutate: vi.fn(), isPending: false }),
   useSaveCollectionChanges: () => ({
     mutateAsync: mocks.saveChangesMutateAsync,
     isPending: false,

@@ -9,7 +9,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { commands, sparse } from '@/shared/api/tauri/bindings';
 import { useActiveGame } from '@/entities/game';
 import { folderThumbnailInvalidationKeys } from '@/entities/mod';
-import { publishRuntimeDescriptor } from '@/shared/lib/queryRefresh';
+import { publishQueryScopes, publishRuntimeDescriptor } from '@/shared/lib/queryRefresh';
 import { applyRuntimeEffects } from '@/features/workspace-runtime/@x/mod-runtime';
 import {
   buildQueryInvalidationDescriptor,
@@ -18,6 +18,8 @@ import {
 import { ModInfoUpdate } from '@/entities/game-object';
 import { ConflictInfo } from '@/entities/workspace';
 import { useAppStore } from '@/app/store';
+import { formatAppError } from '@/shared/lib/appError';
+import { toast } from '@/shared/ui/toast';
 import { applyRuntimePathInvalidationMutationResult } from '@/features/workspace-runtime/@x/mod-runtime';
 import { notifyCommittedMutationSyncWarning } from '@/shared/lib/committedMutationWarning';
 
@@ -27,6 +29,11 @@ const activeModConflictKeys = {
   ignoredGroups: (gameId: string | undefined) =>
     [...activeModConflictKeys.all, 'ignored-groups', gameId] as const,
 };
+
+function isSameActiveGame(gameId: string, startedActiveGameId?: string | null): boolean {
+  const current = useAppStore.getState().activeGameId;
+  return current === gameId || (current === null && startedActiveGameId == null);
+}
 
 // ── Trash ───────────────────────────────────────────────────────
 
@@ -40,7 +47,11 @@ export function useUpdateModCategory() {
   return useMutation({
     mutationFn: (params: { gameId: string; folderPath: string; category: string }) =>
       commands.setModCategory(params.gameId, params.folderPath, params.category),
-    onSuccess: () => {
+    onMutate: () => ({ startedActiveGameId: useAppStore.getState().activeGameId }),
+    onSuccess: (_data, variables, context) => {
+      if (!isSameActiveGame(variables.gameId, context?.startedActiveGameId)) {
+        return;
+      }
       void publishRuntimeDescriptor(
         queryClient,
         buildRuntimeMutationDescriptor('folderMetadataPreview'),
@@ -57,12 +68,48 @@ export function useUpdateModThumbnail() {
   return useMutation({
     mutationFn: (params: { gameId: string; folderPath: string; sourcePath: string }) =>
       commands.updateModThumbnail(params.gameId, params.folderPath, params.sourcePath),
-    onSuccess: async (_data, variables) => {
+    onMutate: () => ({ startedActiveGameId: useAppStore.getState().activeGameId }),
+    onSuccess: async (_data, variables, context) => {
+      if (!isSameActiveGame(variables.gameId, context?.startedActiveGameId)) {
+        return;
+      }
       const descriptor = buildQueryInvalidationDescriptor(
-        [...folderThumbnailInvalidationKeys(variables.folderPath)],
+        [...folderThumbnailInvalidationKeys(variables.folderPath, variables.gameId)],
         [],
       );
       applyRuntimeEffects(queryClient, descriptor);
+    },
+  });
+}
+
+/** Hook to import a remote HTTPS image URL as a mod preview/cover. */
+export function useImportModPreviewFromUrl() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (params: {
+      gameId: string;
+      folderPath: string;
+      objectName: string;
+      imageUrl: string;
+    }) =>
+      commands.importModPreviewFromUrl(
+        params.gameId,
+        params.folderPath,
+        params.objectName,
+        params.imageUrl,
+      ),
+    onMutate: () => ({ startedActiveGameId: useAppStore.getState().activeGameId }),
+    onSuccess: async (_data, variables, context) => {
+      if (!isSameActiveGame(variables.gameId, context?.startedActiveGameId)) {
+        return;
+      }
+      const descriptor = buildQueryInvalidationDescriptor(
+        [...folderThumbnailInvalidationKeys(variables.folderPath, variables.gameId)],
+        [],
+      );
+      applyRuntimeEffects(queryClient, descriptor);
+      void publishQueryScopes(queryClient, ['previewDetails', 'workspaceViewModel'], 'active');
     },
   });
 }
@@ -74,7 +121,11 @@ export function useToggleModSafe() {
   return useMutation({
     mutationFn: (params: { gameId: string; folderPath: string; safe: boolean }) =>
       commands.toggleModSafe(params.gameId, params.folderPath, params.safe),
-    onSuccess: async (result, variables) => {
+    onMutate: () => ({ startedActiveGameId: useAppStore.getState().activeGameId }),
+    onSuccess: async (result, variables, context) => {
+      if (!isSameActiveGame(variables.gameId, context?.startedActiveGameId)) {
+        return;
+      }
       // If it was selected, clear the selection pane as well
       const appStore = useAppStore.getState();
       if (appStore.gridSelection?.has(variables.folderPath)) {
@@ -89,6 +140,12 @@ export function useToggleModSafe() {
       );
       notifyCommittedMutationSyncWarning(result);
     },
+    onError: (error, variables, context) => {
+      if (!isSameActiveGame(variables.gameId, context?.startedActiveGameId)) {
+        return;
+      }
+      toast.error(formatAppError(error));
+    },
   });
 }
 
@@ -100,9 +157,13 @@ export function useDeleteModThumbnail() {
     mutationFn: async (params: { gameId: string; folderPath: string }) => {
       await commands.deleteModThumbnail(params.gameId, params.folderPath);
     },
-    onSuccess: async (_data, variables) => {
+    onMutate: () => ({ startedActiveGameId: useAppStore.getState().activeGameId }),
+    onSuccess: async (_data, variables, context) => {
+      if (!isSameActiveGame(variables.gameId, context?.startedActiveGameId)) {
+        return;
+      }
       const descriptor = buildQueryInvalidationDescriptor(
-        [...folderThumbnailInvalidationKeys(variables.folderPath)],
+        [...folderThumbnailInvalidationKeys(variables.folderPath, variables.gameId)],
         [],
       );
       applyRuntimeEffects(queryClient, descriptor);
@@ -117,9 +178,13 @@ export function usePasteThumbnail() {
   return useMutation({
     mutationFn: (params: { gameId: string; folderPath: string; imageData: number[] }) =>
       commands.pasteThumbnail(params.gameId, params.folderPath, params.imageData),
-    onSuccess: async (_data, variables) => {
+    onMutate: () => ({ startedActiveGameId: useAppStore.getState().activeGameId }),
+    onSuccess: async (_data, variables, context) => {
+      if (!isSameActiveGame(variables.gameId, context?.startedActiveGameId)) {
+        return;
+      }
       const descriptor = buildQueryInvalidationDescriptor(
-        [...folderThumbnailInvalidationKeys(variables.folderPath)],
+        [...folderThumbnailInvalidationKeys(variables.folderPath, variables.gameId)],
         [],
       );
       applyRuntimeEffects(queryClient, descriptor);
@@ -135,7 +200,11 @@ export function useUpdateModInfo() {
   return useMutation({
     mutationFn: (params: { gameId: string; folderPath: string; update: ModInfoUpdate }) =>
       commands.updateModInfo(params.gameId, params.folderPath, sparse(params.update)),
-    onSuccess: async () => {
+    onMutate: () => ({ startedActiveGameId: useAppStore.getState().activeGameId }),
+    onSuccess: async (_data, variables, context) => {
+      if (!isSameActiveGame(variables.gameId, context?.startedActiveGameId)) {
+        return;
+      }
       await publishRuntimeDescriptor(
         queryClient,
         buildRuntimeMutationDescriptor('folderMetadataPreview'),
@@ -151,20 +220,22 @@ export function useUpdateModInfo() {
  * Hook to get all active conflicts for the current game.
  * Covers: US-5.7
  */
-export function useActiveConflicts() {
+export function useActiveConflicts(options?: { enabled?: boolean }) {
   const { activeGame } = useActiveGame();
+  const enabled = options?.enabled ?? true;
 
   return useQuery<ConflictInfo[]>({
     queryKey: activeModConflictKeys.conflicts(activeGame?.id),
     queryFn: () =>
       activeGame?.id ? commands.getActiveModConflicts(activeGame.id) : Promise.resolve([]),
-    enabled: !!activeGame?.id,
+    enabled: Boolean(activeGame?.id) && enabled,
     staleTime: 60_000, // Conflicts rarely change — watcher invalidates on toggle
   });
 }
 
-export function useIgnoredActiveModConflictGroupKeys() {
+export function useIgnoredActiveModConflictGroupKeys(options?: { enabled?: boolean }) {
   const { activeGame } = useActiveGame();
+  const enabled = options?.enabled ?? true;
 
   return useQuery<string[]>({
     queryKey: activeModConflictKeys.ignoredGroups(activeGame?.id),
@@ -172,7 +243,7 @@ export function useIgnoredActiveModConflictGroupKeys() {
       activeGame?.id
         ? commands.listIgnoredActiveModConflictGroupKeys(activeGame.id)
         : Promise.resolve([]),
-    enabled: !!activeGame?.id,
+    enabled: Boolean(activeGame?.id) && enabled,
     staleTime: 60_000,
   });
 }
@@ -187,7 +258,11 @@ export function useSetActiveModConflictGroupsIgnored() {
         params.modPathGroups,
         params.ignored,
       ),
-    onSuccess: (_result, variables) => {
+    onMutate: () => ({ startedActiveGameId: useAppStore.getState().activeGameId }),
+    onSuccess: (_result, variables, context) => {
+      if (!isSameActiveGame(variables.gameId, context?.startedActiveGameId)) {
+        return;
+      }
       const descriptor = buildQueryInvalidationDescriptor(
         [activeModConflictKeys.ignoredGroups(variables.gameId)],
         [],

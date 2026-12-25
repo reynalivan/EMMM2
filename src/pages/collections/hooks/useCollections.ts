@@ -11,9 +11,10 @@
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { useAppStore } from '@/app/store';
 import { toast } from '@/shared/ui/toast';
 import { collectionKeys } from '@/entities/collection';
-import { commands } from '../../../shared/api/tauri/bindings';
+import { commands, type CollectionSwapLockMode } from '../../../shared/api/tauri/bindings';
 import { extractMissingModsPayload, formatAppError } from '../../../shared/lib/appError';
 import {
   cancelRuntimeDescriptorQueries,
@@ -22,6 +23,7 @@ import {
 import {
   buildRuntimeMutationDescriptor,
   buildWorkspacePathRewritesDescriptor,
+  notifyFolderConflictMutationError,
 } from '@/features/workspace-runtime';
 import { mergeRuntimeEffectDescriptors } from '@/features/workspace-runtime';
 import { applyRuntimeEffects } from '@/features/workspace-runtime';
@@ -56,14 +58,19 @@ function toastMutationError(err: unknown): void {
   toast.error(formatAppError(err));
 }
 
+function isSameActiveGame(gameId: string): boolean {
+  return useAppStore.getState().activeGameId === gameId;
+}
+
 // ── Query Hooks ────────────────────────────────────────────────────────────
 
 /** List all named collection presets for the current game. */
-export function useCollections(gameId: string | null) {
+export function useCollections(gameId: string | null, options?: { enabled?: boolean }) {
+  const enabled = options?.enabled ?? true;
   return useQuery<CollectionSummary[]>({
     queryKey: collectionKeys.list(gameId ?? ''),
     queryFn: () => commands.listCollections(gameId ?? ''),
-    enabled: !!gameId,
+    enabled: Boolean(gameId) && enabled,
     staleTime: 10_000,
   });
 }
@@ -109,7 +116,8 @@ export function useCreateCollection() {
       sourceCollectionId?: string | null;
     }) => commands.createCollection(gameId, name, saveMode ?? null, sourceCollectionId ?? null),
 
-    onSuccess: async (result: CollectionSummary) => {
+    onSuccess: async (result: CollectionSummary, variables) => {
+      if (!isSameActiveGame(variables.gameId)) return;
       await publishCollectionMutation(
         queryClient,
         buildRuntimeMutationDescriptor('collectionsCatalog'),
@@ -128,9 +136,12 @@ export function useApplyProgress(gameId: string | null, enabled: boolean) {
     enabled: !!gameId && enabled,
     staleTime: 0,
     refetchInterval: (query) => {
+      if (query.state.status === 'error') {
+        return false;
+      }
       const snapshot = query.state.data;
       if (!snapshot) {
-        return 300;
+        return query.state.dataUpdateCount >= 10 ? false : 300;
       }
 
       if (snapshot.phase === 'done' || snapshot.phase === 'failed') {
@@ -148,10 +159,29 @@ export function useUpdateCollection() {
   const { t } = useTranslation('collections');
 
   return useMutation({
-    mutationFn: ({ gameId, id, name }: { gameId: string; id: string; name?: string }) =>
-      commands.updateCollection(gameId, id, name ?? null),
+    mutationFn: ({
+      gameId,
+      id,
+      name,
+      syncIniPreferences,
+      swaplockMode,
+    }: {
+      gameId: string;
+      id: string;
+      name?: string;
+      syncIniPreferences?: boolean | null;
+      swaplockMode?: CollectionSwapLockMode | null;
+    }) =>
+      commands.updateCollection(
+        gameId,
+        id,
+        name ?? null,
+        syncIniPreferences ?? null,
+        swaplockMode ?? null,
+      ),
 
-    onSuccess: async (result: CollectionSummary) => {
+    onSuccess: async (result: CollectionSummary, variables) => {
+      if (!isSameActiveGame(variables.gameId)) return;
       await publishCollectionMutation(
         queryClient,
         buildRuntimeMutationDescriptor('collectionsOnly'),
@@ -163,16 +193,74 @@ export function useUpdateCollection() {
   });
 }
 
+export function useSetCollectionLocked() {
+  const queryClient = useQueryClient();
+  const { t } = useTranslation('collections');
+  return useMutation({
+    mutationFn: ({
+      gameId,
+      collectionId,
+      isLocked,
+    }: {
+      gameId: string;
+      collectionId: string;
+      isLocked: boolean;
+    }) => commands.setCollectionLocked(gameId, collectionId, isLocked),
+    onSuccess: async (result: CollectionSummary, variables) => {
+      if (!isSameActiveGame(variables.gameId)) return;
+      await publishCollectionMutation(
+        queryClient,
+        buildRuntimeMutationDescriptor('collectionsOnly'),
+      );
+      toast.success(
+        result.is_locked
+          ? t('preview.toast_locked', 'Collection locked (read-only)')
+          : t('preview.toast_unlocked', 'Collection unlocked'),
+      );
+    },
+    onError: toastMutationError,
+  });
+}
+
+export function useReplaceCollectionModMember() {
+  const queryClient = useQueryClient();
+  const { t } = useTranslation('collections');
+  return useMutation({
+    mutationFn: ({
+      gameId,
+      collectionId,
+      oldModPath,
+      newModId,
+    }: {
+      gameId: string;
+      collectionId: string;
+      oldModPath: string;
+      newModId: string;
+    }) => commands.replaceCollectionModMember(gameId, collectionId, oldModPath, newModId),
+    onSuccess: async (_result: CollectionSummary, variables) => {
+      if (!isSameActiveGame(variables.gameId)) return;
+      await publishCollectionMutation(
+        queryClient,
+        buildRuntimeMutationDescriptor('collectionsState'),
+      );
+      toast.success(t('preview.toast_replaced_member', 'Replaced missing mod in collection'));
+    },
+    onError: toastMutationError,
+  });
+}
+
 /** Replace an existing named collection with the current live runtime state. */
 export function useReplaceCollectionWithCurrentState() {
   const queryClient = useQueryClient();
   const { t } = useTranslation('collections');
 
   return useMutation({
+    scope: { id: 'collection-write' },
     mutationFn: ({ gameId, collectionId }: { gameId: string; collectionId: string }) =>
       commands.replaceCollectionWithCurrentState(gameId, collectionId),
 
-    onSuccess: async (result: CollectionSummary) => {
+    onSuccess: async (result: CollectionSummary, variables) => {
+      if (!isSameActiveGame(variables.gameId)) return;
       await publishCollectionMutation(
         queryClient,
         buildRuntimeMutationDescriptor('collectionsState'),
@@ -189,6 +277,7 @@ export function useSaveCollectionChanges() {
   const { t } = useTranslation('collections');
 
   return useMutation({
+    scope: { id: 'collection-write' },
     mutationFn: ({
       gameId,
       collectionId,
@@ -198,7 +287,8 @@ export function useSaveCollectionChanges() {
       collectionId: string;
       confirmRemoveMissing: boolean;
     }) => commands.saveCollectionChanges(gameId, collectionId, confirmRemoveMissing),
-    onSuccess: async (result: CollectionSummary) => {
+    onSuccess: async (result: CollectionSummary, variables) => {
+      if (!isSameActiveGame(variables.gameId)) return;
       await publishCollectionMutation(
         queryClient,
         buildRuntimeMutationDescriptor('collectionsState'),
@@ -215,8 +305,10 @@ export function useRestoreLastChanges() {
   const queryClient = useQueryClient();
   const { t } = useTranslation('collections');
   return useMutation({
+    scope: { id: 'collection-write' },
     mutationFn: (gameId: string) => commands.restoreLastChanges(gameId),
-    onSuccess: async (result: ApplyResult) => {
+    onSuccess: async (result: ApplyResult, gameId) => {
+      if (!isSameActiveGame(gameId)) return;
       notifyCommittedMutationSyncWarning(result);
       await publishCollectionMutation(
         queryClient,
@@ -236,7 +328,8 @@ export function useClearLastChanges() {
   const { t } = useTranslation('collections');
   return useMutation({
     mutationFn: (gameId: string) => commands.clearLastChanges(gameId),
-    onSuccess: async () => {
+    onSuccess: async (_, gameId) => {
+      if (!isSameActiveGame(gameId)) return;
       await publishCollectionMutation(
         queryClient,
         buildRuntimeMutationDescriptor('collectionsState'),
@@ -253,10 +346,11 @@ export function useDeleteCollection() {
   const { t } = useTranslation('collections');
 
   return useMutation({
-    mutationFn: ({ gameId: _gameId, id }: { gameId: string; id: string }) =>
-      commands.deleteCollection(id),
+    mutationFn: ({ gameId, id }: { gameId: string; id: string }) =>
+      commands.deleteCollection(gameId, id),
 
-    onSuccess: async () => {
+    onSuccess: async (_, variables) => {
+      if (!isSameActiveGame(variables.gameId)) return;
       await publishCollectionMutation(
         queryClient,
         buildRuntimeMutationDescriptor('collectionsCatalog'),
@@ -274,6 +368,7 @@ export function useApplyCollection() {
   const { t } = useTranslation('collections');
 
   const mutation = useMutation({
+    scope: { id: 'collection-write' },
     mutationFn: ({
       gameId,
       collectionId,
@@ -287,7 +382,8 @@ export function useApplyCollection() {
     }) =>
       commands.applyCollection(gameId, collectionId, ignoreMissing ?? false, recoveryId ?? null),
 
-    onSuccess: async (result: ApplyResult) => {
+    onSuccess: async (result: ApplyResult, variables) => {
+      if (!isSameActiveGame(variables.gameId)) return;
       notifyCommittedMutationSyncWarning(result);
       await publishCollectionMutation(
         queryClient,
@@ -310,7 +406,7 @@ export function useApplyCollection() {
       // it. Best-effort: a missing d3dx.ini is not worth failing the apply.
       if (total > 0) {
         const reloadKey = await commands.getReloadKey().catch(() => null);
-        if (reloadKey) {
+        if (reloadKey && isSameActiveGame(variables.gameId)) {
           toast.info(t('toast.reload_hint', { key: reloadKey }));
         }
       }
@@ -322,6 +418,10 @@ export function useApplyCollection() {
       }
 
       if (extractMissingModsPayload(err)) {
+        return;
+      }
+
+      if (notifyFolderConflictMutationError(err, variables.gameId)) {
         return;
       }
 

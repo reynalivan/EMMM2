@@ -120,24 +120,30 @@ pub async fn preview_local_archive(
     app_data_dir: &Path,
     archive_path: &Path,
 ) -> Result<CatalogImportPreview, ScannerError> {
-    validate_local_archive_path(archive_path)?;
-    let archive_metadata = std::fs::metadata(archive_path)?;
-    if archive_metadata.len() > MAX_ARCHIVE_BYTES as u64 {
-        return Err(ScannerError::Validation(
-            "Catalog ZIP exceeds the size limit".to_string(),
-        ));
-    }
-    let archive = std::fs::read(archive_path)?;
-    if archive.len() > MAX_ARCHIVE_BYTES {
-        return Err(ScannerError::Validation(
-            "Catalog ZIP exceeds the size limit".to_string(),
-        ));
-    }
+    let archive_path = archive_path.to_path_buf();
     let source_label = archive_path
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("catalog-pack.zip")
         .to_string();
+    let archive = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, ScannerError> {
+        validate_local_archive_path(&archive_path)?;
+        let archive_metadata = std::fs::metadata(&archive_path)?;
+        if archive_metadata.len() > MAX_ARCHIVE_BYTES as u64 {
+            return Err(ScannerError::Validation(
+                "Catalog ZIP exceeds the size limit".to_string(),
+            ));
+        }
+        let archive = std::fs::read(&archive_path)?;
+        if archive.len() > MAX_ARCHIVE_BYTES {
+            return Err(ScannerError::Validation(
+                "Catalog ZIP exceeds the size limit".to_string(),
+            ));
+        }
+        Ok(archive)
+    })
+    .await
+    .map_err(|error| ScannerError::Io(format!("Catalog archive read worker failed: {error}")))??;
     stage_archive(
         state,
         app_data_dir,
@@ -150,6 +156,27 @@ pub async fn preview_local_archive(
         },
     )
     .await
+}
+
+pub(crate) async fn activate_staged_pack(
+    app_data_dir: &Path,
+    staging_path: &Path,
+    pool: &sqlx::SqlitePool,
+    provenance: &InstalledCatalogProvenance,
+) -> Result<(), ScannerError> {
+    let mut transaction = pool.begin().await?;
+    record_provenance(&mut transaction, provenance).await?;
+    let mut swap = PackSwap::begin(app_data_dir, staging_path)?;
+    if let Err(error) = transaction.commit().await {
+        swap.rollback().map_err(|rollback| {
+            ScannerError::Io(format!(
+                "Catalog database commit failed ({error}); rollback failed: {rollback}"
+            ))
+        })?;
+        return Err(error.into());
+    }
+    swap.commit();
+    Ok(())
 }
 
 pub async fn install(
@@ -181,19 +208,8 @@ pub async fn install(
         release_tag: pending.release_tag,
         archive_digest: pending.archive_digest,
     };
-    let mut transaction = pool.begin().await?;
-    record_provenance(&mut transaction, &provenance).await?;
-    let mut swap = PackSwap::begin(app_data_dir, &pending.staging_path)?;
-    if let Err(error) = transaction.commit().await {
-        swap.rollback().map_err(|rollback| {
-            ScannerError::Io(format!(
-                "Catalog database commit failed ({error}); rollback failed: {rollback}"
-            ))
-        })?;
-        return Err(error.into());
-    }
+    activate_staged_pack(app_data_dir, &pending.staging_path, pool, &provenance).await?;
     pending_entries.remove(staging_token);
-    swap.commit();
     Ok(CatalogPackRefreshResult {
         state: "ready".to_string(),
         entries: review.entries,
@@ -249,27 +265,41 @@ async fn stage_archive(
         ));
     }
     let staging_path = app_data_dir.join(format!(".catalog-import-staging-{}", Uuid::new_v4()));
-    let result = (|| {
-        std::fs::create_dir_all(&staging_path)?;
-        extract_archive(&archive, &staging_path)?;
-        let pack = CatalogPack::load_from_root(staging_path.clone())?;
-        let review = pack.review()?;
-        if review.entries == 0 {
-            return Err(ScannerError::Validation(
-                "Catalog pack does not contain supported catalog entries".to_string(),
-            ));
-        }
-        Ok(review)
-    })();
-    let review = match result {
-        Ok(review) => review,
-        Err(error) => {
-            if let Err(cleanup_error) = cleanup::remove_staging(app_data_dir, &staging_path) {
-                log::warn!("Failed to clean rejected catalog staging: {cleanup_error}");
+    let worker_app_data_dir = app_data_dir.to_path_buf();
+    let worker_staging_path = staging_path.clone();
+    let (review, archive_digest, replaces_active_pack) = tokio::task::spawn_blocking(
+        move || -> Result<(crate::modules::workspace::application::scanner::master_db::asset_pack::CatalogPackReview, String, bool), ScannerError> {
+            let result = (|| {
+                std::fs::create_dir_all(&worker_staging_path)?;
+                extract_archive(&archive, &worker_staging_path)?;
+                let pack = CatalogPack::load_from_root(worker_staging_path.clone())?;
+                let review = pack.review()?;
+                if review.entries == 0 {
+                    return Err(ScannerError::Validation(
+                        "Catalog pack does not contain supported catalog entries".to_string(),
+                    ));
+                }
+                Ok(review)
+            })();
+            match result {
+                Ok(review) => {
+                    let archive_digest = format!("{:x}", Sha256::digest(&archive));
+                    let replaces_active_pack = CatalogPack::root(&worker_app_data_dir).exists();
+                    Ok((review, archive_digest, replaces_active_pack))
+                }
+                Err(error) => {
+                    if let Err(cleanup_error) =
+                        cleanup::remove_staging(&worker_app_data_dir, &worker_staging_path)
+                    {
+                        log::warn!("Failed to clean rejected catalog staging: {cleanup_error}");
+                    }
+                    Err(error)
+                }
             }
-            return Err(error);
-        }
-    };
+        },
+    )
+    .await
+    .map_err(|error| ScannerError::Io(format!("Catalog archive stage worker failed: {error}")))??;
     let staging_token = Uuid::new_v4().to_string();
     let source_label = source
         .repository
@@ -284,7 +314,7 @@ async fn stage_archive(
             source_url: source.source_url.clone(),
             repository: source.repository,
             release_tag: source.release_tag,
-            archive_digest: format!("{:x}", Sha256::digest(&archive)),
+            archive_digest,
             expires_at: Instant::now() + STAGING_TTL,
         },
     );
@@ -295,7 +325,7 @@ async fn stage_archive(
         source_url: source.source_url,
         release_tag,
         review,
-        replaces_active_pack: CatalogPack::root(app_data_dir).exists(),
+        replaces_active_pack,
     })
 }
 
@@ -319,7 +349,7 @@ fn validate_local_archive_path(path: &Path) -> Result<(), ScannerError> {
 pub(super) struct GithubReleaseSource {
     pub(super) repository: String,
     release_api: String,
-    original: String,
+    pub(super) original: String,
 }
 
 impl GithubReleaseSource {
@@ -327,8 +357,14 @@ impl GithubReleaseSource {
         let url = reqwest::Url::parse(value.trim()).map_err(|_| {
             ScannerError::Validation("Enter a public GitHub repository or release URL".to_string())
         })?;
+        let host = url
+            .host_str()
+            .map(|h| crate::platform::net::normalize_host(h).to_ascii_lowercase());
         if url.scheme() != "https"
-            || !matches!(url.host_str(), Some("github.com") | Some("www.github.com"))
+            || !matches!(url.port(), None | Some(443))
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || !matches!(host.as_deref(), Some("github.com") | Some("www.github.com"))
             || url.query().is_some()
             || url.fragment().is_some()
         {
@@ -435,8 +471,7 @@ async fn download_asset(
         .map_err(network_error)?
         .error_for_status()
         .map_err(network_error)?;
-    let host = response.url().host_str().unwrap_or_default();
-    if !is_allowed_delivery_host(host) {
+    if !is_allowed_delivery_url(response.url()) {
         return Err(ScannerError::Security(
             "Catalog asset redirect left an approved GitHub delivery host".to_string(),
         ));
@@ -444,33 +479,45 @@ async fn download_asset(
     read_response_limited(response, limit).await
 }
 
-fn github_import_client() -> Result<reqwest::Client, ScannerError> {
+pub(crate) fn github_import_client() -> Result<reqwest::Client, ScannerError> {
+    build_github_client("EMMM catalog importer")
+}
+
+pub(crate) fn build_github_client(user_agent: &str) -> Result<reqwest::Client, ScannerError> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt
-                .url()
-                .host_str()
-                .is_some_and(is_allowed_delivery_host)
-            {
+            if attempt.previous().len() >= 5 {
+                return attempt.error("Too many redirects while fetching GitHub catalog");
+            }
+            if is_allowed_delivery_url(attempt.url()) {
                 attempt.follow()
             } else {
                 attempt.stop()
             }
         }))
-        .user_agent("EMMM catalog importer")
+        .user_agent(user_agent)
         .build()
         .map_err(|error| {
             ScannerError::Network(format!(
-                "Could not initialize GitHub catalog importer: {error}"
+                "Could not initialize GitHub catalog client: {error}"
             ))
         })
 }
 
-fn is_allowed_delivery_host(host: &str) -> bool {
+pub(crate) fn is_allowed_delivery_url(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        && matches!(url.port(), None | Some(443))
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.host_str().is_some_and(is_allowed_delivery_host)
+}
+
+pub(crate) fn is_allowed_delivery_host(host: &str) -> bool {
+    let lower = crate::platform::net::normalize_host(host).to_ascii_lowercase();
     matches!(
-        host,
+        lower.as_str(),
         "api.github.com"
             | "github-releases.githubusercontent.com"
             | "release-assets.githubusercontent.com"
@@ -478,7 +525,7 @@ fn is_allowed_delivery_host(host: &str) -> bool {
     )
 }
 
-async fn read_response_limited(
+pub(crate) async fn read_response_limited(
     response: reqwest::Response,
     limit: usize,
 ) -> Result<Vec<u8>, ScannerError> {
@@ -508,7 +555,7 @@ async fn read_response_limited(
     Ok(body)
 }
 
-fn network_error(error: reqwest::Error) -> ScannerError {
+pub(crate) fn network_error(error: reqwest::Error) -> ScannerError {
     if error.is_timeout() {
         ScannerError::Network("Catalog request timed out".to_string())
     } else {

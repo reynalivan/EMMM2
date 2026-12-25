@@ -1,6 +1,6 @@
-use crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState;
-use crate::modules::reconciliation::application::disk_reconcile::types::PendingRuntimeEffects;
-use crate::modules::settings::application::config::ConfigService;
+use crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState;
+use crate::modules::reconciliation::api::disk_reconcile::types::PendingRuntimeEffects;
+use crate::modules::settings::api::config::ConfigService;
 use crate::shared::errors::AppError;
 use std::future::Future;
 
@@ -73,6 +73,40 @@ pub(crate) async fn settle_committed_runtime_effects(
         || finalize_runtime_side_effects_once(request),
     )
     .await
+}
+
+pub(crate) async fn settle_effective_mods_for_app(
+    app: &tauri::AppHandle,
+    pool: &sqlx::SqlitePool,
+    game_id: &str,
+    context_label: &str,
+) {
+    use tauri::Manager;
+
+    let Some(config) = app.try_state::<ConfigService>() else {
+        log::warn!("{context_label} completed but ConfigService is unavailable");
+        return;
+    };
+    let Some(state) = app.try_state::<DiskReconcileState>() else {
+        log::warn!("{context_label} completed but DiskReconcileState is unavailable");
+        return;
+    };
+    let settlement = settle_committed_runtime_effects(
+        state.inner(),
+        RuntimeSideEffects {
+            pool,
+            config: config.inner(),
+            game_id,
+            collections_dirty: true,
+            overlay_refresh: true,
+            overlay_cause: crate::modules::system::application::app::post_apply::OverlaySyncCause::EffectiveModsChanged,
+            overlay_roots: None,
+        },
+    )
+    .await;
+    if let Some(warning) = settlement.warning {
+        log::warn!("{context_label} runtime effects pending: {warning}");
+    }
 }
 
 /// Injection point shared by focused command tests. Production callers use
@@ -190,8 +224,8 @@ mod tests {
         retry_once, settle_committed_runtime_effects_with, settle_runtime_completion_with,
         RuntimeEffectsCompletion,
     };
-    use crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState;
-    use crate::modules::reconciliation::application::disk_reconcile::types::PendingRuntimeEffects;
+    use crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState;
+    use crate::modules::reconciliation::api::disk_reconcile::types::PendingRuntimeEffects;
     use crate::shared::errors::AppError;
     use std::sync::Arc;
     use tokio::sync::Barrier;

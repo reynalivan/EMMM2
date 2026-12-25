@@ -88,7 +88,7 @@ export default function GamesTab() {
     try {
       await saveSettingsAsync({ ...settings, games: newGames });
       if (activeGameId === pendingDeleteGameId) {
-        await setActiveGameId(null);
+        await setActiveGameId(newGames[0]?.id ?? null);
       }
       setPendingDeleteGameId(null);
     } catch (error) {
@@ -109,6 +109,7 @@ export default function GamesTab() {
       different_confirmation_game_name: differentGameName,
     });
     const refreshed = await commands.getSettings();
+    if (editorSession.current !== pending.sessionId) return;
     const games = refreshed.games.map((configured) =>
       configured.id === pending.game.id
         ? { ...pending.game, mod_path: applied.game.mod_path }
@@ -141,28 +142,27 @@ export default function GamesTab() {
     if (index >= 0) {
       if (!pathsEqual(newGames[index].mod_path, game.mod_path)) {
         const inspection = await commands.inspectGameModsDirectory(game.id, game.mod_path);
+        if (editorSession.current !== sessionId) return false;
         const pending = { game, inspection, sessionId };
         if (
           inspection.summary.classification === 'Matching' ||
           inspection.summary.classification === 'NewLibrary'
         ) {
           setSourceChangePending(true);
-          if (editorSession.current === sessionId) {
-            setSourceChangeWarning(null);
-            setSourceChangeSummary(null);
-          }
+          setSourceChangeWarning(null);
+          setSourceChangeSummary(null);
           try {
             await applySourceChange(pending, false, null);
           } finally {
-            setSourceChangePending(false);
+            if (editorSession.current === sessionId) {
+              setSourceChangePending(false);
+            }
           }
           return true;
         }
-        if (editorSession.current === sessionId) {
-          setPendingSourceChange(pending);
-          setSourceConfirmation('');
-          setSourceChangeError(null);
-        }
+        setPendingSourceChange(pending);
+        setSourceConfirmation('');
+        setSourceChangeError(null);
         return false;
       }
       newGames[index] = game;
@@ -170,12 +170,19 @@ export default function GamesTab() {
       newGames.push(game);
     }
 
+    const hasValidActiveGame = Boolean(
+      activeGameId && settings.games.some((existing) => existing.id === activeGameId),
+    );
     await saveSettingsAsync({ ...settings, games: newGames });
+    if (index === -1 && !hasValidActiveGame) {
+      await setActiveGameId(game.id).catch(() => undefined);
+    }
     return true;
   };
 
   const confirmSourceChange = async () => {
     if (!pendingSourceChange) return;
+    const { sessionId } = pendingSourceChange;
     setSourceChangePending(true);
     setSourceChangeError(null);
     setSourceChangeWarning(null);
@@ -187,13 +194,15 @@ export default function GamesTab() {
         classification === 'Empty',
         classification === 'Different' ? sourceConfirmation : null,
       );
-      if (editorSession.current === pendingSourceChange.sessionId) closeGameEditor();
+      if (editorSession.current === sessionId) closeGameEditor();
     } catch (error) {
-      if (editorSession.current === pendingSourceChange.sessionId) {
+      if (editorSession.current === sessionId) {
         setSourceChangeError(formatAppError(error));
       }
     } finally {
-      setSourceChangePending(false);
+      if (editorSession.current === sessionId) {
+        setSourceChangePending(false);
+      }
     }
   };
 
@@ -269,8 +278,11 @@ export default function GamesTab() {
                     <button
                       className="btn btn-ghost btn-sm join-item"
                       onClick={() => {
-                        setActiveGameId(game.id);
-                        setWorkspaceView('mod-inbox');
+                        void Promise.resolve(setActiveGameId(game.id))
+                          .then(() => {
+                            setWorkspaceView('mod-inbox');
+                          })
+                          .catch(() => undefined);
                       }}
                       disabled={sourceChangePending}
                       title={t('settings:games.actions.scan_ready_to_move')}
@@ -279,7 +291,9 @@ export default function GamesTab() {
                     </button>
                     <button
                       className="btn btn-ghost btn-sm join-item text-primary"
-                      onClick={() => setActiveGameId(game.id)}
+                      onClick={() => {
+                        void Promise.resolve(setActiveGameId(game.id)).catch(() => undefined);
+                      }}
                       disabled={sourceChangePending || activeGameId === game.id}
                       title={t('settings:games.actions.set_active')}
                     >

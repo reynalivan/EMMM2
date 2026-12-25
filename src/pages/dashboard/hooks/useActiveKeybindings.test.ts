@@ -107,6 +107,7 @@ describe('useActiveKeybindings', () => {
       isLoading: false,
       error: null,
       games: [],
+      hasLoadedSettings: true,
     });
     const { result } = renderHook(() => useActiveKeybindings(), { wrapper: createWrapper });
     expect(result.current.isLoading).toBe(false);

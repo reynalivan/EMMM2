@@ -5,9 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::modules::library::application::mods::core_ops::standardize_prefix;
+use crate::modules::library::api::mods::core_ops::standardize_prefix;
 #[cfg(test)]
-use crate::modules::workspace::domain::workspace::WorkspacePathRewrite;
+use crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite;
 use crate::platform::fs::file_utils::{FilesystemIdentityProof, FilesystemNamespaceProof};
 use crate::platform::fs::rename::rename_no_replace;
 use crate::platform::fs::retry::{blocking_error, RetryBudget};
@@ -127,37 +127,24 @@ impl RuntimeRenamePlan {
         } else {
             (&self.old_abs, &self.new_abs)
         };
-        let paths = [source.to_path_buf(), destination.to_path_buf()];
-        let namespace_pins = self
-            .namespace_proof
-            .as_ref()
-            .map(|proof| {
-                proof
-                    .pin_paths(&paths)
-                    .map_err(|error| std::io::Error::other(error.to_string()))
-            })
-            .transpose()?;
-        let parent_identity = source
-            .parent()
-            .and_then(crate::platform::fs::file_utils::filesystem_identity);
-        if self.expected_parent_identity.is_none()
-            || parent_identity != self.expected_parent_identity
-        {
-            return Err(std::io::Error::other(
-                "Runtime rename parent changed after planning",
-            ));
-        }
-        let actual_identity = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(source);
-        if actual_identity.as_deref() != Some(self.expected_identity.as_str()) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!(
-                    "Folder changed while preparing the rename: {}",
-                    source.display()
-                ),
-            ));
-        }
+        let expected_parent = self
+            .expected_parent_identity
+            .as_deref()
+            .ok_or_else(|| std::io::Error::other("Runtime rename parent changed after planning"))?;
         if source == destination {
+            let actual_identity =
+                crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+                    source,
+                );
+            if actual_identity.as_deref() != Some(self.expected_identity.as_str()) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!(
+                        "Folder changed while preparing the rename: {}",
+                        source.display()
+                    ),
+                ));
+            }
             return Ok(());
         }
         if destination.exists() {
@@ -166,32 +153,37 @@ impl RuntimeRenamePlan {
                 format!("Target folder already exists: {}", destination.display()),
             ));
         }
-        if let Some(pins) = namespace_pins.as_ref() {
-            let parent = source
+        if self.namespace_proof.is_some() {
+            crate::platform::fs::rename::rename_pinned_with_identity(
+                source,
+                destination,
+                &self.expected_identity,
+                expected_parent,
+                self.namespace_proof.as_deref(),
+                || {},
+            )
+        } else {
+            let parent_identity = source
                 .parent()
-                .ok_or_else(|| std::io::Error::other("Runtime rename has no parent"))?;
-            let parent = crate::shared::path_key::physical_namespace_path(parent)
-                .map_err(|error| std::io::Error::other(error.to_string()))?;
-            let parent_pin = pins
-                .iter()
-                .find(|pin| pin.path() == parent.as_path())
-                .ok_or_else(|| std::io::Error::other("Runtime rename parent is not pinned"))?;
-            let source_name = source
-                .file_name()
-                .ok_or_else(|| std::io::Error::other("Runtime rename has no source name"))?;
-            let destination_name = destination
-                .file_name()
-                .ok_or_else(|| std::io::Error::other("Runtime rename has no target name"))?;
-            let owned_source = crate::platform::fs::rename::PinnedDirectory::open_for_rename(
-                &parent_pin.stable_path().join(source_name),
-            )?;
-            if owned_source.identity() != self.expected_identity {
+                .and_then(crate::platform::fs::file_utils::filesystem_identity);
+            if parent_identity.as_deref() != Some(expected_parent) {
                 return Err(std::io::Error::other(
-                    "Runtime rename source changed after namespace pinning",
+                    "Runtime rename parent changed after planning",
                 ));
             }
-            owned_source.rename_into(parent_pin, destination_name)
-        } else {
+            let actual_identity =
+                crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+                    source,
+                );
+            if actual_identity.as_deref() != Some(self.expected_identity.as_str()) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!(
+                        "Folder changed while preparing the rename: {}",
+                        source.display()
+                    ),
+                ));
+            }
             rename_no_replace(source, destination)
         }
     }
@@ -367,13 +359,12 @@ fn build_plan(
     validate_relative_path(&operation.folder_path)?;
 
     let requested_abs = mods_path.join(&operation.folder_path);
-    let old_abs =
-        crate::modules::library::application::mods::core_ops::resolve_existing_runtime_variant(
-            mods_path,
-            &requested_abs,
-            operation.target_enabled,
-        )
-        .unwrap_or_else(|| requested_abs.clone());
+    let old_abs = crate::modules::library::api::mods::core_ops::resolve_existing_runtime_variant(
+        mods_path,
+        &requested_abs,
+        operation.target_enabled,
+    )
+    .unwrap_or_else(|| requested_abs.clone());
     if !old_abs.exists() {
         return Err(AppError::Internal(format!(
             "Mod folder does not exist: {}",
@@ -408,7 +399,10 @@ fn build_plan(
         )));
     }
 
-    let expected_identity = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&old_abs)
+    let expected_identity =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &old_abs,
+        )
         .ok_or_else(|| {
             AppError::Io(format!(
                 "Could not establish filesystem identity for {}",

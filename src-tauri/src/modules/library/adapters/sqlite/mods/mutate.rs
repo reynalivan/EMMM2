@@ -1,6 +1,7 @@
 //! Row lifecycle: inserts and deletes.
 
-use crate::modules::games::domain::models::ItemStatus;
+use crate::modules::games::api::domain::models::ItemStatus;
+#[cfg(test)]
 use sqlx::SqlitePool;
 
 // Eleven bound fields per row stay below even SQLite's historical 999 limit.
@@ -26,9 +27,14 @@ pub(crate) async fn insert_reconcile_mods_tx(
 ) -> Result<(), sqlx::Error> {
     for chunk in mods.chunks(RECONCILE_INSERT_BATCH_SIZE) {
         let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-            "INSERT INTO mods (id,game_id,object_id,actual_name,folder_path,folder_path_key,status,object_type,is_favorite,is_safe,safety_source,size_bytes,filesystem_identity) "
+            "INSERT INTO mods (id,game_id,object_id,actual_name,folder_path,folder_path_key,status,object_type,is_favorite,is_safe,safety_source,size_bytes,filesystem_identity,disabled_at) ",
         );
         query.push_values(chunk, |mut row, entry| {
+            let disabled_expr = if entry.status == ItemStatus::Disabled {
+                "CURRENT_TIMESTAMP"
+            } else {
+                "NULL"
+            };
             row.push_bind(&entry.id)
                 .push_bind(game_id)
                 .push_bind(entry.object_id)
@@ -41,13 +47,15 @@ pub(crate) async fn insert_reconcile_mods_tx(
                 .push_bind(entry.is_safe)
                 .push_bind(entry.safety_source)
                 .push("0")
-                .push_bind(entry.filesystem_identity);
+                .push_bind(entry.filesystem_identity)
+                .push(disabled_expr);
         });
         query.build().execute(&mut *conn).await?;
     }
     Ok(())
 }
 
+#[cfg(test)]
 pub async fn delete_mod_by_id(pool: &SqlitePool, mod_id: &str) -> Result<(), sqlx::Error> {
     let mut conn = pool.acquire().await?;
     delete_mod_tx(&mut conn, mod_id).await

@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn post_apply_context_for_game(
     pool: &SqlitePool,
-    settings: &crate::modules::settings::application::config::AppSettings,
+    settings: &crate::modules::settings::api::config::AppSettings,
     game_id: &str,
 ) -> Result<PostApplyContext, AppError> {
     let game = settings
@@ -15,7 +15,7 @@ pub(super) fn post_apply_context_for_game(
         game_id: game_id.to_string(),
         mods_path: game.mod_path.clone(),
         hotkeys: settings.hotkeys.clone(),
-        keyviewer_enabled: settings.keyviewer.enabled,
+        keyviewer: settings.keyviewer.clone(),
         safe_mode: settings.safety.runtime_safe_mode_for(game_id),
         status_fields: None,
     })
@@ -24,7 +24,7 @@ pub(super) fn post_apply_context_for_game(
 #[cfg(test)]
 pub(super) fn refresh_context_from_persisted_settings(
     mut context: PostApplyContext,
-    settings: &crate::modules::settings::application::config::AppSettings,
+    settings: &crate::modules::settings::api::config::AppSettings,
 ) -> Result<PostApplyContext, AppError> {
     let game = settings
         .games
@@ -33,7 +33,7 @@ pub(super) fn refresh_context_from_persisted_settings(
         .ok_or_else(|| AppError::NotFound(format!("Game {} not found", context.game_id)))?;
     context.mods_path = game.mod_path.clone();
     context.hotkeys = settings.hotkeys.clone();
-    context.keyviewer_enabled = settings.keyviewer.enabled;
+    context.keyviewer = settings.keyviewer.clone();
     context.safe_mode = settings.safety.runtime_safe_mode_for(&context.game_id);
     Ok(context)
 }
@@ -42,7 +42,7 @@ pub(super) fn refresh_context_from_persisted_settings(
 /// KeyViewer synchronization.
 pub async fn request_overlay_sync_for_game(
     pool: &SqlitePool,
-    config: &crate::modules::settings::application::config::ConfigService,
+    config: &crate::modules::settings::api::config::ConfigService,
     game_id: &str,
     cause: OverlaySyncCause,
 ) -> Result<RuntimeSyncResult, AppError> {
@@ -60,7 +60,7 @@ pub async fn request_overlay_sync_for_game(
 /// mutation must be settled before enqueueing these outcomes.
 pub async fn request_overlay_sync_for_game_scoped(
     pool: &SqlitePool,
-    config: &crate::modules::settings::application::config::ConfigService,
+    config: &crate::modules::settings::api::config::ConfigService,
     game_id: &str,
     cause: OverlaySyncCause,
     changes: Vec<RuntimeModChange>,
@@ -81,7 +81,7 @@ pub async fn request_overlay_sync_for_game_scoped(
 /// evicted; include the post-mutation root too when it differs.
 pub async fn request_overlay_sync_for_game_scoped_roots(
     pool: &SqlitePool,
-    config: &crate::modules::settings::application::config::ConfigService,
+    config: &crate::modules::settings::api::config::ConfigService,
     game_id: &str,
     cause: OverlaySyncCause,
     roots: Vec<ModFolderPath>,
@@ -98,7 +98,7 @@ pub async fn request_overlay_sync_for_game_scoped_roots(
 
 pub(super) async fn request_overlay_sync_for_game_with_request(
     pool: &SqlitePool,
-    config: &crate::modules::settings::application::config::ConfigService,
+    config: &crate::modules::settings::api::config::ConfigService,
     game_id: &str,
     cause: OverlaySyncCause,
     request: RuntimeSyncRequest,
@@ -143,7 +143,7 @@ pub(super) async fn request_overlay_sync_for_game_with_request(
 
 pub(super) async fn request_overlay_sync_for_game_at_revision(
     pool: &SqlitePool,
-    config: &crate::modules::settings::application::config::ConfigService,
+    config: &crate::modules::settings::api::config::ConfigService,
     game_id: &str,
     cause: OverlaySyncCause,
     revision: u64,
@@ -188,7 +188,7 @@ pub(super) async fn request_overlay_sync_for_game_at_revision(
 /// retried: `NeedsManualReload` is a user-visible result, not a failed write.
 pub async fn request_overlay_sync_with_retry_for_game(
     pool: &SqlitePool,
-    config: &crate::modules::settings::application::config::ConfigService,
+    config: &crate::modules::settings::api::config::ConfigService,
     game_id: &str,
     cause: OverlaySyncCause,
 ) -> Result<RuntimeSyncResult, AppError> {
@@ -202,7 +202,7 @@ pub async fn request_overlay_sync_with_retry_for_game(
 
 pub async fn request_overlay_sync_with_retry_for_game_scoped(
     pool: &SqlitePool,
-    config: &crate::modules::settings::application::config::ConfigService,
+    config: &crate::modules::settings::api::config::ConfigService,
     game_id: &str,
     cause: OverlaySyncCause,
     changes: Vec<RuntimeModChange>,
@@ -218,7 +218,7 @@ pub async fn request_overlay_sync_with_retry_for_game_scoped(
 
 pub async fn request_overlay_sync_with_retry_for_game_scoped_roots(
     pool: &SqlitePool,
-    config: &crate::modules::settings::application::config::ConfigService,
+    config: &crate::modules::settings::api::config::ConfigService,
     game_id: &str,
     cause: OverlaySyncCause,
     roots: Vec<ModFolderPath>,
@@ -235,7 +235,7 @@ pub async fn request_overlay_sync_with_retry_for_game_scoped_roots(
 
 pub(crate) async fn request_overlay_sync_with_retry_for_game_at_revision(
     pool: &SqlitePool,
-    config: &crate::modules::settings::application::config::ConfigService,
+    config: &crate::modules::settings::api::config::ConfigService,
     game_id: &str,
     cause: OverlaySyncCause,
     revision: u64,
@@ -276,7 +276,7 @@ pub(crate) async fn request_overlay_sync_with_retry_for_game_at_revision(
 pub(super) async fn synchronize_overlay_context(
     context: PostApplyContext,
     cause: OverlaySyncCause,
-    reload_settings: Option<crate::modules::settings::application::config::AppSettings>,
+    reload_settings: Option<crate::modules::settings::api::config::AppSettings>,
     expected_sync_revision: Option<u64>,
     activation_authority: Option<ActivationAuthority>,
     request: RuntimeSyncRequest,
@@ -353,12 +353,12 @@ pub(super) async fn synchronize_overlay_context(
             .as_ref()
             .expect("reload settings were checked above");
         let send_reload = || {
-            Ok(match crate::modules::automation::application::hotkeys::reload::trigger_reload_config(
+            Ok(match crate::modules::automation::api::hotkeys::reload::trigger_reload_config(
                 settings,
             ) {
                 Ok(binding) => RuntimeReloadOutcome::ReloadSent { binding },
                 Err(error) => RuntimeReloadOutcome::NeedsManualReload {
-                    binding: crate::modules::automation::application::hotkeys::reload::configured_reload_config_binding(settings)
+                    binding: crate::modules::automation::api::hotkeys::reload::configured_reload_config_binding(settings)
                         .ok(),
                     reason: error.to_string(),
                 },

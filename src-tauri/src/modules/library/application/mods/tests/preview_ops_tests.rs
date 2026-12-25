@@ -86,7 +86,7 @@ fn details_command_bridge_smoke() {
     assert_eq!(images.len(), 1);
     assert!(images[0].ends_with("preview_custom.png"));
 
-    let saved = save_mod_preview_image_inner(&mod_dir, "Keqing", b"not-an-image");
+    let saved = preview_image::save_preview_image(&mod_dir, "Keqing", b"not-an-image");
     assert!(saved.is_err());
 }
 

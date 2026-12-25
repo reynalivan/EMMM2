@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use crate::modules::collections::application::collection::preview_tree::resolve_preview_terminal_metadata;
-use crate::modules::collections::domain::collection::{
+use crate::modules::collections::api::collection::preview_tree::resolve_preview_terminal_metadata;
+use crate::modules::collections::api::domain::collection::{
     CollectionMod, CollectionObject, ProjectedActiveRoot, ProjectedCollectionState,
     ProjectedObjectState, ProjectedStateSummary,
 };
@@ -283,6 +283,12 @@ fn root_display_name(source_path: &str, fallback: Option<&str>) -> String {
 }
 
 fn source_is_missing(source_path: &str, mods_path: Option<&str>) -> bool {
+    let source = Path::new(source_path);
+    if source.is_relative()
+        && crate::platform::fs::guard::validate_relative_path(source_path).is_err()
+    {
+        return true;
+    }
     let Some(resolved_path) = resolve_collection_path(source_path, mods_path) else {
         return false;
     };
@@ -290,7 +296,14 @@ fn source_is_missing(source_path: &str, mods_path: Option<&str>) -> bool {
     let Some(mods_root) = mods_path.map(Path::new) else {
         return !resolved_path.is_dir();
     };
-    crate::modules::library::application::mods::core_ops::resolve_existing_runtime_variant(
+    if !resolved_path.starts_with(mods_root)
+        || resolved_path
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return true;
+    }
+    crate::modules::library::api::mods::core_ops::resolve_existing_runtime_variant(
         mods_root,
         &resolved_path,
         true,

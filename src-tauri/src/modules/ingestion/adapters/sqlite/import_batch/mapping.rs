@@ -1,6 +1,9 @@
 use super::*;
 
-pub(super) fn parse_json<T: serde::de::DeserializeOwned>(raw: &str, field: &str) -> Result<T, sqlx::Error> {
+pub(super) fn parse_json<T: serde::de::DeserializeOwned>(
+    raw: &str,
+    field: &str,
+) -> Result<T, sqlx::Error> {
     serde_json::from_str(raw)
         .map_err(|error| decode_error(format!("invalid import_jobs.{field}: {error}")))
 }

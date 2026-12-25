@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::modules::collections::application::apply::apply_pipeline::ApplyContext;
-use crate::modules::library::application::mods::core_ops::resolve_existing_runtime_variant;
+use crate::modules::library::api::mods::core_ops::resolve_existing_runtime_variant;
 use crate::shared::errors::CollectionError;
 
 /// Pre-Apply Validation Step: Verify physical paths exist for all target mod members.
@@ -20,8 +20,9 @@ pub async fn validate(ctx: &mut ApplyContext) -> Result<(), CollectionError> {
         .target_mods
         .iter()
         .filter(|m| {
-            resolve_existing_runtime_variant(mods_path, &mods_path.join(&m.mod_path), true)
-                .is_none()
+            crate::platform::fs::guard::validate_relative_path(&m.mod_path).is_err()
+                || resolve_existing_runtime_variant(mods_path, &mods_path.join(&m.mod_path), true)
+                    .is_none()
         })
         .map(|m| m.mod_path.clone())
         .collect();

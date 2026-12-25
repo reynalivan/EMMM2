@@ -20,7 +20,7 @@ fn listing_identity_rejects_replacement_but_survives_prefix_rename() {
     assert!(source.is_dir());
     assert!(disabled.is_dir());
 }
-use crate::modules::games::domain::models::{GameType, ItemStatus};
+use crate::modules::games::api::domain::models::{GameType, ItemStatus};
 use crate::modules::workspace::domain::workspace::{
     WorkspaceSwitchOriginSurface, WorkspaceSwitchTarget,
 };

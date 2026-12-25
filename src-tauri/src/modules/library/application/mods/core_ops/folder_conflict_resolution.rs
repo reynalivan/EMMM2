@@ -7,12 +7,12 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use super::naming::validate_folder_base_name;
-use crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::{
+use crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::{
     collect_disk_identity_census, filesystem_identity,
 };
-use crate::modules::reconciliation::application::disk_reconcile::identity_conflicts::detect_folder_name_conflicts_from_census;
-use crate::modules::workspace::application::scanner::watcher::WatcherSuppressor;
-use crate::modules::workspace::domain::normalizer::is_disabled_folder;
+use crate::modules::reconciliation::api::disk_reconcile::identity_conflicts::detect_folder_name_conflicts_from_census;
+use crate::modules::workspace::api::domain::normalizer::is_disabled_folder;
+use crate::modules::workspace::api::scanner::watcher::WatcherSuppressor;
 use crate::platform::fs::rename::rename_no_replace;
 use crate::shared::errors::AppError;
 
@@ -511,7 +511,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::modules::workspace::application::scanner::watcher::WatcherState;
+    use crate::modules::workspace::api::scanner::watcher::WatcherState;
 
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
@@ -539,8 +539,7 @@ mod tests {
 
     fn conflict_group(
         root: &Path,
-    ) -> crate::modules::reconciliation::application::disk_reconcile::types::FolderNameConflictGroup
-    {
+    ) -> crate::modules::reconciliation::api::disk_reconcile::types::FolderNameConflictGroup {
         detect_folder_name_conflicts_from_census(
             "game",
             &collect_disk_identity_census(root).unwrap(),

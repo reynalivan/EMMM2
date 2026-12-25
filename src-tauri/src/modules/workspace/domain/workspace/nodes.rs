@@ -1,4 +1,4 @@
-use crate::modules::catalog::domain::objects::ObjectSummary;
+use crate::modules::catalog::api::domain::objects::ObjectSummary;
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -152,6 +152,15 @@ pub struct WorkspaceExplorerNode {
     pub contains_unsafe_mods: bool,
     pub metadata: Option<std::collections::HashMap<String, String>>,
     pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub thumbnail_crop: Option<crate::modules::library::api::mods::info_json::ThumbnailCrop>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub target_skin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub target_skin_source: Option<String>,
     pub conflict_group_id: Option<String>,
     pub conflict_state: Option<String>,
     pub warnings: Vec<String>,

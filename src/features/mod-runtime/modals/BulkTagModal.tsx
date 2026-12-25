@@ -18,14 +18,30 @@ export default function BulkTagModal({
   onSubmit,
   onClose,
 }: BulkTagModalProps) {
+  if (!open) return null;
+
+  return (
+    <BulkTagModalContent
+      key={mode}
+      mode={mode}
+      existingTags={existingTags}
+      onSubmit={onSubmit}
+      onClose={onClose}
+    />
+  );
+}
+
+function BulkTagModalContent({
+  mode,
+  existingTags,
+  onSubmit,
+  onClose,
+}: Omit<BulkTagModalProps, 'open'>) {
   const { t } = useTranslation(['objects', 'common']);
   const [inputValue, setInputValue] = useState('');
   const [checkedTags, setCheckedTags] = useState<Set<string>>(new Set());
 
-  // Reset state when modal opens
   const uniqueTags = useMemo(() => [...new Set(existingTags)].sort(), [existingTags]);
-
-  if (!open) return null;
 
   const handleAddSubmit = () => {
     const tags = inputValue

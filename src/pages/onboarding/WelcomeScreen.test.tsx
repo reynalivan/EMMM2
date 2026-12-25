@@ -76,6 +76,7 @@ vi.mock('./components/ManualSetupForm', () => ({
 vi.mock('./components/AutoDetectResult', () => ({
   AutoDetectResult: ({
     games,
+    externalError,
     onConfirm,
     onAddMore,
     onBack,
@@ -84,6 +85,7 @@ vi.mock('./components/AutoDetectResult', () => ({
     selectedExecutables,
   }: {
     games: GameConfig[];
+    externalError?: string | null;
     onConfirm: (games: GameConfig[]) => void;
     onAddMore: () => void;
     onBack: () => void;
@@ -92,6 +94,7 @@ vi.mock('./components/AutoDetectResult', () => ({
     selectedExecutables: ReadonlyMap<string, string>;
   }) => (
     <div data-testid="result-screen">
+      {externalError && <div role="alert">{externalError}</div>}
       Result Screen: {games.length} games
       <button onClick={() => onConfirm(games)}>Result Continue</button>
       <button

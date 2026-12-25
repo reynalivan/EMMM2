@@ -1,6 +1,6 @@
 use super::*;
-use crate::modules::catalog::adapters::sqlite::object::create_object;
-use crate::modules::games::adapters::sqlite::game::{upsert_game, GameRow};
+use crate::modules::catalog::api::sqlite::object::create_object;
+use crate::modules::games::api::sqlite::game::{upsert_game, GameRow};
 use crate::shared::path_key::folder_path_key;
 use sqlx::SqlitePool;
 
@@ -19,7 +19,7 @@ async fn exact_runtime_scope_distinguishes_leaf_from_parent_toggle() {
         &GameRow {
             id: "g_runtime_scope".into(),
             name: "Runtime Scope".into(),
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: temp.path().join("game").to_string_lossy().into_owned(),
             mods_path: Some(mods_root.clone()),
             ready_to_move_path: None,
@@ -29,6 +29,7 @@ async fn exact_runtime_scope_distinguishes_leaf_from_parent_toggle() {
             launch_mode: "standalone".into(),
             xxmi_launcher_exe: None,
             launch_args: None,
+            pre_launch_json: None,
         },
     )
     .await
@@ -62,7 +63,7 @@ async fn exact_runtime_scope_distinguishes_leaf_from_parent_toggle() {
                 object_id: Some("scope_object"),
                 actual_name: id,
                 folder_path: path,
-                status: crate::modules::games::domain::models::ItemStatus::Enabled,
+                status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
                 is_safe: true,
                 object_type: None,
                 mods_path: Some(&mods_root),
@@ -100,7 +101,7 @@ async fn test_mod_repo_crud() {
     let game = GameRow {
         id: "g1".into(),
         name: "Game 1".into(),
-        game_type: crate::modules::games::domain::models::GameType::Gimi,
+        game_type: crate::modules::games::api::domain::models::GameType::Gimi,
         path: "C:\\Game1".into(),
         mods_path: Some("C:".into()),
         ready_to_move_path: None,
@@ -110,6 +111,7 @@ async fn test_mod_repo_crud() {
         launch_mode: "standalone".into(),
         xxmi_launcher_exe: None,
         launch_args: None,
+        pre_launch_json: None,
     };
     upsert_game(&pool, &game).await.unwrap();
 
@@ -140,7 +142,7 @@ async fn test_mod_repo_crud() {
             object_id: Some("obj1"),
             actual_name: "My Mod",
             folder_path: "Mods/Obj1/Mod1",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: None,
             mods_path: Some("C:"),
@@ -172,7 +174,7 @@ async fn update_child_paths_matches_unicode_prefix_with_ascii_case_variants() {
     let game = GameRow {
         id: "g_unicode".into(),
         name: "Game Unicode".into(),
-        game_type: crate::modules::games::domain::models::GameType::Gimi,
+        game_type: crate::modules::games::api::domain::models::GameType::Gimi,
         path: "C:\\GameUnicode".into(),
         mods_path: Some("C:".into()),
         ready_to_move_path: None,
@@ -182,6 +184,7 @@ async fn update_child_paths_matches_unicode_prefix_with_ascii_case_variants() {
         launch_mode: "standalone".into(),
         xxmi_launcher_exe: None,
         launch_args: None,
+        pre_launch_json: None,
     };
     upsert_game(&pool, &game).await.unwrap();
 
@@ -211,7 +214,7 @@ async fn update_child_paths_matches_unicode_prefix_with_ascii_case_variants() {
             object_id: Some("obj_unicode"),
             actual_name: "日本語Variant",
             folder_path: "한국Character/日本語Root/VariantA",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: None,
             mods_path: Some("C:"),
@@ -255,7 +258,7 @@ async fn test_repo_mod_status_consistency() {
     let game = GameRow {
         id: "g_consist".into(),
         name: "Game Consist".into(),
-        game_type: crate::modules::games::domain::models::GameType::Gimi,
+        game_type: crate::modules::games::api::domain::models::GameType::Gimi,
         path: "C:\\GameConsist".into(),
         mods_path: Some("C:".into()),
         ready_to_move_path: None,
@@ -265,6 +268,7 @@ async fn test_repo_mod_status_consistency() {
         launch_mode: "standalone".into(),
         xxmi_launcher_exe: None,
         launch_args: None,
+        pre_launch_json: None,
     };
     upsert_game(&pool, &game).await.unwrap();
 
@@ -295,7 +299,7 @@ async fn test_repo_mod_status_consistency() {
             object_id: Some("obj_consist"),
             actual_name: "Enabled Mod",
             folder_path: "Mods/EnabledMod",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: None,
             mods_path: Some("C:"),
@@ -313,7 +317,7 @@ async fn test_repo_mod_status_consistency() {
             object_id: Some("obj_consist"),
             actual_name: "Disabled Mod",
             folder_path: "Mods/DisabledMod",
-            status: crate::modules::games::domain::models::ItemStatus::Disabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Disabled,
             is_safe: true,
             object_type: None,
             mods_path: Some("C:"),
@@ -372,7 +376,7 @@ async fn seed_same_relative_mod_in_two_games(pool: &SqlitePool) {
             &GameRow {
                 id: game_id.into(),
                 name: game_id.into(),
-                game_type: crate::modules::games::domain::models::GameType::Gimi,
+                game_type: crate::modules::games::api::domain::models::GameType::Gimi,
                 path: mods_root.into(),
                 mods_path: Some(mods_root.into()),
                 ready_to_move_path: None,
@@ -382,6 +386,7 @@ async fn seed_same_relative_mod_in_two_games(pool: &SqlitePool) {
                 launch_mode: "standalone".into(),
                 xxmi_launcher_exe: None,
                 launch_args: None,
+                pre_launch_json: None,
             },
         )
         .await
@@ -396,7 +401,7 @@ async fn seed_same_relative_mod_in_two_games(pool: &SqlitePool) {
                 actual_name: "Blue Dress",
                 // Relative, exactly as disk reconcile stores it.
                 folder_path: "Alice/Blue Dress",
-                status: crate::modules::games::domain::models::ItemStatus::Enabled,
+                status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
                 is_safe: true,
                 object_type: None,
                 mods_path: None,

@@ -21,7 +21,7 @@ pub async fn disable_object_roots(
     if object_ids.is_empty() {
         return Ok(ObjectDisableResult::default());
     }
-    let mods_root_raw = crate::modules::games::adapters::sqlite::game::get_mod_path(pool, game_id)
+    let mods_root_raw = crate::modules::games::api::sqlite::game::get_mod_path(pool, game_id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Game '{game_id}'")))?;
     let mods_root = Path::new(&mods_root_raw).canonicalize()?;
@@ -33,12 +33,11 @@ pub async fn disable_object_roots(
                 "Object IDs to disable must be unique".to_string(),
             ));
         }
-        let object = crate::modules::catalog::adapters::sqlite::object::get_game_object_by_id(
-            pool, object_id,
-        )
-        .await?
-        .filter(|object| object.game_id == game_id)
-        .ok_or_else(|| AppError::NotFound(format!("Object '{object_id}'")))?;
+        let object =
+            crate::modules::catalog::api::sqlite::object::get_game_object_by_id(pool, object_id)
+                .await?
+                .filter(|object| object.game_id == game_id)
+                .ok_or_else(|| AppError::NotFound(format!("Object '{object_id}'")))?;
         let stored = PathBuf::from(&object.folder_path);
         let raw_path = if stored.is_absolute() {
             stored
@@ -46,7 +45,7 @@ pub async fn disable_object_roots(
             mods_root.join(stored)
         };
         let source =
-            crate::modules::library::application::mods::core_ops::resolve_existing_runtime_variant(
+            crate::modules::library::api::mods::core_ops::resolve_existing_runtime_variant(
                 &mods_root, &raw_path, false,
             )
             .unwrap_or(raw_path);
@@ -59,7 +58,7 @@ pub async fn disable_object_roots(
             .and_then(|value| value.to_str())
             .ok_or_else(|| AppError::Validation("Object folder name is invalid".to_string()))?;
         let target = source.with_file_name(
-            crate::modules::library::application::mods::core_ops::standardize_prefix(name, false),
+            crate::modules::library::api::mods::core_ops::standardize_prefix(name, false),
         );
         if source == target {
             continue;
@@ -89,7 +88,7 @@ pub async fn disable_object_roots(
             .collect::<Vec<_>>(),
     )?;
 
-    crate::modules::reconciliation::application::disk_reconcile::emit::ensure_mutation_preflight(
+    crate::modules::reconciliation::api::disk_reconcile::emit::ensure_mutation_preflight(
         app, pool, game_id,
     )
     .await?;
@@ -99,13 +98,13 @@ pub async fn disable_object_roots(
             AppError::Internal("MutationCoordinator state is unavailable".to_string())
         })?;
     let disk_state = app
-        .try_state::<crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState>()
+        .try_state::<crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState>()
         .ok_or_else(|| AppError::Internal("DiskReconcileState is unavailable".to_string()))?;
     let lease = disk_state
         .acquire_ready_mutation_lease(game_id, operation_lock.inner_lock())
         .await?;
     let watcher = app
-        .try_state::<crate::modules::workspace::application::scanner::watcher::WatcherState>()
+        .try_state::<crate::modules::workspace::api::scanner::watcher::WatcherState>()
         .ok_or_else(|| AppError::Internal("WatcherState is unavailable".to_string()))?;
     let suppression = watcher.suppressor.suppress_paths(
         plans
@@ -157,10 +156,18 @@ pub async fn disable_object_roots(
         let target_proof = match outcome {
             Ok(proof) => proof,
             Err(error) => {
-                let rollback = rollback_move_journal(&journal);
+                let journal_owned = journal;
+                let rollback =
+                    tokio::task::spawn_blocking(move || rollback_move_journal(&journal_owned))
+                        .await
+                        .unwrap_or_else(|join_err| {
+                            Err(AppError::Io(format!(
+                                "Object rollback worker failed: {join_err}"
+                            )))
+                        });
                 drop(suppression);
                 let recovery =
-                crate::modules::reconciliation::application::disk_reconcile::emit::run_full_internal_disk_reconcile_under_lease(
+                crate::modules::reconciliation::api::disk_reconcile::emit::run_full_internal_disk_reconcile_under_lease(
                     app, pool, game_id, &lease,
                 )
                 .await;
@@ -169,10 +176,10 @@ pub async fn disable_object_roots(
                     return Err(error);
                 }
                 return Err(AppError::Io(format!(
-                "Could not disable object folder: {error}; rollback: {}; recovery reconcile: {}",
-                result_label(rollback),
-                result_label(recovery)
-            )));
+                    "Could not disable object folder: {error}; rollback: {}; recovery reconcile: {}",
+                    result_label(rollback),
+                    result_label(recovery)
+                )));
             }
         };
         journal.push(MoveJournalEntry::from_owned_move(
@@ -196,7 +203,7 @@ pub async fn disable_object_roots(
     let hints = plans
         .iter()
         .map(|(object_id, source, target)| {
-            crate::modules::library::application::mods::organizer_move::OrganizerMovePathHint {
+            crate::modules::library::api::mods::organizer_move::OrganizerMovePathHint {
                 old_path: source.to_string_lossy().into_owned(),
                 new_path: target.to_string_lossy().into_owned(),
                 target_object_id: object_id.clone(),
@@ -204,7 +211,7 @@ pub async fn disable_object_roots(
         })
         .collect();
     let reconcile =
-        crate::modules::reconciliation::application::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
+        crate::modules::reconciliation::api::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
             app,
             pool,
             game_id,

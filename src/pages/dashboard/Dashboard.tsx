@@ -1,15 +1,19 @@
-import { Settings } from 'lucide-react';
+import { useEffect, useMemo, useRef } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { commands } from '@/shared/api/tauri/bindings';
+import { useSettings } from '@/entities/settings';
+import { useIdleReady } from '@/shared/lib/hooks/useIdleReady';
 import type { DashboardPayload } from './model/dashboard';
 import { useAppStore } from '@/app/store';
 import { useDashboardStats } from './hooks/useDashboardStats';
 import { useActiveKeybindings } from './hooks/useActiveKeybindings';
 import { getGameTypeKey, useActiveGame, type GameType } from '@/entities/game';
-import { useActiveConflicts } from '@/features/mod-runtime';
+import { useModUpdates } from '@/entities/mod';
+import { useDiagnosticsSummary } from '@/features/conflict-report';
 import { DashboardActivity } from './components/DashboardActivity';
 import { DashboardCharts } from './components/DashboardCharts';
 import { DashboardQuickActions } from './components/DashboardQuickActions';
-import { DashboardQuickPlay } from './components/DashboardQuickPlay';
 import { DashboardStats } from './components/DashboardStats';
 import { DashboardIdentitySuggestions } from './components/DashboardIdentitySuggestions';
 import { useStorageEstimate } from './hooks/useStorageEstimate';
@@ -24,17 +28,44 @@ export default function Dashboard() {
   const setWorkspaceView = useAppStore((state) => state.setWorkspaceView);
   const setSettingsTab = useAppStore((state) => state.setSettingsTab);
   const activeGameId = useAppStore((state) => state.activeGameId);
+  const { settings } = useSettings();
   const { data, isLoading, isError, refresh } = useDashboardStats();
   const { activeGame } = useActiveGame();
-  const storageEstimateStatus = useStorageEstimate(activeGame?.id ?? null, activeGame?.mod_path);
-  const activeConflicts = useActiveConflicts();
-  const folderConflictCount = useAppStore((state) =>
-    activeGame?.id
-      ? (state.folderConflictReportsByGame[activeGame.id]?.groups.length ??
-        state.folderConflictsByGame[activeGame.id]?.length ??
-        0)
-      : 0,
+  const secondaryReady = useIdleReady(400, Boolean(activeGameId) && !isLoading);
+  const tier1MarkedRef = useRef(false);
+
+  useEffect(() => {
+    if (!tier1MarkedRef.current && data && typeof performance !== 'undefined') {
+      tier1MarkedRef.current = true;
+      performance.mark('emmm:dashboard_tier1');
+    }
+  }, [data]);
+
+  const keyviewerRuntime = useQuery({
+    queryKey: ['keyviewerRuntimeDiagnostics', activeGameId, settings?.revision],
+    queryFn: () => commands.getKeyviewerRuntimeDiagnostics(activeGameId!),
+    enabled: Boolean(activeGameId) && secondaryReady,
+    staleTime: 10_000,
+  });
+  const safeModeActive = Boolean(
+    activeGameId && settings?.safety?.runtime_safe_mode_by_game?.[activeGameId],
   );
+  const { data: modUpdates = [] } = useModUpdates(secondaryReady ? (activeGameId ?? null) : null);
+  const availableUpdatesCount = useMemo(
+    () =>
+      modUpdates.filter((item) => item.status === 'available' && !(safeModeActive && !item.is_safe))
+        .length,
+    [modUpdates, safeModeActive],
+  );
+  const storageEstimateStatus = useStorageEstimate(
+    activeGame?.id ?? null,
+    activeGame?.mod_path,
+    data?.duplicate_waste_bytes ?? 0,
+  );
+  const diagnosticsSummary = useDiagnosticsSummary(activeGame?.id ?? null, {
+    autoFetchRuntime: secondaryReady,
+    autoFetchConflicts: secondaryReady,
+  });
   const {
     keybindings,
     isLoading: keybindingsLoading,
@@ -66,24 +97,6 @@ export default function Dashboard() {
           <div className="min-w-0">
             <h1 className="text-2xl font-medium">{t('header.title')}</h1>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <DashboardQuickPlay
-              activeGame={activeGame ?? null}
-              onSetupExecutable={() => {
-                setSettingsTab('games');
-                setWorkspaceView('settings');
-              }}
-            />
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm btn-square text-base-content/65 hover:text-base-content"
-              aria-label={t('actions.settings')}
-              title={t('actions.settings')}
-              onClick={() => setWorkspaceView('settings')}
-            >
-              <Settings size={17} aria-hidden="true" />
-            </button>
-          </div>
         </div>
 
         <div className="dashboard-entrance__content">
@@ -91,26 +104,32 @@ export default function Dashboard() {
             stats={stats}
             selectedGameLabel={selectedGameLabel}
             selectedGameModCount={activeGame ? stats.total_mods : null}
-            hashConflicts={activeConflicts.data?.length ?? (activeConflicts.isLoading ? null : 0)}
-            folderConflicts={folderConflictCount}
+            diagnosticsAttention={
+              activeGameId && secondaryReady && !diagnosticsSummary.activeConflicts.isLoading
+                ? diagnosticsSummary.totalAttention
+                : null
+            }
+            diagnosticsLoading={Boolean(
+              activeGameId && (!secondaryReady || diagnosticsSummary.activeConflicts.isLoading),
+            )}
             duplicateWasteBytes={duplicateWasteBytes}
             storageEstimateStatus={storageEstimateStatus}
             onOpenCollections={() => setWorkspaceView('collections')}
             onOpenStorageOptimizer={() => setWorkspaceView('storage-optimizer')}
-            onOpenHashConflicts={activeGameId ? () => setWorkspaceView('mod-conflicts') : undefined}
-            onOpenFolderConflicts={
-              activeGameId ? () => setWorkspaceView('folder-conflicts') : undefined
-            }
+            onOpenDiagnostics={activeGameId ? () => setWorkspaceView('diagnostics') : undefined}
           />
         </div>
 
         <div className="dashboard-entrance__actions">
-          <DashboardQuickActions setWorkspaceView={setWorkspaceView} />
+          <DashboardQuickActions
+            setWorkspaceView={setWorkspaceView}
+            availableUpdatesCount={availableUpdatesCount}
+          />
         </div>
 
         <div className="dashboard-entrance__content space-y-6">
           <DashboardIdentitySuggestions
-            gameId={activeGameId}
+            gameId={secondaryReady ? activeGameId : null}
             onOpenSettings={() => {
               setSettingsTab('catalog');
               setWorkspaceView('settings');
@@ -123,6 +142,7 @@ export default function Dashboard() {
             keybindings={keybindings}
             keybindingsLoading={keybindingsLoading}
             keybindingsError={keybindingsError}
+            keyviewerRuntime={keyviewerRuntime.data}
             recentMods={recentMods}
             objectModCounts={data.object_mod_counts}
           />

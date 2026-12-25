@@ -5,8 +5,8 @@
 
 use sqlx::SqlitePool;
 
-use crate::modules::settings::application::config::models::AppSettings;
-use crate::modules::settings::application::config::ConfigService;
+use crate::modules::settings::api::config::models::AppSettings;
+use crate::modules::settings::api::config::ConfigService;
 use crate::modules::workspace::application::scanner::watcher::WatcherState;
 use crate::modules::workspace::domain::task::{
     PipelineTask, RecoveryAction, TaskStatus, TASK_TYPE_APPLY_COLLECTION,
@@ -61,14 +61,6 @@ pub async fn resolve_recovery_task(request: RecoveryTaskRequest<'_>) -> Result<(
         .ok_or_else(|| AppError::Validation(format!("Task {} not found", task_id)))?;
 
     if action == RecoveryAction::Ignore {
-        if crate::modules::collections::adapters::sqlite::safe_mode::get_intent(pool, task_id)
-            .await?
-            .is_some()
-        {
-            return Err(AppError::Validation(
-                "A Safe Mode transition must be retried or rolled back".to_string(),
-            ));
-        }
         return settle_ignored_task(pool, task_id).await;
     }
 
@@ -148,18 +140,16 @@ async fn resolve_claimed_task(
         mods_path,
     };
 
-    if crate::modules::collections::adapters::sqlite::safe_mode::get_intent(pool, &task.id)
+    if crate::modules::collections::api::sqlite::safe_mode::get_intent(pool, &task.id)
         .await?
         .is_some()
     {
         if action == RecoveryAction::Rollback {
-            crate::modules::collections::adapters::sqlite::safe_mode::request_rollback(
-                pool, &task.id,
-            )
-            .await?;
+            crate::modules::collections::api::sqlite::safe_mode::request_rollback(pool, &task.id)
+                .await?;
         }
-        crate::modules::collections::application::collection::execute_safe_mode_transition(
-            crate::modules::collections::application::collection::ApplyCollectionRequest {
+        crate::modules::collections::api::collection::execute_safe_mode_transition(
+            crate::modules::collections::api::collection::ApplyCollectionRequest {
                 pool,
                 game_id: &task.game_id,
                 collection_id: "",
@@ -170,7 +160,7 @@ async fn resolve_claimed_task(
                 settings: apply_context.settings,
             },
             &task.id,
-            crate::modules::collections::application::collection::valid_active_baseline(
+            crate::modules::collections::api::collection::valid_active_baseline(
                 pool,
                 &task.game_id,
                 task.final_active_collection_id.as_deref(),
@@ -208,15 +198,15 @@ async fn retry_task(
             // Existence is validated by the collection apply pipeline.
             let collection_id = target_collection_id(task)?;
             let final_active_collection_id =
-                crate::modules::collections::application::collection::valid_active_baseline(
+                crate::modules::collections::api::collection::valid_active_baseline(
                     context.pool,
                     &task.game_id,
                     task.final_active_collection_id.as_deref(),
                 )
                 .await?;
 
-            crate::modules::collections::application::collection::apply_collection_with_existing_task(
-                crate::modules::collections::application::collection::ApplyCollectionRequest {
+            crate::modules::collections::api::collection::apply_collection_with_existing_task(
+                crate::modules::collections::api::collection::ApplyCollectionRequest {
                     pool: context.pool,
                     game_id: &task.game_id,
                     collection_id,
@@ -249,8 +239,8 @@ async fn rollback_task(
         TASK_TYPE_APPLY_COLLECTION => {
             let rollback = resolve_rollback_target(context.pool, task).await?;
 
-            crate::modules::collections::application::collection::apply_collection_with_existing_task(
-                crate::modules::collections::application::collection::ApplyCollectionRequest {
+            crate::modules::collections::api::collection::apply_collection_with_existing_task(
+                crate::modules::collections::api::collection::ApplyCollectionRequest {
                     pool: context.pool,
                     game_id: &task.game_id,
                     collection_id: &rollback.collection_id,
@@ -281,22 +271,20 @@ async fn resolve_rollback_target(
     let collection_id = task.rollback_collection_id.clone().ok_or_else(|| {
         AppError::Validation("Recovery task has no stored rollback collection".to_string())
     })?;
-    let rollback_exists =
-        crate::modules::collections::adapters::sqlite::get_by_id(pool, &collection_id)
-            .await?
-            .is_some_and(|collection| collection.game_id == task.game_id);
+    let rollback_exists = crate::modules::collections::api::sqlite::get_by_id(pool, &collection_id)
+        .await?
+        .is_some_and(|collection| collection.game_id == task.game_id);
     if !rollback_exists {
         return Err(AppError::Validation(format!(
             "Stored rollback collection does not exist: {collection_id}"
         )));
     }
-    let active_baseline_id =
-        crate::modules::collections::application::collection::valid_active_baseline(
-            pool,
-            &task.game_id,
-            task.rollback_active_collection_id.as_deref(),
-        )
-        .await?;
+    let active_baseline_id = crate::modules::collections::api::collection::valid_active_baseline(
+        pool,
+        &task.game_id,
+        task.rollback_active_collection_id.as_deref(),
+    )
+    .await?;
 
     Ok(RecoveryRollbackTarget {
         collection_id,

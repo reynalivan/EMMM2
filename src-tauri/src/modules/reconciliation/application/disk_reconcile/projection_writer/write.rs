@@ -5,7 +5,7 @@ use crate::shared::errors::AppError;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::modules::collections::domain::collection::{
+use crate::modules::collections::api::domain::collection::{
     CollectionPathRewrite, CollectionReferenceImpact,
 };
 use crate::modules::reconciliation::application::disk_reconcile::change_summary::ChangeSummaryBuilder;
@@ -26,9 +26,9 @@ use super::state::ProjectionWriteState;
 #[derive(Default)]
 pub(super) struct IdentityTransitionState {
     pub(super) original_objects:
-        HashMap<String, crate::modules::catalog::adapters::sqlite::object::ReconcileObjectRow>,
+        HashMap<String, crate::modules::catalog::api::sqlite::object::ReconcileObjectRow>,
     pub(super) original_mods:
-        HashMap<String, crate::modules::library::adapters::sqlite::mods::ReconcileModRow>,
+        HashMap<String, crate::modules::library::api::sqlite::mods::ReconcileModRow>,
     mod_final_ids: HashMap<String, String>,
     collection_ids_to_refresh: Vec<String>,
 }
@@ -52,29 +52,26 @@ fn disk_mod_identities(projection: &DiskProjection) -> HashSet<&str> {
 async fn record_and_delete_displaced_object(
     conn: &mut sqlx::SqliteConnection,
     game_id: &str,
-    object: &crate::modules::catalog::adapters::sqlite::object::ReconcileObjectRow,
-    index: &DbIndex,
+    object: &crate::modules::catalog::api::sqlite::object::ReconcileObjectRow,
+    children: Option<&[&crate::modules::library::api::sqlite::mods::ReconcileModRow]>,
     disk_mod_keys: &HashSet<&str>,
     state: &mut ProjectionWriteState<'_>,
 ) -> Result<(), AppError> {
-    for child in index
-        .mods
-        .iter()
-        .filter(|row| row.object_id.as_deref() == Some(object.id.as_str()))
-    {
-        if !disk_mod_keys.contains(child.folder_path_key.as_str()) {
-            let impact =
-                crate::modules::collections::application::collection::handle_mod_missing_tx(
+    if let Some(children) = children {
+        for child in children {
+            if !disk_mod_keys.contains(child.folder_path_key.as_str()) {
+                let impact = crate::modules::collections::api::collection::handle_mod_missing_tx(
                     &mut *conn,
                     game_id,
                     &child.folder_path,
                 )
                 .await?;
-            state.collection_reference_impact.merge(impact);
+                state.collection_reference_impact.merge(impact);
+            }
+            state.change_summary.record_mod_removed(&child.actual_name);
         }
-        state.change_summary.record_mod_removed(&child.actual_name);
     }
-    crate::modules::catalog::adapters::sqlite::object::delete_object_and_mods_by_folder(
+    crate::modules::catalog::api::sqlite::object::delete_object_and_mods_by_folder(
         &mut *conn,
         game_id,
         &object.folder_path,
@@ -87,7 +84,9 @@ async fn record_and_delete_displaced_object(
     state.objects_changed = true;
     state.folders_changed = true;
     state.change_summary.record_object_removed(
-        &crate::modules::workspace::domain::normalizer::normalize_display_name(&object.folder_path),
+        &crate::modules::workspace::api::domain::normalizer::normalize_display_name(
+            &object.folder_path,
+        ),
     );
     Ok(())
 }
@@ -112,6 +111,10 @@ async fn prepare_identity_transitions(
         .map(|entry| entry.folder_path_key.as_str())
         .collect::<HashSet<_>>();
 
+    let mut initial_mods_by_object: Option<
+        HashMap<&str, Vec<&crate::modules::library::api::sqlite::mods::ReconcileModRow>>,
+    > = None;
+
     for disk_object in &projection.objects {
         let Some(identity) = disk_object.filesystem_identity.as_deref() else {
             continue;
@@ -128,11 +131,24 @@ async fn prepare_identity_transitions(
                 .as_deref()
                 .is_some_and(|value| object_identities.contains(value));
             if occupant.id != source.id && !occupant_is_elsewhere {
+                let grouped = initial_mods_by_object.get_or_insert_with(|| {
+                    let mut map: HashMap<
+                        &str,
+                        Vec<&crate::modules::library::api::sqlite::mods::ReconcileModRow>,
+                    > = HashMap::new();
+                    for row in &initial.mods {
+                        if let Some(object_id) = row.object_id.as_deref() {
+                            map.entry(object_id).or_default().push(row);
+                        }
+                    }
+                    map
+                });
+                let children = grouped.get(occupant.id.as_str()).map(Vec::as_slice);
                 record_and_delete_displaced_object(
                     &mut *conn,
                     game_id,
                     occupant,
-                    initial,
+                    children,
                     &disk_mod_keys,
                     state,
                 )
@@ -156,10 +172,10 @@ async fn prepare_identity_transitions(
                     &disk_object.folder_path,
                 ))
             .then(|| CollectionPathRewrite {
-                from: crate::modules::collections::application::collection::logical_collection_path(
+                from: crate::modules::collections::api::collection::logical_collection_path(
                     &source.folder_path,
                 ),
-                to: crate::modules::collections::application::collection::logical_collection_path(
+                to: crate::modules::collections::api::collection::logical_collection_path(
                     &disk_object.folder_path,
                 ),
             })
@@ -168,7 +184,7 @@ async fn prepare_identity_transitions(
 
     for (position, source) in transitions.original_objects.values().enumerate() {
         let stage = format!("{OBJECT_STAGE_PREFIX}{position}-{}", uuid::Uuid::new_v4());
-        crate::modules::catalog::adapters::sqlite::object::stage_object_identity_tx(
+        crate::modules::catalog::api::sqlite::object::stage_object_identity_tx(
             &mut *conn, &source.id, &stage,
         )
         .await?;
@@ -201,10 +217,11 @@ async fn prepare_identity_transitions(
         let Some(source) = after_objects.mod_by_filesystem_identity(identity) else {
             continue;
         };
-        let final_id = crate::modules::system::adapters::sqlite::utils::stable_ids::generate_stable_id_from_key(
-            game_id,
-            &disk_mod.folder_path_key,
-        );
+        let final_id =
+            crate::modules::system::api::sqlite::utils::stable_ids::generate_stable_id_from_key(
+                game_id,
+                &disk_mod.folder_path_key,
+            );
         let persisted_path_key =
             crate::shared::path_key::folder_path_key(&disk_mod.folder_path, Some(&mods_root));
         if source.id == final_id && source.folder_path_key == persisted_path_key {
@@ -220,11 +237,11 @@ async fn prepare_identity_transitions(
                 .as_deref()
                 .is_some_and(|value| mod_identities.contains(value));
             if occupant.id != source.id && !occupant_is_elsewhere {
-                crate::modules::library::adapters::sqlite::mods::delete_mod_tx(
-                    &mut *conn,
-                    &occupant.id,
-                )
-                .await?;
+                crate::modules::library::api::sqlite::mods::delete_mod_tx(&mut *conn, &occupant.id)
+                    .await?;
+                if let Some(object_id) = occupant.object_id.as_ref() {
+                    state.touched_object_ids.insert(object_id.clone());
+                }
                 state.folders_changed = true;
                 state
                     .change_summary
@@ -246,17 +263,17 @@ async fn prepare_identity_transitions(
                     &disk_mod.folder_path,
                 ))
             .then(|| CollectionPathRewrite {
-                from: crate::modules::collections::application::collection::logical_collection_path(
+                from: crate::modules::collections::api::collection::logical_collection_path(
                     &source.folder_path,
                 ),
-                to: crate::modules::collections::application::collection::logical_collection_path(
+                to: crate::modules::collections::api::collection::logical_collection_path(
                     &disk_mod.folder_path,
                 ),
             })
         })
         .collect::<Vec<_>>();
     let staged_collections =
-        crate::modules::collections::application::collection::stage_identity_path_transitions_tx(
+        crate::modules::collections::api::collection::stage_identity_path_transitions_tx(
             &mut *conn,
             game_id,
             &object_rewrites,
@@ -270,9 +287,9 @@ async fn prepare_identity_transitions(
 
     // Primary-key swaps are legal only when every source first leaves the
     // path-derived ID namespace. Foreign keys are repaired before commit.
-    crate::modules::library::adapters::sqlite::mods::defer_foreign_keys_tx(&mut *conn).await?;
+    crate::modules::library::api::sqlite::mods::defer_foreign_keys_tx(&mut *conn).await?;
     for (position, (source, final_id)) in mod_sources.into_iter().enumerate() {
-        crate::modules::collections::adapters::sqlite::detach_mod_runtime_id(
+        crate::modules::collections::api::sqlite::detach_mod_runtime_id(
             &mut *conn, game_id, &source.id,
         )
         .await?;
@@ -281,11 +298,11 @@ async fn prepare_identity_transitions(
             uuid::Uuid::new_v4()
         );
         let temp_path = format!(".emmm-reconcile-mod-stage/{temp_id}");
-        crate::modules::library::adapters::sqlite::mods::stage_mod_identity_tx(
+        crate::modules::library::api::sqlite::mods::stage_mod_identity_tx(
             &mut *conn, &temp_id, &temp_path, &source.id,
         )
         .await?;
-        crate::modules::library::adapters::sqlite::mods::rewrite_dependent_mod_ids_tx(
+        crate::modules::library::api::sqlite::mods::rewrite_dependent_mod_ids_tx(
             &mut *conn, &source.id, &temp_id,
         )
         .await?;
@@ -319,7 +336,7 @@ async fn finalize_mod_reference_transitions(
     transitions: &IdentityTransitionState,
 ) -> Result<(), AppError> {
     for (temp_id, final_id) in &transitions.mod_final_ids {
-        crate::modules::library::adapters::sqlite::mods::rewrite_dependent_mod_ids_tx(
+        crate::modules::library::api::sqlite::mods::rewrite_dependent_mod_ids_tx(
             &mut *conn, temp_id, final_id,
         )
         .await?;
@@ -382,6 +399,7 @@ pub(crate) struct ProjectionWriteOutcome {
     pub(crate) touched_object_ids: HashSet<String>,
     pub(crate) db_object_rows_loaded: usize,
     pub(crate) db_mod_rows_loaded: usize,
+    pub(crate) pending_skin_checks: Vec<(String, String, String)>,
 }
 
 #[derive(Default)]
@@ -472,7 +490,7 @@ pub(crate) async fn reconcile_projection_in_tx(
     .await?;
     timings.objects = objects_started.elapsed();
     let mods_started = std::time::Instant::now();
-    apply_disk_mods(
+    let pending_skin_checks = apply_disk_mods(
         &mut *conn,
         ModPassInput {
             game_id,
@@ -496,12 +514,13 @@ pub(crate) async fn reconcile_projection_in_tx(
     }
     finalize_mod_reference_transitions(&mut *conn, &identity_transitions).await?;
     let prune_scope = PruneScope {
+        scoped,
         scope_root_keys: &scope_root_keys,
         force_full,
         protected_object_keys,
         protected_mod_keys,
     };
-    prune_missing_mods(
+    let pruned_mod_ids = prune_missing_mods(
         &mut *conn,
         game_id,
         mods_path,
@@ -510,8 +529,16 @@ pub(crate) async fn reconcile_projection_in_tx(
         &mut state,
     )
     .await?;
-    prune_missing_objects(&mut *conn, game_id, index, &prune_scope, &mut state).await?;
-    crate::modules::collections::application::collection::refresh_collection_signatures_tx(
+    prune_missing_objects(
+        &mut *conn,
+        game_id,
+        index,
+        &prune_scope,
+        &pruned_mod_ids,
+        &mut state,
+    )
+    .await?;
+    crate::modules::collections::api::collection::refresh_collection_signatures_tx(
         &mut *conn,
         &identity_transitions.collection_ids_to_refresh,
     )
@@ -526,5 +553,6 @@ pub(crate) async fn reconcile_projection_in_tx(
         touched_object_ids: state.touched_object_ids,
         db_object_rows_loaded: load_metrics.object_rows,
         db_mod_rows_loaded: load_metrics.mod_rows,
+        pending_skin_checks,
     })
 }

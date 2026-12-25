@@ -46,8 +46,7 @@ impl ThumbnailCache {
                 .and_then(|meta| meta.modified().ok())
                 .is_none_or(|modified| modified >= cutoff)
         })?;
-        let cap_deleted =
-            Self::prune_to_limits(&base_dir, MAX_L2_CACHE_BYTES, MAX_L2_CACHE_FILES)?;
+        let cap_deleted = Self::prune_to_limits(&base_dir, MAX_L2_CACHE_BYTES, MAX_L2_CACHE_FILES)?;
         Ok(age_deleted + cap_deleted)
     }
 

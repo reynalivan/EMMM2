@@ -2,7 +2,7 @@ use crate::modules::mutation::coordinator::MutationCoordinator;
 use crate::modules::reconciliation::application::disk_reconcile::orchestrator::{
     DiskMutationLease, DiskReconcileState, ToggleStorageProof,
 };
-use crate::modules::workspace::application::scanner::watcher::{
+use crate::modules::workspace::api::scanner::watcher::{
     TrustedWatcherMutationEvidence, WatcherState,
 };
 use crate::shared::errors::AppError;
@@ -64,14 +64,13 @@ pub(crate) fn finalize_committed_toggle_projection(
     if !trusted_mutation {
         disk_reconcile_state.invalidate_authority(game_id, mods_root);
     }
-    if let Err(error) =
-        crate::modules::system::api::app::post_apply::reserve_overlay_sync_revision_for_request(
-            game_id,
-            crate::modules::reconciliation::api::RuntimeSyncRequest::Full,
-        )
-    {
-        log::error!("Could not invalidate runtime publication after disk commit: {error}");
-    }
+    disk_reconcile_state.stage_runtime_effects(
+        game_id,
+        crate::modules::reconciliation::application::disk_reconcile::types::PendingRuntimeEffects {
+            collections_dirty: true,
+            overlay_refresh: true,
+        },
+    );
     drop(mutation_lease);
     let diagnostic_operation_id = trace_enabled.then(|| {
         op_lock

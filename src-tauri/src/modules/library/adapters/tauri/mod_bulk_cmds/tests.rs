@@ -34,7 +34,7 @@ fn trusted_bulk_scope_accepts_guard_canonical_paths_without_weakening_containmen
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn bulk_toggle_source_binding_rejects_same_relative_path_in_other_root() {
-    use crate::modules::settings::application::config::GameConfig;
+    use crate::modules::settings::api::config::GameConfig;
 
     let pool = crate::test_utils::init_test_db().await.pool;
     let temp = tempfile::tempdir().unwrap();
@@ -47,16 +47,17 @@ async fn bulk_toggle_source_binding_rejects_same_relative_path_in_other_root() {
     let first_game = GameConfig {
         id: "game-1".into(),
         name: "Test Game".into(),
-        game_type: crate::modules::games::domain::models::GameType::Gimi,
+        game_type: crate::modules::games::api::domain::models::GameType::Gimi,
         instance_path: first_root.clone(),
         mod_path: first_root.clone(),
         ready_to_move_path: None,
-        launch_mode: crate::modules::games::domain::models::LaunchMode::Standalone,
+        launch_mode: crate::modules::games::api::domain::models::LaunchMode::Standalone,
         game_exe: Some(first_root.join("game.exe")),
         loader_exe: None,
         xxmi_launcher_exe: None,
         launch_args: None,
         warnings: Vec::new(),
+        pre_launch: None,
     };
     let mut second_game = first_game.clone();
     second_game.id = "game-2".into();
@@ -83,7 +84,11 @@ fn disk_receipt_rejects_replacement_target_and_recreated_source() {
     let new_path = temp.path().join("Blue");
     let parked = temp.path().join("parked");
     std::fs::create_dir(&old_path).unwrap();
-    let expected_identity = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&old_path).unwrap();
+    let expected_identity =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &old_path,
+        )
+        .unwrap();
     let steps = vec![bulk::PreparedToggleStep {
         sequence: 0,
         old_path: old_path.clone(),
@@ -171,7 +176,8 @@ async fn snapshot_guard_rejects_a_replacement_that_occurs_while_waiting_for_the_
     let selected_path = temp_dir.path().join("Selected");
     let original_path = temp_dir.path().join("Original");
     std::fs::create_dir(&selected_path).expect("selected folder");
-    let expected_identity = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(
+    let expected_identity =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
             &selected_path,
         )
         .expect("filesystem identity");
@@ -180,8 +186,9 @@ async fn snapshot_guard_rejects_a_replacement_that_occurs_while_waiting_for_the_
         expected_identity,
     )];
     let state = Arc::new(
-            crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState::new(),
-        );
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState::new(
+        ),
+    );
     let blocker = state.game_lock("game-1").lock_owned().await;
     let waiting_state = Arc::clone(&state);
     let waiter = tokio::spawn(async move {
@@ -203,10 +210,10 @@ async fn snapshot_guard_rejects_a_replacement_that_occurs_while_waiting_for_the_
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn folder_conflicts_become_per_item_failures_without_dropping_safe_paths() {
-    use crate::modules::reconciliation::application::disk_reconcile::types::{
+    use crate::modules::reconciliation::api::disk_reconcile::types::{
         FolderNameConflictCandidate, FolderNameConflictGroup,
     };
-    use crate::modules::settings::application::config::GameConfig;
+    use crate::modules::settings::api::config::GameConfig;
 
     let pool = crate::test_utils::init_test_db().await.pool;
     let temp_dir = tempfile::tempdir().expect("tempdir");
@@ -221,16 +228,17 @@ async fn folder_conflicts_become_per_item_failures_without_dropping_safe_paths()
     settings.games.push(GameConfig {
         id: "game-1".to_string(),
         name: "Test Game".to_string(),
-        game_type: crate::modules::games::domain::models::GameType::Gimi,
+        game_type: crate::modules::games::api::domain::models::GameType::Gimi,
         instance_path: mods_root.clone(),
         mod_path: mods_root.clone(),
         ready_to_move_path: None,
-        launch_mode: crate::modules::games::domain::models::LaunchMode::Standalone,
+        launch_mode: crate::modules::games::api::domain::models::LaunchMode::Standalone,
         game_exe: Some(mods_root.join("game.exe")),
         loader_exe: None,
         xxmi_launcher_exe: None,
         launch_args: None,
         warnings: Vec::new(),
+        pre_launch: None,
     });
     config.save_settings(settings).expect("save settings");
 
@@ -276,7 +284,7 @@ async fn folder_conflicts_become_per_item_failures_without_dropping_safe_paths()
 
 #[test]
 fn bulk_receipt_rebases_selected_identity_and_descendants_without_dropping_other_targets() {
-    use crate::modules::workspace::domain::workspace::WorkspacePathRewrite;
+    use crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite;
     let root = std::path::PathBuf::from("Mods");
     let old = root.join("A");
     let new = root.join("DISABLED A");
@@ -330,6 +338,19 @@ fn bulk_cancel_targets_only_the_requested_operation() {
 }
 
 #[test]
+fn bulk_cancel_rejects_colons_and_oversized_ids_and_accepts_generated_disable_object_id() {
+    let state = BulkCancelState::new();
+    assert!(state.register("disable-object-mods:obj-1").is_err());
+    assert!(state.register(&"a".repeat(129)).is_err());
+
+    let generated = format!("disable-object-{}", uuid::Uuid::new_v4().simple());
+    let guard = state
+        .register(&generated)
+        .expect("generated disable-object id must be accepted");
+    assert!(!guard.flag().load(Ordering::SeqCst));
+}
+
+#[test]
 fn preflight_failures_do_not_change_execution_progress_totals() {
     let mut result = bulk::BulkResult::new(vec!["done".to_string()], Vec::new())
         .with_execution_state(true, 1, 3);
@@ -356,7 +377,7 @@ fn physical_selection_keys_keep_enabled_and_disabled_conflict_candidates_distinc
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn bulk_toggle_deduplicates_aliases_and_rejects_nested_targets() {
-    use crate::modules::settings::application::config::GameConfig;
+    use crate::modules::settings::api::config::GameConfig;
 
     let pool = crate::test_utils::init_test_db().await.pool;
     let temp_dir = tempfile::tempdir().expect("tempdir");
@@ -372,16 +393,17 @@ async fn bulk_toggle_deduplicates_aliases_and_rejects_nested_targets() {
     settings.games.push(GameConfig {
         id: "game-1".to_string(),
         name: "Test Game".to_string(),
-        game_type: crate::modules::games::domain::models::GameType::Gimi,
+        game_type: crate::modules::games::api::domain::models::GameType::Gimi,
         instance_path: mods_root.clone(),
         mod_path: mods_root.clone(),
         ready_to_move_path: None,
-        launch_mode: crate::modules::games::domain::models::LaunchMode::Standalone,
+        launch_mode: crate::modules::games::api::domain::models::LaunchMode::Standalone,
         game_exe: Some(mods_root.join("game.exe")),
         loader_exe: None,
         xxmi_launcher_exe: None,
         launch_args: None,
         warnings: Vec::new(),
+        pre_launch: None,
     });
     config.save_settings(settings).expect("save settings");
 
@@ -414,5 +436,97 @@ async fn bulk_toggle_deduplicates_aliases_and_rejects_nested_targets() {
             .map(|failure| failure.path.as_str())
             .collect::<Vec<_>>(),
         vec!["Parent", "Parent/Child"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn collect_enabled_object_mod_paths_ignores_system_disabled_and_missing_dirs() {
+    let pool = crate::test_utils::init_test_db().await.pool;
+    let temp = tempfile::tempdir().unwrap();
+    let mods_root = temp.path();
+
+    let enabled_dir = mods_root.join("Raiden").join("CoolSkin");
+    let disabled_dir = mods_root.join("Raiden").join("DISABLED AltSkin");
+    let system_dir = mods_root.join("Raiden").join(".preset");
+    let disabled_status_dir = mods_root.join("Raiden").join("DisabledStatus");
+    std::fs::create_dir_all(&enabled_dir).unwrap();
+    std::fs::create_dir_all(&disabled_dir).unwrap();
+    std::fs::create_dir_all(&system_dir).unwrap();
+    std::fs::create_dir_all(&disabled_status_dir).unwrap();
+
+    crate::test_utils::insert_test_game(
+        &pool,
+        &crate::test_utils::TestGameFixture {
+            id: "game-1",
+            name: "Genshin",
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
+            path: &mods_root.to_string_lossy(),
+            mods_path: Some(&mods_root.to_string_lossy()),
+        },
+    )
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO objects (id, game_id, name, folder_path, object_type) VALUES ('obj-1', 'game-1', 'Raiden', 'Raiden', 'Character')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    for (id, actual_name, folder_path, key, status) in [
+        (
+            "m1",
+            "CoolSkin",
+            "Raiden/CoolSkin",
+            "raiden/coolskin",
+            1_i64,
+        ),
+        (
+            "m2",
+            "DISABLED AltSkin",
+            "Raiden/DISABLED AltSkin",
+            "raiden/disabled altskin",
+            1_i64,
+        ),
+        ("m3", ".preset", "Raiden/.preset", "raiden/.preset", 1_i64),
+        (
+            "m4",
+            "MissingOnDisk",
+            "Raiden/MissingOnDisk",
+            "raiden/missingondisk",
+            1_i64,
+        ),
+        (
+            "m5",
+            "DisabledStatus",
+            "Raiden/DisabledStatus",
+            "raiden/disabledstatus",
+            0_i64,
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO mods (id, game_id, object_id, actual_name, folder_path, folder_path_key, status) VALUES (?, 'game-1', 'obj-1', ?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(actual_name)
+        .bind(folder_path)
+        .bind(key)
+        .bind(status)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let collected = collect_enabled_object_mod_paths(&pool, mods_root, "game-1", "obj-1")
+        .await
+        .expect("collect enabled object mods");
+
+    assert_eq!(
+        collected
+            .into_iter()
+            .map(std::path::PathBuf::from)
+            .collect::<Vec<_>>(),
+        vec![enabled_dir]
     );
 }

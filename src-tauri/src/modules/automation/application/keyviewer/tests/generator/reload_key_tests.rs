@@ -83,8 +83,8 @@ fn rejects_ambiguous_or_controller_only_reload_bindings() {
 
 #[test]
 fn resolves_an_existing_instance_config_before_mods_parent() {
-    use crate::modules::games::domain::models::GameType;
-    use crate::modules::settings::application::config::GameConfig;
+    use crate::modules::games::api::domain::models::GameType;
+    use crate::modules::settings::api::config::GameConfig;
 
     let dir = TempDir::new().unwrap();
     let package_root = dir.path().join("Package");
@@ -98,12 +98,13 @@ fn resolves_an_existing_instance_config_before_mods_parent() {
         instance_path: package_root.clone(),
         mod_path: package_root.join("Mods"),
         ready_to_move_path: None,
-        launch_mode: crate::modules::games::domain::models::LaunchMode::Standalone,
+        launch_mode: crate::modules::games::api::domain::models::LaunchMode::Standalone,
         game_exe: None,
         loader_exe: None,
         xxmi_launcher_exe: None,
         launch_args: None,
         warnings: Vec::new(),
+        pre_launch: None,
     };
 
     assert_eq!(

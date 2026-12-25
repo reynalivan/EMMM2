@@ -1,6 +1,8 @@
-import { AlertTriangle, Copy, Folder, Star } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { AlertTriangle, ArrowUpCircle, Copy, Folder, Star } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { WorkspaceExplorerNode } from '@/entities/workspace';
+import { buildThumbnailCropStyle } from '@/shared/lib/thumbnailCrop';
 
 const THUMBNAIL_BLEND_MASK =
   'linear-gradient(to bottom, #000 0%, #000 calc(100% - 32px), rgb(0 0 0 / 0.28) 100%)';
@@ -14,9 +16,12 @@ interface FolderCardThumbnailProps {
   isActive?: boolean;
   isSelected: boolean;
   isHiddenByMask: boolean;
+  censorVariantUrl?: string | null;
+  mediaOverlay?: ReactNode;
   isLockedByParent: boolean;
   hasConflict: boolean;
   hasNamingConflict: boolean;
+  hasUpdate?: boolean;
   primaryWarningText: string | null;
   mutationsDisabled: boolean;
   onImageError: () => void;
@@ -34,9 +39,11 @@ export default function FolderCardThumbnail({
   isActive = false,
   isSelected,
   isHiddenByMask,
-  isLockedByParent,
+  censorVariantUrl = null,
+  mediaOverlay,
   hasConflict,
   hasNamingConflict,
+  hasUpdate = false,
   primaryWarningText,
   mutationsDisabled,
   onImageError,
@@ -49,7 +56,7 @@ export default function FolderCardThumbnail({
 
   return (
     <div
-      className={`relative z-10 flex aspect-square items-center justify-center overflow-hidden bg-transparent group ${isSelected ? 'rounded-t-none' : 'rounded-t-xl'}`}
+      className={`relative z-10 flex aspect-[4/5] items-center justify-center overflow-hidden bg-transparent group ${isSelected ? 'rounded-t-none' : 'rounded-t-xl'}`}
     >
       {(thumbLoading || (thumbnailSrc && !imgLoaded && !imgError)) && (
         <div className="absolute inset-0 skeleton bg-base-300" />
@@ -57,14 +64,23 @@ export default function FolderCardThumbnail({
 
       {thumbnailSrc ? (
         <img
-          src={thumbnailSrc}
+          ref={(element) => {
+            if (element && element.complete && element.naturalWidth > 0 && !imgLoaded) {
+              onImageLoaded();
+            }
+          }}
+          src={isHiddenByMask && censorVariantUrl ? censorVariantUrl : thumbnailSrc}
           alt=""
           decoding="async"
-          className={`h-full w-full object-cover transition-opacity duration-200 motion-reduce:transition-none
+          className={`h-full w-full object-cover object-top transition-opacity duration-200 motion-reduce:transition-none
             ${imgLoaded ? (isSelected ? 'opacity-100' : 'opacity-90 group-hover:opacity-100') : 'opacity-0'}
-            ${isHiddenByMask ? 'blur-xl' : ''}
+            ${isHiddenByMask && !censorVariantUrl ? 'blur-xl' : ''}
           `}
-          style={{ maskImage: THUMBNAIL_BLEND_MASK, WebkitMaskImage: THUMBNAIL_BLEND_MASK }}
+          style={{
+            maskImage: THUMBNAIL_BLEND_MASK,
+            WebkitMaskImage: THUMBNAIL_BLEND_MASK,
+            ...buildThumbnailCropStyle(folder.thumbnail_crop),
+          }}
           draggable={false}
           onError={onImageError}
           onLoad={onImageLoaded}
@@ -78,14 +94,7 @@ export default function FolderCardThumbnail({
         />
       )}
 
-      {isLockedByParent && (
-        <div
-          className="absolute left-2 top-10 z-10 rounded-md bg-black/65 px-2 py-1 text-xs font-medium text-white/90"
-          title={t('card.disabled_by_parent')}
-        >
-          {t('common:status.disabled')}
-        </div>
-      )}
+      {mediaOverlay}
 
       {!isConflictGroup && (
         <button
@@ -114,15 +123,28 @@ export default function FolderCardThumbnail({
 
       {folder.is_misplaced && (
         <div
-          className="absolute bottom-2 right-2 rounded-md bg-base-100/95 p-1.5 text-error"
+          className="absolute bottom-2 right-2 z-10 rounded-md bg-base-100/95 p-1.5 text-error"
           title={t('card.misplaced_title')}
         >
           <AlertTriangle size={14} />
         </div>
       )}
 
-      {(hasNamingConflict || hasConflict) && (
+      {(hasNamingConflict || hasConflict || hasUpdate) && (
         <div className="absolute bottom-1.5 left-1.5 z-10 flex items-center rounded-md border border-base-content/10 bg-base-100/90 p-0.5 shadow-sm">
+          {hasUpdate && (
+            <div
+              role="img"
+              aria-label={t('card.update_available')}
+              className="flex h-5 w-5 items-center justify-center rounded-sm text-primary"
+              title={t('card.update_available_title')}
+            >
+              <ArrowUpCircle size={11} />
+            </div>
+          )}
+          {hasUpdate && (hasNamingConflict || hasConflict) && (
+            <span className="h-3 w-px bg-base-content/15" />
+          )}
           {hasNamingConflict && (
             <div
               role="img"

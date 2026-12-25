@@ -3,10 +3,12 @@ import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { useBrowserStore } from '@/entities/browser';
 import { useDownloads } from '../hooks/useDownloads';
 import { useBrowserLibrary } from '../hooks/useBrowserLibrary';
+import { useBrowserBookmarkActions } from '../hooks/useBrowserBookmarkActions';
 import { useBrowserWebviewEvents } from '../hooks/useBrowserWebviewEvents';
 import { useBrowserSessionSync } from '../hooks/useBrowserSessionSync';
 import { useBrowserTabActions } from '../hooks/useBrowserTabActions';
 import { useWebviewSync } from '../hooks/useWebviewSync';
+import { useGlobalBrowserOverlayActive } from '../hooks/useGlobalBrowserOverlayActive';
 import {
   takePendingBrowserNavigation,
   type BrowserNavigationUpdate,
@@ -17,6 +19,7 @@ import { DownloadManagerPanel } from './DownloadManagerPanel';
 import { BrowserLibraryPanel } from './BrowserLibraryPanel';
 import { BrowserNewTabPage } from './BrowserNewTabPage';
 import { BrowserChromeTrayPanel, type BrowserChromeTray } from './BrowserChromeTrayPanel';
+import { BrowserReturnBanner } from './BrowserReturnBanner';
 import {
   BrowserNavigationErrorOverlay,
   BrowserOverlays,
@@ -24,22 +27,21 @@ import {
 } from './BrowserOverlays';
 import { Download } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { commands, type BrowserBookmark } from '@/shared/api/tauri/bindings';
-import { toast } from '@/shared/ui/toast';
+import type { BrowserBookmark } from '@/shared/api/tauri/bindings';
 import { useAppStore } from '@/app/store';
-import { useHotkeyNoticeStore } from '@/features/hotkey-feedback';
 import { TopBarActionsPortal } from '@/widgets/top-bar';
+import { hasActiveDownloadForTab } from '../downloadPresentation';
 import {
   getBrowserSidePanelLayout,
   getBrowserSurfacePresentation,
   type BrowserSidePanel,
 } from '../browserSurfacePresentation';
 import { getChromeTrayAnchorOffset } from '../browserChromeTray';
+import { findExistingDownloadStatus } from '../utils/browserUrl';
 
 export function BrowserPage() {
   const { t } = useTranslation(['browser', 'layout']);
   const [urlInput, setUrlInput] = useState('');
-  const [adblockEnabled, setAdblockEnabled] = useState(true);
   const [isLibraryOpen, setIsLibraryOpen] = useState(false);
   const [navigationError, setNavigationError] = useState<{
     label: string;
@@ -98,39 +100,53 @@ export function BrowserPage() {
       ? 'library'
       : null;
   const sidePanelLayout = getBrowserSidePanelLayout(activeSidePanel, browserContentWidth);
+  const hasNavigationError = navigationError?.label === activeTabId;
   const hasBlockingOverlay =
     isDownloadConfirmationOpen ||
     confirmation !== null ||
     editingBookmark !== null ||
     previewImageUrl !== null ||
-    decodedText !== null ||
-    navigationError?.label === activeTabId;
+    decodedText !== null;
+  const isFindBarOpen = chromeTray.kind === 'find';
+  const isFloatingChromeOpen = chromeTray.kind !== 'none' && chromeTray.kind !== 'find';
 
   const activeGameId = useAppStore((state) => state.activeGameId);
+  const browserReturnContext = useAppStore((state) => state.browserReturnContext ?? null);
+  const returnFromBrowser = useAppStore((state) => state.returnFromBrowser);
+  const clearBrowserReturnContext = useAppStore((state) => state.clearBrowserReturnContext);
   const isAppMenuOpen = useAppStore((state) => state.isAppMenuOpen);
-  const hasHotkeyNotice = useHotkeyNoticeStore((state) => state.notice !== null);
+  const hasGlobalOverlay = useGlobalBrowserOverlayActive();
   const browserSurfacePresentation = useMemo(
     () =>
       getBrowserSurfacePresentation({
         activeSidePanel,
         availableWidth: browserContentWidth,
         hasBlockingOverlay,
-        hasHotkeyNotice,
+        hasGlobalOverlay,
+        hasNavigationError,
         isAppMenuOpen,
-        isChromeTrayOpen: chromeTray.kind !== 'none',
+        isFindBarOpen,
+        isFloatingChromeOpen,
       }),
     [
       activeSidePanel,
       browserContentWidth,
-      chromeTray.kind,
       hasBlockingOverlay,
-      hasHotkeyNotice,
+      hasGlobalOverlay,
+      hasNavigationError,
       isAppMenuOpen,
+      isFindBarOpen,
+      isFloatingChromeOpen,
     ],
   );
 
-  const { activeCount, queuedCount } = useDownloads(activeGameId, {
-    showFeedback: true,
+  const {
+    downloads = [],
+    activeCount,
+    queuedCount,
+  } = useDownloads(activeGameId, {
+    subscribe: false,
+    showFeedback: false,
     onOpenDownloads: openDownloadPanel,
   });
   const pendingDownloadCount = activeCount + queuedCount;
@@ -163,6 +179,23 @@ export function BrowserPage() {
     [],
   );
 
+  const {
+    adblockEnabled,
+    setAdblockEnabled,
+    homepageUrl,
+    handleToggleBookmark,
+    handleDeleteBookmark,
+    handleClearHistory,
+    handleUpdateBookmark,
+  } = useBrowserBookmarkActions({
+    activeGameId,
+    activeTab,
+    activeBookmark,
+    library: { addBookmark, deleteBookmark, updateBookmark, clearHistory },
+    requestConfirmation,
+    t,
+  });
+
   const applyPendingBrowserNavigation = useCallback((label: string) => {
     const pending = takePendingBrowserNavigation(pendingBrowserNavigationRef.current, label);
     if (!pending) return;
@@ -172,13 +205,6 @@ export function BrowserPage() {
   useEffect(() => {
     setUrlInput(activeTab ? activeTab.url : '');
   }, [activeTab]);
-
-  useEffect(() => {
-    commands
-      .browserGetAdblockEnabled()
-      .then(setAdblockEnabled)
-      .catch((error) => console.error('Failed to load Discover ad-block setting:', error));
-  }, []);
 
   useBrowserSessionSync({
     activeGameId,
@@ -201,8 +227,15 @@ export function BrowserPage() {
     return () => observer.disconnect();
   }, []);
 
-  useWebviewSync(containerRef, tabs, activeTabId, browserSurfacePresentation);
+  const syncState = useWebviewSync(containerRef, tabs, activeTabId, browserSurfacePresentation);
+  const snapshotUrl = syncState?.snapshotUrl ?? null;
+  const snapshotTabId = syncState?.snapshotTabId ?? null;
+  const showFreezeSnapshot =
+    Boolean(snapshotUrl) &&
+    Boolean(activeTab && !activeTab.isNewTab) &&
+    (snapshotTabId === activeTabId || chromeTray.kind === 'tab-context-menu');
   const activeTabIdRef = useRef(activeTabId);
+  const onOpenNewWindowTabRef = useRef<(url: string) => void>(() => undefined);
   useEffect(() => {
     activeTabIdRef.current = activeTabId;
   }, [activeTabId]);
@@ -213,6 +246,7 @@ export function BrowserPage() {
     setNavigationError,
     setPreviewImageUrl,
     setDecodedText,
+    onOpenNewWindowTabRef,
     t,
   });
 
@@ -220,6 +254,7 @@ export function BrowserPage() {
     tabs,
     activeTabId,
     activeTab,
+    downloads,
     recentlyClosedTabs,
     findQuery,
     adblockEnabled,
@@ -228,6 +263,7 @@ export function BrowserPage() {
     setChromeTray,
     setNavigationError,
     requestConfirmation,
+    setActiveTab,
     addTab,
     removeTab,
     recordClosedTab,
@@ -236,59 +272,17 @@ export function BrowserPage() {
     t,
   });
 
-  const handleToggleBookmark = async () => {
-    if (!activeTab || activeTab.isNewTab) return;
-    try {
-      if (activeBookmark) {
-        await deleteBookmark.mutateAsync(activeBookmark.id);
-      } else {
-        await addBookmark.mutateAsync({
-          url: activeTab.url,
-          title: activeTab.title,
-          favicon: activeTab.favicon ?? null,
-        });
-      }
-    } catch (error) {
-      console.error('Failed to update Discover bookmark:', error);
-      toast.error(t('tabs.operation_failed'));
-    }
-  };
+  useEffect(() => {
+    onOpenNewWindowTabRef.current = (url: string) => void actions.handleNavigate(url, true);
+  }, [actions]);
 
-  const handleDeleteBookmark = async (id: string) => {
-    try {
-      await deleteBookmark.mutateAsync(id);
-    } catch (error) {
-      console.error('Failed to delete Discover bookmark:', error);
-      toast.error(t('tabs.operation_failed'));
-    }
-  };
-
-  const handleClearHistory = async () => {
-    requestConfirmation(t('library.clear_history_confirm'), async () => {
-      try {
-        await clearHistory.mutateAsync();
-        toast.success(t('library.history_cleared'));
-      } catch (error) {
-        console.error('Failed to clear Discover history:', error);
-        toast.error(t('tabs.operation_failed'));
-      }
-    });
-  };
-
-  const handleUpdateBookmark = async (input: {
-    id: string;
-    url: string;
-    title: string;
-  }): Promise<boolean> => {
-    try {
-      await updateBookmark.mutateAsync(input);
-      return true;
-    } catch (error) {
-      console.error('Failed to update Discover bookmark:', error);
-      toast.error(t('tabs.operation_failed'));
-      return false;
-    }
-  };
+  const existingPageDownloadStatus = useMemo(
+    () =>
+      activeTab && !activeTab.isNewTab
+        ? findExistingDownloadStatus(activeTab.url, downloads)
+        : null,
+    [activeTab, downloads],
+  );
 
   const closeChromeTray = useCallback(
     (restoreFocus: boolean = true) => {
@@ -296,9 +290,13 @@ export function BrowserPage() {
       const triggerId =
         chromeTray.kind === 'toolbar-menu'
           ? 'browser-toolbar-menu-trigger'
-          : chromeTray.kind === 'tab-context-menu'
-            ? `browser-tab-trigger-${chromeTray.tab.id}`
-            : null;
+          : chromeTray.kind === 'site-info'
+            ? 'browser-site-info-trigger'
+            : chromeTray.kind === 'find'
+              ? 'browser-url-input'
+              : chromeTray.kind === 'tab-context-menu'
+                ? `browser-tab-trigger-${chromeTray.tab.id}`
+                : null;
       if (restoreFocus && triggerId) {
         document.getElementById(triggerId)?.focus();
       }
@@ -310,10 +308,15 @@ export function BrowserPage() {
   useEffect(() => {
     if (chromeTray.kind === 'none') return;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        closeChromeTray();
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        document.querySelector('dialog[open], [aria-modal="true"]')
+      ) {
+        return;
       }
+      event.preventDefault();
+      closeChromeTray();
     };
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
@@ -351,6 +354,22 @@ export function BrowserPage() {
     },
     [closeDownloadPanel],
   );
+
+  const handleReturnToDiscover = useCallback(() => {
+    if (
+      browserReturnContext?.reason === 'gb-auth' &&
+      browserReturnContext.tabId &&
+      tabs.some((tab) => tab.id === browserReturnContext.tabId) &&
+      !hasActiveDownloadForTab(downloads, browserReturnContext.tabId)
+    ) {
+      void actions.handleCloseTab(browserReturnContext.tabId);
+    }
+    if (returnFromBrowser) {
+      returnFromBrowser();
+    } else {
+      useAppStore.getState().setWorkspaceView('discover');
+    }
+  }, [actions, browserReturnContext, downloads, returnFromBrowser, tabs]);
 
   const sidePanel =
     activeSidePanel === 'downloads' ? (
@@ -419,47 +438,75 @@ export function BrowserPage() {
         }}
       />
 
-      <BrowserToolbar
-        urlInput={urlInput}
-        onUrlInputChange={setUrlInput}
-        onUrlSubmit={handleUrlSubmit}
-        activeTabId={activeTabId}
-        activeTabUrl={activeTab?.isNewTab ? null : (activeTab?.url ?? null)}
-        isNewTab={Boolean(activeTab?.isNewTab)}
-        isBookmarked={Boolean(activeBookmark)}
-        isNavigating={actions.isNavigating || Boolean(activeTab?.isLoading)}
-        isRefreshing={actions.isRefreshing}
-        isMoreMenuOpen={chromeTray.kind === 'toolbar-menu'}
-        onMoreMenuOpenChange={handleBrowserMenuOpenChange}
-        onGoBack={actions.handleGoBack}
-        onGoForward={actions.handleGoForward}
-        onReload={actions.handleReload}
-        onToggleBookmark={handleToggleBookmark}
-      />
+      <div className="relative shrink-0">
+        <BrowserToolbar
+          urlInput={urlInput}
+          onUrlInputChange={setUrlInput}
+          onUrlSubmit={handleUrlSubmit}
+          activeTabId={activeTabId}
+          activeTabUrl={activeTab?.isNewTab ? null : (activeTab?.url ?? null)}
+          isNewTab={Boolean(activeTab?.isNewTab)}
+          isBookmarked={Boolean(activeBookmark)}
+          isNavigating={actions.isNavigating || Boolean(activeTab?.isLoading)}
+          isRefreshing={actions.isRefreshing}
+          isMoreMenuOpen={chromeTray.kind === 'toolbar-menu'}
+          onMoreMenuOpenChange={handleBrowserMenuOpenChange}
+          isSiteInfoOpen={chromeTray.kind === 'site-info'}
+          onSiteInfoOpenChange={(isOpen) =>
+            setChromeTray(isOpen ? { kind: 'site-info' } : { kind: 'none' })
+          }
+          existingPageDownloadStatus={existingPageDownloadStatus}
+          onOpenDownloads={handleOpenDownloads}
+          onGoBack={actions.handleGoBack}
+          onGoForward={actions.handleGoForward}
+          onReload={actions.handleReload}
+          onGoHome={() => {
+            if (homepageUrl) void actions.handleNavigate(homepageUrl);
+          }}
+          hasHomepage={Boolean(homepageUrl)}
+          onToggleBookmark={handleToggleBookmark}
+        />
+        {(actions.isNavigating || activeTab?.isLoading) && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-0.5 bg-primary/85 animate-pulse"
+          />
+        )}
+      </div>
 
-      <BrowserChromeTrayPanel
-        chromeTray={chromeTray}
-        findQuery={findQuery}
-        onFindQueryChange={setFindQuery}
-        onFindSubmit={actions.handleFind}
-        onCloseTray={() => closeChromeTray()}
-        activeTabId={activeTabId}
-        activeTab={activeTab}
-        adblockEnabled={adblockEnabled}
-        canRestoreLastClosedTab={recentlyClosedTabs.length > 0}
-        onChangeZoom={actions.handleChangeZoom}
-        onClearCache={actions.handleClearCache}
-        onClearCookiesAndSiteData={actions.handleClearCookiesAndSiteData}
-        onNewTab={actions.handleNewTab}
-        onOpenExternally={actions.handleOpenExternally}
-        onOpenFind={() => setChromeTray({ kind: 'find' })}
-        onOpenLibrary={handleOpenLibrary}
-        onToggleAdblock={actions.handleToggleAdblock}
-        onCloseTab={actions.handleCloseTab}
-        onDuplicateTab={actions.handleDuplicateTab}
-        onReloadTab={actions.handleReloadTab}
-        onRestoreLastClosedTab={actions.handleRestoreLastClosedTab}
-      />
+      {isFindBarOpen && (
+        <BrowserChromeTrayPanel
+          chromeTray={chromeTray}
+          findQuery={findQuery}
+          onFindQueryChange={setFindQuery}
+          onFindSubmit={actions.handleFind}
+          onCloseTray={() => closeChromeTray()}
+          activeTabId={activeTabId}
+          activeTab={activeTab}
+          adblockEnabled={adblockEnabled}
+          canRestoreLastClosedTab={recentlyClosedTabs.length > 0}
+          onChangeZoom={actions.handleChangeZoom}
+          onClearCache={actions.handleClearCache}
+          onClearCookiesAndSiteData={actions.handleClearCookiesAndSiteData}
+          onNewTab={actions.handleNewTab}
+          onOpenExternally={actions.handleOpenExternally}
+          onOpenFind={() => setChromeTray({ kind: 'find' })}
+          onOpenLibrary={handleOpenLibrary}
+          onToggleAdblock={actions.handleToggleAdblock}
+          onCloseTab={actions.handleCloseTab}
+          onDuplicateTab={actions.handleDuplicateTab}
+          onReloadTab={actions.handleReloadTab}
+          onRestoreLastClosedTab={actions.handleRestoreLastClosedTab}
+        />
+      )}
+
+      {browserReturnContext?.view === 'discover' && (
+        <BrowserReturnBanner
+          reason={browserReturnContext.reason}
+          onReturn={handleReturnToDiscover}
+          onDismiss={clearBrowserReturnContext}
+        />
+      )}
 
       <div
         ref={browserContentRef}
@@ -469,16 +516,18 @@ export function BrowserPage() {
           <div className="min-h-0 flex-1">{sidePanel}</div>
         ) : (
           <>
-            <div
-              className="min-w-0 flex-1"
-              style={
-                browserSurfacePresentation.leftInsetPx > 0
-                  ? { marginLeft: browserSurfacePresentation.leftInsetPx }
-                  : undefined
-              }
-            >
+            <div className="min-w-0 flex-1">
               <div ref={containerRef} className="relative h-full w-full bg-base-100">
-                {navigationError?.label === activeTabId && (
+                {showFreezeSnapshot && snapshotUrl && (
+                  <img
+                    src={snapshotUrl}
+                    alt=""
+                    aria-hidden="true"
+                    draggable={false}
+                    className="pointer-events-none absolute inset-0 h-full w-full select-none object-contain object-left-top"
+                  />
+                )}
+                {hasNavigationError && navigationError && (
                   <BrowserNavigationErrorOverlay
                     url={navigationError.url}
                     onRetry={actions.handleReload}
@@ -488,6 +537,7 @@ export function BrowserPage() {
                 {(!activeTab || activeTab.isNewTab) && (
                   <BrowserNewTabPage
                     bookmarks={bookmarks}
+                    homepageUrl={homepageUrl}
                     onNavigate={(url) => void actions.handleNavigate(url)}
                     onSearchGoogle={actions.handleSearchGoogle}
                     onEditBookmark={setEditingBookmark}
@@ -498,6 +548,32 @@ export function BrowserPage() {
             </div>
             {sidePanelLayout === 'docked' && sidePanel}
           </>
+        )}
+
+        {isFloatingChromeOpen && (
+          <BrowserChromeTrayPanel
+            chromeTray={chromeTray}
+            findQuery={findQuery}
+            onFindQueryChange={setFindQuery}
+            onFindSubmit={actions.handleFind}
+            onCloseTray={() => closeChromeTray()}
+            activeTabId={activeTabId}
+            activeTab={activeTab}
+            adblockEnabled={adblockEnabled}
+            canRestoreLastClosedTab={recentlyClosedTabs.length > 0}
+            onChangeZoom={actions.handleChangeZoom}
+            onClearCache={actions.handleClearCache}
+            onClearCookiesAndSiteData={actions.handleClearCookiesAndSiteData}
+            onNewTab={actions.handleNewTab}
+            onOpenExternally={actions.handleOpenExternally}
+            onOpenFind={() => setChromeTray({ kind: 'find' })}
+            onOpenLibrary={handleOpenLibrary}
+            onToggleAdblock={actions.handleToggleAdblock}
+            onCloseTab={actions.handleCloseTab}
+            onDuplicateTab={actions.handleDuplicateTab}
+            onReloadTab={actions.handleReloadTab}
+            onRestoreLastClosedTab={actions.handleRestoreLastClosedTab}
+          />
         )}
       </div>
 

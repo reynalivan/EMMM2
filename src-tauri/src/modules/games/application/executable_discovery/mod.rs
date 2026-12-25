@@ -10,6 +10,10 @@ use crate::shared::errors::AppError;
 use std::{
     collections::HashMap,
     path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 
@@ -31,10 +35,19 @@ pub struct DiscoveryContext {
     identities: HashMap<(u8, String, String), usize>,
     locations_seen: HashMap<GameExecutableSource, usize>,
     deadline: Instant,
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl DiscoveryContext {
     pub fn new(requested: Vec<GameType>, started: Instant) -> Self {
+        Self::with_cancellation(requested, started, None)
+    }
+
+    pub fn with_cancellation(
+        requested: Vec<GameType>,
+        started: Instant,
+        cancel: Option<Arc<AtomicBool>>,
+    ) -> Self {
         Self {
             result: GameExecutableDiscoveryResult {
                 candidates: Vec::new(),
@@ -45,7 +58,14 @@ impl DiscoveryContext {
             identities: HashMap::new(),
             locations_seen: HashMap::new(),
             deadline: started + WORK_BUDGET,
+            cancel,
         }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
     }
 
     pub fn issue(&mut self, source: GameExecutableSource, code: GameExecutableIssueCode) {
@@ -63,6 +83,9 @@ impl DiscoveryContext {
     }
 
     pub fn within_budget(&mut self, source: GameExecutableSource) -> bool {
+        if self.is_cancelled() {
+            return false;
+        }
         if Instant::now() >= self.deadline {
             self.issue(source, GameExecutableIssueCode::DeadlineExceeded);
             false
@@ -82,6 +105,21 @@ impl DiscoveryContext {
         source: GameExecutableSource,
         region: Option<String>,
         channel: Option<String>,
+    ) {
+        self.location_with_xxmi(game_type, path, source, region, channel, None, None, None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn location_with_xxmi(
+        &mut self,
+        game_type: GameType,
+        path: &str,
+        source: GameExecutableSource,
+        region: Option<String>,
+        channel: Option<String>,
+        xxmi_importer_folder: Option<String>,
+        suggested_mods_path: Option<String>,
+        xxmi_launcher_exe: Option<String>,
     ) {
         if !self.requested(game_type) || !self.within_budget(source) {
             return;
@@ -142,6 +180,15 @@ impl DiscoveryContext {
                 if existing.channel.is_none() {
                     existing.channel = channel.clone();
                 }
+                if existing.xxmi_importer_folder.is_none() {
+                    existing.xxmi_importer_folder = xxmi_importer_folder.clone();
+                }
+                if existing.suggested_mods_path.is_none() {
+                    existing.suggested_mods_path = suggested_mods_path.clone();
+                }
+                if existing.xxmi_launcher_exe.is_none() {
+                    existing.xxmi_launcher_exe = xxmi_launcher_exe.clone();
+                }
                 continue;
             }
             if self.result.candidates.len() >= MAX_CANDIDATES {
@@ -153,6 +200,9 @@ impl DiscoveryContext {
             if channel.is_some() {
                 candidate.channel = channel.clone();
             }
+            candidate.xxmi_importer_folder = xxmi_importer_folder.clone();
+            candidate.suggested_mods_path = suggested_mods_path.clone();
+            candidate.xxmi_launcher_exe = xxmi_launcher_exe.clone();
             self.identities.insert(key, self.result.candidates.len());
             self.result.candidates.push(candidate);
         }
@@ -221,10 +271,42 @@ pub fn validate_request(request: &DiscoverGameExecutablesRequest) -> Result<(), 
 
 pub fn discover_configuration(context: &mut DiscoveryContext, locations: DiscoveryLocations) {
     let mut xxmi_roots = locations.xxmi_roots;
+    let push_if_room = |roots: &mut Vec<PathBuf>, candidate: PathBuf| {
+        if roots.len() < MAX_XXMI_ROOTS && !roots.contains(&candidate) {
+            roots.push(candidate);
+        }
+    };
+    let seeded_parents: Vec<PathBuf> = xxmi_roots
+        .iter()
+        .flat_map(|r| {
+            let mut out = Vec::new();
+            if let Some(p1) = r.parent() {
+                out.push(p1.to_path_buf());
+                if let Some(p2) = p1.parent() {
+                    out.push(p2.to_path_buf());
+                }
+            }
+            out
+        })
+        .collect();
+    for candidate in seeded_parents {
+        if candidate.join("XXMI Launcher Config.json").is_file() {
+            push_if_room(&mut xxmi_roots, candidate);
+        }
+    }
     if let Some(roaming) = &locations.roaming {
-        let default_root = roaming.join("XXMI Launcher");
-        if !xxmi_roots.contains(&default_root) {
-            xxmi_roots.push(default_root);
+        push_if_room(&mut xxmi_roots, roaming.join("XXMI Launcher"));
+    }
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        let p = PathBuf::from(local_app_data).join("XXMI Launcher");
+        if p.is_dir() {
+            push_if_room(&mut xxmi_roots, p);
+        }
+    }
+    if let Some(user_profile) = std::env::var_os("USERPROFILE") {
+        let p = PathBuf::from(user_profile).join("Games").join("XXMI");
+        if p.is_dir() {
+            push_if_room(&mut xxmi_roots, p);
         }
     }
     providers::xxmi(context, &xxmi_roots);

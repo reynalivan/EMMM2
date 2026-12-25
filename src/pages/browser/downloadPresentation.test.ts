@@ -35,6 +35,25 @@ describe('getDownloadFailureMessageKey', () => {
     expect(getDownloadFailureMessageKey('download.timeout')).toBe('downloads.failure.timeout');
     expect(getDownloadFailureMessageKey('download.offline')).toBe('downloads.failure.offline');
     expect(getDownloadFailureMessageKey('download.not_found')).toBe('downloads.failure.not_found');
+    expect(getDownloadFailureMessageKey('download.antivirus_blocked')).toBe(
+      'downloads.failure.antivirus_blocked',
+    );
+    expect(getDownloadFailureMessageKey('Download failed: download.corrupt_archive')).toBe(
+      'downloads.failure.corrupt_archive',
+    );
+    expect(getDownloadFailureMessageKey('download.link_expired')).toBe(
+      'downloads.failure.link_expired',
+    );
+    expect(getDownloadFailureMessageKey('download.disk_full')).toBe('downloads.failure.disk_full');
+    expect(getDownloadFailureMessageKey('download.blocked_redirect')).toBe(
+      'downloads.failure.blocked_redirect',
+    );
+    expect(getDownloadFailureMessageKey('download.too_many_redirects')).toBe(
+      'downloads.failure.too_many_redirects',
+    );
+    expect(getDownloadFailureMessageKey('download.unexpected_encoding')).toBe(
+      'downloads.failure.unexpected_encoding',
+    );
   });
 
   it('keeps unknown and legacy errors safe to display', () => {

@@ -2,8 +2,6 @@ use notify::event::ModifyKind;
 use notify::{Event, EventKind};
 use std::path::{Path, PathBuf};
 
-const RELEVANT_EXTENSIONS: &[&str] = &["ini", "json", "png", "jpg", "jpeg", "webp"];
-
 fn runtime_path_matches(path: &Path, runtime: &Path) -> bool {
     path.to_string_lossy()
         .eq_ignore_ascii_case(&runtime.to_string_lossy())
@@ -20,11 +18,22 @@ pub(super) fn is_runtime_config_path(path: &Path, runtime: Option<&Path>) -> boo
         .is_some_and(|(path, runtime)| runtime_path_matches(path, runtime))
 }
 
-fn is_relevant_path(path: &Path) -> bool {
-    if path
-        .file_name()
+fn is_visibility_file(path: &Path) -> bool {
+    path.file_name()
         .and_then(|value| value.to_str())
-        .is_some_and(|value| value.eq_ignore_ascii_case("info.json"))
+        .is_some_and(|value| {
+            value.eq_ignore_ascii_case(
+                crate::modules::reconciliation::api::disk_reconcile::path_classifier::VISIBILITY_FILE,
+            )
+        })
+}
+
+fn is_relevant_path(path: &Path) -> bool {
+    if is_visibility_file(path)
+        || path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .is_some_and(|value| value.eq_ignore_ascii_case("info.json"))
     {
         return true;
     }
@@ -32,8 +41,8 @@ fn is_relevant_path(path: &Path) -> bool {
     match path.extension().and_then(|e| e.to_str()) {
         None => true,
         Some(ext) => {
-            let lower = ext.to_ascii_lowercase();
-            RELEVANT_EXTENSIONS.contains(&lower.as_str())
+            ext.eq_ignore_ascii_case("ini")
+                || crate::platform::images::has_supported_image_extension(path)
         }
     }
 }
@@ -91,7 +100,13 @@ impl WatcherCoverage {
         let relative = normalized.as_deref().and_then(|path| {
             path.strip_prefix(self.root.as_deref()?)
                 .ok()
-                .filter(|relative| !crate::shared::path_key::has_hidden_path_component(relative))
+                .filter(|relative| {
+                    !crate::shared::path_key::has_hidden_path_component(relative)
+                        || (is_visibility_file(relative)
+                            && relative.parent().is_none_or(|parent| {
+                                !crate::shared::path_key::has_hidden_path_component(parent)
+                            }))
+                })
         });
         let runtime = normalized
             .as_ref()

@@ -396,3 +396,36 @@ async fn split_preview_keeps_a_direct_container_child_under_a_mod_root() {
         Some("ContainerFolder")
     );
 }
+
+#[tokio::test]
+async fn split_preview_resolves_selected_child_after_ancestor_disabled_rename() {
+    let (pool, _mods_root, mods_path, object_folder) =
+        setup_workspace_fixture("DISABLED_ANCESTOR_PREVIEW").await;
+    let object_root = std::path::Path::new(&mods_path).join(&object_folder);
+    let disabled_parent = object_root.join("DISABLED Variants");
+    let variant = disabled_parent.join("School");
+    fs::create_dir_all(&variant).expect("variant path");
+    write_file(&variant.join("mod.ini"), "[TextureOverrideTest]\n");
+
+    let stale_selected = object_root
+        .join("Variants")
+        .join("School")
+        .to_string_lossy()
+        .to_string();
+    let result = get_workspace_preview(
+        &pool,
+        WorkspacePreviewInput {
+            game_id: "game_workspace".to_string(),
+            explorer_sub_path: Some(format!("{object_folder}/DISABLED Variants")),
+            selected_mod_path: Some(stale_selected),
+        },
+    )
+    .await
+    .expect("preview result");
+
+    assert_eq!(result.context_status, WorkspacePreviewContextStatus::Ready);
+    assert_eq!(
+        result.preview.selected_path,
+        Some(variant.to_string_lossy().to_string())
+    );
+}

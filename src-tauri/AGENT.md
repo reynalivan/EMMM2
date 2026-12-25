@@ -16,29 +16,32 @@ EMMM2's backend is a **Modular Monolith** using **Strict Vertical Slices**.
 
 ## 2. Core Topology
 
-- `src/modules/` -> The 16 Vertical Slices (The heart of the application).
+- `src/modules/` -> The 19 Vertical Slices (The heart of the application).
 - `src/platform/` -> Cross-cutting infrastructure (Filesystem wrappers, OS-level recycle bin, OperationLocks).
 - `src/pipeline/` -> Complex orchestrators that span across multiple modules (e.g., Collection Apply Pipeline).
 - `src/shared/` -> Global primitives, error definitions, and synchronous types.
 
-## 3. Module Index (The 16 Slices)
+## 3. Module Index (The 19 Slices)
 
 1. **`automation`**: Owns global hotkeys, preset/Safe Mode actions and KeyViewer generation.
 2. **`browser`**: Internal web browser integration and scraping logic.
 3. **`catalog`**: Master DB logic, object tracking, and metadata taxonomy.
 4. **`collections`**: Loadout snapshots and preset management (diffing applied states).
 5. **`dashboard`**: Analytics, application telemetry, and overview statistics.
-6. **`duplicates`**: Deep-scanning engine for finding redundant files across mod folders (Epic 9).
-7. **`games`**: Game configuration management, executable paths, and registry logic.
-8. **`ingestion`**: Import queue, background ZIP/RAR extraction, and drop-zone handling (Epic 5).
-9. **`library`**: Disk-direct views of mod folders, basic mod manipulation, and read-only Mod Health analysis.
-10. **`matching`**: Deep/Fuzzy matching engine bridging local folders to Master DB taxonomy (Epic 4).
-11. **`mutation`**: The engine room. Houses the `MutationCoordinator`, operation journaling, and recovery systems.
-12. **`reconciliation`**: Disk-to-DB syncing. Runs silently to fix discrepancies and handles 'Safe Mode' transitions (Epic 7).
-13. **`settings`**: App-level configuration and global preferences.
-14. **`system`**: Bootstrap routines, logging, themes, application lifecycle, and the shared game process/focus detector used by runtime hotkeys and KeyViewer maintenance.
-15. **`updates`**: Upstream update checkers for both the app and installed mods.
-16. **`workspace`**: The active mod routing, file watcher lifecycle, and live grid logic.
+6. **`discover`**: GameBanana catalog browsing, thumbnail caching, update checking, and mod backfill.
+7. **`duplicates`**: Deep-scanning engine for finding redundant files across mod folders (Epic 9).
+8. **`games`**: Game configuration management, executable paths, and registry logic.
+9. **`history`**: Action history logs and rollback checkpoints.
+10. **`ingestion`**: Import queue, background ZIP/RAR extraction, and drop-zone handling (Epic 5).
+11. **`library`**: Disk-direct views of mod folders, basic mod manipulation, and read-only Mod Health analysis.
+12. **`matching`**: Deep/Fuzzy matching engine bridging local folders to Master DB taxonomy (Epic 4).
+13. **`mcp`**: Local AI Assistant Bridge (Model Context Protocol JSON-RPC 2.0 over stdio via `emmm-mcp` binary, read-only SQLite/FS tools, and guarded Windows Named Pipe mutation bridge routed through `MutationCoordinator`).
+14. **`mutation`**: The engine room. Houses the `MutationCoordinator`, operation journaling, and recovery systems.
+15. **`reconciliation`**: Disk-to-DB syncing. Runs silently to fix discrepancies and handles 'Safe Mode' transitions (Epic 7).
+16. **`settings`**: App-level configuration and global preferences.
+17. **`system`**: Bootstrap routines, logging, themes, application lifecycle, and the shared game process/focus detector used by runtime hotkeys and KeyViewer maintenance.
+18. **`updates`**: Upstream update checkers for both the app and installed mods.
+19. **`workspace`**: The active mod routing, file watcher lifecycle, and live grid logic.
 
 ## 4. Key Data Flows
 

@@ -1,7 +1,7 @@
 use crate::modules::mutation::api::{FOLDER_CREATE_OPERATION_KIND, FOLDER_CREATE_STAGE_PREFIX};
 use crate::modules::mutation::coordinator::MutationCoordinator;
-use crate::modules::settings::application::config::ConfigService;
-use crate::modules::workspace::application::scanner::watcher::WatcherState;
+use crate::modules::settings::api::config::ConfigService;
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::platform::fs::guard::{validate_mod_target_path, validate_path};
 use crate::shared::errors::AppError;
 use std::path::{Component, Path, PathBuf};
@@ -61,7 +61,7 @@ pub async fn create_mod_folder(
     watcher: State<'_, WatcherState>,
     disk_reconcile_state: State<
         '_,
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     >,
     op_lock: State<'_, MutationCoordinator>,
     parent_path: String,
@@ -78,9 +78,7 @@ pub async fn create_mod_folder(
             "Folder parent is not a directory".to_string(),
         ));
     }
-    let root = config
-        .mods_root_for(&game_id)
-        .ok_or_else(|| AppError::NotFound("Game Mods root not configured".to_string()))?;
+    let root = config.require_mods_root(&game_id)?;
     let root_proof = crate::platform::fs::file_utils::FilesystemIdentityProof::capture(&root)?;
     let canonical_root = root.canonicalize()?;
     let mut prepared = prepare_folder_create(&parent, &folder_name)?;
@@ -91,7 +89,7 @@ pub async fn create_mod_folder(
         )?,
     );
     let preflight_paths = [parent.to_string_lossy().to_string()];
-    crate::modules::reconciliation::application::disk_reconcile::emit::ensure_mutation_preflight_for_paths(
+    crate::modules::reconciliation::api::disk_reconcile::emit::ensure_mutation_preflight_for_paths(
         &app,
         pool.inner(),
         &game_id,
@@ -107,9 +105,7 @@ pub async fn create_mod_folder(
     let operation_guard = match op_lock
         .acquire_prepared_operation(|| {
             root_proof.validate(&root)?;
-            root_proof.validate(&config.mods_root_for(&game_id).ok_or_else(|| {
-                AppError::NotFound("Game Mods root not configured".to_string())
-            })?)?;
+            root_proof.validate(&config.require_mods_root(&game_id)?)?;
             disk_reconcile_state.ensure_core_ready_for_mutation(&game_id)?;
             prepared.prepare()?;
             Ok(crate::modules::mutation::api::OperationPlan::new(
@@ -127,7 +123,7 @@ pub async fn create_mod_folder(
             return Err(error);
         }
     };
-    let mutation_lease = match crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease::from_ready_durable_guard(
+    let mutation_lease = match crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskMutationLease::from_ready_durable_guard(
         disk_reconcile_state.inner(),
         &game_id,
         game_guard,
@@ -140,8 +136,7 @@ pub async fn create_mod_folder(
         }
     };
     let promotion = config
-        .mods_root_for(&game_id)
-        .ok_or_else(|| AppError::NotFound("Game Mods root not configured".to_string()))
+        .require_mods_root(&game_id)
         .and_then(|current_root| root_proof.validate(&current_root))
         .and_then(|()| root_proof.validate(&root))
         .and_then(|()| prepared.promote());
@@ -156,7 +151,7 @@ pub async fn create_mod_folder(
     drop(watcher_guard);
 
     let changed_paths = vec![prepared.target.to_string_lossy().to_string()];
-    let reconcile = crate::modules::reconciliation::application::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
+    let reconcile = crate::modules::reconciliation::api::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
         &app,
         pool.inner(),
         &game_id,
@@ -169,7 +164,27 @@ pub async fn create_mod_folder(
         Ok(result) if result.status.applied() => {
             mutation_lease.mark_db_committed()?;
             mutation_lease.commit()?;
-            return Ok(prepared.target.to_string_lossy().to_string());
+            let created_path = prepared.target.to_string_lossy().to_string();
+            let _ = crate::modules::history::api::record_best_effort(
+                pool.inner(),
+                crate::modules::history::api::NewHistoryRecord::undoable(
+                    game_id.clone(),
+                    crate::modules::history::api::HistoryCategory::Move,
+                    "create-mod-folder",
+                    format!("Created folder {folder_name}"),
+                )
+                .with_params(serde_json::json!({ "name": folder_name }).to_string())
+                .with_source_epoch(Some(root_proof.identity().to_string()))
+                .with_step(crate::modules::history::api::NewHistoryStep::simple(
+                    0,
+                    "folder_create",
+                    "folder",
+                    None,
+                    Some(created_path.clone()),
+                )),
+            )
+            .await;
+            return Ok(created_path);
         }
         Ok(result) => AppError::Io(format!(
             "Folder create reconcile requires attention: {:?}",
@@ -184,7 +199,7 @@ pub async fn create_mod_folder(
         return Err(AppError::Io(combined));
     }
     mutation_lease.mark_step_rolled_back(0)?;
-    if let Err(rollback_reconcile_error) = crate::modules::reconciliation::application::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
+    if let Err(rollback_reconcile_error) = crate::modules::reconciliation::api::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
         &app,
         pool.inner(),
         &game_id,
@@ -193,7 +208,7 @@ pub async fn create_mod_folder(
         &mutation_lease,
     )
     .await
-    .and_then(crate::modules::reconciliation::application::disk_reconcile::emit::require_applied_reconcile)
+    .and_then(crate::modules::reconciliation::api::disk_reconcile::emit::require_applied_reconcile)
     {
         let combined = format!(
             "{reconcile_error}; folder rollback reconcile failed: {rollback_reconcile_error}"
@@ -234,18 +249,86 @@ pub async fn open_in_explorer(
 ) -> Result<(), AppError> {
     let canonical_path = validate_explorer_dir_target(&config, &game_id, &path)?;
     ensure_path_can_be_opened(&app, pool.inner(), &game_id, &canonical_path).await?;
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("explorer")
-            .arg(&*canonical_path)
-            .spawn()
-            .map_err(|e| AppError::Io(format!("Failed to open explorer: {}", e)))?;
-        Ok(())
+    crate::platform::process::reveal_in_file_manager(std::path::Path::new(&*canonical_path))
+}
+
+#[specta::specta]
+#[tauri::command]
+pub fn reveal_export_output(path: String) -> Result<(), AppError> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::Validation("Export path is empty".to_string()));
     }
-    #[cfg(not(target_os = "windows"))]
-    Err(AppError::Io(
-        "Open in explorer only supported on Windows".to_string(),
-    ))
+    let requested = Path::new(trimmed);
+    if !requested.is_absolute() {
+        return Err(AppError::Validation(
+            "Export path must be an absolute path".to_string(),
+        ));
+    }
+    if crate::platform::fs::file_utils::is_unc_or_device_path(requested) {
+        return Err(AppError::Security(
+            "UNC and device paths cannot be opened".to_string(),
+        ));
+    }
+    let meta = std::fs::symlink_metadata(requested)
+        .map_err(|err| AppError::NotFound(format!("Export output not found ({trimmed}): {err}")))?;
+    if crate::platform::fs::file_utils::is_reparse_or_symlink(&meta) {
+        return Err(AppError::Security(
+            "Refusing to reveal symlink or reparse target".to_string(),
+        ));
+    }
+    if !meta.is_file() && !meta.is_dir() {
+        return Err(AppError::Validation(
+            "Export output must be a file or directory".to_string(),
+        ));
+    }
+    let canonical = requested.canonicalize()?;
+    if crate::platform::fs::file_utils::is_unc_or_device_path(&canonical) {
+        return Err(AppError::Security(
+            "UNC and device paths cannot be opened".to_string(),
+        ));
+    }
+    crate::platform::process::reveal_in_file_manager(&canonical)
+}
+
+#[specta::specta]
+#[tauri::command]
+pub async fn detect_external_code_editors(
+) -> Result<Vec<crate::platform::process::DetectedCodeEditor>, AppError> {
+    tokio::task::spawn_blocking(crate::platform::process::detect_external_code_editors)
+        .await
+        .map_err(|error| AppError::Io(format!("Editor detection failed: {error}")))
+}
+
+#[specta::specta]
+#[tauri::command]
+pub async fn open_in_code_editor(
+    app: tauri::AppHandle,
+    config: State<'_, ConfigService>,
+    pool: State<'_, sqlx::SqlitePool>,
+    game_id: String,
+    path: String,
+    editor: crate::platform::process::ExternalCodeEditor,
+) -> Result<(), AppError> {
+    let canonical_path = validate_explorer_dir_target(&config, &game_id, &path)?;
+    ensure_path_can_be_opened(&app, pool.inner(), &game_id, &canonical_path).await?;
+    let detected =
+        tokio::task::spawn_blocking(crate::platform::process::detect_external_code_editors)
+            .await
+            .map_err(|error| AppError::Io(format!("Editor detection failed: {error}")))?;
+    let selected = detected
+        .into_iter()
+        .find(|candidate| candidate.id == editor)
+        .ok_or_else(|| {
+            AppError::NotFound(format!("Selected code editor is not installed: {editor:?}"))
+        })?;
+    let executable = PathBuf::from(selected.executable);
+    let target = canonical_path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        crate::platform::process::launch_code_editor(&executable, editor, &target)
+    })
+    .await
+    .map_err(|error| AppError::Io(format!("Editor launch failed: {error}")))?
 }
 
 fn resolve_open_explorer_target(mods_root: &Path, requested: &Path) -> PathBuf {
@@ -330,10 +413,9 @@ pub async fn reveal_object_in_explorer(
     object_id: String,
     object_name: String,
 ) -> Result<String, AppError> {
-    let mods_path =
-        crate::modules::games::adapters::sqlite::game::get_mod_path(pool.inner(), &game_id)
-            .await?
-            .ok_or_else(|| AppError::NotFound("Game not found".to_string()))?;
+    let mods_path = crate::modules::games::api::sqlite::game::get_mod_path(pool.inner(), &game_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Game not found".to_string()))?;
 
     if let Some(path_str) =
         resolve_and_heal_db_path(pool.inner(), &object_id, Path::new(&mods_path)).await
@@ -355,7 +437,7 @@ async fn ensure_path_can_be_opened(
     game_id: &str,
     path: &Path,
 ) -> Result<(), AppError> {
-    crate::modules::reconciliation::application::disk_reconcile::emit::ensure_open_path_preflight(
+    crate::modules::reconciliation::api::disk_reconcile::emit::ensure_open_path_preflight(
         app, game_id, path,
     )
     .await
@@ -394,24 +476,13 @@ fn find_fallback_path(mods_path: &str, object_name: &str) -> Result<String, AppE
 }
 
 fn open_explorer_select(path: &str) -> Result<String, AppError> {
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("explorer")
-            .args(["/select,", path])
-            .spawn()
-            .map_err(|e| AppError::Io(format!("Failed to open explorer: {}", e)))?;
-        Ok(path.to_string())
-    }
-    #[cfg(not(target_os = "windows"))]
-    Err(AppError::Io(
-        "Reveal in explorer only supported on Windows".to_string(),
-    ))
+    crate::platform::process::select_in_file_manager(std::path::Path::new(path))
 }
 
 pub(crate) fn plan_rename_target_name(source_name: &str, new_name: &str) -> String {
     standardize_prefix(
         new_name,
-        !crate::modules::workspace::domain::normalizer::is_disabled_folder(source_name),
+        !crate::modules::workspace::api::domain::normalizer::is_disabled_folder(source_name),
     )
 }
 
@@ -425,7 +496,7 @@ pub async fn rename_mod_folder(
     state: State<'_, WatcherState>,
     disk_reconcile_state: State<
         '_,
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     >,
     op_lock: State<'_, MutationCoordinator>,
     folder_path: String,
@@ -442,12 +513,10 @@ pub async fn rename_mod_folder(
         crate::modules::system::api::validate_file_lock_recovery(recovery_id, &folder)?;
     }
     let source_proof = crate::platform::fs::file_utils::FilesystemIdentityProof::capture(&folder)?;
-    let root = config
-        .mods_root_for(&game_id)
-        .ok_or_else(|| AppError::NotFound("Game mods path not found".into()))?;
+    let root = config.require_mods_root(&game_id)?;
     let root_proof = crate::platform::fs::file_utils::FilesystemIdentityProof::capture(&root)?;
     let preflight_paths = [folder.to_string_lossy().to_string()];
-    crate::modules::reconciliation::application::disk_reconcile::emit::ensure_mutation_preflight_for_paths(
+    crate::modules::reconciliation::api::disk_reconcile::emit::ensure_mutation_preflight_for_paths(
         &app,
         pool.inner(),
         &game_id,
@@ -462,11 +531,7 @@ pub async fn rename_mod_folder(
     let target = folder.with_file_name(target_name);
     let game_guard = disk_reconcile_state.game_lock(&game_id).lock_owned().await;
     root_proof.validate(&root)?;
-    root_proof.validate(
-        &config
-            .mods_root_for(&game_id)
-            .ok_or_else(|| AppError::NotFound("Game mods path not found".into()))?,
-    )?;
+    root_proof.validate(&config.require_mods_root(&game_id)?)?;
     source_proof.validate(&folder)?;
     disk_reconcile_state.ensure_core_ready_for_mutation(&game_id)?;
     let operation_guard = op_lock
@@ -484,18 +549,14 @@ pub async fn rename_mod_folder(
             .with_source_epoch(root_proof.identity().to_string()),
         )
         .await?;
-    let mutation_lease = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease::from_ready_durable_guard(
+    let mutation_lease = crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskMutationLease::from_ready_durable_guard(
         disk_reconcile_state.inner(),
         &game_id,
         game_guard,
         operation_guard,
     )?;
     if let Err(error) = root_proof
-        .validate(
-            &config
-                .mods_root_for(&game_id)
-                .ok_or_else(|| AppError::NotFound("Game mods path not found".into()))?,
-        )
+        .validate(&config.require_mods_root(&game_id)?)
         .and_then(|()| root_proof.validate(&root))
         .and_then(|()| source_proof.validate(&folder))
         .and_then(|()| match &recovery_id {
@@ -510,11 +571,13 @@ pub async fn rename_mod_folder(
         state.suppressor.expect_rename_echoes(
             &game_id,
             &session,
-            [crate::modules::workspace::application::scanner::watcher::ExpectedRenameEcho {
-                old_path: folder.to_path_buf(),
-                new_path: target.clone(),
-                expected_identity: source_proof.identity().to_string(),
-            }],
+            [
+                crate::modules::workspace::api::scanner::watcher::ExpectedRenameEcho {
+                    old_path: folder.to_path_buf(),
+                    new_path: target.clone(),
+                    expected_identity: source_proof.identity().to_string(),
+                },
+            ],
         )
     });
     let pre_rename_info_json = std::fs::read(folder.join("info.json")).ok();
@@ -540,8 +603,23 @@ pub async fn rename_mod_folder(
             }
         };
     mutation_lease.mark_step_applied(0)?;
+    if let Some(evidence) = &expected_echo_evidence {
+        if !state.suppressor.commit_expected_rename_echoes(evidence) {
+            log::warn!(
+                "Could not commit rename echo evidence for '{}' -> '{}'",
+                folder.display(),
+                result.new_path
+            );
+        }
+    }
+    if let Some(session) = state.current_session_for_root(&root) {
+        let info_json = std::path::Path::new(&result.new_path).join("info.json");
+        if info_json.exists() {
+            state.suppressor.commit_scoped_echoes(&session, [info_json]);
+        }
+    }
 
-    let reconcile = match crate::modules::reconciliation::application::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
+    let reconcile = match crate::modules::reconciliation::api::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
         &app,
         pool.inner(),
         &game_id,
@@ -550,22 +628,14 @@ pub async fn rename_mod_folder(
         &mutation_lease,
     )
     .await
-    .and_then(crate::modules::reconciliation::application::disk_reconcile::emit::require_applied_reconcile)
+    .and_then(crate::modules::reconciliation::api::disk_reconcile::emit::require_applied_reconcile)
     {
-        Ok(reconcile) => {
-            if let Some(evidence) = &expected_echo_evidence {
-                state.suppressor.commit_expected_rename_echoes(evidence);
-            }
-            reconcile
-        }
+        Ok(reconcile) => reconcile,
         Err(reconcile_error) => {
-            if let Some(evidence) = &expected_echo_evidence {
-                state.suppressor.discard_expected_rename_echoes(evidence);
-            }
             mutation_lease.begin_rollback()?;
             let rollback_result = {
                 let _suppression =
-                    crate::modules::workspace::application::scanner::watcher::SuppressionGuard::new(
+                    crate::modules::workspace::api::scanner::watcher::SuppressionGuard::new(
                         &state.suppressor,
                     );
                 rollback_renamed_mod_folder(
@@ -585,7 +655,7 @@ pub async fn rename_mod_folder(
                 return Err(AppError::Io(combined));
             }
             mutation_lease.mark_step_rolled_back(0)?;
-            if let Err(rb_reconcile_error) = crate::modules::reconciliation::application::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
+            if let Err(rb_reconcile_error) = crate::modules::reconciliation::api::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
                 &app,
                 pool.inner(),
                 &game_id,
@@ -594,7 +664,7 @@ pub async fn rename_mod_folder(
                 &mutation_lease,
             )
             .await
-            .and_then(crate::modules::reconciliation::application::disk_reconcile::emit::require_applied_reconcile)
+            .and_then(crate::modules::reconciliation::api::disk_reconcile::emit::require_applied_reconcile)
             {
                 let combined = format!(
                     "{reconcile_error}; rename rollback reconcile failed: {rb_reconcile_error}"
@@ -606,13 +676,91 @@ pub async fn rename_mod_folder(
             return Err(reconcile_error);
         }
     };
-    result.sync_warning = crate::modules::reconciliation::application::disk_reconcile::emit::settle_committed_reconcile(Ok(reconcile.clone())).sync_warning;
+    result.sync_warning =
+        crate::modules::reconciliation::api::disk_reconcile::emit::settle_committed_reconcile(Ok(
+            reconcile.clone(),
+        ))
+        .sync_warning;
     result
         .collection_impact
         .merge(reconcile.collection_reference_impact);
     mutation_lease.mark_db_committed()?;
     mutation_lease.commit()?;
 
+    if let Some(instance_path) = config
+        .get_settings()
+        .games
+        .iter()
+        .find(|g| g.id == game_id)
+        .map(|g| g.instance_path.clone())
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        let old_path = PathBuf::from(&result.old_path);
+        let new_path = PathBuf::from(&result.new_path);
+        if let Err(err) =
+            crate::modules::library::application::ini::user_ini::migrate_mod_paths_in_user_ini(
+                &instance_path,
+                &root,
+                &[(old_path.as_path(), new_path.as_path())],
+            )
+        {
+            log::warn!(
+                "Failed to migrate mod path in d3dx_user.ini after rename ({} -> {}): {err}",
+                old_path.display(),
+                new_path.display()
+            );
+        }
+    }
+    crate::modules::automation::api::hotkeys::deferred_reload::mark_pending_reload_if_enabled(
+        &app, &game_id,
+    );
+
+    let old_label = PathBuf::from(&result.old_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("mod")
+        .to_string();
+    let new_label = PathBuf::from(&result.new_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("mod")
+        .to_string();
+    let rename_safety = crate::modules::history::api::lookup_mod_safety_for_paths(
+        pool.inner(),
+        &game_id,
+        &root,
+        &[PathBuf::from(&result.new_path)],
+    )
+    .await
+    .into_iter()
+    .next()
+    .map(|(_, is_safe, src)| {
+        serde_json::json!({ "is_safe": is_safe, "safety_source": src }).to_string()
+    });
+    let mut rename_step = crate::modules::history::api::NewHistoryStep::simple(
+        0,
+        "rename_path",
+        "mod",
+        Some(result.old_path.clone()),
+        Some(result.new_path.clone()),
+    )
+    .with_before_json(rename_safety);
+    rename_step.expected_identity = Some(source_proof.identity().to_string());
+    let history_id = crate::modules::history::api::record_best_effort(
+        pool.inner(),
+        crate::modules::history::api::NewHistoryRecord::undoable(
+            game_id.clone(),
+            crate::modules::history::api::HistoryCategory::Rename,
+            "rename-mod-folder",
+            format!("Renamed {old_label} -> {new_label}"),
+        )
+        .with_params(serde_json::json!({ "from": old_label, "to": new_label }).to_string())
+        .with_source_epoch(Some(root_proof.identity().to_string()))
+        .with_step(rename_step),
+    )
+    .await;
+
+    result.history_id = history_id;
     Ok(result)
 }
 

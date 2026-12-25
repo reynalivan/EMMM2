@@ -14,6 +14,10 @@ type Listener = (request: ObjectClassificationLaunchRequest) => void;
 const listeners = new Set<Listener>();
 
 export function openObjectClassificationWizard(request: ObjectClassificationLaunchRequest): void {
+  if (listeners.size === 0) {
+    request.onComplete?.('cancelled');
+    return;
+  }
   for (const listener of listeners) listener(request);
 }
 

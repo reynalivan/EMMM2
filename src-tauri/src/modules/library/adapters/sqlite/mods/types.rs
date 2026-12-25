@@ -1,4 +1,4 @@
-use crate::modules::games::domain::models::ItemStatus;
+use crate::modules::games::api::domain::models::ItemStatus;
 
 /// A terminal mod inside a folder subtree, used to describe the exact impact
 /// of enabling one or more disabled ancestor folders.
@@ -22,6 +22,8 @@ pub struct RandomizerModCandidate {
     pub folder_path: String,
     pub status: ItemStatus,
     pub is_safe: bool,
+    pub safety_source: Option<String>,
+    pub target_skin: Option<String>,
 }
 
 /// Mod row shape consumed by disk reconcile.

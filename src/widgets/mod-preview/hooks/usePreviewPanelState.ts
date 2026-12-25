@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMetadataDraft } from './useMetadataDraft';
 import { useIniEditorState } from './useIniEditorState';
+import { getRawFallbackIniFiles } from '../utils/previewPanelUtils';
 import {
   dispatchWorkspaceRuntimeEvent,
   useWorkspaceRuntimeSelector,
@@ -19,7 +20,6 @@ export function usePreviewPanelState() {
     resolvedTitle,
     resolvedSubtitle,
     sourceUnavailableMessage,
-    availableObjects,
     isPreviewLoading,
     previewError,
     retryPreview,
@@ -44,20 +44,21 @@ export function usePreviewPanelState() {
   const editor = useIniEditorState({
     gameId: activeGameId,
     activePath,
+    selectedPath,
+    filesystemIdentity: selectedFolder?.filesystem_identity?.trim() || null,
     documents: iniDocuments,
     readVersion: iniDocumentsUpdatedAt,
     onWrite: writeModIni.mutateAsync,
   });
+  const rawFallbackFiles = useMemo(() => getRawFallbackIniFiles(iniDocuments), [iniDocuments]);
 
   const metaSource = previewSummary?.mod_info_summary ?? null;
   const {
     titleDraft,
     authorDraft,
-    versionDraft,
     descriptionDraft,
     setTitleDraft,
     setAuthorDraft,
-    setVersionDraft,
     setDescriptionDraft,
     isMetadataEditing,
     setMetadataEditing,
@@ -88,7 +89,11 @@ export function usePreviewPanelState() {
 
   useEffect(() => {
     setCurrentImageIndex(0);
-  }, [activePath, images.length, showHiddenImages]);
+  }, [activePath, showHiddenImages]);
+
+  useEffect(() => {
+    setCurrentImageIndex((current) => Math.min(current, Math.max(images.length - 1, 0)));
+  }, [images.length]);
 
   useEffect(() => {
     setShowHiddenImages(false);
@@ -116,7 +121,6 @@ export function usePreviewPanelState() {
     resolvedTitle,
     resolvedSubtitle,
     sourceUnavailableMessage,
-    availableObjects,
     isPreviewLoading,
     previewError,
     retryPreview,
@@ -129,16 +133,15 @@ export function usePreviewPanelState() {
     setCurrentImageIndex,
     titleDraft,
     authorDraft,
-    versionDraft,
     descriptionDraft,
     setTitleDraft,
     setAuthorDraft,
-    setVersionDraft,
     setDescriptionDraft,
     isMetadataEditing,
     setMetadataEditing,
     metadataDirty,
     keyBindSections: editor.keyBindSections,
+    rawFallbackFiles,
     openSectionIds: editor.openSectionIds,
     draftByField: editor.draftByField,
     fieldErrors: editor.fieldErrors,

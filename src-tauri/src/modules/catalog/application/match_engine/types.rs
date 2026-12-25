@@ -1,13 +1,11 @@
-use crate::modules::ingestion::application::import_batch::types::{
-    MatchEvidence, SourceFingerprint,
-};
+use crate::modules::ingestion::api::import_batch::types::{MatchEvidence, SourceFingerprint};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CanonicalIdentity {
     pub entry_key: String,
     pub name: String,
-    pub entry_kind: crate::modules::matching::application::deep_matcher::EntryKind,
+    pub entry_kind: crate::modules::matching::api::deep_matcher::EntryKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]

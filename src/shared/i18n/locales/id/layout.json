@@ -1,19 +1,31 @@
 {
+  "app": {
+    "name": "EMMM",
+    "version": "Manajer Mod"
+  },
   "nav": {
     "dashboard": "Dasbor",
     "mods_manager": "Manajer Mod",
     "mod_inbox": "Kotak Masuk Mod",
     "collections": "Koleksi",
+    "history": "Riwayat & Cadangan",
     "settings": "Pengaturan",
     "discover": "Temukan",
+    "web_browser": "Browser Web",
     "downloads": "Unduhan",
     "storage_optimizer": "Pengoptimal Penyimpanan",
     "mod_conflicts": "Konflik Mod",
+    "diagnostics": "Diagnostik",
     "folder_conflicts": "Konflik Folder",
     "app_menu_tip": "Menu Aplikasi",
     "quick_play": "Main Cepat",
     "no_game_selected": "Tidak ada game terpilih",
-    "back_to_dashboard": "Kembali ke Dasbor"
+    "back_to_dashboard": "Kembali ke Dasbor",
+    "groups": {
+      "workspace": "Ruang Kerja",
+      "online": "Online",
+      "system": "Sistem"
+    }
   },
   "empty": {
     "no_selection": "Pilih objek",
@@ -91,7 +103,9 @@
         "NeedsAttention": "Pengindeksan perlu perhatian",
         "Failed": "Pengindeksan perlu perhatian"
       }
-    }
+    },
+    "game_not_found": "Game \"{{target}}\" tidak ditemukan di pustaka Anda.",
+    "no_active_game": "Tidak ada game aktif yang dipilih."
   },
   "context": {
     "loading": "Memuat...",
@@ -99,19 +113,88 @@
     "active_collection": "Koleksi aktif",
     "save_current": "Simpan Sekarang",
     "no_collections": "Tidak ada koleksi tersimpan",
-    "manage_collections": "Kelola Koleksi"
+    "manage_collections": "Kelola Koleksi",
+    "current_changes": "Perubahan saat ini"
   },
   "launch_bar": {
     "play": "Main",
     "launching": "Meluncurkan...",
     "randomizer": "Acak (Gacha)",
+    "actions_menu": "Aksi",
     "conflicts": "Konflik Aktif",
     "shared_hashes": "Hash bersama",
     "conflict_toast": "{{count}} Konflik Mod Aktif",
-    "conflict_warning": "{{count}} Konflik Mod Aktif"
+    "conflict_warning": "{{count}} Konflik Mod Aktif",
+    "conflict_confirm_title": "Tetap luncurkan dengan konflik aktif?",
+    "conflict_confirm_message": "Terdeteksi {{count}} konflik mod aktif. Meluncurkan game sekarang dapat menyebabkan tekstur hilang atau glitch visual.",
+    "conflict_confirm_play": "Tetap Main",
+    "auto_reload_triggered": "Mengirim muat ulang {{key}} otomatis saat game fokus",
+    "auto_reload_elevation_blocked": "Game berjalan sebagai administrator; tekan {{key}} manual di game untuk memuat ulang mod",
+    "pending_reload_hint": "Akan mengirim {{key}} otomatis saat game fokus",
+    "pending_reload_badge": "Menunggu {{key}}",
+    "reload_now_btn": "Muat Ulang ({{key}})",
+    "reload_now_hint": "Kirim {{key}} untuk memuat ulang 3DMigoto dan memeriksa d3dx_user.ini",
+    "reload_confirmed": "Muat ulang terkonfirmasi melalui d3dx_user.ini ({{key}})",
+    "reload_sent_unconfirmed": "{{key}} terkirim — belum terkonfirmasi oleh d3dx_user.ini",
+    "reload_game_not_running": "Game tidak sedang berjalan",
+    "reload_manual_required": "Muat ulang manual diperlukan ({{key}})",
+    "custom_tools": "Alat kustom"
   },
-  "app": {
-    "name": "EMMM",
-    "version": "Manajer Mod"
+  "keysheet": {
+    "title": "Keybind Mod Aktif",
+    "shortcut": "Ctrl+Shift+M",
+    "open_tip": "Buka Key Sheet (Ctrl+Shift+M)",
+    "search_placeholder": "Cari mod, section, tombol, atau siklus...",
+    "refresh": "Muat ulang keybind",
+    "filter_all": "Semua",
+    "filter_cycles": "Siklus",
+    "filter_conflicts": "Bersama ({{count}})",
+    "conflict_badge": "Dipakai bersama ({{count}} mod)",
+    "shared_same_target": "Target sama ({{count}} mod)",
+    "shared_hint_active": "Biasanya hanya mod yang sedang aktif di layar yang merespons.",
+    "shared_hint_same_target": "Beberapa mod aktif untuk target yang sama memakai tombol ini.",
+    "shared_more": "+{{count}} lainnya",
+    "shared_tab_tip": "Tombol dipakai bersama lintas mod ({{sameTarget}} di target yang sama)",
+    "rebind_conflict_hint": "Klik untuk mengganti tombol yang dipakai bersama",
+    "rebind_input_label": "Tombol baru",
+    "rebind_invalid": "Masukkan keybind yang valid tanpa baris baru atau tanda kurung.",
+    "rebind_missing": "Baris key yang cocok tidak ditemukan di INI mod.",
+    "rebind_ambiguous": "Ditemukan beberapa baris key yang sama; ubah dari halaman Home.",
+    "rebind_saved": "Keybind diperbarui menjadi {{binding}}",
+    "rebind_failed": "Gagal memperbarui keybind: {{error}}",
+    "open_dashboard": "Buka di Home",
+    "open_settings": "Pengaturan KeyViewer",
+    "trigger_binding": "Picu {{binding}}",
+    "trigger_sent": "Memicu {{binding}}",
+    "trigger_focus_required": "Fokuskan jendela game sebelum memicu {{binding}}",
+    "trigger_failed": "Gagal memicu keybind: {{error}}",
+    "empty": "Tidak ada keybind aktif ditemukan."
+  },
+  "log_drawer": {
+    "title": "Log",
+    "resize": "Ubah ukuran panel log",
+    "copy": "Salin log yang tampil",
+    "refresh": "Muat ulang log",
+    "open_folder": "Buka folder log",
+    "support_bundle": "Paket Dukungan",
+    "empty": "Tidak ada entri log yang cocok dengan filter ini.",
+    "filter": {
+      "all": "Semua",
+      "info": "Info",
+      "warn": "Peringatan",
+      "error": "Error"
+    }
+  },
+  "window_controls": {
+    "label": "Kontrol jendela",
+    "minimize_label": "Minimalkan jendela",
+    "minimize": "Minimalkan",
+    "close_label": "Tutup jendela"
+  },
+  "fallback": {
+    "loading_mods_workspace": "Memuat ruang kerja mod",
+    "loading_view": "Memuat tampilan",
+    "loading_workspace": "Memuat ruang kerja",
+    "syncing_disk_changes": "Menyinkronkan perubahan disk…"
   }
 }

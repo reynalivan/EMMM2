@@ -7,10 +7,10 @@ use super::{
 use crate::modules::collections::adapters::sqlite::{self as storage, safe_mode::SafeModeIntent};
 use crate::modules::collections::domain::collection::{ApplyResult, ProjectedCollectionState};
 use crate::modules::mutation::coordinator::MutationCoordinator;
-use crate::modules::settings::application::config::ConfigService;
-use crate::modules::workspace::adapters::sqlite::task;
-use crate::modules::workspace::application::projected_state;
-use crate::modules::workspace::domain::task::{TaskStatus, TASK_TYPE_APPLY_COLLECTION};
+use crate::modules::settings::api::config::ConfigService;
+use crate::modules::workspace::api::domain::task::{TaskStatus, TASK_TYPE_APPLY_COLLECTION};
+use crate::modules::workspace::api::projected_state;
+use crate::modules::workspace::api::sqlite::task;
 use crate::shared::errors::AppError;
 
 pub(crate) async fn prepare_safe_mode_transition(
@@ -82,7 +82,12 @@ fn restore_requested_unsafe_roots(
         .map(|root| root.root_key.clone())
         .collect::<std::collections::HashSet<_>>();
     for root in &restore.active_roots {
-        if !super::is_safe_mode_eligible(root.is_safe, root.safety_source.as_deref())
+        let parent_object_disabled = live
+            .object_states
+            .iter()
+            .any(|object| object.object_id == root.object_id && !object.is_enabled);
+        if !parent_object_disabled
+            && !super::is_safe_mode_eligible(root.is_safe, root.safety_source.as_deref())
             && keys.insert(root.root_key.clone())
         {
             live.active_roots.push(root.clone());
@@ -173,12 +178,25 @@ pub(crate) async fn execute_safe_mode_transition(
             if let Err(error) =
                 complete_safe_mode_transition(pool, &game_id, task_id, &intent, config).await
             {
-                release_transition(pool, task_id).await?;
+                if let Err(release_error) = release_safe_mode_task_if_running(pool, task_id).await {
+                    log::error!(
+                        "Safe Mode task '{task_id}' completion failed ({error}); release check also failed: {release_error}"
+                    );
+                }
                 return Err(error);
             }
             Ok(result)
         }
-        Err(error) => Err(error),
+        Err(error) => {
+            if !ctx.mutation_started {
+                if let Err(fail_error) = fail_safe_mode_task_if_running(pool, task_id).await {
+                    log::error!(
+                        "Safe Mode task '{task_id}' failed before mutation ({error}); cleanup also failed: {fail_error}"
+                    );
+                }
+            }
+            Err(error)
+        }
     }
 }
 
@@ -194,18 +212,12 @@ pub(crate) async fn complete_safe_mode_transition(
     } else {
         intent.target_enabled
     };
-    config
-        .set_runtime_safe_mode(game_id, enabled)
-        .map_err(|error| {
-            AppError::Internal(format!(
-                "Safe Mode mutation committed but runtime state sync is pending: {error}"
-            ))
-        })?;
     let restore = if intent.rollback_requested {
         intent.previous_restore.as_ref()
     } else {
         enabled.then_some(&intent.target)
     };
+    let previous_snapshot = storage::safe_mode::get_snapshot(pool, game_id).await?;
     let mut tx = pool.begin().await?;
     storage::safe_mode::set_snapshot_tx(&mut tx, game_id, restore).await?;
     let completed = task::compare_and_set_status_tx(
@@ -221,6 +233,36 @@ pub(crate) async fn complete_safe_mode_transition(
         )));
     }
     tx.commit().await?;
+    if let Err(error) = config.set_runtime_safe_mode(game_id, enabled) {
+        let rollback_result: Result<bool, AppError> = async {
+            let mut comp_tx = pool.begin().await?;
+            storage::safe_mode::set_snapshot_tx(&mut comp_tx, game_id, previous_snapshot.as_ref())
+                .await?;
+            let reverted = task::compare_and_set_status_tx(
+                &mut comp_tx,
+                task_id,
+                TaskStatus::Completed,
+                TaskStatus::Pending,
+            )
+            .await?;
+            if reverted {
+                comp_tx.commit().await?;
+            }
+            Ok(reverted)
+        }
+        .await;
+        return match rollback_result {
+            Ok(true) => Err(AppError::Internal(format!(
+                "Safe Mode runtime state sync failed and task was kept pending for retry: {error}"
+            ))),
+            Ok(false) => Err(AppError::Internal(format!(
+                "Safe Mode runtime state sync failed ({error}); task '{task_id}' remained completed and may require manual repair because status rollback did not match Completed"
+            ))),
+            Err(rollback_error) => Err(AppError::Internal(format!(
+                "Safe Mode runtime state sync failed ({error}); rollback failed and task '{task_id}' may remain completed requiring manual repair: {rollback_error}"
+            ))),
+        };
+    }
     Ok(())
 }
 
@@ -248,39 +290,86 @@ pub(crate) async fn release_safe_mode_task_if_running(
     Ok(())
 }
 
+/// Settle a Safe Mode task as Failed when it aborted before any filesystem
+/// mutation started so preflight/validation errors never leave zombie PENDING
+/// recovery tasks on startup.
+pub(crate) async fn fail_safe_mode_task_if_running(
+    pool: &SqlitePool,
+    task_id: &str,
+) -> Result<(), AppError> {
+    let task = task::get_task_by_id(pool, task_id)
+        .await?
+        .ok_or_else(|| AppError::Validation(format!("Safe Mode task '{task_id}' is missing")))?;
+    if task.status == TaskStatus::Running {
+        task::compare_and_set_status(pool, task_id, TaskStatus::Running, TaskStatus::Failed)
+            .await?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn safe_mode_preflight_scope_paths(
     pool: &SqlitePool,
     task_id: &str,
     mods_path: &std::path::Path,
 ) -> Result<Option<Vec<String>>, AppError> {
-    let Some(intent) = storage::safe_mode::get_intent(pool, task_id).await? else {
+    let Some(mut intent) = storage::safe_mode::get_intent(pool, task_id).await? else {
         return Ok(None);
     };
-    let paths = [&intent.target, &intent.rollback]
-        .into_iter()
-        .flat_map(|state| {
-            state
-                .active_roots
-                .iter()
-                .map(|root| root.source_path.as_str())
-                .chain(
-                    state
-                        .object_states
-                        .iter()
-                        .map(|object| object.path_key.as_str()),
-                )
-        })
-        .map(|path| {
-            let path = std::path::Path::new(path);
-            let absolute = if path.is_absolute() {
-                path.to_path_buf()
-            } else {
-                mods_path.join(path)
-            };
-            absolute.to_string_lossy().to_string()
-        })
-        .collect();
-    Ok(Some(paths))
+    let task = task::get_task_by_id(pool, task_id).await?;
+    let game_id = task.map(|row| row.game_id);
+
+    // Safe Mode never renames object folders; only mod roots whose enabled
+    // state can change belong in the conflict preflight scope. Including object
+    // folders caused unrelated sibling conflicts inside an object to block
+    // every Safe/Unsafe Mode toggle.
+    let candidate_paths: Vec<String> = if intent.rollback_requested {
+        intent
+            .target
+            .active_roots
+            .iter()
+            .chain(&intent.rollback.active_roots)
+            .map(|root| root.source_path.clone())
+            .collect()
+    } else if intent.target_enabled {
+        if let Some(game_id) = game_id.as_deref() {
+            super::constrain_runtime_snapshot_safety(pool, game_id, &mut intent.rollback).await?;
+        }
+        intent
+            .rollback
+            .active_roots
+            .iter()
+            .filter(|root| {
+                !super::is_safe_mode_eligible(root.is_safe, root.safety_source.as_deref())
+            })
+            .map(|root| root.source_path.clone())
+            .collect()
+    } else {
+        let rollback_keys = intent
+            .rollback
+            .active_roots
+            .iter()
+            .map(|root| root.root_key.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        intent
+            .target
+            .active_roots
+            .iter()
+            .filter(|root| !rollback_keys.contains(root.root_key.as_str()))
+            .map(|root| root.source_path.clone())
+            .collect()
+    };
+
+    let mut unique = std::collections::BTreeSet::new();
+    for path in candidate_paths {
+        let path = std::path::Path::new(&path);
+        let absolute = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            mods_path.join(path)
+        };
+        unique.insert(absolute.to_string_lossy().to_string());
+    }
+    Ok(Some(unique.into_iter().collect()))
 }
 
 #[cfg(test)]

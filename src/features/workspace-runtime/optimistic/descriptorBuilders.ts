@@ -83,6 +83,8 @@ const runtimeMutationEvents: Record<RuntimeMutationClass, RuntimeRefreshEvent[]>
     'collectionsChanged',
     'dashboardChanged',
     'activeKeybindingsChanged',
+    'previewChanged',
+    'conflictsChanged',
   ],
   runtimeState: [
     'workspaceChanged',

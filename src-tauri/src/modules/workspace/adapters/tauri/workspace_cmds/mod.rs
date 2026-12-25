@@ -9,10 +9,8 @@ use crate::modules::library::api::{
 };
 use crate::modules::mutation::api::StepSettlement;
 use crate::modules::mutation::coordinator::{IntentTarget, MutationCoordinator};
-use crate::modules::reconciliation::api::{
-    ensure_projection_epoch, projection_source_epoch, queue_toggle_projection,
-};
-use crate::modules::settings::application::config::ConfigService;
+use crate::modules::reconciliation::api::{ensure_projection_epoch, projection_source_epoch};
+use crate::modules::settings::api::config::ConfigService;
 use crate::modules::workspace::application::scanner::watcher::WatcherState;
 use crate::modules::workspace::application::workspace::switch::PreparedWorkspaceExecutionError;
 use crate::modules::workspace::domain::workspace::{
@@ -91,30 +89,30 @@ impl ObjectSwitchOwnership {
 pub async fn get_workspace_structure(
     app: tauri::AppHandle,
     input: WorkspaceStructureInput,
+    config: State<'_, ConfigService>,
     pool: State<'_, sqlx::SqlitePool>,
     disk_reconcile_state: State<
         '_,
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     >,
 ) -> Result<WorkspaceStructureViewModel, AppError> {
     let game_id = input.filter.game_id.clone();
-    let recovery_readiness = crate::modules::reconciliation::application::disk_reconcile::emit::start_initial_disk_recovery(
-        &app,
-        pool.inner(),
-        disk_reconcile_state.inner(),
-        &game_id,
-    );
+    let safe_mode_active = config.get_settings().safety.runtime_safe_mode_for(&game_id);
+    let recovery_readiness =
+        crate::modules::reconciliation::api::disk_reconcile::emit::start_initial_disk_recovery(
+            &app,
+            pool.inner(),
+            disk_reconcile_state.inner(),
+            &game_id,
+        );
 
-    let mut workspace = crate::modules::workspace::application::workspace::get_workspace_structure_with_listing_mode(
-        pool.inner(),
-        input,
-        matches!(
-            recovery_readiness,
-            crate::modules::reconciliation::application::disk_reconcile::orchestrator::InitialRecoveryReadiness::Syncing { .. }
-                | crate::modules::reconciliation::application::disk_reconcile::orchestrator::InitialRecoveryReadiness::Unstarted { .. }
-        ),
-    )
-    .await?;
+    let mut workspace =
+        crate::modules::workspace::application::workspace::get_workspace_structure_for_mode(
+            pool.inner(),
+            input,
+            safe_mode_active,
+        )
+        .await?;
     workspace.runtime.recovery_status = workspace_recovery_status(
         recovery_readiness,
         disk_reconcile_state
@@ -155,11 +153,11 @@ pub async fn execute_workspace_explorer_bulk(
     watcher: State<'_, WatcherState>,
     disk_reconcile: State<
         '_,
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     >,
     op_lock: State<'_, MutationCoordinator>,
     cancel_state: State<'_, BulkCancelState>,
-) -> Result<crate::modules::library::application::mods::bulk::BulkResult, AppError> {
+) -> Result<crate::modules::library::api::mods::bulk::BulkResult, AppError> {
     let game_id = input.selection.query.game_id.clone();
     let mods_path = crate::modules::workspace::application::workspace::load_game_mods_path(
         pool.inner(),
@@ -318,10 +316,10 @@ pub async fn get_workspace_preview(
 }
 
 fn workspace_recovery_status(
-    readiness: crate::modules::reconciliation::application::disk_reconcile::orchestrator::InitialRecoveryReadiness,
+    readiness: crate::modules::reconciliation::api::disk_reconcile::orchestrator::InitialRecoveryReadiness,
     has_applied_core: bool,
 ) -> crate::modules::workspace::domain::workspace::WorkspaceRecoveryStatus {
-    use crate::modules::reconciliation::application::disk_reconcile::orchestrator::InitialRecoveryReadiness;
+    use crate::modules::reconciliation::api::disk_reconcile::orchestrator::InitialRecoveryReadiness;
     use crate::modules::workspace::domain::workspace::WorkspaceRecoveryStatus;
 
     match readiness {

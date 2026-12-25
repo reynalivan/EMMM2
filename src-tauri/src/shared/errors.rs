@@ -415,12 +415,14 @@ impl From<image::ImageError> for AppError {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 impl From<enigo::NewConError> for AppError {
     fn from(error: enigo::NewConError) -> Self {
         Self::Internal(format!("input simulation unavailable: {error}"))
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 impl From<enigo::InputError> for AppError {
     fn from(error: enigo::InputError) -> Self {
         Self::Internal(format!("input simulation failed: {error}"))

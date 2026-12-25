@@ -10,10 +10,10 @@ use crate::modules::matching::application::deep_matcher::analysis::content::Fold
 use crate::modules::matching::application::deep_matcher::analysis::scoring::push_reason_capped;
 use crate::modules::matching::application::deep_matcher::state::master_db::MasterDb;
 use crate::modules::matching::application::deep_matcher::{
-    sort_candidates_deterministic, Candidate, Confidence, MatchStatus, Reason, ScoreState,
-    StagedMatchResult,
+    sort_candidates_deterministic, Candidate, Confidence, EntryKind, MatchStatus, Reason,
+    ScoreState, StagedMatchResult,
 };
-use crate::modules::workspace::domain::normalizer;
+use crate::modules::workspace::api::domain::normalizer;
 
 /// Minimum term length for substring matching (avoids false positives like "ai", "hu").
 const MIN_TERM_LEN: usize = 3;
@@ -30,19 +30,28 @@ const FUZZY_MIN_SIMILARITY: f64 = 0.80;
 
 const RESCUE_TOP_K: usize = 5;
 
-/// Normalize and space-condense a set of terms, dropping ones too short to be
-/// a meaningful substring. Hoisted out of the matching loops — these forms
-/// depend only on the DB entry, never on the folder being scored.
-fn condensed_terms<'a>(terms: impl Iterator<Item = &'a String>) -> Vec<String> {
-    terms
-        .map(|term| normalizer::normalize_for_matching_default(term).replace(' ', ""))
-        .filter(|term| term.len() >= MIN_TERM_LEN)
-        .collect()
-}
-
-/// Substring match in either direction, which is what every condensed check here wants.
-fn overlaps(term: &str, other: &str) -> bool {
-    !term.is_empty() && (other.contains(term) || term.contains(other))
+/// Substring overlap helper shared with mechanical reranking.
+/// Bounded bidirectional substring match that avoids short generic token false positives.
+pub(crate) fn substring_overlaps(
+    entry_norm: &str,
+    entry_condensed: &str,
+    observed_condensed: &str,
+) -> bool {
+    if entry_condensed.len() < MIN_TERM_LEN || observed_condensed.len() < MIN_TERM_LEN {
+        return false;
+    }
+    if observed_condensed.contains(entry_condensed) {
+        return true;
+    }
+    if !entry_condensed.contains(observed_condensed) {
+        return false;
+    }
+    observed_condensed.len() >= 5
+        || (observed_condensed.len() >= 4
+            && observed_condensed.len().saturating_mul(2) >= entry_condensed.len())
+        || entry_norm
+            .split_whitespace()
+            .any(|word| word.len() >= MIN_TERM_LEN && word == observed_condensed)
 }
 
 // ==================== F3: EARLY STAGE ====================
@@ -88,8 +97,27 @@ fn apply_substring_name_inner(
         let entry_name_norm = normalizer::normalize_for_matching_default(&entry.name);
         // Invariant across the source-string loop below.
         let entry_condensed = entry_name_norm.replace(' ', "");
-        let alias_condensed = condensed_terms(entry.custom_skins.iter().flat_map(|s| &s.aliases));
-        let tag_condensed = condensed_terms(entry.aliases.iter());
+        let alias_terms: Vec<(String, String)> = entry
+            .custom_skins
+            .iter()
+            .flat_map(|s| &s.aliases)
+            .map(|alias| {
+                let norm = normalizer::normalize_for_matching_default(alias);
+                let condensed = norm.replace(' ', "");
+                (norm, condensed)
+            })
+            .filter(|(_, condensed)| condensed.len() >= MIN_TERM_LEN)
+            .collect();
+        let tag_terms: Vec<(String, String)> = entry
+            .aliases
+            .iter()
+            .map(|tag| {
+                let norm = normalizer::normalize_for_matching_default(tag);
+                let condensed = norm.replace(' ', "");
+                (norm, condensed)
+            })
+            .filter(|(_, condensed)| condensed.len() >= MIN_TERM_LEN)
+            .collect();
 
         for (deep_str, deep_condensed) in source_strings.iter().zip(&source_condensed) {
             // Exact name match (highest score)
@@ -109,9 +137,9 @@ fn apply_substring_name_inner(
                 continue;
             }
 
-            // Name substring: entry_name ⊂ deep_str OR deep_str ⊂ entry_name
+            // Name substring: entry_name ⊂ deep_str OR bounded deep_str ⊂ entry_name
             // Condense spaces for cross-word-boundary matching
-            if entry_condensed.len() >= MIN_TERM_LEN && overlaps(&entry_condensed, deep_condensed) {
+            if substring_overlaps(&entry_name_norm, &entry_condensed, deep_condensed) {
                 state.score = (state.score + SCORE_NAME_SUBSTRING).min(100.0);
                 state.max_confidence = std::cmp::max(state.max_confidence, Confidence::High);
                 push_reason_capped(
@@ -125,9 +153,9 @@ fn apply_substring_name_inner(
             }
 
             // Alias substring check (condensed)
-            let alias_matched = alias_condensed
+            let alias_matched = alias_terms
                 .iter()
-                .any(|alias| overlaps(alias, deep_condensed));
+                .any(|(norm, condensed)| substring_overlaps(norm, condensed, deep_condensed));
             if alias_matched {
                 state.score = (state.score + SCORE_ALIAS_SUBSTRING).min(100.0);
                 state.max_confidence = std::cmp::max(state.max_confidence, Confidence::High);
@@ -142,9 +170,9 @@ fn apply_substring_name_inner(
             }
 
             // Tag substring check (condensed)
-            let tag_matched = tag_condensed
+            let tag_matched = tag_terms
                 .iter()
-                .any(|tag| overlaps(tag, deep_condensed));
+                .any(|(norm, condensed)| substring_overlaps(norm, condensed, deep_condensed));
             if tag_matched {
                 state.score = (state.score + SCORE_TAG_SUBSTRING).min(100.0);
                 state.max_confidence = std::cmp::max(state.max_confidence, Confidence::High);
@@ -172,21 +200,20 @@ pub fn apply_root_folder_rescue(db: &MasterDb, signals: &FolderSignals) -> Stage
         return StagedMatchResult::no_match();
     }
 
+    let folder_condensed = folder_norm.replace(' ', "");
     let mut candidates: Vec<Candidate> = Vec::new();
 
     for (entry_id, entry) in db.entries.iter().enumerate() {
+        if entry.entry_kind == EntryKind::Taxonomy {
+            continue;
+        }
         let entry_name_norm = normalizer::normalize_for_matching_default(&entry.name);
         let mut matched = false;
         let mut score = 0.0_f32;
 
         // Name substring check
-        let entry_condensed = entry_name_norm.replace(" ", "");
-        let folder_condensed = folder_norm.replace(" ", "");
-        if !entry_condensed.is_empty()
-            && entry_condensed.len() >= MIN_TERM_LEN
-            && (folder_condensed.contains(&entry_condensed)
-                || entry_condensed.contains(&folder_condensed))
-        {
+        let entry_condensed = entry_name_norm.replace(' ', "");
+        if substring_overlaps(&entry_name_norm, &entry_condensed, &folder_condensed) {
             matched = true;
             score += SCORE_FOLDER_RESCUE;
         }
@@ -196,10 +223,8 @@ pub fn apply_root_folder_rescue(db: &MasterDb, signals: &FolderSignals) -> Stage
             for skin in &entry.custom_skins {
                 if skin.aliases.iter().any(|alias| {
                     let alias_norm = normalizer::normalize_for_matching_default(alias);
-                    !alias_norm.is_empty()
-                        && alias_norm.len() >= MIN_TERM_LEN
-                        && (folder_norm.contains(&alias_norm)
-                            || alias_norm.contains(folder_norm.as_str()))
+                    let alias_condensed = alias_norm.replace(' ', "");
+                    substring_overlaps(&alias_norm, &alias_condensed, &folder_condensed)
                 }) {
                     matched = true;
                     score += SCORE_FOLDER_RESCUE;
@@ -212,9 +237,8 @@ pub fn apply_root_folder_rescue(db: &MasterDb, signals: &FolderSignals) -> Stage
         if !matched
             && entry.aliases.iter().any(|tag| {
                 let tag_norm = normalizer::normalize_for_matching_default(tag);
-                !tag_norm.is_empty()
-                    && tag_norm.len() >= MIN_TERM_LEN
-                    && (folder_norm.contains(&tag_norm) || tag_norm.contains(folder_norm.as_str()))
+                let tag_condensed = tag_norm.replace(' ', "");
+                substring_overlaps(&tag_norm, &tag_condensed, &folder_condensed)
             })
         {
             matched = true;
@@ -274,18 +298,21 @@ pub fn apply_root_folder_rescue(db: &MasterDb, signals: &FolderSignals) -> Stage
 }
 
 fn best_windowed_similarity(source: &str, entry: &str) -> f64 {
-    if source.len() < MIN_FUZZY_LEN || entry.len() < MIN_FUZZY_LEN {
+    let source_chars: Vec<char> = source.chars().collect();
+    let entry_char_len = entry.chars().count();
+    if source_chars.len() < MIN_FUZZY_LEN || entry_char_len < MIN_FUZZY_LEN {
         return 0.0;
     }
-    if source.len() <= entry.len() {
+    if source_chars.len() <= entry_char_len {
         return strsim::normalized_levenshtein(source, entry);
     }
 
-    source
-        .as_bytes()
-        .windows(entry.len())
-        .filter_map(|window| std::str::from_utf8(window).ok())
-        .map(|window| strsim::normalized_levenshtein(window, entry))
+    source_chars
+        .windows(entry_char_len)
+        .map(|window| {
+            let candidate: String = window.iter().collect();
+            strsim::normalized_levenshtein(&candidate, entry)
+        })
         .fold(0.0, f64::max)
 }
 

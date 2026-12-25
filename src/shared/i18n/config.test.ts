@@ -24,7 +24,7 @@ describe('i18n locale parity', () => {
     .filter((file) => file.endsWith('.json'))
     .sort();
 
-  for (const locale of ['id', 'zh'] as const) {
+  for (const locale of ['id', 'zh', 'ko', 'ja'] as const) {
     it(`has 100% key parity between en and ${locale}`, () => {
       const missing: string[] = [];
       for (const file of namespaces) {
@@ -62,5 +62,12 @@ describe('i18n dynamic loader', () => {
     await configModule.changeAppLanguage('id');
     expect(i18n.language).toBe('id');
     expect(i18n.hasResourceBundle('id', 'scanner')).toBe(true);
+
+    await Promise.all([
+      configModule.ensureLocaleLoaded('ko-KR'),
+      configModule.ensureLocaleLoaded('ja-JP'),
+    ]);
+    expect(i18n.hasResourceBundle('ko', 'common')).toBe(true);
+    expect(i18n.hasResourceBundle('ja', 'common')).toBe(true);
   });
 });

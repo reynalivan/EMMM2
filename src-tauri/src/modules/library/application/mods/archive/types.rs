@@ -58,36 +58,25 @@ impl ArchiveFormat {
             _ => None,
         }
     }
-}
 
-/// A single entry in an archive (for file tree preview).
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-pub struct ArchiveEntryInfo {
-    pub path: String,
-    pub is_dir: bool,
-    #[specta(type = f64)]
-    pub size: u64,
-}
-
-/// Result of analyzing an archive before extraction.
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-pub struct ArchiveAnalysis {
-    pub format: ArchiveFormat,
-    #[specta(type = f64)]
-    pub file_count: usize,
-    pub has_ini: bool,
-    #[specta(type = f64)]
-    pub uncompressed_size: u64,
-    /// The physical size of the archive file on disk.
-    #[specta(type = f64)]
-    pub file_size_bytes: u64,
-    pub single_root_folder: Option<String>,
-    /// Whether the archive requires a password for extraction.
-    pub is_encrypted: bool,
-    /// Whether the archive contains other archives (e.g. .zip, .rar, .7z) inside it.
-    pub contains_nested_archives: bool,
-    /// Top entries for file tree preview (capped at 500).
-    pub entries: Vec<ArchiveEntryInfo>,
+    /// Detect format for single archives OR numeric split volumes (`.zip.001`, `.7z.001`, `.rar.001`).
+    pub fn detect_or_split(path: &Path) -> Option<Self> {
+        if let Some(fmt) = Self::detect(path) {
+            return Some(fmt);
+        }
+        let (base_path, _part) = super::split::parse_numeric_split_part(path)?;
+        match base_path
+            .extension()?
+            .to_str()?
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "zip" => Some(Self::Zip),
+            "7z" => Some(Self::SevenZ),
+            "rar" => Some(Self::Rar),
+            _ => None,
+        }
+    }
 }
 
 /// Read-only import staging outcome. The source archive is never moved or deleted.

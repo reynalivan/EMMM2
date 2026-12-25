@@ -10,7 +10,7 @@ use crate::modules::automation::application::keyviewer::harvester::{
     cached_entry_count_for_root, harvest_mod, harvest_targets_from_ini, invalidate_cached_mods,
     retain_cached_mods, HarvestCapabilities, HarvestedTarget,
 };
-use crate::modules::matching::application::deep_matcher::models::types::RuntimeResourceKind;
+use crate::modules::matching::api::deep_matcher::models::types::RuntimeResourceKind;
 
 /// Helper to create a temp INI file with given content.
 fn write_ini(dir: &TempDir, name: &str, content: &str) -> std::path::PathBuf {
@@ -175,7 +175,7 @@ fn oversized_ini_retains_targets_and_fingerprint_without_editable_keybinds() {
         b"[TextureOverrideBody]\nhash = df65bb00\nvb0 = ResourceBody\n[KeyBody]\nkey = K\n;"
             .to_vec();
     bytes.resize(
-        crate::modules::library::application::ini::document::MAX_PARSEABLE_INI_BYTES as usize + 1,
+        crate::modules::library::api::ini::document::MAX_PARSEABLE_INI_BYTES as usize + 1,
         b' ',
     );
     fs::write(dir.path().join("mod.ini"), &bytes).unwrap();
@@ -588,4 +588,62 @@ fn cached_harvest_reparses_equal_length_ini_when_timestamp_is_preserved() {
     let second = harvest_mod(dir.path(), &capabilities).unwrap();
     assert_eq!(second.targets[0].hash, "a1b2c3d4");
     assert_ne!(first.ini_fingerprints, second.ini_fingerprints);
+}
+
+#[test]
+fn ignores_commented_hud_and_shader_only_overrides_and_detects_keymenu() {
+    let dir = TempDir::new().unwrap();
+    write_ini(
+        &dir,
+        "mod.ini",
+        r#"
+; disabled printtext comment should not trigger has_builtin_hud
+[TextureOverrideShaderOnly]
+hash = 12345678
+ps = custom.hlsl
+
+[TextureOverrideRealPos]
+hash = 87654321
+vb0 = ResourcePos
+
+[KeyMenu]
+key = H
+"#,
+    );
+
+    let result = harvest_mod(
+        dir.path(),
+        &HarvestCapabilities::from_callback_slots(["vb0"]),
+    )
+    .unwrap();
+    assert!(!result.has_builtin_hud);
+    assert_eq!(result.help_key.as_deref(), Some("H"));
+    assert_eq!(result.targets.len(), 1);
+    assert_eq!(result.targets[0].hash, "87654321");
+}
+
+#[test]
+fn cycle_summary_reports_remaining_labels_and_keeps_first_on_duplicate_section() {
+    let dir = TempDir::new().unwrap();
+    write_ini(
+        &dir,
+        "01_first.ini",
+        "[KeyToggle]\nkey = K\ntype = cycle\n$swapvar = 0, 1, 2, 3 ; Alpha, Beta, Gamma, Delta\n",
+    );
+    write_ini(
+        &dir,
+        "02_second.ini",
+        "[KeyToggle]\nkey = J\ntype = cycle\n; 0: First\n; 1: Second\n$other = 0, 1\n",
+    );
+
+    let harvest = harvest_mod(
+        dir.path(),
+        &HarvestCapabilities::from_callback_slots(["vb0"]),
+    )
+    .unwrap();
+    let summary = harvest
+        .cycle_summaries
+        .get("keytoggle")
+        .expect("expected cycle summary for keytoggle");
+    assert_eq!(summary, "(0: Alpha / 1: Beta +2 more)");
 }

@@ -98,6 +98,7 @@ vi.mock('./useObjectListHandlers', () => ({
     handleRevealInExplorer: vi.fn(),
     handleEnableObject: vi.fn(),
     handleDisableObject: vi.fn(),
+    handleDisableObjectMods: vi.fn(),
     categoryNames: [],
     handleDropOnItem: vi.fn(),
     handleDropAutoOrganize: vi.fn(),

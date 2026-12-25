@@ -13,7 +13,7 @@ const MAX_THEME_CONFIG_ENTRIES: usize = 128;
 const MAX_THEME_CONFIG_KEY_LEN: usize = 64;
 const MAX_THEME_CONFIG_VALUE_LEN: usize = 512;
 const MAX_THEME_FILE_SIZE: usize = 64 * 1024;
-const BUILTIN_THEME_IDS: [&str; 3] = ["onyx", "light", "system"];
+pub(crate) const BUILTIN_THEME_IDS: [&str; 3] = ["onyx", "light", "system"];
 
 #[derive(Debug, Serialize, Deserialize, specta::Type)]
 pub struct ThemeConfig {
@@ -345,7 +345,7 @@ fn theme_path(themes_dir: &Path, id: &str) -> Result<PathBuf, AppError> {
     Ok(themes_dir.join(format!("{id}.json")))
 }
 
-fn parse_theme_bytes(content: &[u8]) -> Result<CustomTheme, AppError> {
+pub(crate) fn parse_theme_bytes(content: &[u8]) -> Result<CustomTheme, AppError> {
     if content.len() > MAX_THEME_FILE_SIZE {
         return Err(validation_error(format!(
             "Theme file exceeds the {MAX_THEME_FILE_SIZE}-byte limit"
@@ -377,7 +377,7 @@ fn serialize_theme(theme: &CustomTheme) -> Result<Vec<u8>, AppError> {
     Ok(content)
 }
 
-fn save_theme_to_dir(themes_dir: &Path, theme: &CustomTheme) -> Result<(), AppError> {
+pub(crate) fn save_theme_to_dir(themes_dir: &Path, theme: &CustomTheme) -> Result<(), AppError> {
     fs::create_dir_all(themes_dir)?;
     let path = theme_path(themes_dir, &theme.id)?;
     atomic_write(&path, &serialize_theme(theme)?)
@@ -409,7 +409,9 @@ fn get_themes_dir(app_handle: &AppHandle) -> Result<PathBuf, AppError> {
     Ok(themes_dir)
 }
 
-fn list_theme_metadata_from_dir(themes_dir: &Path) -> Result<Vec<ThemeMetadata>, AppError> {
+pub(crate) fn list_theme_metadata_from_dir(
+    themes_dir: &Path,
+) -> Result<Vec<ThemeMetadata>, AppError> {
     let mut themes = Vec::new();
 
     let entries = fs::read_dir(themes_dir).map_err(|error| {

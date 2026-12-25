@@ -1,5 +1,5 @@
 use super::refresh_catalog_metadata;
-use crate::modules::workspace::application::scanner::master_db::{
+use crate::modules::workspace::api::scanner::master_db::{
     asset_pack::CatalogPack,
     test_support::{catalog_pool, write_catalog},
 };

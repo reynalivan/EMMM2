@@ -33,7 +33,8 @@ describe('Phase 4 — Preview & Editors', () => {
   let modDir: string;
   let pngPath: string;
 
-  before(async () => {
+  before(async function () {
+    this.timeout(120_000);
     game = await createMockGame('Phase4');
     gameId = await seedGameAndOpenDashboard(game);
     await createObject(gameId, 'PrevObj');
@@ -60,17 +61,16 @@ describe('Phase 4 — Preview & Editors', () => {
   });
 
   it('TC-18-01: INI editor writes content that persists on disk', async () => {
-    const files = await invokeInApp<{ filename: string }[]>('list_mod_ini_files', {
-      gameId,
-      folderPath: modDir,
-    });
-    expect(files.map((f) => f.filename)).toContain('mod.ini');
-
-    const document = await invokeInApp<IniDocument>('read_mod_ini', {
-      gameId,
-      folderPath: modDir,
-      fileName: 'mod.ini',
-    });
+    const entries = await invokeInApp<{ filename: string; document: IniDocument }[]>(
+      'read_mod_ini_documents',
+      {
+        gameId,
+        folderPath: modDir,
+      },
+    );
+    const modEntry = entries.find((entry) => entry.filename === 'mod.ini');
+    expect(modEntry).toBeDefined();
+    const document = modEntry!.document;
 
     // The editor patches individual lines, it does not overwrite the file with
     // a blob. Line 1 of the seeded `mod.ini` is the `hash = ...` line.

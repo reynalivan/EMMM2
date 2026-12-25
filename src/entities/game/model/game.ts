@@ -12,6 +12,7 @@ export enum GameType {
   WWMI = 2,
   ZZMI = 3,
   EFMI = 4,
+  HIMI = 5,
 }
 
 /** Get the string identifier for a GameType (e.g. 0 -> "GIMI"). */
@@ -29,4 +30,5 @@ export const GAME_OPTIONS = [
   { value: 'WWMI', label: 'WWMI', badgeColor: 'badge-accent' },
   { value: 'ZZMI', label: 'ZZMI', badgeColor: 'badge-info' },
   { value: 'EFMI', label: 'EFMI', badgeColor: 'badge-warning' },
+  { value: 'HIMI', label: 'HIMI', badgeColor: 'badge-neutral' },
 ] as const;

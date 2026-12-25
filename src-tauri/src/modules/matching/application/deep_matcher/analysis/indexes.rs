@@ -34,13 +34,18 @@ impl MatcherIndexes {
 
         let mut hash_index: BTreeMap<String, PostingList> = BTreeMap::new();
         for (entry_id, entry) in entries.iter().enumerate() {
-            for hash_list in entry.hash_db.values() {
-                for raw_hash in hash_list {
-                    let Some(hash) = normalize_hash(raw_hash) else {
-                        continue;
-                    };
-                    hash_index.entry(hash).or_default().push(entry_id);
-                }
+            let db_hashes = entry.hash_db.values().flat_map(|list| list.iter());
+            let runtime_hashes = entry
+                .runtime_targets
+                .iter()
+                .filter(|target| target.is_resource_target())
+                .map(|target| &target.hash);
+
+            for raw_hash in db_hashes.chain(runtime_hashes) {
+                let Some(hash) = normalize_hash(raw_hash) else {
+                    continue;
+                };
+                hash_index.entry(hash).or_default().push(entry_id);
             }
         }
 
@@ -93,7 +98,7 @@ fn finalize_postings(index: &mut BTreeMap<String, PostingList>) {
     }
 }
 
-fn normalize_hash(raw: &str) -> Option<String> {
+pub(super) fn normalize_hash(raw: &str) -> Option<String> {
     let mut hash = raw.trim().to_lowercase();
     if let Some(stripped) = hash.strip_prefix("0x") {
         hash = stripped.to_string();

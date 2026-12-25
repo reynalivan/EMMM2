@@ -1,7 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/app/store';
-import { useThumbnail } from '@/entities/mod';
+import { useActiveGame } from '@/entities/game';
+import { openBulkModStudioModal } from '@/features/mod-studio';
+import { resolvePreviewVariantUrl, useThumbnail } from '@/entities/mod';
+import { useSettings } from '@/entities/settings';
+import { commands } from '@/shared/api/tauri/bindings';
 import { formatWorkspaceWarning } from '@/features/workspace-runtime';
 import { buildWorkspaceSwitchPolicy } from '@/features/workspace-runtime';
 import { maskWorkspaceNodeCapabilities } from '@/features/workspace-runtime';
@@ -24,6 +28,7 @@ interface UseFolderNodeViewOptions {
   isSelected: boolean;
   selectionSize: number;
   mutationsDisabled: boolean;
+  isLockedByParent?: boolean;
   pendingDesiredEnabled?: boolean;
   toggleSelection: (id: string, multi: boolean, isShift?: boolean) => void;
   onActivate?: (path: string) => void;
@@ -42,13 +47,14 @@ export function useFolderNodeView({
   isSelected,
   selectionSize,
   mutationsDisabled,
+  isLockedByParent = false,
   pendingDesiredEnabled,
   toggleSelection,
   onActivate,
   bulk,
 }: UseFolderNodeViewOptions) {
   const { t } = useTranslation(['grid', 'common']);
-  const typeChip = getFolderTypeChip(node.type_chip, t, variant);
+  const typeChip = isLockedByParent ? null : getFolderTypeChip(node.type_chip, t, variant);
   const actionNode = useMemo(
     () => maskWorkspaceNodeCapabilities(node, mutationsDisabled),
     [node, mutationsDisabled],
@@ -71,24 +77,70 @@ export function useFolderNodeView({
 
   // Lazy thumbnail: resolved per-node via separate backend command
   const activeGameId = useAppStore((state) => state.activeGameId);
-  const { data: thumbnailPath, isLoading: thumbLoading } = useThumbnail(
-    activeGameId || '',
-    node.path,
+  const { activeGame } = useActiveGame();
+  const supportsGlossySkin =
+    activeGame?.game_type === 0 ||
+    activeGame?.game_type === 1 ||
+    activeGame?.game_type === 3 ||
+    activeGame?.game_type === 5;
+  const { settings } = useSettings();
+  const isSafeModeActive = Boolean(
+    activeGameId && settings?.safety?.runtime_safe_mode_by_game?.[activeGameId],
   );
+  const isHiddenByMask =
+    isSafeModeActive && (!node.is_safety_classified || !node.is_safe || node.contains_unsafe_mods);
+  const shouldResolveThumbnail =
+    node.is_directory !== false &&
+    node.display_mode !== 'internal_assets' &&
+    !node.conflict_group_id;
+  const {
+    data: thumbnailPath,
+    isLoading: thumbLoading,
+    dataUpdatedAt: thumbUpdatedAt = 0,
+  } = useThumbnail(activeGameId || '', node.path, shouldResolveThumbnail);
   const [imgError, setImgError] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
 
-  // Reset image state when the thumbnail path changes (e.g. after lazy resolve or
-  // update). Adjusted during render rather than in an effect so the new path never
-  // commits a frame with the previous image's error/loaded flags.
-  const [prevThumbnailPath, setPrevThumbnailPath] = useState(thumbnailPath);
-  if (thumbnailPath !== prevThumbnailPath) {
-    setPrevThumbnailPath(thumbnailPath);
+  // Reset image state when the thumbnail path or query update timestamp changes
+  // (e.g. after in-place file replacement returning the same path).
+  const thumbStateKey = `${thumbnailPath ?? ''}:${thumbUpdatedAt}`;
+  const [prevThumbStateKey, setPrevThumbStateKey] = useState(thumbStateKey);
+  if (thumbStateKey !== prevThumbStateKey) {
+    setPrevThumbStateKey(thumbStateKey);
     setImgError(false);
     setImgLoaded(false);
   }
 
   const thumbnailSrc = thumbnailPath && !imgError ? thumbnailPath : null;
+  const [censorVariantUrl, setCensorVariantUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (
+      !isHiddenByMask ||
+      !activeGameId ||
+      !shouldResolveThumbnail ||
+      typeof commands.getModThumbnail !== 'function'
+    ) {
+      setCensorVariantUrl(null);
+      return;
+    }
+    let active = true;
+    void commands
+      .getModThumbnail(activeGameId, node.path)
+      .then((rawPath) => {
+        if (!active || !rawPath) return null;
+        return resolvePreviewVariantUrl(activeGameId, node.path, rawPath, 'censor');
+      })
+      .then((url) => {
+        if (active) setCensorVariantUrl(url ?? null);
+      })
+      .catch(() => {
+        if (active) setCensorVariantUrl(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeGameId, isHiddenByMask, node.path, shouldResolveThumbnail]);
   const isBulkSelection =
     isSelected && selectionSize > 1 && useAppStore.getState().activePane === 'folderGrid';
   const bulkMenuProps = {
@@ -100,6 +152,21 @@ export function useFolderNodeView({
     onSafe: mutationsDisabled ? undefined : bulk.onBulkSafe,
     onPin: mutationsDisabled ? undefined : bulk.onBulkPin,
     onMoveToObject: mutationsDisabled ? undefined : bulk.onBulkMoveToObject,
+    onGlossySkin:
+      !mutationsDisabled && activeGameId && supportsGlossySkin
+        ? () => {
+            const selected = Array.from(useAppStore.getState().gridSelection);
+            const targets = selected.map((folderPath) => {
+              const parts = folderPath.split(/[\\/]/).filter(Boolean);
+              return {
+                gameId: activeGameId,
+                folderPath,
+                folderName: parts[parts.length - 1] ?? folderPath,
+              };
+            });
+            openBulkModStudioModal(targets);
+          }
+        : undefined,
   };
 
   const handleClick = (e: React.MouseEvent) => {
@@ -122,6 +189,8 @@ export function useFolderNodeView({
     switchPolicy,
     displayedSwitchPolicy,
     thumbnailSrc,
+    censorVariantUrl,
+    isHiddenByMask,
     thumbLoading,
     imgError,
     setImgError,

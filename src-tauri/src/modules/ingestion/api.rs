@@ -1,3 +1,4 @@
+pub(crate) use super::adapters::sqlite;
 pub use super::application::*;
 
 #[cfg(debug_assertions)]

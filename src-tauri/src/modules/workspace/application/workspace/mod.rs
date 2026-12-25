@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::modules::catalog::application::objects::query::get_filtered_objects_with_conflict_check;
+use crate::modules::catalog::api::objects::query::get_filtered_objects_with_conflict_check_for_mode;
 use crate::modules::workspace::application::explorer::listing::load_workspace_explorer_context;
 use crate::modules::workspace::application::workspace_read_model::explorer_mapper::{
     empty_workspace_explorer, map_workspace_explorer,
@@ -24,7 +24,7 @@ pub(crate) async fn load_game_mods_path(
     pool: &sqlx::SqlitePool,
     game_id: &str,
 ) -> Result<String, AppError> {
-    crate::modules::games::adapters::sqlite::game::get_configured_mods_path(pool, game_id)
+    crate::modules::games::api::sqlite::game::get_configured_mods_path(pool, game_id)
         .await?
         .ok_or_else(|| AppError::Internal(format!("Game '{}' has no mods_path", game_id)))
 }
@@ -63,22 +63,20 @@ pub async fn get_workspace_structure(
     pool: &sqlx::SqlitePool,
     input: WorkspaceStructureInput,
 ) -> Result<WorkspaceStructureViewModel, AppError> {
-    get_workspace_structure_with_listing_mode(pool, input, false).await
+    get_workspace_structure_for_mode(pool, input, false).await
 }
 
-/// A recovery pass already performs the authoritative deep disk traversal.
-/// For its duration, return a shallow directory view so opening Mods is not
-/// held hostage by classification and INI reads for every sibling.
-pub async fn get_workspace_structure_with_listing_mode(
+pub async fn get_workspace_structure_for_mode(
     pool: &sqlx::SqlitePool,
     input: WorkspaceStructureInput,
-    _shallow_listing: bool,
+    safe_mode_active: bool,
 ) -> Result<WorkspaceStructureViewModel, AppError> {
     let game_id = input.filter.game_id.clone();
     let mods_path = load_game_mods_path(pool, &game_id).await?;
-    let objects = get_filtered_objects_with_conflict_check(pool, &input.filter)
-        .await?
-        .objects;
+    let objects =
+        get_filtered_objects_with_conflict_check_for_mode(pool, &input.filter, safe_mode_active)
+            .await?
+            .objects;
 
     if !Path::new(&mods_path).is_dir() {
         let resolved_selection = resolve_unavailable_workspace_selection(&input);
@@ -177,8 +175,7 @@ pub async fn get_workspace_view_model_with_listing_mode(
         selected_object_folder_path: input.selected_object_folder_path.clone(),
         explorer_sub_path: input.explorer_sub_path.clone(),
     };
-    let mut structure =
-        get_workspace_structure_with_listing_mode(pool, structure_input, shallow_listing).await?;
+    let mut structure = get_workspace_structure(pool, structure_input).await?;
     hydrate_legacy_test_listing(pool, &input, shallow_listing, &mut structure).await?;
     let preview = get_workspace_preview(
         pool,
@@ -244,7 +241,7 @@ async fn hydrate_legacy_test_listing(
     if !Path::new(&mods_path).is_dir() {
         return Ok(());
     }
-    let objects = get_filtered_objects_with_conflict_check(pool, &input.filter)
+    let objects = get_filtered_objects_with_conflict_check_for_mode(pool, &input.filter, false)
         .await?
         .objects;
     let enrichment = load_listing_enrichment(pool, &input.filter.game_id, &mods_path).await?;
@@ -261,6 +258,7 @@ async fn hydrate_legacy_test_listing(
         source_available: true,
         include_unregistered: input.filter.object_type.is_none()
             && input.filter.status_filter.is_none()
+            && input.filter.has_updates_only != Some(true)
             && input
                 .filter
                 .meta_filters

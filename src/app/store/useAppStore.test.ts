@@ -410,6 +410,97 @@ describe('useAppStore smoke net', () => {
 
       expect(vi.mocked(invoke)).not.toHaveBeenCalledWith('set_active_game', 'genshin');
     });
+
+    it('falls back to the first configured game when startup active_game_id is null', async () => {
+      const settings = settingsSnapshot({
+        active_game_id: null,
+        games: [
+          {
+            id: 'hsr',
+            name: 'Star Rail',
+            game_type: 1,
+            mod_path: 'C:/Mods/HSR',
+            game_exe: null,
+            loader_exe: null,
+            launch_args: null,
+          },
+          {
+            id: 'genshin',
+            name: 'Genshin',
+            game_type: 0,
+            mod_path: 'C:/Mods/Genshin',
+            game_exe: null,
+            loader_exe: null,
+            launch_args: null,
+          },
+        ],
+      });
+      vi.mocked(invoke).mockImplementation((command) => {
+        if (command === 'get_settings') return Promise.resolve(settings);
+        if (command === 'set_active_game') {
+          return Promise.resolve({
+            game_id: 'hsr',
+            generation: 1,
+            phase: 'syncing',
+            settings: { ...settings, active_game_id: 'hsr' },
+          });
+        }
+        return Promise.resolve(null);
+      });
+
+      await useAppStore.getState().initStore();
+      await waitFor(() => expect(useAppStore.getState().activeGameId).toBe('hsr'));
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith('set_active_game', { gameId: 'hsr' });
+    });
+
+    it('falls back to the first configured game when startup active_game_id is stale', async () => {
+      const settings = settingsSnapshot({
+        active_game_id: 'deleted-game',
+        games: [
+          {
+            id: 'zzz',
+            name: 'Zenless',
+            game_type: 2,
+            mod_path: 'C:/Mods/ZZZ',
+            game_exe: null,
+            loader_exe: null,
+            launch_args: null,
+          },
+        ],
+      });
+      vi.mocked(invoke).mockImplementation((command) => {
+        if (command === 'get_settings') return Promise.resolve(settings);
+        if (command === 'set_active_game') {
+          return Promise.resolve({
+            game_id: 'zzz',
+            generation: 1,
+            phase: 'syncing',
+            settings: { ...settings, active_game_id: 'zzz' },
+          });
+        }
+        return Promise.resolve(null);
+      });
+
+      await useAppStore.getState().initStore();
+      await waitFor(() => expect(useAppStore.getState().activeGameId).toBe('zzz'));
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith('set_active_game', { gameId: 'zzz' });
+    });
+
+    it('keeps activeGameId null when no games are configured', async () => {
+      const settings = settingsSnapshot({ active_game_id: null, games: [] });
+      vi.mocked(invoke).mockImplementation((command) => {
+        if (command === 'get_settings') return Promise.resolve(settings);
+        return Promise.resolve(null);
+      });
+
+      await useAppStore.getState().initStore();
+
+      expect(useAppStore.getState().activeGameId).toBeNull();
+      expect(useAppStore.getState().requestedGameId).toBeNull();
+      expect(
+        vi.mocked(invoke).mock.calls.filter(([command]) => command === 'set_active_game'),
+      ).toHaveLength(0);
+    });
     it('does not restore a stale startup game after a newer selection', async () => {
       let releaseSettings!: (settings: {
         active_game_id: string;
@@ -546,6 +637,32 @@ describe('useAppStore smoke net', () => {
       useAppStore.getState().setWorkspaceView('mod-inbox');
 
       expect(useAppStore.getState().workspaceView).toBe('mod-inbox');
+    });
+
+    it('tracks and clears browserReturnContext when opening browser from Discover', () => {
+      useAppStore.getState().openBrowserWithReturn({
+        view: 'discover',
+        reason: 'gb-auth',
+        tabId: 'gb-auth-1',
+      });
+      expect(useAppStore.getState().workspaceView).toBe('browser');
+      expect(useAppStore.getState().browserReturnContext).toEqual({
+        view: 'discover',
+        reason: 'gb-auth',
+        tabId: 'gb-auth-1',
+      });
+
+      useAppStore.getState().returnFromBrowser();
+      expect(useAppStore.getState().workspaceView).toBe('discover');
+      expect(useAppStore.getState().browserReturnContext).toBeNull();
+
+      useAppStore.getState().openBrowserWithReturn({
+        view: 'discover',
+        reason: 'mod-page',
+        tabId: 'browser-tab-2',
+      });
+      useAppStore.getState().setWorkspaceView('mods');
+      expect(useAppStore.getState().browserReturnContext).toBeNull();
     });
 
     it('selecting an object folder auto-navigates mobile pane to grid, deselecting back to sidebar', () => {
@@ -1049,6 +1166,29 @@ describe('useAppStore smoke net', () => {
         error: 'Stale watcher failure',
       });
       expect(useAppStore.getState().gameActivationByGame.g1.phase).toBe('ready');
+    });
+
+    it('accepts a same-generation terminal failed update when reconcile_revision is null', () => {
+      useAppStore.getState().setGameActivationStatus({
+        game_id: 'g1',
+        generation: 12,
+        phase: 'ready',
+        reconcile_revision: 25,
+        runtime_sync_generation: 3,
+        error: null,
+      });
+      useAppStore.getState().setGameActivationStatus({
+        game_id: 'g1',
+        generation: 12,
+        phase: 'failed',
+        reconcile_revision: null,
+        runtime_sync_generation: null,
+        error: 'Activation crashed',
+      });
+      expect(useAppStore.getState().gameActivationByGame.g1).toMatchObject({
+        phase: 'failed',
+        error: 'Activation crashed',
+      });
     });
 
     it('timestamp write clears pending and unavailable flags for that game', () => {

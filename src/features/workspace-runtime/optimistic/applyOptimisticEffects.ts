@@ -6,10 +6,13 @@ import { dispatchWorkspaceRuntimeEvent } from '../state/workspaceStoreBridge';
 import type { RuntimeEffectDescriptor } from '../../../shared/lib/runtimeEffects';
 import { applyWorkspacePathRewrites } from './workspaceViewModelRewrite';
 
-function migrateThumbnailQueries(
+export function migrateThumbnailQueries(
   queryClient: QueryClient,
   rewrites: RuntimeEffectDescriptor['rewrites'],
 ): void {
+  if (typeof queryClient.getQueriesData !== 'function') {
+    return;
+  }
   for (const { oldPath, newPath } of rewrites) {
     const oldCanonical = canonicalPathKey(oldPath);
     const newCanonical = canonicalPathKey(newPath);

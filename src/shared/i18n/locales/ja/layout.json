@@ -1,0 +1,200 @@
+{
+  "app": {
+    "name": "EMMM",
+    "version": "MODマネージャー"
+  },
+  "nav": {
+    "dashboard": "ダッシュボード",
+    "mods_manager": "MODマネージャー",
+    "mod_inbox": "MOD受信トレイ",
+    "collections": "コレクション",
+    "history": "履歴とバックアップ",
+    "settings": "設定",
+    "discover": "見つける",
+    "web_browser": "Webブラウザー",
+    "downloads": "ダウンロード",
+    "storage_optimizer": "ストレージ最適化",
+    "mod_conflicts": "MODの競合",
+    "diagnostics": "診断・修復",
+    "folder_conflicts": "フォルダの競合",
+    "app_menu_tip": "アプリメニュー",
+    "quick_play": "クイックプレイ",
+    "no_game_selected": "ゲーム未選択",
+    "back_to_dashboard": "ダッシュボードに戻る",
+    "groups": {
+      "workspace": "ワークスペース",
+      "online": "オンライン",
+      "system": "システム"
+    }
+  },
+  "empty": {
+    "no_selection": "オブジェクトを選択",
+    "select_category": "MODを表示するオブジェクトを選択してください。"
+  },
+  "maintenance": {
+    "clear_success": "古いサムネイルを{{count}}件削除しました。",
+    "maintenance_success": "メンテナンスが完了しました。データベースを最適化し、{{pruned}}件のサムネイルを削除しました。",
+    "failed": "メンテナンスに失敗しました: {{error}}"
+  },
+  "actions": {
+    "trash": "ごみ箱",
+    "refresh": "ディスクからMODを同期",
+    "refresh_started": "{{name}}をディスクから同期中...",
+    "refresh_complete": "完全同期が完了しました。ディスクの変更を適用しました。",
+    "refresh_already_synced": "MODはすでに最新です。",
+    "refresh_conflicts": "同期が完了しましたが、解決が必要なフォルダ競合が{{count}}件あります。",
+    "refresh_rename_confirmation": "同期には{{count}}件の名前変更グループの確認が必要です。",
+    "refresh_source_unavailable": "Modsフォルダが利用できません: {{error}}",
+    "refresh_failed": "完全同期に失敗しました: {{error}}",
+    "settings": "設定",
+    "hide_preview": "プレビューを隠す",
+    "show_preview": "プレビューを表示"
+  },
+  "game_selector": {
+    "select_game": "ゲームを選択",
+    "configured_count": "{{count}}件のゲーム",
+    "loading": "読み込み中...",
+    "add_game": "ゲームを追加",
+    "retry": "再試行",
+    "indexing": {
+      "background": "ゲームをインデックス中 ({{completed}} / {{total}})",
+      "background_attention": "インデックスの確認が必要です",
+      "dialog_title": "{{game}}はインデックス処理中です",
+      "dialog_description": "ライブラリの準備ができ次第、このゲームが自動的に開きます。現在のゲームはそのまま利用できます。",
+      "activation": {
+        "title": "{{game}}をインデックス中",
+        "description": "開く前にこのゲームのライブラリを確認しています。",
+        "failed_title": "{{game}}をインデックスできませんでした",
+        "failed_description": "このゲームのライブラリは準備ができていません。問題を確認して再試行するか、別のゲームを選択してください。",
+        "source_unavailable_description": "Modsフォルダが利用できません。場所を確認して再試行するか、別のゲームを選択してください。",
+        "progress_label": "インデックスの進行状況",
+        "folders_complete": "{{completed}} / {{total}} フォルダ",
+        "mods_complete": "{{completed}} / {{total}} MODを処理済み",
+        "folders_classified": "{{count}}フォルダを分類済み",
+        "preparing": "完全チェックを準備中",
+        "scanning_root": "{{root}}をスキャン中",
+        "scanning_without_root": "MODフォルダをスキャン中",
+        "current_root": "現在のフォルダ: {{root}}",
+        "snapshot_phase": {
+          "Metadata": "MODフォルダを読み込み中",
+          "Classifying": "MODフォルダを分類中",
+          "Ready": "ライブラリの更新を準備中",
+          "Rechecking": "インデックス中に変更されたフォルダを確認中"
+        },
+        "phase": {
+          "DiscoveringRoots": "MODフォルダを検出中",
+          "Projecting": "ライブラリを更新中",
+          "Finalizing": "仕上げ処理中",
+          "Completed": "仕上げ処理中",
+          "Failed": "仕上げ処理中"
+        }
+      },
+      "status_unavailable_title": "{{game}}をまだ確認できません",
+      "status_unavailable_description": "インデックス状況を読み込めませんでした。ゲームを切り替える前に再度確認してください。",
+      "status_unavailable": "インデックス状況を取得できません",
+      "retry_status": "再確認",
+      "stay": "現在のゲームのままにする",
+      "phase": {
+        "Queued": "開始待機中",
+        "Preparing": "フォルダを準備中",
+        "Prepared": "ライブラリの適用待機中",
+        "Applying": "ライブラリを適用中",
+        "Ready": "準備完了",
+        "NeedsAttention": "インデックスの確認が必要です",
+        "Failed": "インデックスの確認が必要です"
+      }
+    },
+    "game_not_found": "ゲーム「{{target}}」がライブラリに見つかりませんでした。",
+    "no_active_game": "アクティブなゲームが選択されていません。"
+  },
+  "context": {
+    "loading": "読み込み中...",
+    "collections_title": "コレクション",
+    "active_collection": "適用中のコレクション",
+    "save_current": "現在の状態を保存",
+    "no_collections": "保存されたコレクションはありません",
+    "manage_collections": "コレクションを管理",
+    "current_changes": "現在の変更"
+  },
+  "launch_bar": {
+    "play": "プレイ",
+    "launching": "起動中...",
+    "randomizer": "ランダマイザー（ガチャ）",
+    "actions_menu": "操作",
+    "conflicts": "有効なMODの競合",
+    "shared_hashes": "共有ハッシュ",
+    "conflict_toast": "有効なMODの競合が{{count}}件あります",
+    "conflict_warning": "有効なMODの競合が{{count}}件あります",
+    "conflict_confirm_title": "競合があるまま起動しますか？",
+    "conflict_confirm_message": "有効なMODの競合が{{count}}件検出されました。そのまま起動すると、テクスチャ抜けや表示崩れが発生する可能性があります。",
+    "conflict_confirm_play": "そのままプレイ",
+    "auto_reload_triggered": "ゲームへのフォーカス時に{{key}}で自動リロードを送信しました",
+    "auto_reload_elevation_blocked": "ゲームが管理者権限で実行されています。ゲーム内で手動で{{key}}を押してMODをリロードしてください",
+    "pending_reload_hint": "ゲームがフォーカスされたら自動的に{{key}}を送信します",
+    "pending_reload_badge": "{{key}} 待機中",
+    "reload_now_btn": "リロード ({{key}})",
+    "reload_now_hint": "{{key}}を送信して3DMigotoをリロードし、d3dx_user.iniを確認します",
+    "reload_confirmed": "d3dx_user.iniでリロードを確認しました ({{key}})",
+    "reload_sent_unconfirmed": "{{key}}を送信しました — d3dx_user.iniではリロードを確認できませんでした",
+    "reload_game_not_running": "ゲームは起動していません",
+    "reload_manual_required": "手動リロードが必要です ({{key}})",
+    "custom_tools": "カスタムツール"
+  },
+  "keysheet": {
+    "title": "有効なMODのキーバインド",
+    "shortcut": "Ctrl+Shift+M",
+    "open_tip": "キーシートを開く (Ctrl+Shift+M)",
+    "search_placeholder": "MOD、セクション、キー、サイクルを検索...",
+    "refresh": "キーバインドを更新",
+    "filter_all": "すべて",
+    "filter_cycles": "サイクル",
+    "filter_conflicts": "共有 ({{count}})",
+    "conflict_badge": "共有 ({{count}} MOD)",
+    "shared_same_target": "同じ対象 ({{count}} MOD)",
+    "shared_hint_active": "通常は画面上で有効なMODのみが反応します。",
+    "shared_hint_same_target": "同じ対象に対して有効な複数のMODがこのキーを共有しています。",
+    "shared_more": "他{{count}}件",
+    "shared_tab_tip": "MOD間で共有されているキー（同じ対象: {{sameTarget}}件）",
+    "rebind_conflict_hint": "クリックしてこの共有キーを変更",
+    "rebind_input_label": "新しいキーバインド",
+    "rebind_invalid": "改行や括弧を含まない有効なキーバインドを入力してください。",
+    "rebind_missing": "MODの.ini内で一致するキー行が見つかりませんでした。",
+    "rebind_ambiguous": "一致するキー行が複数見つかりました。ホーム画面でこのMODを編集してください。",
+    "rebind_saved": "キーバインドを {{binding}} に更新しました",
+    "rebind_failed": "キーバインドを更新できませんでした: {{error}}",
+    "open_dashboard": "ホームで開く",
+    "open_settings": "KeyViewer設定",
+    "trigger_binding": "{{binding}}を実行",
+    "trigger_sent": "{{binding}}を実行しました",
+    "trigger_focus_required": "{{binding}}を実行する前にゲームウィンドウにフォーカスしてください",
+    "trigger_failed": "キーバインドを実行できませんでした: {{error}}",
+    "empty": "有効なキーバインドが見つかりませんでした。"
+  },
+  "log_drawer": {
+    "title": "ログ",
+    "resize": "ログドロワーのサイズを変更",
+    "copy": "表示中のログをコピー",
+    "refresh": "ログを更新",
+    "open_folder": "ログフォルダを開く",
+    "support_bundle": "サポートバンドル",
+    "empty": "このフィルターに一致するログはありません。",
+    "filter": {
+      "all": "すべて",
+      "info": "情報",
+      "warn": "警告",
+      "error": "エラー"
+    }
+  },
+  "window_controls": {
+    "label": "ウィンドウ操作",
+    "minimize_label": "ウィンドウを最小化",
+    "minimize": "最小化",
+    "close_label": "ウィンドウを閉じる"
+  },
+  "fallback": {
+    "loading_mods_workspace": "Modワークスペースを読み込み中",
+    "loading_view": "ビューを読み込み中",
+    "loading_workspace": "ワークスペースを読み込み中",
+    "syncing_disk_changes": "ディスクの変更を同期中…"
+  }
+}

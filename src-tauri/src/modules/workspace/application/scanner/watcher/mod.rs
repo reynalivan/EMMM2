@@ -160,10 +160,19 @@ impl WatcherState {
         WatcherSession::new_with_runtime_config(generation, root, runtime_config_path)
     }
 
-    pub(crate) fn publish_session(&self, session: &WatcherSession) {
-        let mut current = crate::shared::sync::lock(&self.current_session);
+    fn activate_session(&self, current: &mut Option<WatcherSession>, session: &WatcherSession) {
+        if let Some(previous) = current.take() {
+            if previous != *session {
+                self.suppressor.invalidate_session(&previous);
+            }
+        }
         self.suppressor.begin_session(session);
         *current = Some(session.clone());
+    }
+
+    pub(crate) fn publish_session(&self, session: &WatcherSession) {
+        let mut current = crate::shared::sync::lock(&self.current_session);
+        self.activate_session(&mut current, session);
     }
 
     pub(crate) fn publish_registered_session(&self, session: &WatcherSession) -> bool {
@@ -171,8 +180,7 @@ impl WatcherState {
         if !self.registration_generation_is_current(session) {
             return false;
         }
-        self.suppressor.begin_session(session);
-        *current = Some(session.clone());
+        self.activate_session(&mut current, session);
         true
     }
 
@@ -299,6 +307,24 @@ impl WatcherState {
         }
         mismatched
     }
+
+    pub(crate) fn prune_inactive_watchers(
+        &self,
+        games: &[crate::modules::settings::api::config::GameConfig],
+    ) -> usize {
+        let mut watchers = crate::shared::sync::lock(&self.inactive_watchers);
+        let before = watchers.len();
+        watchers.retain(|game_id, watcher| {
+            let Some(game) = games.iter().find(|game| game.id == *game_id) else {
+                return false;
+            };
+            let runtime_config_path = game.instance_path.join("d3dx.ini");
+            let evidence =
+                suppressor::WatcherBinding::capture(&game.mod_path, Some(&runtime_config_path));
+            watcher.matches_binding(&evidence)
+        });
+        before.saturating_sub(watchers.len())
+    }
 }
 
 impl Default for WatcherState {
@@ -351,12 +377,13 @@ fn classify_event_with_policy(
 
     let path_str = |p: &Path| p.to_string_lossy().to_string();
     let keep_structural = |index: usize| {
-        policy.endpoints[index].structural && !suppressor.is_path_suppressed(&event.paths[index])
+        policy.endpoints[index].structural
+            && !suppressor.is_scoped_echo_suppressed(session, &event.paths[index])
     };
     let keep_content = |index: usize| {
         let path = &event.paths[index];
         let endpoint = policy.endpoints[index];
-        !suppressor.is_path_suppressed(path)
+        !suppressor.is_scoped_echo_suppressed(session, path)
             && endpoint.keeps_content(
                 endpoint
                     .needs_directory_fact
@@ -550,6 +577,11 @@ pub(crate) fn watch_mod_directory_with_runtime_config_and_observer(
             match result {
                 Ok(events) => {
                     for debounced in &events {
+                        if matches!(debounced.event.kind, EventKind::Access(_))
+                            && !debounced.event.need_rescan()
+                        {
+                            continue;
+                        }
                         let policy = coverage.policy(&debounced.event);
                         if !policy.authority_relevant {
                             continue;
@@ -572,7 +604,7 @@ pub(crate) fn watch_mod_directory_with_runtime_config_and_observer(
                                 send(event);
                             },
                         );
-                        if !emitted.get() {
+                        if !emitted.get() && !is_suppressed.load(Ordering::Acquire) {
                             session.request_work();
                         }
                     }
@@ -602,11 +634,14 @@ pub(crate) fn watch_mod_directory_with_runtime_config_and_observer(
                 "{WATCH_IDENTITY_CACHE_FAILED}: {kind:?}"
             )));
         }
-        log::info!("watcher registration session={} policy=directories elapsed_ms={} directory_id_reads={} entries_visited={} cached_directories={}",
-            watcher_generation, registration_started.elapsed().as_millis(),
+        log::info!(
+            "watcher registration session={} policy=directories elapsed_ms={} directory_id_reads={} entries_visited={} cached_directories={}",
+            watcher_generation,
+            registration_started.elapsed().as_millis(),
             diagnostics.directory_id_reads.load(Ordering::Relaxed),
             diagnostics.entries_visited.load(Ordering::Relaxed),
-            diagnostics.cached_directories.load(Ordering::Relaxed));
+            diagnostics.cached_directories.load(Ordering::Relaxed)
+        );
     }
 
     Ok((

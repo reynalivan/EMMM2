@@ -55,6 +55,7 @@ export async function getObjects(gameId: string): Promise<ObjectSummary[]> {
         meta_filters: null,
         sort_by: null,
         status_filter: null,
+        has_updates_only: null,
       },
     },
   );

@@ -17,7 +17,9 @@
       "options": {
         "en": "English",
         "id": "Bahasa Indonesia",
-        "zh": "中文"
+        "zh": "中文",
+        "ko": "한국어",
+        "ja": "日本語"
       }
     }
   },
@@ -94,15 +96,6 @@
     "progress_label": "Indexing progress",
     "estimating": "Calculating estimate from scan speed…",
     "estimated_remaining": "About {{duration}} remaining",
-    "phases": {
-      "discovering": "1/4 Discovering Folders",
-      "scanning": "2/4 Scanning Metadata",
-      "projecting": "3/4 Syncing Database",
-      "finalizing": "4/4 Finalizing",
-      "completed": "Completed",
-      "failed": "Failed",
-      "starting": "Starting engine"
-    },
     "finishing_up": "Finishing up",
     "first_game_not_ready": "{{game}} could not be indexed. Fix the issue and try again before opening the dashboard.",
     "initializing": "Initializing workspace",

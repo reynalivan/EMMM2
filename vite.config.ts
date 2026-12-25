@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config';
-import react from '@vitejs/plugin-react';
+import react, { reactCompilerPreset } from '@vitejs/plugin-react';
+import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath, URL } from 'node:url';
 
@@ -26,7 +27,10 @@ export default defineConfig(({ command, mode }) => {
     );
 
   return {
-    plugins: [react(), tailwindcss()],
+    // React Compiler auto-memoizes components. Files that call the TanStack
+    // virtualizer opt out with a file-level `'use no memo'` (its API returns
+    // unstable function identities the compiler cannot reason about).
+    plugins: [react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss()],
     define: {
       'import.meta.env.VITE_APP_MODE': JSON.stringify(isDemoBuild ? 'demo' : 'app'),
     },
@@ -39,6 +43,22 @@ export default defineConfig(({ command, mode }) => {
         { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
       ],
     },
+    ...(command === 'serve' && !process.env.VITEST
+      ? {
+          optimizeDeps: {
+            include: [
+              'react',
+              'react-dom',
+              'react-router-dom',
+              '@tanstack/react-query',
+              'lucide-react',
+              'i18next',
+              'react-i18next',
+              'zustand',
+            ],
+          },
+        }
+      : {}),
     // CSS transformation is handled automatically by @tailwindcss/vite
     // using the lightningcss version enforced in pnpm.overrides.
     build: {
@@ -63,21 +83,11 @@ export default defineConfig(({ command, mode }) => {
     test: {
       globals: true,
       environment: 'jsdom',
+      pool: 'forks',
+      maxWorkers: 2,
       setupFiles: './src/tests/setupTests.ts',
       include: ['src/**/*.{test,spec}.{ts,tsx}', 'scripts/**/*.test.ts'],
       css: true,
-      deps: {
-        optimizer: {
-          web: {
-            include: ['@tauri-apps/plugin-fs'],
-          },
-        },
-      },
-      alias: {
-        '@tauri-apps/plugin-fs': fileURLToPath(
-          new URL('./src/tests/testing/mocks/tauri-plugin-fs.ts', import.meta.url),
-        ),
-      },
     },
 
     // 2. tauri expects a fixed port, fail if that port is not available

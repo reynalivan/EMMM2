@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@/tests/testing/test-utils';
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import type { WorkspaceExplorerNode } from '@/entities/workspace';
@@ -224,5 +224,77 @@ describe('ExplorerBreadcrumbs', () => {
     fireEvent.scroll(screen.getByTestId('breadcrumb-previous-folder-list'));
     await waitFor(() => expect(loadMorePreviousFolders).toHaveBeenCalledTimes(2));
     expect(screen.getByText('Castorice')).toBeInTheDocument();
+  });
+
+  it('does not steal focus on hover, prefers folder_name on sibling click, and resets search on close and path change', () => {
+    const onNavigateToPreviousFolder = vi.fn();
+    const onPreviousFolderOpenChange = vi.fn();
+    const onPreviousFolderSearchChange = vi.fn();
+    const folders = [
+      {
+        name: 'Castorice',
+        folder_name: 'DISABLED Castorice',
+        path: 'E:/Mods/SkinSelectImpact/DISABLED Castorice',
+        can_navigate: true,
+        is_favorite: false,
+      },
+    ] as WorkspaceExplorerNode[];
+
+    const { rerender } = render(
+      <div>
+        <button type="button">Outside Focus</button>
+        <ExplorerBreadcrumbs
+          path={['SkinSelectImpact', 'Aglaea']}
+          onNavigate={vi.fn()}
+          onNavigateToPreviousFolder={onNavigateToPreviousFolder}
+          onPreviousFolderOpenChange={onPreviousFolderOpenChange}
+          onPreviousFolderSearchChange={onPreviousFolderSearchChange}
+          previousFolderItems={folders}
+          onGoHome={vi.fn()}
+          isRootHidden
+        />
+      </div>,
+    );
+
+    const outsideButton = screen.getByText('Outside Focus');
+    outsideButton.focus();
+    expect(document.activeElement).toBe(outsideButton);
+
+    const breadcrumbTrigger = screen.getByText('SkinSelectImpact');
+    fireEvent.mouseEnter(breadcrumbTrigger);
+    expect(onPreviousFolderOpenChange).toHaveBeenCalledWith(true);
+    expect(document.activeElement).toBe(outsideButton);
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'cas' } });
+    expect(onPreviousFolderSearchChange).toHaveBeenCalledWith('cas');
+
+    fireEvent.click(screen.getByText('Castorice'));
+    expect(onNavigateToPreviousFolder).toHaveBeenCalledWith('DISABLED Castorice');
+
+    fireEvent.mouseLeave(breadcrumbTrigger.parentElement!);
+    expect(onPreviousFolderOpenChange).toHaveBeenLastCalledWith(false);
+    expect(onPreviousFolderSearchChange).toHaveBeenLastCalledWith('');
+
+    fireEvent.mouseEnter(breadcrumbTrigger);
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'stale' } });
+    rerender(
+      <div>
+        <button type="button">Outside Focus</button>
+        <ExplorerBreadcrumbs
+          path={['SkinSelectImpact', 'DISABLED Castorice']}
+          onNavigate={vi.fn()}
+          onNavigateToPreviousFolder={onNavigateToPreviousFolder}
+          onPreviousFolderOpenChange={onPreviousFolderOpenChange}
+          onPreviousFolderSearchChange={onPreviousFolderSearchChange}
+          previousFolderItems={folders}
+          onGoHome={vi.fn()}
+          isRootHidden
+        />
+      </div>,
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onPreviousFolderSearchChange).toHaveBeenLastCalledWith('');
   });
 });

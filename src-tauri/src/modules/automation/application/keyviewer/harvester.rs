@@ -5,34 +5,31 @@
 //! the resource slot and draw discriminator so the selector can prefer
 //! geometry without rescanning INI files later.
 
-use crate::modules::library::application::ini::document::list_ini_files;
-use crate::modules::matching::application::deep_matcher::models::types::RuntimeResourceKind;
+use crate::modules::library::api::ini::document::list_ini_files;
+use crate::modules::matching::api::deep_matcher::models::types::RuntimeResourceKind;
 use crate::shared::errors::AppError;
 use regex::Regex;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{
-    atomic::Ordering,
-    Arc, LazyLock,
-};
+use std::sync::{atomic::Ordering, Arc, LazyLock};
 
 #[path = "harvester_cache.rs"]
 mod harvester_cache;
-pub use harvester_cache::{
-    evict_cached_root_by_key, invalidate_cached_mod, invalidate_cached_mods, retain_cached_mods,
+pub(crate) use harvester_cache::harvest_cache_metrics;
+#[cfg(test)]
+use harvester_cache::record_harvest_read;
+use harvester_cache::{
+    cache_path_key, ini_content_digest, snapshot_ini_files, CachedModHarvest, HarvestCacheKey,
+    IniFileContent, IniFileContents, HARVESTED_MODS, HARVEST_CACHE, HARVEST_CACHE_HITS,
+    HARVEST_CACHE_MISSES,
 };
 #[cfg(test)]
 pub(crate) use harvester_cache::{
     cached_entry_count_for_root, harvest_digest_count, harvest_read_count,
 };
-#[cfg(test)]
-use harvester_cache::record_harvest_read;
-pub(crate) use harvester_cache::harvest_cache_metrics;
-use harvester_cache::{
-    cache_path_key, ini_content_digest, snapshot_ini_files, CachedModHarvest, HarvestCacheKey,
-    IniFileContent, IniFileContents, HARVESTED_MODS, HARVEST_CACHE, HARVEST_CACHE_HITS,
-    HARVEST_CACHE_MISSES,
+pub use harvester_cache::{
+    evict_cached_root_by_key, invalidate_cached_mod, invalidate_cached_mods, retain_cached_mods,
 };
 
 static HASH_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -99,6 +96,7 @@ struct OverrideSection {
     name: String,
     hashes: Vec<String>,
     slots: HashSet<String>,
+    has_shader_slot: bool,
     match_first_index: Option<u32>,
 }
 
@@ -108,6 +106,7 @@ impl OverrideSection {
             name,
             hashes: Vec::new(),
             slots: HashSet::new(),
+            has_shader_slot: false,
             match_first_index: None,
         }
     }
@@ -118,7 +117,7 @@ impl OverrideSection {
             return;
         }
 
-        let Some((key, _)) = assignment(line) else {
+        let Some((key, value)) = assignment(line) else {
             return;
         };
         let key = key.to_ascii_lowercase();
@@ -126,14 +125,19 @@ impl OverrideSection {
             self.slots.insert(key);
             return;
         }
+        if matches!(key.as_str(), "ps" | "vs" | "cs" | "gs" | "hs" | "ds") {
+            self.has_shader_slot = true;
+            return;
+        }
         if key == "match_first_index" {
-            self.match_first_index = assignment(line)
-                .and_then(|(_, value)| parse_u32(value))
-                .or(self.match_first_index);
+            self.match_first_index = parse_u32(value).or(self.match_first_index);
         }
     }
 
     fn finish(self, file_path: &Path, capabilities: &HarvestCapabilities) -> Vec<HarvestedTarget> {
+        if self.has_shader_slot && self.slots.is_empty() {
+            return Vec::new();
+        }
         let Some((resource_kind, callback_slot)) = self.select_resource(capabilities) else {
             return Vec::new();
         };
@@ -251,8 +255,7 @@ pub fn harvest_targets_from_ini(
     capabilities: &HarvestCapabilities,
 ) -> Result<Vec<HarvestedTarget>, AppError> {
     let bytes = fs::read(file_path)?;
-    let (text, _, _) =
-        crate::modules::library::application::ini::document::decode_ini_bytes(&bytes);
+    let (text, _, _) = crate::modules::library::api::ini::document::decode_ini_bytes(&bytes);
     Ok(harvest_targets_from_text(&text, file_path, capabilities))
 }
 
@@ -291,7 +294,17 @@ fn harvest_targets_from_text(
 #[derive(Debug, Clone, Default)]
 pub struct ModHarvest {
     pub targets: Vec<HarvestedTarget>,
-    pub keybinds: Vec<crate::modules::library::application::ini::document::KeyBinding>,
+    pub keybinds: Vec<crate::modules::library::api::ini::document::KeyBinding>,
+    /// Lowercased `[Key*]` section -> compact cycle label summary from `ini::cycles`.
+    pub cycle_summaries: BTreeMap<String, String>,
+    /// Lowercased `[Key*]` section -> inferred human label from controlled `$var` or comment.
+    pub control_labels: BTreeMap<String, String>,
+    /// `true` when any `[Key*]` condition checks `$lock` or `$swaplock`.
+    pub has_lock_guard: bool,
+    /// `true` when any INI file renders its own `PrintText`/`TextParams` HUD.
+    pub has_builtin_hud: bool,
+    /// Optional key binding from `[KeyHelp]` if present.
+    pub help_key: Option<String>,
     /// Digest of every effective INI read for this mod. The generator uses
     /// these to distinguish a real INI edit from an unchanged watcher burst.
     pub ini_fingerprints: Vec<String>,
@@ -325,9 +338,7 @@ pub fn harvest_mod(
     };
 
     let cached_harvest = {
-        let cache = HARVEST_CACHE
-            .lock()
-            .expect("KeyViewer harvest cache lock poisoned");
+        let cache = crate::shared::sync::lock(&HARVEST_CACHE);
         cache
             .get(&key)
             .filter(|cached| cached.files == snapshots)
@@ -341,16 +352,13 @@ pub fn harvest_mod(
     HARVEST_CACHE_MISSES.fetch_add(1, Ordering::Relaxed);
     let harvest = Arc::new(harvest_ini_contents(contents, capabilities));
     HARVESTED_MODS.fetch_add(1, Ordering::Relaxed);
-    HARVEST_CACHE
-        .lock()
-        .expect("KeyViewer harvest cache lock poisoned")
-        .insert(
-            key,
-            CachedModHarvest {
-                files: snapshots,
-                harvest: Arc::clone(&harvest),
-            },
-        );
+    crate::shared::sync::lock(&HARVEST_CACHE).insert(
+        key,
+        CachedModHarvest {
+            files: snapshots,
+            harvest: Arc::clone(&harvest),
+        },
+    );
     Ok(harvest)
 }
 
@@ -381,11 +389,62 @@ fn harvest_ini_files(
     Ok(harvest_ini_contents(contents, capabilities))
 }
 
+fn format_cycle_summary(
+    summary: &crate::modules::library::api::ini::cycles::IniKeyControlSummary,
+) -> Option<String> {
+    if !summary.cycle_labels.is_empty() {
+        let count = summary.cycle_labels.len();
+        if count <= 3 {
+            return Some(format!("({})", summary.cycle_labels.join(" / ")));
+        }
+        let remaining = count.saturating_sub(2);
+        return Some(format!(
+            "({} / {} +{remaining} more)",
+            summary.cycle_labels[0], summary.cycle_labels[1]
+        ));
+    }
+    if summary.raw_values.len() >= 2 {
+        let count = summary.raw_values.len();
+        if count <= 3 {
+            return Some(format!("({})", summary.raw_values.join(" / ")));
+        }
+        return Some(format!("[{count} states]"));
+    }
+    None
+}
+
+fn contains_ascii_ci(haystack: &str, needle: &[u8]) -> bool {
+    let bytes = haystack.as_bytes();
+    if needle.is_empty() || bytes.len() < needle.len() {
+        return false;
+    }
+    bytes
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+fn has_active_builtin_hud_directive(text: &str) -> bool {
+    text.lines().any(|line| {
+        let code = line.split([';', '#']).next().unwrap_or("").trim();
+        !code.is_empty()
+            && (contains_ascii_ci(code, b"printtext") || contains_ascii_ci(code, b"textparams"))
+    })
+}
+
+fn is_help_or_menu_section(section_name: &str) -> bool {
+    let trimmed = section_name.trim();
+    trimmed.eq_ignore_ascii_case("keyhelp")
+        || trimmed.eq_ignore_ascii_case("keymenu")
+        || trimmed.eq_ignore_ascii_case("keyhud")
+        || trimmed.eq_ignore_ascii_case("keytoggleui")
+        || trimmed.eq_ignore_ascii_case("keyui")
+}
+
 fn harvest_ini_contents(
     contents: IniFileContents,
     capabilities: &HarvestCapabilities,
 ) -> ModHarvest {
-    use crate::modules::library::application::ini::document;
+    use crate::modules::library::api::ini::{cycles, document};
 
     let mut harvest = ModHarvest::default();
     for IniFileContent {
@@ -395,14 +454,65 @@ fn harvest_ini_contents(
     } in contents
     {
         harvest.ini_fingerprints.push(format!("{content_digest:x}"));
-        let (text, _, _) = document::decode_ini_bytes(&bytes);
-        harvest
-            .targets
-            .extend(harvest_targets_from_text(&text, &ini_path, capabilities));
+        let decoded = document::decode_ini_source(&bytes);
+        if !harvest.has_builtin_hud && has_active_builtin_hud_directive(&decoded.text) {
+            harvest.has_builtin_hud = true;
+        }
+        harvest.targets.extend(harvest_targets_from_text(
+            &decoded.text,
+            &ini_path,
+            capabilities,
+        ));
         if bytes.len() as u64 <= document::MAX_PARSEABLE_INI_BYTES {
-            harvest
-                .keybinds
-                .extend(document::parse_ini_document(&ini_path, &bytes).key_bindings);
+            let parsed_keybinds: Vec<_> =
+                document::parse_key_bindings_from_decoded(&decoded.text, decoded.clean)
+                    .into_iter()
+                    .filter(|binding| {
+                        binding
+                            .key
+                            .as_deref()
+                            .is_some_and(|key| !key.trim().is_empty())
+                            || binding
+                                .back
+                                .as_deref()
+                                .is_some_and(|back| !back.trim().is_empty())
+                    })
+                    .collect();
+            if !parsed_keybinds.is_empty() {
+                let raw_lines: Vec<&str> = decoded.text.lines().collect();
+                let controls = cycles::analyze_ini_key_controls(&raw_lines, &parsed_keybinds);
+                for (section_lower, summary) in controls {
+                    if let Some(inferred) = summary.inferred_var_label.as_ref() {
+                        harvest
+                            .control_labels
+                            .entry(section_lower.clone())
+                            .or_insert_with(|| inferred.clone());
+                    }
+                    if let Some(formatted) = format_cycle_summary(&summary) {
+                        harvest
+                            .cycle_summaries
+                            .entry(section_lower)
+                            .or_insert(formatted);
+                    }
+                }
+                for binding in &parsed_keybinds {
+                    if binding.condition.as_deref().is_some_and(|c| {
+                        contains_ascii_ci(c, b"$lock") || contains_ascii_ci(c, b"$swaplock")
+                    }) {
+                        harvest.has_lock_guard = true;
+                    }
+                    if harvest.help_key.is_none() && is_help_or_menu_section(&binding.section_name)
+                    {
+                        harvest.help_key = binding
+                            .key
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|k| !k.is_empty())
+                            .map(str::to_string);
+                    }
+                }
+                harvest.keybinds.extend(parsed_keybinds);
+            }
         }
     }
     harvest

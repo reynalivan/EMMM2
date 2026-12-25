@@ -5,13 +5,7 @@
     "resolution_desc": "选择您想保持激活状态的模组，或忽略警告以允许此特定组合。",
     "incoming": "传入",
     "keep_selected": "仅启用选中的项",
-    "ignore_warning": "忽略警告",
-    "toast": {
-      "resolved": "冲突已解决：仅启用了选定的模组。",
-      "ignored": "已对此组合忽略冲突。",
-      "resolve_failed": "解决失败：{{error}}",
-      "ignore_failed": "忽略失败：{{error}}"
-    }
+    "ignore_warning": "忽略警告"
   },
   "conflict_manager": {
     "title": "文件夹名称冲突",
@@ -56,6 +50,7 @@
     "next": "继续",
     "file_count_one": "{{count}} 个文件",
     "file_count_other": "{{count}} 个文件",
+    "identical_content": "内容完全相同",
     "loading": "正在加载文件夹详情...",
     "details_unavailable": "文件夹详情不可用",
     "read_only_until_resolved": "解决命名冲突前，无法打开或更改此文件夹。",
@@ -172,7 +167,10 @@
     "reviewed": "已检查",
     "groups": "重命名组",
     "progress": "已检查 {{completed}} / {{total}}",
-    "kind": { "Object": "对象文件夹", "Mod": "模组文件夹" },
+    "kind": {
+      "Object": "对象文件夹",
+      "Mod": "模组文件夹"
+    },
     "reason": {
       "MissingIdentity": "文件系统身份不可用，因此应用无法确认这是重命名，还是独立的删除和新增。",
       "AmbiguousIdentity": "多个文件夹共享同一已存身份。请选择准确的旧路径和新路径。"

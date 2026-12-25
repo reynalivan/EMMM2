@@ -34,16 +34,27 @@
       "current_runtime": "Perubahan saat ini",
       "unsaved": "Perubahan belum disimpan",
       "modified": "Diubah",
+      "modified_from": "Berbeda dari {{name}}",
       "matches_runtime": "Sama dengan runtime saat ini",
-      "save_changes": "Simpan perubahan"
+      "save_changes": "Simpan perubahan",
+      "reset_modified": "Reset",
+      "reset_modified_hint": "Kembalikan mod aktif ke koleksi tersimpan ini",
+      "shortcut_hint": "Pintasan preset: {{key}}",
+      "set_shortcut": "Atur pintasan"
     },
     "load_failed": "Gagal memuat koleksi",
     "active_filtered": "Loadout aktif berada di luar filter keamanan ini.",
-    "show_active": "Tampilkan yang aktif"
+    "show_active": "Tampilkan yang aktif",
+    "modal": {
+      "delete_title": "Hapus Koleksi",
+      "delete_confirm": "Apakah Anda yakin ingin menghapus \"{{name}}\"? Tindakan ini tidak dapat dibatalkan."
+    },
+    "empty_all": "Tidak ada koleksi ditemukan",
+    "empty_all_desc": "Buat koleksi pertama Anda dengan menekan \"Simpan Status Saat Ini\" di kanan atas."
   },
   "last_changes": {
     "title": "Perubahan terakhir",
-    "description": "Runtime yang dimodifikasi atau belum disimpan diamankan sebelum berpindah koleksi.",
+    "description": "Perubahan mod yang belum disimpan diamankan sebelum berpindah koleksi.",
     "save_as": "Simpan sebagai koleksi",
     "restore": "Pulihkan",
     "clear": "Hapus",
@@ -51,7 +62,18 @@
     "cleared": "Perubahan terakhir dihapus",
     "remove_missing_confirm": "Hapus {{count}} mod yang hilang dari koleksi ini?"
   },
+  "compare": {
+    "title": "Bandingkan dengan Koleksi",
+    "short": "Bandingkan",
+    "no_peers": "Buat koleksi lain untuk membandingkan perbedaan.",
+    "select_label": "Koleksi target",
+    "run": "Bandingkan",
+    "identical": "Kedua koleksi berisi mod yang sama persis.",
+    "added": "+{{count}} hanya di target",
+    "removed": "-{{count}} hanya di saat ini"
+  },
   "preview": {
+    "locked_update_hint": "Buka kunci koleksi ini sebelum menyimpan perubahan.",
     "title": "Pratinjau Koleksi",
     "no_selection": "Pilih koleksi untuk melihat isinya.",
     "empty": "Koleksi ini kosong.",
@@ -59,9 +81,81 @@
       "mods": "Mod",
       "objects": "Karakter",
       "variants": "Varian"
-    }
+    },
+    "sync_ini_preferences": "Ingat pilihan varian",
+    "lock_collection": "Kunci",
+    "export_modpack": "Ekspor Modpack",
+    "export_short": "Ekspor",
+    "unlock_collection": "Buka kunci",
+    "locked_badge": "Terkunci",
+    "locked_hint": "Koleksi baca-saja: buka kunci sebelum mengubah, mengganti, atau menghapus",
+    "replace_missing": "Ganti",
+    "replace_missing_title": "Ganti mod yang hilang",
+    "replace_missing_desc": "Pilih mod terpasang untuk menggantikan \"{{name}}\" di koleksi ini.",
+    "replace_missing_select": "Mod pengganti",
+    "replace_missing_submit": "Ganti anggota",
+    "replace_missing_empty": "Tidak ada mod terpasang untuk pengganti.",
+    "toast_locked": "Koleksi dikunci (baca-saja)",
+    "toast_unlocked": "Kunci koleksi dibuka",
+    "toast_replaced_member": "Mod hilang berhasil diganti di koleksi",
+    "sync_ini_preferences_hint": "Simpan dan pulihkan pilihan varian d3dx_user.ini tiap mod bersama Koleksi ini",
+    "ini_keys_menu": "Varian & Tombol",
+    "swaplock_policy_label": "Auto-SwapLock saat Apply",
+    "swaplock_modes": {
+      "inherit": "Pertahankan status saat ini",
+      "lock_gameplay": "Kunci tombol gameplay",
+      "lock_all": "Kunci semua tombol mod",
+      "unlocked": "Buka kunci koleksi"
+    },
+    "save_active_looks": "Simpan state aktif (Koleksi)",
+    "swaplock_guard": "Pelindung SwapLock (Koleksi)"
+  },
+  "export_modal": {
+    "title": "Ekspor Modpack ({{count}})",
+    "pack_name": "Nama paket",
+    "format": "Format",
+    "format_zip": "Arsip ZIP",
+    "format_folder": "Folder Bersih",
+    "destination": "Folder tujuan",
+    "destination_placeholder": "Pilih folder ekspor di luar Mods…",
+    "browse": "Telusuri…",
+    "organize_by_object": "Urutkan per Objek",
+    "strip_internal": "Hapus file internal",
+    "force_enabled_names": "Ekspor nama aktif",
+    "include_unsafe": "Sertakan mod tidak aman",
+    "ready_summary": "Siap: {{count}} mod · {{size}}",
+    "skipped_summary": "Dilewati: {{missing}} hilang · {{unsafe}} tidak aman",
+    "exported_summary": "Berhasil mengekspor {{count}} mod ({{size}})",
+    "open_output": "Buka Hasil",
+    "copy_share_code": "Salin Kode Berbagi",
+    "share_code_copied": "Kode berbagi disalin",
+    "share_code_failed": "Gagal menyalin kode berbagi",
+    "preview": "Pratinjau",
+    "cancel_export": "Batalkan ekspor",
+    "exporting": "Mengekspor…",
+    "export": "Ekspor",
+    "exported_toast": "Berhasil mengekspor {{count}} mod"
+  },
+  "share_import": {
+    "import_btn": "Impor Kode",
+    "title": "Impor Daftar Mod",
+    "desc": "Tempel kode berbagi dari Collections untuk melihat pratinjau dan membuka daftar mod.",
+    "placeholder": "Tempel kode berbagi di sini...",
+    "paste": "Tempel",
+    "reset": "Bersihkan",
+    "decoded_summary": "{{count}} mod untuk {{game}}",
+    "load_remaining": "Muat info ({{count}})",
+    "loading_info": "Memuat info mod...",
+    "installed": "Terpasang",
+    "unavailable": "Tidak tersedia",
+    "open_in_discover": "Lihat",
+    "install_missing": "Pasang yang Belum Ada ({{count}})",
+    "decoding": "Memuat…",
+    "decode": "Lihat Pratinjau",
+    "game_mismatch": "Kode berbagi ini untuk \"{{codeGame}}\", berbeda dari game aktif ({{activeGame}})."
   },
   "apply": {
+    "swaplock_policy_notice": "Kebijakan SwapLock saat apply: {{mode}}",
     "title_loading": "Terapkan Koleksi: ...",
     "title": "Terapkan Koleksi: {{name}}",
     "desc": "Anda akan mengganti loadout aktif Anda. Tinjau status target sebelum melanjutkan.",
@@ -75,7 +169,10 @@
       "anyway_q": "Apakah Anda ingin tetap menerapkan koleksi ini?",
       "back": "Kembali ke Pratinjau",
       "confirm": "Tetap Terapkan (Lewati yang Hilang)",
-      "applying": "Menerapkan..."
+      "applying": "Menerapkan...",
+      "cold_found_title": "{{count}} mod hilang ditemukan di Penyimpanan Dingin",
+      "cold_found_desc": "Mod ini diarsipkan untuk menghemat ruang disk. Pulihkan otomatis lalu lanjutkan penerapan koleksi.",
+      "cold_restore_apply": "Pulihkan {{count}} Arsip & Terapkan"
     },
     "panels": {
       "before": "Aktif Saat Ini (Sebelumnya)",
@@ -105,50 +202,74 @@
       "cancel": "Batal",
       "confirm": "Konfirmasi Terapkan",
       "loading": "Memuat pratinjau..."
+    },
+    "summary": {
+      "mods": "Root Aktif",
+      "objects_on": "Objek Aktif",
+      "enabled": "Aktif",
+      "disabled": "Nonaktif"
+    },
+    "success": {
+      "title": "Koleksi Diterapkan",
+      "desc": "Runtime koleksi telah diperbarui.",
+      "runtime": "Snapshot runtime"
+    },
+    "partial": {
+      "title": "Berkas Tersedia Diterapkan",
+      "desc": "Beberapa berkas tersimpan hilang. Status saat ini belum disimpan hingga Anda memperbarui koleksi asli.",
+      "keep_unsaved": "Biarkan Belum Disimpan",
+      "update_original": "Perbarui Koleksi Asli"
     }
   },
   "save": {
+    "save_active_looks_opt": "Simpan tampilan in-game saat ini secara permanen ke default INI mod",
     "title": "Simpan sebagai Koleksi Baru",
     "desc": "Membuat koleksi baru dari loadout mod Anda saat ini.",
     "label": "Nama Koleksi",
     "placeholder": "misal: Abyss Run 1",
-    "error": {
-      "empty": "Harap masukkan nama untuk koleksi.",
-      "failed": "Gagal menyimpan koleksi: {{error}}"
-    },
     "actions": {
       "cancel": "Batal",
       "save": "Simpan Koleksi",
       "saving": "Menyimpan..."
     },
-    "default_name": "Preset {{date}}"
+    "default_name": "Preset {{date}}",
+    "snapshot_title": "Simpan Snapshot sebagai Koleksi Baru",
+    "snapshot_desc": "Membuat koleksi baru dari snapshot yang tersimpan.",
+    "save_active_looks_failed": "Koleksi disimpan, tetapi tampilan aktif gagal disimpan: {{error}}"
+  },
+  "shortcut": {
+    "title": "Pintasan Koleksi",
+    "desc_prefix": "Tetapkan hotkey global untuk menerapkan",
+    "desc_suffix": "saat berada di dalam game."
   },
   "recovery": {
-    "title": "Tugas Terinterupsi Terdeteksi",
-    "desc": "EMMM mendeteksi bahwa operasi koleksi penting sebelumnya terhenti sebelum selesai.",
-    "pending": "Tugas Tertunda ({{count}})",
+    "title": "Perubahan sempat terhenti",
+    "desc": "Operasi koleksi sebelumnya berhenti sebelum selesai.",
+    "close_backdrop": "Tutup latar belakang",
+    "close_lower": "tutup",
+    "pending": "Perubahan tertunda ({{count}})",
     "important": "Penting",
-    "warning": "Menghapus tugas-tugas ini akan memungkinkan Anda mengakses aplikasi kembali. Anda harus mencoba kembali secara manual penerapan koleksi yang terhenti untuk memastikan file game Anda dalam status yang benar.",
-    "actions": {
-      "ignore": "Abaikan Tugas",
-      "ignoring": "Mengabaikan...",
-      "rollback": "Rollback",
-      "rolling_back": "Melakukan rollback...",
-      "resume": "Lanjutkan Tugas",
-      "resuming": "Melanjutkan..."
-    },
-    "toast": {
-      "ignored": "Tugas yang terinterupsi diabaikan dan ditandai gagal.",
-      "ignore_failed": "Gagal mengabaikan tugas: {{error}}",
-      "rolled_back": "Operasi yang terinterupsi dikembalikan ke status stabil terakhir.",
-      "rollback_failed": "Gagal melakukan rollback: {{error}}",
-      "resumed": "Operasi yang terinterupsi berhasil dilanjutkan dan diselesaikan.",
-      "resume_failed": "Gagal melanjutkan: {{error}}"
-    },
+    "warning": "Selesaikan atau batalkan perubahan ini supaya kondisi mod tetap rapi.",
     "labels": {
       "id": "ID:",
       "type": "Tipe:",
       "target": "Target:"
+    },
+    "actions": {
+      "ignore": "Lewati",
+      "ignoring": "Melewati...",
+      "rollback": "Batalkan perubahan",
+      "rolling_back": "Membatalkan...",
+      "resume": "Selesaikan sekarang",
+      "resuming": "Menyelesaikan..."
+    },
+    "toast": {
+      "ignored": "Perubahan tertunda dilewati.",
+      "ignore_failed": "Gagal melewati: {{error}}",
+      "rolled_back": "Perubahan dibatalkan ke kondisi aman terakhir.",
+      "rollback_failed": "Gagal membatalkan: {{error}}",
+      "resumed": "Perubahan tertunda berhasil diselesaikan.",
+      "resume_failed": "Gagal menyelesaikan: {{error}}"
     }
   },
   "randomizer": {
@@ -182,12 +303,16 @@
     "current_mods": "Saat ini: {{names}}",
     "keep_current": "Pertahankan saat ini",
     "keeping_current": "Dipertahankan",
+    "keep_current_object_hint": "Mempertahankan slot skin juga mengecualikan objek tersebut saat acak ulang.",
     "review_changes": "Tinjau perubahan ({{count}})",
     "reviewing": "Meninjau...",
     "review_title": "Perubahan yang akan diterapkan",
     "review_totals": "Aktifkan {{enable}}, nonaktifkan {{disable}}, pertahankan {{keep}} tanpa perubahan.",
     "review_replace": "ganti dengan {{name}} (nonaktifkan {{count}})",
     "review_add": "tambahkan {{name}}",
+    "include_vanilla": "Izinkan peluang Vanilla (tanpa mod)",
+    "vanilla_name": "Vanilla (Nonaktifkan mod aktif)",
+    "review_vanilla": "kembalikan ke Vanilla (nonaktifkan {{count}})",
     "warning_unsafe": "Mod tidak aman: {{names}}",
     "warning_conflicts": "{{count}} konflik runtime perlu ditinjau.",
     "warning_acknowledge": "Saya memahami peringatan ini.",
@@ -218,5 +343,8 @@
       "flat_mod_root": "Akar Mod Flat",
       "container_folder": "Folder Kontainer"
     }
+  },
+  "actions": {
+    "save_current": "Simpan"
   }
 }

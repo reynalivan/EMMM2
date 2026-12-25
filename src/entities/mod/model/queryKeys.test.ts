@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { thumbnailKeys } from './queryKeys';
+import { detailsKeys, thumbnailKeys } from './queryKeys';
 
 describe('thumbnailKeys', () => {
   it('keeps equal relative folder paths separate between games', () => {
@@ -26,6 +26,15 @@ describe('thumbnailKeys', () => {
   it('normalizes casing and separators without stripping physical folder prefixes', () => {
     expect(thumbnailKeys.folder('E:/Mods/DISABLED Alice/Blue', 'game-a')).toEqual(
       thumbnailKeys.folder('e:\\mods\\DISABLED Alice\\Blue', 'game-a'),
+    );
+    expect(detailsKeys.previewImages('E:/Mods/DISABLED Alice/Blue')).toEqual(
+      detailsKeys.previewImages('e:\\mods\\DISABLED Alice\\Blue'),
+    );
+    expect(detailsKeys.previewImages('E:/Mods/ModA', 'game-a')).not.toEqual(
+      detailsKeys.previewImages('E:/Mods/ModA', 'game-b'),
+    );
+    expect(detailsKeys.iniDocuments('E:/Mods/ModA', 'game-a')).not.toEqual(
+      detailsKeys.iniDocuments('E:/Mods/ModA', 'game-b'),
     );
   });
 });

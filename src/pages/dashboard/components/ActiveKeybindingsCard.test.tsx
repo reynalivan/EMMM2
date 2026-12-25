@@ -115,6 +115,13 @@ describe('ActiveKeybindingsCard', () => {
     );
 
     expect(screen.getAllByTestId('kb-row')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Preview overlay' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collapse all mods' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse all mods' }));
+    expect(screen.queryAllByTestId('kb-row')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Expand all mods' }));
+    expect(screen.getAllByTestId('kb-row')).toHaveLength(2);
 
     const searchInput = screen.getByRole('searchbox', { name: 'Search active key mappings' });
     fireEvent.change(searchInput, { target: { value: 'Sword' } });
@@ -127,5 +134,9 @@ describe('ActiveKeybindingsCard', () => {
 
     await waitFor(() => expect(mocks.saveHotkeyConfiguration).toHaveBeenCalled());
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open hotkey settings' }));
+    expect(mocks.setSettingsTab).toHaveBeenCalledWith('keyviewer');
+    expect(mocks.setWorkspaceView).toHaveBeenCalledWith('settings');
   });
 });

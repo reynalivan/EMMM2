@@ -3,6 +3,7 @@ import type {
   DiskReconcileProgress,
   DiskReconcileReason,
   DiskReconcileResult,
+  DiskReconcileWarning,
   FolderNameConflictGroup,
   GameActivationStatus,
   RenameConfirmationGroup,
@@ -21,6 +22,8 @@ export interface DiskReconcileEntry {
   progress: DiskReconcileProgress | null;
   /** Monotonic backend revision of the newest disk observation for this game. */
   revision: number;
+  /** Active non-fatal reconcile warnings retained for inspection outside transient toasts. */
+  warnings?: DiskReconcileWarning[];
 }
 
 export const EMPTY_DISK_RECONCILE: DiskReconcileEntry = {
@@ -70,6 +73,23 @@ export function activationStatusInformationScore(status: GameActivationStatus): 
   );
 }
 
+/**
+ * Picks the persisted active game when it still exists, otherwise falls back
+ * to the first configured game so startup never strands the user with no selection.
+ */
+export function resolveStartupGameId(
+  activeGameId: string | null | undefined,
+  games: readonly { id: string }[] | undefined,
+): string | null {
+  if (!games || games.length === 0) {
+    return activeGameId ?? null;
+  }
+  if (activeGameId && games.some((game) => game.id === activeGameId)) {
+    return activeGameId;
+  }
+  return games[0].id;
+}
+
 export type FolderConflictReportStatus = 'open' | 'resolvedExternally' | 'cleared';
 
 /** Latest disk-authoritative folder-conflict report for one game. */
@@ -87,6 +107,8 @@ export interface GameSlice {
   requestedGameId: string | null;
   /** Origin of the startup selection; never grants disk mutation readiness. */
   startupRecoveryGameId: string | null;
+  /** True while `initStore()` is resolving initial settings/active game at boot. */
+  startupStoreInitializing: boolean;
   autoCloseLauncher: boolean;
 
   // One entry per game so the three fields can never drift apart.
@@ -103,6 +125,7 @@ export interface GameSlice {
   setAutoCloseLauncher: (enabled: boolean) => Promise<void>;
   setDiskReconcileTimestamp: (gameId: string, timestamp: number) => void;
   setDiskReconcileProgress: (gameId: string, progress: DiskReconcileProgress | null) => void;
+  setDiskReconcileWarnings: (gameId: string, warnings: DiskReconcileWarning[]) => void;
   markDiskReconcilePending: (gameId: string, dirty: boolean) => void;
   setDiskSourceUnavailable: (gameId: string, message: string | null) => void;
   setFolderConflicts: (gameId: string, conflicts: FolderNameConflictGroup[]) => void;

@@ -2,179 +2,21 @@ use crate::modules::library::application::mods::bulk;
 use crate::modules::library::application::mods::info_json;
 use crate::modules::mutation::api::StepSettlement;
 use crate::modules::mutation::coordinator::{IntentTarget, MutationCoordinator};
-use crate::modules::reconciliation::application::disk_reconcile::emit::require_applied_reconcile;
-use crate::modules::settings::application::config::ConfigService;
-use crate::modules::workspace::application::scanner::watcher::WatcherState;
-use crate::platform::fs::guard::ValidatedPath;
+use crate::modules::reconciliation::api::disk_reconcile::emit::require_applied_reconcile;
+use crate::modules::settings::api::config::ConfigService;
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::shared::errors::AppError;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
-const MAX_BULK_PATHS: usize = 10_000;
+mod toggle_helpers;
+use toggle_helpers::*;
+
 const BULK_TOGGLE_CHUNK_SIZE: usize = 32;
-
-fn rebase_toggle_identities(
-    identities: Vec<(String, String)>,
-    rewrites: &[crate::modules::workspace::domain::workspace::WorkspacePathRewrite],
-) -> Vec<(String, String)> {
-    let rewrites = rewrites
-        .iter()
-        .map(|rewrite| (Path::new(&rewrite.old_path), Path::new(&rewrite.new_path)))
-        .collect::<HashMap<_, _>>();
-    identities
-        .into_iter()
-        .map(|(path, identity)| {
-            let source = Path::new(&path);
-            let rebased = source.ancestors().find_map(|ancestor| {
-                rewrites.get(ancestor).map(|destination| {
-                    let suffix = source.strip_prefix(ancestor).expect("ancestor prefix");
-                    if suffix.as_os_str().is_empty() {
-                        destination.to_string_lossy().into_owned()
-                    } else {
-                        destination.join(suffix).to_string_lossy().into_owned()
-                    }
-                })
-            });
-            (rebased.unwrap_or(path), identity)
-        })
-        .collect()
-}
-
-fn validate_snapshot_identities(
-    expected_identities: Option<&[(String, String)]>,
-) -> Result<(), AppError> {
-    if let Some(expected_identities) = expected_identities {
-        crate::modules::workspace::application::explorer::listing::validate_workspace_explorer_selection_identities(
-            expected_identities,
-        )?;
-    }
-    Ok(())
-}
-
-fn validate_bulk_toggle_source_bindings(
-    config: &ConfigService,
-    game_id: &str,
-    selected: &[ValidatedPath],
-    expected_identities: Option<&[(String, String)]>,
-) -> Result<(), AppError> {
-    let requested = selected
-        .iter()
-        .map(|path| path.original().to_string())
-        .collect::<Vec<_>>();
-    let (current, stale) =
-        crate::platform::fs::guard::validate_mod_toggle_paths(config, game_id, &requested)?;
-    let changed = !stale.is_empty()
-        || current.len() != selected.len()
-        || current
-            .iter()
-            .zip(selected)
-            .any(|(current, selected)| current.as_ref() != selected.as_ref());
-    if changed {
-        return Err(if expected_identities.is_some() {
-            AppError::ExplorerSnapshotExpired
-        } else {
-            AppError::Io("Bulk toggle source changed while waiting for the mutation lease".into())
-        });
-    }
-    validate_snapshot_identities(expected_identities)
-}
-
-fn verify_bulk_toggle_disk_receipt(
-    steps: &[bulk::PreparedToggleStep],
-    applied_sequences: &[u32],
-) -> Result<(), AppError> {
-    let mut outstanding = applied_sequences.iter().copied().collect::<HashSet<_>>();
-    for step in steps {
-        if !outstanding.remove(&step.sequence) {
-            continue;
-        }
-        let actual = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&step.new_path);
-        if actual.as_deref() != Some(step.expected_identity.as_str()) {
-            return Err(AppError::Io(format!(
-                "Bulk toggle destination changed before disk commit: {}",
-                step.new_path.display()
-            )));
-        }
-        match std::fs::symlink_metadata(&step.old_path) {
-            Ok(_) => {
-                return Err(AppError::Io(format!(
-                    "Bulk toggle source reappeared before disk commit: {}",
-                    step.old_path.display()
-                )));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(AppError::Io(format!(
-                    "Could not inspect bulk toggle source {}: {error}",
-                    step.old_path.display()
-                )));
-            }
-        }
-    }
-    if outstanding.is_empty() {
-        Ok(())
-    } else {
-        Err(AppError::Internal(format!(
-            "Bulk toggle execution reported unknown step sequences: {outstanding:?}"
-        )))
-    }
-}
-
-async fn acquire_snapshot_game_guard(
-    disk_reconcile: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
-    game_id: &str,
-    expected_identities: Option<&[(String, String)]>,
-) -> Result<tokio::sync::OwnedMutexGuard<()>, AppError> {
-    let game_guard = disk_reconcile.game_lock(game_id).lock_owned().await;
-    validate_snapshot_identities(expected_identities)?;
-    disk_reconcile.ensure_core_ready_for_mutation(game_id)?;
-    Ok(game_guard)
-}
-
-fn validate_bulk_size(paths: &[String]) -> Result<(), AppError> {
-    if paths.len() > MAX_BULK_PATHS {
-        return Err(AppError::Validation(format!(
-            "Bulk operations support at most {MAX_BULK_PATHS} paths"
-        )));
-    }
-    Ok(())
-}
-
-fn record_bulk_toggle_result(
-    telemetry: &Option<crate::modules::system::application::telemetry::TelemetrySink>,
-    result: &bulk::BulkResult,
-) {
-    let Some(telemetry) = telemetry else {
-        return;
-    };
-    let success = crate::modules::system::application::telemetry::TelemetryEvent::new(
-        crate::modules::system::application::telemetry::TelemetryOperation::BulkAction,
-        crate::modules::system::application::telemetry::TelemetryOutcome::Success,
-        crate::modules::system::application::telemetry::TelemetryErrorCode::None,
-    );
-    let failed = crate::modules::system::application::telemetry::TelemetryEvent::new(
-        crate::modules::system::application::telemetry::TelemetryOperation::BulkAction,
-        crate::modules::system::application::telemetry::TelemetryOutcome::Failed,
-        crate::modules::system::application::telemetry::TelemetryErrorCode::Unknown,
-    );
-    let mut events = std::iter::repeat_n(success, result.success.len())
-        .chain(std::iter::repeat_n(failed, result.failures.len()))
-        .collect::<Vec<_>>();
-    if !result.success.is_empty() && !result.failures.is_empty() {
-        events.push(
-            crate::modules::system::application::telemetry::TelemetryEvent::new(
-                crate::modules::system::application::telemetry::TelemetryOperation::BulkAction,
-                crate::modules::system::application::telemetry::TelemetryOutcome::Partial,
-                crate::modules::system::application::telemetry::TelemetryErrorCode::Unknown,
-            ),
-        );
-    }
-    telemetry.try_enqueue(events);
-}
 
 #[derive(Default)]
 pub struct BulkCancelState {
@@ -244,211 +86,6 @@ impl BulkCancelState {
     }
 }
 
-fn apply_committed_reconcile(
-    result: &mut bulk::BulkResult,
-    settlement: crate::modules::reconciliation::application::disk_reconcile::emit::CommittedReconcileSettlement,
-) {
-    if let Some(reconcile) = settlement.reconcile {
-        result
-            .collection_impact
-            .merge(reconcile.collection_reference_impact);
-    }
-    result.sync_warning = settlement.sync_warning;
-}
-
-fn partition_toggle_paths(
-    validated: Vec<ValidatedPath>,
-    conflicts: &[crate::modules::reconciliation::application::disk_reconcile::types::FolderNameConflictGroup],
-    trusted_scope: bool,
-) -> (Vec<ValidatedPath>, Vec<bulk::BulkActionError>) {
-    if trusted_scope {
-        return (validated, Vec::new());
-    }
-    let (blocked, safe): (Vec<_>, Vec<_>) = validated.into_iter().partition(|path| {
-        let canonical_path = path.to_string_lossy().into_owned();
-        crate::modules::reconciliation::application::disk_reconcile::emit::conflicts_intersect_paths(
-            conflicts,
-            std::slice::from_ref(&canonical_path),
-        )
-    });
-    let failures = blocked
-        .into_iter()
-        .map(|path| bulk::BulkActionError {
-            path: path.original().to_string(),
-            error: crate::modules::reconciliation::application::disk_reconcile::emit::folder_conflict_mutation_error(),
-        })
-        .collect();
-    (safe, failures)
-}
-
-/// A UI selection can contain the same folder through multiple paths, or a
-/// parent and its child. Rename planning is only well-defined for disjoint
-/// folders, so canonical aliases collapse while overlapping entries are both
-/// returned as per-item failures.
-fn normalize_toggle_paths(
-    validated: Vec<ValidatedPath>,
-) -> (Vec<ValidatedPath>, Vec<bulk::BulkActionError>) {
-    let mut seen = HashSet::new();
-    let unique = validated
-        .into_iter()
-        .filter(|path| seen.insert(physical_path_key(path.as_ref())))
-        .collect::<Vec<_>>();
-    let unique_by_path = unique
-        .iter()
-        .enumerate()
-        .map(|(index, path)| (physical_path_key(path.as_ref()), index))
-        .collect::<HashMap<_, _>>();
-    let mut overlapping = vec![false; unique.len()];
-    for (index, path) in unique.iter().enumerate() {
-        let mut ancestor = path.as_ref().parent();
-        while let Some(parent) = ancestor {
-            if let Some(other_index) = unique_by_path.get(&physical_path_key(parent)) {
-                overlapping[index] = true;
-                overlapping[*other_index] = true;
-            }
-            ancestor = parent.parent();
-        }
-    }
-    let failures = overlapping
-        .iter()
-        .enumerate()
-        .filter_map(|(index, is_overlapping)| {
-            is_overlapping.then_some(bulk::BulkActionError {
-                path: unique[index].original().to_string(),
-                error: AppError::Validation(
-                    "Bulk toggle cannot include both a folder and one of its descendants"
-                        .to_string(),
-                ),
-            })
-        })
-        .collect::<Vec<_>>();
-    let safe = unique
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, path)| (!overlapping[index]).then_some(path))
-        .collect();
-    (safe, failures)
-}
-
-/// A canonical OS path is physical identity: unlike a logical mod identity it
-/// must keep the `DISABLED` prefix, otherwise two conflict candidates could be
-/// silently collapsed into one requested mutation.
-fn physical_path_key(path: &Path) -> String {
-    let normalized = path.to_string_lossy().replace('\\', "/");
-    let regular = if let Some(unc) = normalized.strip_prefix("//?/UNC/") {
-        format!("//{unc}")
-    } else if let Some(path) = normalized.strip_prefix("//?/") {
-        path.to_string()
-    } else {
-        normalized
-    };
-    regular
-        .chars()
-        .map(|character| character.to_ascii_lowercase())
-        .collect()
-}
-
-fn toggle_step_paths(steps: &[bulk::PreparedToggleStep]) -> Vec<String> {
-    steps
-        .iter()
-        .flat_map(|step| {
-            [
-                step.old_path.to_string_lossy().into_owned(),
-                step.new_path.to_string_lossy().into_owned(),
-            ]
-        })
-        .collect()
-}
-
-fn trusted_bulk_toggle_scope(steps: &[bulk::PreparedToggleStep], mods_root: &Path) -> bool {
-    let Ok(mods_root) = crate::shared::path_key::physical_namespace_path(mods_root) else {
-        return false;
-    };
-    !steps.is_empty()
-        && steps.iter().all(|step| {
-            crate::shared::path_key::is_same_parent_toggle_rename_in_root(
-                &mods_root,
-                &step.old_path,
-                &step.new_path,
-            )
-        })
-}
-
-fn append_preflight_failures(result: &mut bulk::BulkResult, failures: Vec<bulk::BulkActionError>) {
-    result.failures.extend(failures);
-}
-
-fn settle_superseded_bulk_items(
-    mut result: bulk::BulkResult,
-    requested_count: usize,
-    superseded_count: usize,
-) -> bulk::BulkResult {
-    result.cancelled |= superseded_count > 0;
-    result.processed_count = result.success.len() + result.failures.len();
-    result.unprocessed_count = requested_count.saturating_sub(result.processed_count);
-    result
-}
-
-fn emit_toggle_progress(
-    app: &AppHandle,
-    operation_id: &str,
-    enable: bool,
-    current: usize,
-    total: usize,
-    active: bool,
-    cancelled: bool,
-) {
-    let label = if active {
-        if enable {
-            "common:bulk_progress.enabling"
-        } else {
-            "common:bulk_progress.disabling"
-        }
-    } else if cancelled {
-        "common:bulk_progress.cancelled"
-    } else {
-        "common:bulk_progress.done"
-    };
-    let _ = app.emit(
-        "bulk-progress",
-        bulk::BulkProgressPayload {
-            operation_id: operation_id.to_string(),
-            cancellable: active,
-            label: label.to_string(),
-            current,
-            total,
-            active,
-        },
-    );
-}
-
-fn merge_toggle_chunk_result(aggregate: &mut bulk::BulkResult, result: bulk::BulkResult) {
-    aggregate.cancelled |= result.cancelled;
-    aggregate.success.extend(result.success);
-    aggregate.failures.extend(result.failures);
-    aggregate.path_rewrites.extend(result.path_rewrites);
-    aggregate.collection_impact.merge(result.collection_impact);
-    if let Some(revision) = result.disk_revision {
-        aggregate.disk_revision = Some(aggregate.disk_revision.unwrap_or(0).max(revision));
-        aggregate.source_epoch = result.source_epoch;
-    }
-    if result.sync_warning.is_some() {
-        aggregate.sync_warning = result.sync_warning;
-    }
-}
-
-fn current_toggle_paths(
-    admission: &crate::modules::mutation::coordinator::IntentAdmission,
-    game_id: &str,
-    paths: &[String],
-) -> Vec<String> {
-    paths
-        .iter()
-        .filter(|path| admission.is_current_path(game_id, Path::new(path)))
-        .cloned()
-        .collect()
-}
-
 /// Stop the running bulk toggle/delete after the item in flight. Work already
 /// done stays done — the trailing reconcile still converges the DB.
 #[specta::specta]
@@ -478,7 +115,7 @@ pub async fn bulk_toggle_mods(
 ) -> Result<bulk::BulkResult, AppError> {
     let config = app.state::<ConfigService>();
     let op_lock = app.state::<MutationCoordinator>();
-    let disk_reconcile = app.state::<crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState>();
+    let disk_reconcile = app.state::<crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState>();
     let expected_identities = match recovery_ids {
         Some(ids) => Some(crate::modules::system::api::file_lock_retry_identities(
             &ids, &paths,
@@ -508,7 +145,10 @@ pub(crate) async fn bulk_toggle_mods_from_snapshot(
     config: State<'_, ConfigService>,
     pool: tauri::State<'_, sqlx::SqlitePool>,
     state: tauri::State<'_, WatcherState>,
-    disk_reconcile: State<'_, crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState>,
+    disk_reconcile: State<
+        '_,
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
+    >,
     op_lock: State<'_, MutationCoordinator>,
     game_id: String,
     paths: Vec<String>,
@@ -540,7 +180,10 @@ async fn bulk_toggle_mods_impl(
     config: State<'_, ConfigService>,
     pool: tauri::State<'_, sqlx::SqlitePool>,
     state: tauri::State<'_, WatcherState>,
-    disk_reconcile: State<'_, crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState>,
+    disk_reconcile: State<
+        '_,
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
+    >,
     op_lock: State<'_, MutationCoordinator>,
     game_id: String,
     mut paths: Vec<String>,
@@ -551,38 +194,13 @@ async fn bulk_toggle_mods_impl(
 ) -> Result<bulk::BulkResult, AppError> {
     let command_started_at = Instant::now();
     let telemetry = app
-        .try_state::<crate::modules::system::application::telemetry::TelemetrySink>()
+        .try_state::<crate::modules::system::api::telemetry::TelemetrySink>()
         .map(|sink| sink.inner().capture());
     validate_bulk_size(&paths)?;
     let _foreground_intent = op_lock.inner_lock().foreground_intent();
     let source_epoch =
         crate::modules::reconciliation::api::projection_source_epoch(config.inner(), &game_id)?;
-    let admission_root = config
-        .mods_root_for(&game_id)
-        .ok_or_else(|| AppError::NotFound("Game mods path not found".to_string()))?;
-    if enable && config.get_settings().safety.runtime_safe_mode_for(&game_id) {
-        let root_str = admission_root.to_string_lossy();
-        let keys: Vec<String> = paths
-            .iter()
-            .map(|p| {
-                crate::shared::path_key::folder_path_key(
-                    &admission_root.join(p).to_string_lossy(),
-                    Some(root_str.as_ref()),
-                )
-            })
-            .collect();
-        if crate::modules::library::adapters::sqlite::mods::any_unsafe_mod_in_subtrees(
-            pool.inner(),
-            &game_id,
-            &keys,
-        )
-        .await?
-        {
-            return Err(AppError::Validation(
-                "Cannot enable unsafe mods while Safe Mode is active".to_string(),
-            ));
-        }
-    }
+    let admission_root = config.require_mods_root(&game_id)?;
     if let Some(identities) = &mut expected_identities {
         let proof_paths = identities
             .iter()
@@ -613,6 +231,29 @@ async fn bulk_toggle_mods_impl(
             *path = resolved_paths
                 .remove(path)
                 .ok_or(AppError::ExplorerSnapshotExpired)?;
+        }
+    }
+    if enable && config.get_settings().safety.runtime_safe_mode_for(&game_id) {
+        let root_str = admission_root.to_string_lossy();
+        let keys: Vec<String> = paths
+            .iter()
+            .map(|p| {
+                crate::shared::path_key::folder_path_key(
+                    &admission_root.join(p).to_string_lossy(),
+                    Some(root_str.as_ref()),
+                )
+            })
+            .collect();
+        if crate::modules::library::adapters::sqlite::mods::any_unsafe_mod_in_subtrees(
+            pool.inner(),
+            &game_id,
+            &keys,
+        )
+        .await?
+        {
+            return Err(AppError::Validation(
+                "Cannot enable unsafe mods while Safe Mode is active".to_string(),
+            ));
         }
     }
     let admission_started_at = Instant::now();
@@ -654,6 +295,7 @@ async fn bulk_toggle_mods_impl(
         .map(|path| path.original().to_string())
         .collect::<Vec<_>>();
     let mut aggregate = bulk::BulkResult::new(Vec::new(), std::mem::take(&mut failures));
+    let mut all_history_steps: Vec<crate::modules::history::api::NewHistoryStep> = Vec::new();
     emit_toggle_progress(&app, &operation_id, enable, 0, paths.len(), true, false);
 
     let chunk_count = valid_paths.len().div_ceil(BULK_TOGGLE_CHUNK_SIZE);
@@ -674,13 +316,13 @@ async fn bulk_toggle_mods_impl(
                     .collect::<Vec<_>>()
             });
             let chunk_result = bulk_toggle_mods_chunk(
-                app.clone(),
-                config.clone(),
-                pool.clone(),
-                state.clone(),
-                disk_reconcile.clone(),
-                op_lock.clone(),
-                game_id.clone(),
+                &app,
+                config.inner(),
+                pool.inner(),
+                state.inner(),
+                disk_reconcile.inner(),
+                op_lock.inner(),
+                &game_id,
                 chunk_paths.clone(),
                 enable,
                 &operation_id,
@@ -699,7 +341,7 @@ async fn bulk_toggle_mods_impl(
             )
             .await;
             match chunk_result {
-                Ok(result)
+                Ok((result, _))
                     if result.cancelled
                         && result.processed_count == 0
                         && result.failures.is_empty()
@@ -715,8 +357,9 @@ async fn bulk_toggle_mods_impl(
                         break;
                     }
                 }
-                Ok(result) => {
+                Ok((result, history_steps)) => {
                     merge_toggle_chunk_result(&mut aggregate, result);
+                    all_history_steps.extend(history_steps);
                     break;
                 }
                 Err(error) => {
@@ -744,6 +387,26 @@ async fn bulk_toggle_mods_impl(
         tokio::task::yield_now().await;
     }
 
+    if !all_history_steps.is_empty() {
+        for (idx, step) in all_history_steps.iter_mut().enumerate() {
+            step.sequence = idx as u32;
+        }
+        let count = all_history_steps.len();
+        aggregate.history_id = crate::modules::history::api::record_best_effort(
+            pool.inner(),
+            crate::modules::history::api::NewHistoryRecord::undoable(
+                game_id.clone(),
+                crate::modules::history::api::HistoryCategory::Toggle,
+                "bulk-toggle-mods",
+                format!("Toggled {count} mod(s)"),
+            )
+            .with_params(serde_json::json!({ "count": count }).to_string())
+            .with_source_epoch(Some(source_epoch.clone()))
+            .with_steps(all_history_steps),
+        )
+        .await;
+    }
+
     aggregate.processed_count = aggregate.success.len() + aggregate.failures.len();
     aggregate.unprocessed_count = paths.len().saturating_sub(aggregate.processed_count);
     aggregate.cancelled |= aggregate.unprocessed_count > 0;
@@ -758,7 +421,143 @@ async fn bulk_toggle_mods_impl(
         false,
         aggregate.cancelled,
     );
+    if !aggregate.path_rewrites.is_empty() {
+        if let Some(instance_path) = config
+            .get_settings()
+            .games
+            .iter()
+            .find(|g| g.id == game_id)
+            .map(|g| g.instance_path.clone())
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            if let Err(err) =
+                crate::modules::library::application::ini::user_ini::migrate_workspace_rewrites(
+                    &instance_path,
+                    &admission_root,
+                    &aggregate.path_rewrites,
+                )
+            {
+                log::warn!(
+                    "Failed to migrate d3dx_user.ini toggle rewrites for '{game_id}': {err}"
+                );
+            }
+        }
+        crate::modules::automation::api::hotkeys::deferred_reload::mark_pending_reload_if_enabled(
+            &app, &game_id,
+        );
+    }
     Ok(aggregate)
+}
+
+async fn collect_enabled_mod_paths_for_scope(
+    pool: &sqlx::SqlitePool,
+    admission_root: &Path,
+    game_id: &str,
+    object_id: Option<&str>,
+) -> Result<Vec<String>, AppError> {
+    let rows = match object_id {
+        Some(object_id) => {
+            sqlx::query_scalar::<_, String>(
+                "SELECT folder_path FROM mods WHERE game_id = ? AND object_id = ? AND status = 1 ORDER BY folder_path_key",
+            )
+            .bind(game_id)
+            .bind(object_id)
+            .fetch_all(pool)
+            .await?
+        }
+        None => {
+            sqlx::query_scalar::<_, String>(
+                "SELECT folder_path FROM mods WHERE game_id = ? AND status = 1 ORDER BY folder_path_key",
+            )
+            .bind(game_id)
+            .fetch_all(pool)
+            .await?
+        }
+    };
+
+    let mut paths = Vec::new();
+    for folder_path in rows {
+        let candidate = Path::new(&folder_path);
+        let full_path = if candidate.is_absolute() {
+            candidate.to_path_buf()
+        } else {
+            admission_root.join(candidate)
+        };
+        let rel_path = full_path.strip_prefix(admission_root).unwrap_or(candidate);
+        let rel_display = rel_path.to_string_lossy();
+        if !crate::modules::workspace::api::is_effectively_enabled_path(&rel_display) {
+            continue;
+        }
+        let is_system_mod = rel_path.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::Normal(name) if name.to_string_lossy().starts_with('.')
+            )
+        });
+        if is_system_mod || !full_path.is_dir() {
+            continue;
+        }
+        paths.push(full_path.to_string_lossy().into_owned());
+    }
+    Ok(paths)
+}
+
+pub(crate) async fn collect_enabled_object_mod_paths(
+    pool: &sqlx::SqlitePool,
+    admission_root: &Path,
+    game_id: &str,
+    object_id: &str,
+) -> Result<Vec<String>, AppError> {
+    collect_enabled_mod_paths_for_scope(pool, admission_root, game_id, Some(object_id)).await
+}
+
+/// Disables all currently enabled non-system mods belonging to an object while leaving the object folder untouched.
+#[specta::specta]
+#[tauri::command]
+pub async fn disable_object_mods(
+    app: AppHandle,
+    pool: tauri::State<'_, sqlx::SqlitePool>,
+    state: tauri::State<'_, WatcherState>,
+    game_id: String,
+    object_id: String,
+) -> Result<bulk::BulkResult, AppError> {
+    let config = app.state::<ConfigService>();
+    let op_lock = app.state::<MutationCoordinator>();
+    let disk_reconcile = app.state::<crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState>();
+    let admission_root = config.require_mods_root(&game_id)?;
+
+    let paths =
+        collect_enabled_object_mod_paths(pool.inner(), &admission_root, &game_id, &object_id)
+            .await?;
+    if paths.is_empty() {
+        return Ok(bulk::BulkResult::new(Vec::new(), Vec::new()));
+    }
+    let mut expected_identities = Vec::with_capacity(paths.len());
+    for path in &paths {
+        if let Some(identity) =
+            crate::platform::fs::file_utils::filesystem_identity(Path::new(path))
+        {
+            expected_identities.push((path.clone(), identity));
+        }
+    }
+    let expected_identities =
+        (expected_identities.len() == paths.len()).then_some(expected_identities);
+
+    bulk_toggle_mods_impl(
+        app.clone(),
+        config,
+        pool,
+        state,
+        disk_reconcile,
+        op_lock,
+        game_id,
+        paths,
+        false,
+        format!("disable-object-{}", uuid::Uuid::new_v4().simple()),
+        expected_identities,
+        None,
+    )
+    .await
 }
 
 use toggle_chunk::bulk_toggle_mods_chunk;

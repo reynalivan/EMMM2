@@ -16,7 +16,7 @@ pub struct FolderEntry {
 /// List the immediate children (up to 50) of `folder_path` after verifying it
 /// is canonically contained within the game's mods root.
 pub async fn list_folder_entries(
-    config: &crate::modules::settings::application::config::ConfigService,
+    config: &crate::modules::settings::api::config::ConfigService,
     game_id: &str,
     folder_path: &str,
 ) -> Result<Vec<FolderEntry>, ScannerError> {

@@ -1,17 +1,89 @@
-use crate::modules::ingestion::application::import_batch::types::{
+use crate::modules::ingestion::api::import_batch::types::{
     CanonicalSuggestion, ConfidenceTier, ImportMatchStatus, MatchEvidence, StableCategory,
 };
-use crate::modules::matching::application::deep_matcher::analysis::ai_rerank::AiRerankConfig;
-use crate::modules::matching::application::deep_matcher::analysis::content::PreparedTokenFilters;
-use crate::modules::matching::application::deep_matcher::models::result_summary::score_to_percentage;
-use crate::modules::matching::application::deep_matcher::state::signal_cache::SignalCache;
-use crate::modules::matching::application::deep_matcher::{
-    match_folder_phased_cached, MasterDb, Reason,
+use crate::modules::matching::api::deep_matcher::analysis::ai_rerank::AiRerankConfig;
+use crate::modules::matching::api::deep_matcher::analysis::content::PreparedTokenFilters;
+use crate::modules::matching::api::deep_matcher::models::result_summary::score_to_percentage;
+use crate::modules::matching::api::deep_matcher::state::signal_cache::SignalCache;
+use crate::modules::matching::api::deep_matcher::{
+    match_folder_phased_cached, match_folder_phased_cached_with_metadata, GameBananaResult,
+    MasterDb, Reason,
 };
-use crate::modules::workspace::application::scanner::core::walker::{
-    scan_folder_content, ModCandidate,
-};
+use crate::modules::workspace::api::scanner::core::walker::{scan_folder_content, ModCandidate};
+use std::collections::HashMap;
 use std::path::Path;
+
+pub(crate) struct CanonicalMatchCatalog {
+    by_category: HashMap<StableCategory, MasterDb>,
+}
+
+impl CanonicalMatchCatalog {
+    pub(crate) fn from_master_db(master_db: &MasterDb) -> Self {
+        let mut grouped: HashMap<StableCategory, Vec<_>> = HashMap::new();
+        for entry in &master_db.entries {
+            if entry.entry_kind != crate::modules::matching::api::deep_matcher::EntryKind::Canonical
+            {
+                continue;
+            }
+            let category = entry
+                .object_type
+                .parse::<StableCategory>()
+                .unwrap_or(StableCategory::Other);
+            grouped.entry(category).or_default().push(entry.clone());
+        }
+        let by_category = grouped
+            .into_iter()
+            .map(|(category, entries)| (category, MasterDb::new(entries)))
+            .collect();
+        Self { by_category }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn match_for_category_with_prepared_content(
+        &self,
+        source_path: &Path,
+        planned_name: &str,
+        category: StableCategory,
+        ini_filters: &PreparedTokenFilters,
+        content: &crate::modules::workspace::api::scanner::core::walker::FolderContent,
+        signal_cache: &mut SignalCache,
+    ) -> Vec<CanonicalSuggestion> {
+        self.match_for_category_with_metadata(
+            source_path,
+            planned_name,
+            category,
+            ini_filters,
+            content,
+            None,
+            signal_cache,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn match_for_category_with_metadata(
+        &self,
+        source_path: &Path,
+        planned_name: &str,
+        category: StableCategory,
+        ini_filters: &PreparedTokenFilters,
+        content: &crate::modules::workspace::api::scanner::core::walker::FolderContent,
+        gb_metadata: Option<&GameBananaResult>,
+        signal_cache: &mut SignalCache,
+    ) -> Vec<CanonicalSuggestion> {
+        let Some(filtered) = self.by_category.get(&category) else {
+            return Vec::new();
+        };
+        match_canonical_objects_against_with_metadata(
+            source_path,
+            planned_name,
+            filtered,
+            ini_filters,
+            content,
+            gb_metadata,
+            signal_cache,
+        )
+    }
+}
 
 pub fn match_canonical_objects(
     source_path: &Path,
@@ -33,7 +105,7 @@ pub(crate) fn prepare_canonical_match_db(master_db: &MasterDb) -> MasterDb {
             .iter()
             .filter(|entry| {
                 entry.entry_kind
-                    == crate::modules::matching::application::deep_matcher::EntryKind::Canonical
+                    == crate::modules::matching::api::deep_matcher::EntryKind::Canonical
             })
             .cloned()
             .collect(),
@@ -61,7 +133,7 @@ pub(crate) fn match_canonical_objects_with_prepared_content(
     planned_name: &str,
     canonical_db: &MasterDb,
     ini_filters: &PreparedTokenFilters,
-    content: &crate::modules::workspace::application::scanner::core::walker::FolderContent,
+    content: &crate::modules::workspace::api::scanner::core::walker::FolderContent,
 ) -> Vec<CanonicalSuggestion> {
     let mut signal_cache = SignalCache::new();
     match_canonical_objects_with_prepared_content_cached(
@@ -82,7 +154,7 @@ pub(crate) fn match_canonical_objects_with_prepared_content_cached(
     planned_name: &str,
     canonical_db: &MasterDb,
     ini_filters: &PreparedTokenFilters,
-    content: &crate::modules::workspace::application::scanner::core::walker::FolderContent,
+    content: &crate::modules::workspace::api::scanner::core::walker::FolderContent,
     signal_cache: &mut SignalCache,
 ) -> Vec<CanonicalSuggestion> {
     match_canonical_objects_against(
@@ -95,51 +167,20 @@ pub(crate) fn match_canonical_objects_with_prepared_content_cached(
     )
 }
 
-pub fn match_canonical_objects_for_category(
-    source_path: &Path,
-    planned_name: &str,
-    category: StableCategory,
-    master_db: &MasterDb,
-    ini_filters: &PreparedTokenFilters,
-) -> Vec<CanonicalSuggestion> {
-    let content = scan_folder_content(source_path, 3);
-    let mut signal_cache = SignalCache::new();
-    match_canonical_objects_for_category_with_prepared_content(
-        source_path,
-        planned_name,
-        category,
-        master_db,
-        ini_filters,
-        &content,
-        &mut signal_cache,
-    )
-}
-
+#[cfg(test)]
 pub(crate) fn match_canonical_objects_for_category_with_prepared_content(
     source_path: &Path,
     planned_name: &str,
     category: StableCategory,
     master_db: &MasterDb,
     ini_filters: &PreparedTokenFilters,
-    content: &crate::modules::workspace::application::scanner::core::walker::FolderContent,
+    content: &crate::modules::workspace::api::scanner::core::walker::FolderContent,
     signal_cache: &mut SignalCache,
 ) -> Vec<CanonicalSuggestion> {
-    let filtered = MasterDb::new(
-        master_db
-            .entries
-            .iter()
-            .filter(|entry| {
-                entry.entry_kind
-                    == crate::modules::matching::application::deep_matcher::EntryKind::Canonical
-                    && entry.object_type == category.as_str()
-            })
-            .cloned()
-            .collect(),
-    );
-    match_canonical_objects_against(
+    CanonicalMatchCatalog::from_master_db(master_db).match_for_category_with_prepared_content(
         source_path,
         planned_name,
-        &filtered,
+        category,
         ini_filters,
         content,
         signal_cache,
@@ -151,7 +192,27 @@ fn match_canonical_objects_against(
     planned_name: &str,
     filtered: &MasterDb,
     ini_filters: &PreparedTokenFilters,
-    content: &crate::modules::workspace::application::scanner::core::walker::FolderContent,
+    content: &crate::modules::workspace::api::scanner::core::walker::FolderContent,
+    signal_cache: &mut SignalCache,
+) -> Vec<CanonicalSuggestion> {
+    match_canonical_objects_against_with_metadata(
+        source_path,
+        planned_name,
+        filtered,
+        ini_filters,
+        content,
+        None,
+        signal_cache,
+    )
+}
+
+fn match_canonical_objects_against_with_metadata(
+    source_path: &Path,
+    planned_name: &str,
+    filtered: &MasterDb,
+    ini_filters: &PreparedTokenFilters,
+    content: &crate::modules::workspace::api::scanner::core::walker::FolderContent,
+    gb_metadata: Option<&GameBananaResult>,
     signal_cache: &mut SignalCache,
 ) -> Vec<CanonicalSuggestion> {
     if filtered.entries.is_empty() {
@@ -160,30 +221,42 @@ fn match_canonical_objects_against(
     let candidate = ModCandidate {
         path: source_path.to_path_buf(),
         raw_name: planned_name.to_string(),
-        display_name: crate::modules::workspace::domain::normalizer::normalize_display_name(
+        display_name: crate::modules::workspace::api::domain::normalizer::normalize_display_name(
             planned_name,
         )
         .into_owned(),
-        is_disabled: crate::modules::workspace::domain::normalizer::is_disabled_folder(
+        is_disabled: crate::modules::workspace::api::domain::normalizer::is_disabled_folder(
             planned_name,
         ),
     };
-    let result = match_folder_phased_cached(
-        &candidate,
-        filtered,
-        content,
-        ini_filters,
-        &AiRerankConfig::default(),
-        signal_cache,
-    );
+    let result = if gb_metadata.is_some() {
+        match_folder_phased_cached_with_metadata(
+            &candidate,
+            filtered,
+            content,
+            ini_filters,
+            &AiRerankConfig::default(),
+            gb_metadata,
+            signal_cache,
+        )
+    } else {
+        match_folder_phased_cached(
+            &candidate,
+            filtered,
+            content,
+            ini_filters,
+            &AiRerankConfig::default(),
+            signal_cache,
+        )
+    };
     let match_status = match result.status {
-        crate::modules::matching::application::deep_matcher::MatchStatus::AutoMatched => {
+        crate::modules::matching::api::deep_matcher::MatchStatus::AutoMatched => {
             ImportMatchStatus::AutoMatched
         }
-        crate::modules::matching::application::deep_matcher::MatchStatus::NeedsReview => {
+        crate::modules::matching::api::deep_matcher::MatchStatus::NeedsReview => {
             ImportMatchStatus::NeedsReview
         }
-        crate::modules::matching::application::deep_matcher::MatchStatus::NoMatch => {
+        crate::modules::matching::api::deep_matcher::MatchStatus::NoMatch => {
             ImportMatchStatus::NoMatch
         }
     };
@@ -193,9 +266,10 @@ fn match_canonical_objects_against(
         .map(|candidate| {
             let percentage = score_to_percentage(candidate);
             CanonicalSuggestion {
-                entry_key: crate::modules::workspace::application::scanner::sync::helpers::canonical_entry_key(
-                    &candidate.name,
-                ),
+                entry_key:
+                    crate::modules::workspace::api::scanner::sync::helpers::canonical_entry_key(
+                        &candidate.name,
+                    ),
                 name: candidate.name.clone(),
                 matched_alias: alias_reason(&candidate.reasons),
                 confidence_percentage: percentage,
@@ -229,11 +303,11 @@ mod tests {
         match_canonical_objects_for_category_with_prepared_content, prepare_canonical_match_db,
     };
     use crate::modules::catalog::application::match_engine::classification::classify_source_with_content;
-    use crate::modules::ingestion::application::import_batch::types::StableCategory;
-    use crate::modules::matching::application::deep_matcher::analysis::content::IniTokenizationConfig;
-    use crate::modules::matching::application::deep_matcher::state::signal_cache::SignalCache;
-    use crate::modules::matching::application::deep_matcher::MasterDb;
-    use crate::modules::workspace::application::scanner::core::walker::scan_folder_content;
+    use crate::modules::ingestion::api::import_batch::types::StableCategory;
+    use crate::modules::matching::api::deep_matcher::analysis::content::IniTokenizationConfig;
+    use crate::modules::matching::api::deep_matcher::state::signal_cache::SignalCache;
+    use crate::modules::matching::api::deep_matcher::MasterDb;
+    use crate::modules::workspace::api::scanner::core::walker::scan_folder_content;
 
     #[test]
     fn prepared_canonical_match_db_excludes_taxonomy_entries() {

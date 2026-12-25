@@ -3,7 +3,7 @@
 use crate::modules::reconciliation::application::disk_reconcile::types::{
     DiskReconcileResult, DiskReconcileScanScope,
 };
-use crate::modules::workspace::application::scanner::watcher::{WatcherSession, WatcherState};
+use crate::modules::workspace::api::scanner::watcher::{WatcherSession, WatcherState};
 use crate::shared::errors::AppError;
 
 use super::request::{DiskReconcileContext, DiskReconcileRequest};
@@ -140,17 +140,10 @@ async fn run_reconcile_with_authority(
         super::state::InitialRecoveryReadiness::Unstarted { .. }
             | super::state::InitialRecoveryReadiness::Syncing { .. }
     );
+    let retry_watcher_events = request.watcher_events.clone();
+    let retry_path_hints = request.path_hints.clone();
     let mut first_request = Some(request);
     for attempt in 0..2 {
-        let mut current_request = first_request.take().unwrap_or_else(|| {
-            let full =
-                DiskReconcileRequest::manual(game_id.clone(), reason.clone(), Vec::new(), true);
-            if defer_overlay_sync {
-                full.defer_overlay_sync()
-            } else {
-                full
-            }
-        });
         let marker = watcher_state
             .current_session_for_root(mods_root)
             .and_then(|session| {
@@ -162,18 +155,73 @@ async fn run_reconcile_with_authority(
         let repair_evidence = marker
             .as_ref()
             .and_then(|(session, _)| context.watcher_suppressor.pending_repair(session));
-        if let Some((session, _)) = &marker {
-            if repair_evidence.is_some()
-                || !matches!(
-                    context
-                        .state
-                        .authority_catch_up(&game_id, mods_root, session.generation()),
-                    super::state::AuthorityCatchUp::Clean { .. }
-                )
-            {
+        let mut current_request = first_request.take().unwrap_or_else(|| {
+            let mut scoped_or_full =
+                DiskReconcileRequest::manual(game_id.clone(), reason.clone(), Vec::new(), false);
+            scoped_or_full.watcher_events = retry_watcher_events.clone();
+            scoped_or_full.path_hints = retry_path_hints.clone();
+            if defer_overlay_sync {
+                scoped_or_full.defer_overlay_sync()
+            } else {
+                scoped_or_full
+            }
+        });
+        match (&marker, &repair_evidence) {
+            (Some(_), Some(_)) | (None, _) if attempt == 1 => {
                 current_request.force_full = true;
                 current_request.trusted_mutation_scope = false;
             }
+            (Some(_), Some(_)) => {
+                current_request.force_full = true;
+                current_request.trusted_mutation_scope = false;
+            }
+            (Some((session, _)), None) => {
+                match context
+                    .state
+                    .authority_catch_up(&game_id, mods_root, session.generation())
+                {
+                    super::state::AuthorityCatchUp::Clean { .. } => {
+                        if attempt == 1 {
+                            current_request.force_full = true;
+                            current_request.trusted_mutation_scope = false;
+                        }
+                    }
+                    super::state::AuthorityCatchUp::Scoped {
+                        changed_paths: dirty_paths,
+                        ..
+                    } => {
+                        current_request.trusted_mutation_scope = false;
+                        if current_request.force_full {
+                            current_request.changed_paths.extend(dirty_paths);
+                        } else if current_request.changed_paths.is_empty() {
+                            current_request.changed_paths = dirty_paths;
+                        } else {
+                            let mut seen: std::collections::HashSet<String> = current_request
+                                .changed_paths
+                                .iter()
+                                .map(|path| {
+                                    crate::shared::path_key::exact_location_key_for_path(
+                                        std::path::Path::new(path),
+                                    )
+                                })
+                                .collect();
+                            for dirty in dirty_paths {
+                                let key = crate::shared::path_key::exact_location_key_for_path(
+                                    std::path::Path::new(&dirty),
+                                );
+                                if seen.insert(key) {
+                                    current_request.changed_paths.push(dirty);
+                                }
+                            }
+                        }
+                    }
+                    super::state::AuthorityCatchUp::Full { .. } => {
+                        current_request.force_full = true;
+                        current_request.trusted_mutation_scope = false;
+                    }
+                }
+            }
+            (None, _) => {}
         }
         let changed_paths = current_request.changed_paths.clone();
         let echo_watermark = context.watcher_suppressor.expected_echo_watermark();
@@ -235,10 +283,19 @@ pub(crate) async fn try_reconcile_disk_state_for_prewarm(
         return Ok(None);
     };
     let operation_lock = context.operation_lock;
-    tokio::select! {
+    let cancellation = super::request::ReconcileCancellation::new();
+    let request = request.with_cancellation(std::sync::Arc::clone(&cancellation));
+    let outcome = tokio::select! {
         biased;
-        () = operation_lock.wait_for_foreground_intent() => Ok(None),
-        result = run_reconcile_with_owned_locks(context, request) => result.map(Some),
+        () = operation_lock.wait_for_foreground_intent() => None,
+        result = run_reconcile_with_owned_locks(context, request) => Some(result),
+    };
+    match outcome {
+        Some(result) => result.map(Some),
+        None => {
+            cancellation.cancel_and_wait().await;
+            Ok(None)
+        }
     }
 }
 
@@ -286,6 +343,7 @@ async fn run_reconcile_with_owned_locks(
         trusted_mutation_scope: request.trusted_mutation_scope,
         defer_overlay_sync: request.defer_overlay_sync,
         precomputed_discovery: request.precomputed_discovery,
+        cancellation: request.cancellation,
     })
     .await?;
 

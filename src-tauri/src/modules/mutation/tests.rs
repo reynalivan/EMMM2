@@ -1173,8 +1173,16 @@ async fn crash_after_partial_batch_before_settlement_uses_disk_evidence() {
     let new_b = game_root.join("NewB");
     std::fs::create_dir_all(&old_a).unwrap();
     std::fs::create_dir_all(&old_b).unwrap();
-    let identity_a = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&old_a).unwrap();
-    let identity_b = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&old_b).unwrap();
+    let identity_a =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &old_a,
+        )
+        .unwrap();
+    let identity_b =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &old_b,
+        )
+        .unwrap();
     let journal = open_journal(&temp.path().join("journal.json"));
     let coordinator = MutationCoordinator::with_lock(OperationLock::new(), journal.clone());
     let guard = coordinator
@@ -1217,8 +1225,16 @@ async fn crash_after_batch_renames_before_settlement_uses_disk_evidence() {
     let new_b = game_root.join("NewB");
     std::fs::create_dir_all(&old_a).unwrap();
     std::fs::create_dir_all(&old_b).unwrap();
-    let identity_a = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&old_a).unwrap();
-    let identity_b = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&old_b).unwrap();
+    let identity_a =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &old_a,
+        )
+        .unwrap();
+    let identity_b =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &old_b,
+        )
+        .unwrap();
     let journal = open_journal(&temp.path().join("journal.json"));
     let coordinator = MutationCoordinator::with_lock(OperationLock::new(), journal.clone());
     let guard = coordinator
@@ -1320,7 +1336,11 @@ async fn crash_after_hardlink_creation_restores_backup_when_db_is_uncommitted() 
     std::fs::create_dir_all(target.parent().unwrap()).unwrap();
     std::fs::write(&keeper, b"same").unwrap();
     std::fs::write(&target, b"same").unwrap();
-    let identity = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&keeper).unwrap();
+    let identity =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &keeper,
+        )
+        .unwrap();
     let journal = open_journal(&temp.path().join("journal.json"));
     let coordinator = MutationCoordinator::with_lock(OperationLock::new(), journal.clone());
     let guard = coordinator
@@ -1350,8 +1370,12 @@ async fn crash_after_hardlink_creation_restores_backup_when_db_is_uncommitted() 
     assert_eq!(std::fs::read(&target).unwrap(), b"same");
     assert!(!backup.exists());
     assert_ne!(
-        crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&keeper),
-        crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&target)
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &keeper
+        ),
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &target
+        )
     );
     assert_eq!(journal.entries()[0].status, OperationStatus::RolledBack);
 }
@@ -1368,7 +1392,11 @@ async fn crash_after_hardlink_db_commit_keeps_link_and_removes_backup() {
     std::fs::create_dir_all(target.parent().unwrap()).unwrap();
     std::fs::write(&keeper, b"same").unwrap();
     std::fs::write(&target, b"same").unwrap();
-    let identity = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&keeper).unwrap();
+    let identity =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &keeper,
+        )
+        .unwrap();
     let journal = open_journal(&temp.path().join("journal.json"));
     let coordinator = MutationCoordinator::with_lock(OperationLock::new(), journal.clone());
     let guard = coordinator
@@ -1397,7 +1425,10 @@ async fn crash_after_hardlink_db_commit_keeps_link_and_removes_backup() {
         .unwrap();
 
     assert_eq!(
-        crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&target).as_deref(),
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &target
+        )
+        .as_deref(),
         Some(identity.as_str())
     );
     assert!(!backup.exists());

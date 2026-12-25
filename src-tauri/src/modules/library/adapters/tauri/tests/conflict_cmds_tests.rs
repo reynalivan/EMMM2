@@ -32,7 +32,7 @@ async fn test_detect_conflicts_in_folder_integration() {
     .unwrap();
 
     let conflicts =
-        crate::modules::workspace::application::scanner::conflict::detect::detect_conflicts_in_folder_service(dir.path())
+        crate::modules::workspace::api::scanner::conflict::detect::detect_conflicts_in_folder_service(dir.path())
             .unwrap();
 
     assert_eq!(conflicts.len(), 1);

@@ -1,4 +1,5 @@
-import { validateKeyBinding } from './keybindingValidator';
+import { canonicalize3dmigotoBinding } from '@/shared/lib/keybindLabels';
+import { validateKeyBinding } from '@/shared/ui/keybind';
 
 export interface IniVariableLike {
   qualifier: string | null;
@@ -97,6 +98,14 @@ export function validateIniDraftValue(value: string): string | null {
   return null;
 }
 
+export function getRawFallbackIniFiles(
+  documents: ReadonlyArray<{ fileName: string; document: IniDocumentLike | null | undefined }>,
+): string[] {
+  return documents
+    .filter((entry) => entry.document?.mode === 'RawFallback')
+    .map((entry) => entry.fileName);
+}
+
 export function buildKeyBindSections(
   documents: Array<{ fileName: string; document: IniDocumentLike | null | undefined }>,
 ): KeyBindSectionGroup[] {
@@ -159,13 +168,18 @@ export function buildKeyBindSections(
       }
 
       const line = document.raw_lines[lineIdx];
-      const assignMatch = line.match(/^\s*([A-Za-z_$][A-Za-z0-9_.$]*)\s*=\s*([^;#\r\n]+)\s*$/);
+      const assignMatch = line.match(/^\s*([A-Za-z_$][A-Za-z0-9_.$]*)\s*=\s*([^\r\n]+)$/);
       if (!assignMatch) {
         continue;
       }
 
       const left = assignMatch[1].trim();
-      const right = assignMatch[2].trim();
+      const rawRight = assignMatch[2].split('#')[0]?.trim() ?? '';
+      const semiIdx = rawRight.indexOf(';');
+      const right = (semiIdx >= 0 ? rawRight.slice(0, semiIdx) : rawRight).trim();
+      if (!right) {
+        continue;
+      }
       const lowerLeft = left.toLowerCase();
       if (lowerLeft === 'key' || lowerLeft === 'back') {
         continue;
@@ -272,34 +286,46 @@ export function toIniWritePayload(
   };
 }
 
+export function canonicalizeKeyBinding(value: string): string {
+  return canonicalize3dmigotoBinding(value, { expandNoModifiers: true });
+}
+
 export function getConflictingKeys(
   keyBindSections: KeyBindSectionGroup[],
   draftByField: Record<string, string>,
 ): Set<string> {
-  const keyUsage = new Map<string, string[]>();
+  const ownersByCanonical = new Map<string, { owners: Set<string>; aliases: Set<string> }>();
 
   for (const group of keyBindSections) {
     for (const section of group.sections) {
-      const keyField = section.fields.find((f) => f.label === 'key');
-      if (keyField) {
-        const rawValue = draftByField[keyField.id] ?? keyField.value;
-        const normalized = rawValue.trim().toLowerCase();
-
-        if (normalized) {
-          const users = keyUsage.get(normalized) || [];
-          users.push(section.sectionName);
-          keyUsage.set(normalized, users);
+      for (const field of section.fields) {
+        if (field.label !== 'key' && field.label !== 'back') {
+          continue;
         }
+        const rawValue = draftByField[field.id] ?? field.value;
+        const canonical = canonicalizeKeyBinding(rawValue);
+        if (!canonical) {
+          continue;
+        }
+
+        const entry = ownersByCanonical.get(canonical) ?? {
+          owners: new Set<string>(),
+          aliases: new Set<string>(),
+        };
+        entry.owners.add(`${group.fileName}\0${section.sectionName}\0${field.id}`);
+        entry.aliases.add(rawValue.trim().toUpperCase());
+        ownersByCanonical.set(canonical, entry);
       }
     }
   }
 
   const conflictingKeys = new Set<string>();
-  for (const [key, users] of keyUsage.entries()) {
-    // Only report true conflicts if it's used in 2 or more distinct sections
-    const distinctSections = new Set(users);
-    if (distinctSections.size > 1) {
-      conflictingKeys.add(key.toUpperCase());
+  for (const [canonical, { owners, aliases }] of ownersByCanonical.entries()) {
+    if (owners.size > 1) {
+      conflictingKeys.add(canonical);
+      for (const alias of aliases) {
+        conflictingKeys.add(alias);
+      }
     }
   }
 

@@ -1,5 +1,10 @@
 pub mod errors;
+pub mod fs_manifest;
+pub mod md5;
+pub mod patch_backup;
 pub mod path_key;
 pub mod payload_security;
 pub mod safety_constants;
+pub mod sha256;
+pub mod sql;
 pub mod sync;

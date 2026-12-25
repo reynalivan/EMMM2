@@ -1,6 +1,6 @@
 import { formatAppError } from '../../../../shared/lib/appError';
 import { Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { commands } from '../../../../shared/api/tauri/bindings';
@@ -50,7 +50,8 @@ export default function BrowserTab() {
   const activeGameId = useAppStore((state) => state.activeGameId);
   const addToast = useToastStore((state) => state.addToast);
   const [homepageDraft, setHomepageDraft] = useState<HomepageDraft | null>(null);
-  const [retentionDaysDraft, setRetentionDaysDraft] = useState('');
+  const [retentionDraft, setRetentionDraft] = useState<string | null>(null);
+  const [cacheCapDraft, setCacheCapDraft] = useState<string | null>(null);
 
   const homepageQuery = useQuery({
     queryKey: ['browser_homepage', activeGameId],
@@ -71,11 +72,75 @@ export default function BrowserTab() {
     },
   });
 
-  useEffect(() => {
-    if (retentionDays !== undefined) {
-      setRetentionDaysDraft(String(retentionDays));
+  const { data: maxCacheSizeGb } = useQuery({
+    queryKey: ['browser-max-cache-size-gb'],
+    queryFn: () => commands.browserGetMaxCacheSizeGb(),
+  });
+
+  const setRetentionMutation = useMutation({
+    mutationFn: (days: number) => commands.browserSetRetentionDays(days),
+    onSuccess: async (_, days) => {
+      queryClient.setQueryData(['browser-retention-days'], days);
+      setRetentionDraft(null);
+      addToast('success', t('settings:browser.retention_success'));
+    },
+    onError: (err) => {
+      addToast('error', t('settings:browser.retention_failed', { error: formatAppError(err) }));
+    },
+  });
+
+  const setCacheCapMutation = useMutation({
+    mutationFn: (maxGb: number) => commands.browserSetMaxCacheSizeGb(maxGb),
+    onSuccess: async (savedGb) => {
+      queryClient.setQueryData(['browser-max-cache-size-gb'], savedGb);
+      setCacheCapDraft(null);
+      addToast('success', t('settings:browser.cache_cap_saved'));
+    },
+    onError: (err) => {
+      addToast('error', formatAppError(err));
+    },
+  });
+
+  const pruneCacheMutation = useMutation({
+    mutationFn: () => commands.browserPruneDownloadCache(),
+    onSuccess: async (result) => {
+      addToast('success', t('settings:browser.cache_pruned', { count: result.deleted_count }));
+      await publishQueryScopes(queryClient, ['browserDownloads']);
+    },
+    onError: (err) => {
+      addToast('error', formatAppError(err));
+    },
+  });
+
+  const saveRetentionDays = () => {
+    if (retentionDraft === null) return;
+    const parsed = Number(retentionDraft.trim());
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 365) {
+      addToast('error', t('settings:browser.retention_invalid'));
+      setRetentionDraft(null);
+      return;
     }
-  }, [retentionDays]);
+    if (parsed !== retentionDays) {
+      setRetentionMutation.mutate(parsed);
+    } else {
+      setRetentionDraft(null);
+    }
+  };
+
+  const saveCacheCapGb = () => {
+    if (cacheCapDraft === null) return;
+    const parsed = Number(cacheCapDraft.trim());
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 500) {
+      addToast('error', 'Download cache limit must be a whole number from 0 to 500 GiB.');
+      setCacheCapDraft(null);
+      return;
+    }
+    if (parsed !== maxCacheSizeGb) {
+      setCacheCapMutation.mutate(parsed);
+    } else {
+      setCacheCapDraft(null);
+    }
+  };
 
   const setHomepageMutation = useMutation({
     mutationFn: ({ gameId, url }: HomepageSave) => commands.browserSetHomepage(gameId, url),
@@ -89,18 +154,6 @@ export default function BrowserTab() {
     },
     onError: (err) => {
       addToast('error', t('settings:browser.homepage_failed', { error: formatAppError(err) }));
-    },
-  });
-
-  const setRetentionDaysMutation = useMutation({
-    mutationFn: (days: number) => commands.browserSetRetentionDays(days),
-    onSuccess: (_result, days) => {
-      queryClient.setQueryData(['browser-retention-days'], days);
-      setRetentionDaysDraft(String(days));
-      addToast('success', t('settings:browser.retention_success'));
-    },
-    onError: (err) => {
-      addToast('error', t('settings:browser.retention_failed', { error: formatAppError(err) }));
     },
   });
 
@@ -118,22 +171,11 @@ export default function BrowserTab() {
   const saveHomepage = () => {
     if (!activeGameId || !homepageReady || !activeHomepageDraft) return;
     const url = activeHomepageDraft.value.trim();
-    if (url && url !== homepageUrl) {
-      setHomepageMutation.mutate({ gameId: activeGameId, url, draft: activeHomepageDraft });
-    }
-  };
-
-  const saveRetentionDays = () => {
-    const days = Number(retentionDaysDraft);
-    if (!Number.isInteger(days) || days < 1 || days > 365) {
-      setRetentionDaysDraft(retentionDays === undefined ? '' : String(retentionDays));
-      addToast('error', t('settings:browser.retention_invalid'));
+    if (!url || url === homepageUrl) {
+      setHomepageDraft((current) => (current === activeHomepageDraft ? null : current));
       return;
     }
-
-    if (days !== retentionDays) {
-      setRetentionDaysMutation.mutate(days);
-    }
+    setHomepageMutation.mutate({ gameId: activeGameId, url, draft: activeHomepageDraft });
   };
 
   return (
@@ -155,7 +197,7 @@ export default function BrowserTab() {
                   }
                 }}
                 onBlur={saveHomepage}
-                disabled={!homepageReady}
+                disabled={!homepageReady || setHomepageMutation.isPending}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.currentTarget.blur();
@@ -164,7 +206,7 @@ export default function BrowserTab() {
               />
               <button
                 className="btn btn-outline btn-sm"
-                disabled={!homepageReady}
+                disabled={!homepageReady || setHomepageMutation.isPending}
                 onClick={() => {
                   if (!activeGameId || !homepageReady) return;
                   const draft = { gameId: activeGameId, value: DEFAULT_HOMEPAGE };
@@ -191,36 +233,88 @@ export default function BrowserTab() {
             <div className="flex items-center gap-2">
               <input
                 type="number"
+                min={1}
+                max={365}
+                step={1}
                 aria-label={t('settings:browser.retention')}
-                min="1"
-                max="365"
-                className="input input-bordered input-sm w-20"
-                value={retentionDaysDraft}
-                onChange={(event) => setRetentionDaysDraft(event.target.value)}
+                className="input input-bordered input-sm w-24"
+                value={retentionDraft ?? (retentionDays !== undefined ? String(retentionDays) : '')}
+                disabled={retentionDays === undefined || setRetentionMutation.isPending}
+                onChange={(event) => setRetentionDraft(event.target.value)}
                 onBlur={saveRetentionDays}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') {
                     event.currentTarget.blur();
                   }
                 }}
-                disabled={setRetentionDaysMutation.isPending}
               />
-              <span className="text-sm text-base-content/70">{t('settings:browser.days')}</span>
+              <span className="text-xs text-base-content/70">{t('settings:browser.days')}</span>
             </div>
           }
         />
-        <div className="flex justify-end border-t border-base-300/70 pt-3">
-          <button
-            className="btn btn-ghost btn-sm gap-2 text-error hover:bg-error/10"
-            onClick={() => clearOldDownloadsMutation.mutate()}
-            disabled={clearOldDownloadsMutation.isPending || retentionDays === undefined}
-          >
-            <Trash2 size={15} />
-            {clearOldDownloadsMutation.isPending
-              ? t('settings:browser.clearing')
-              : t('settings:browser.clear_downloads')}
-          </button>
-        </div>
+        <SettingsRow
+          label={t('settings:browser.cache_cap_label')}
+          description={t('settings:browser.cache_cap_desc')}
+          control={
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={0}
+                max={500}
+                step={1}
+                aria-label={t('settings:browser.cache_cap_label')}
+                className="input input-bordered input-sm w-24"
+                value={
+                  cacheCapDraft ?? (maxCacheSizeGb !== undefined ? String(maxCacheSizeGb) : '')
+                }
+                disabled={maxCacheSizeGb === undefined || setCacheCapMutation.isPending}
+                onChange={(event) => setCacheCapDraft(event.target.value)}
+                onBlur={saveCacheCapGb}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.currentTarget.blur();
+                  }
+                }}
+              />
+              <span className="text-xs text-base-content/70">
+                {maxCacheSizeGb === 0 ? t('settings:browser.cache_cap_unlimited') : 'GiB'}
+              </span>
+            </div>
+          }
+        />
+        <SettingsRow
+          label={t('settings:browser.prune_cache_now')}
+          description={t('settings:browser.cache_cap_desc')}
+          control={
+            <button
+              className="btn btn-outline btn-sm"
+              onClick={() => pruneCacheMutation.mutate()}
+              disabled={pruneCacheMutation.isPending || maxCacheSizeGb === undefined}
+            >
+              {t('settings:browser.prune_cache_now')}
+            </button>
+          }
+        />
+        <SettingsRow
+          label={t('settings:browser.clear_downloads')}
+          description={
+            retentionDays !== undefined
+              ? `Removes finished download entries older than ${retentionDays} day(s) automatically.`
+              : t('settings:browser.retention_desc')
+          }
+          control={
+            <button
+              className="btn btn-ghost btn-sm gap-2 text-error hover:bg-error/10"
+              onClick={() => clearOldDownloadsMutation.mutate()}
+              disabled={clearOldDownloadsMutation.isPending || retentionDays === undefined}
+            >
+              <Trash2 size={15} />
+              {clearOldDownloadsMutation.isPending
+                ? t('settings:browser.clearing')
+                : t('settings:browser.clear_downloads')}
+            </button>
+          }
+        />
       </SettingsSection>
     </div>
   );

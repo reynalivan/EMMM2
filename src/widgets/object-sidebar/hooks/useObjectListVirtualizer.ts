@@ -1,3 +1,5 @@
+'use no memo';
+
 /**
  * useObjectListVirtualizer — virtualizer, sticky header, and Object Mode
  * data-shaping logic extracted from useObjectListLogic to keep it cohesive.

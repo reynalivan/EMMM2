@@ -54,7 +54,9 @@ fn initialize_readonly_audit(
         AUDIT_ROOT.set(root).map_err(|_| {
             AppError::Validation("Read-only startup audit was initialized twice".to_string())
         })?;
-        log::warn!("Read-only native startup audit enabled; runtime publication and unapproved IPC are blocked");
+        log::warn!(
+            "Read-only native startup audit enabled; runtime publication and unapproved IPC are blocked"
+        );
         Ok(())
     }
     #[cfg(not(any(debug_assertions, feature = "readonly-audit")))]
@@ -184,7 +186,7 @@ pub(crate) fn command_allowed_during_audit(command: &str) -> bool {
         "get_settings"
             | "set_active_game"
             | "check_config_status"
-            | "check_path_exists_cmd"
+            | "check_configured_path_exists_cmd"
             | "app_startup_check"
             | "get_pending_crash_report"
             | "record_native_error_metric"
@@ -371,12 +373,14 @@ mod tests {
             "save_settings",
             "reset_database",
             "apply_game_mods_directory",
+            "check_path_exists_cmd",
             "unknown_command",
         ] {
             assert!(!command_allowed_during_audit(command), "{command}");
         }
         for command in [
             "get_settings",
+            "check_configured_path_exists_cmd",
             "get_active_keybindings",
             "get_dashboard_stats",
             "reconcile_disk_state_cmd",

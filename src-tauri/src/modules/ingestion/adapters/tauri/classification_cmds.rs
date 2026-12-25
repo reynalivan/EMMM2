@@ -1,7 +1,7 @@
 use super::tauri::{
     capture_ingestion_telemetry, record_ingestion_operation, record_ingestion_outcome,
 };
-use crate::modules::catalog::application::objects::classification_batch::{
+use crate::modules::catalog::api::objects::classification_batch::{
     ApplyObjectClassificationBatchInput, ApplyObjectClassificationBatchResult,
     CanonicalClassificationCatalogEntry, ObjectClassificationPreviewItem,
     PreviewObjectClassificationBatchInput,
@@ -9,12 +9,13 @@ use crate::modules::catalog::application::objects::classification_batch::{
 use crate::shared::errors::AppError;
 use tauri::{Manager, State};
 
-pub(super) struct ClassificationContext {
-    pub master_db: std::sync::Arc<
-        crate::modules::matching::application::deep_matcher::state::master_db::MasterDb,
-    >,
+pub(crate) struct ClassificationContext {
+    pub master_db:
+        std::sync::Arc<crate::modules::matching::api::deep_matcher::state::master_db::MasterDb>,
+    pub canonical_db:
+        std::sync::Arc<crate::modules::matching::api::deep_matcher::state::master_db::MasterDb>,
     pub filters:
-        crate::modules::matching::application::deep_matcher::analysis::content::PreparedTokenFilters,
+        crate::modules::matching::api::deep_matcher::analysis::content::PreparedTokenFilters,
     pub match_extensions: Vec<String>,
 }
 
@@ -25,38 +26,39 @@ async fn load_classification_master_db(
 ) -> Result<
     (
         i32,
-        std::sync::Arc<
-            crate::modules::matching::application::deep_matcher::state::master_db::MasterDb,
-        >,
+        std::sync::Arc<crate::modules::matching::api::deep_matcher::state::master_db::MasterDb>,
+        std::sync::Arc<crate::modules::matching::api::deep_matcher::state::master_db::MasterDb>,
     ),
     AppError,
 > {
-    let game_type = crate::modules::games::adapters::sqlite::game::get_game_type(pool, game_id)
+    let game_type = crate::modules::games::api::sqlite::game::get_game_type(pool, game_id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Game '{game_id}'")))? as i32;
-    let master_db =
-        crate::modules::workspace::application::scanner::master_db::get_cached(app, game_type)
-            .await?;
-    Ok((game_type, master_db))
+    let (master_db, canonical_db, _) =
+        crate::modules::workspace::api::scanner::master_db::get_cached_with_pack_and_canonical(
+            app, game_type,
+        )
+        .await?;
+    Ok((game_type, master_db, canonical_db))
 }
 
-pub(super) async fn load_classification_context(
+pub(crate) async fn load_classification_context(
     app: &tauri::AppHandle,
     pool: &sqlx::SqlitePool,
     game_id: &str,
 ) -> Result<ClassificationContext, AppError> {
-    let (game_type, master_db) = load_classification_master_db(app, pool, game_id).await?;
+    let (game_type, master_db, canonical_db) =
+        load_classification_master_db(app, pool, game_id).await?;
     let resource_dir = app.path().resource_dir().map_err(AppError::from)?;
-    let schema = crate::modules::games::application::game::schema_loader::load_schema(
-        &resource_dir,
-        game_type,
-    );
-    let filters = crate::modules::workspace::application::scanner::master_db::ini_filters(
+    let schema =
+        crate::modules::games::api::game::schema_loader::load_schema(&resource_dir, game_type);
+    let filters = crate::modules::workspace::api::scanner::master_db::ini_filters(
         Some(&resource_dir),
         game_type,
     );
     Ok(ClassificationContext {
         master_db,
+        canonical_db,
         filters,
         match_extensions: schema.match_extensions,
     })
@@ -72,10 +74,10 @@ pub async fn preview_object_classification_batch(
     input: PreviewObjectClassificationBatchInput,
 ) -> Result<Vec<ObjectClassificationPreviewItem>, AppError> {
     let ctx = load_classification_context(&app, pool.inner(), &input.game_id).await?;
-    crate::modules::catalog::application::objects::classification_batch::preview_object_classification_batch(
+    crate::modules::catalog::api::objects::classification_batch::preview_object_classification_batch_with_canonical(
         pool.inner(),
         &input,
-        &ctx.master_db,
+        ctx.canonical_db,
         &ctx.filters,
         &ctx.match_extensions,
     )
@@ -89,9 +91,9 @@ pub async fn list_canonical_classification_catalog(
     pool: State<'_, sqlx::SqlitePool>,
     game_id: String,
 ) -> Result<Vec<CanonicalClassificationCatalogEntry>, AppError> {
-    let (_, master_db) = load_classification_master_db(&app, pool.inner(), &game_id).await?;
+    let (_, master_db, _) = load_classification_master_db(&app, pool.inner(), &game_id).await?;
     Ok(
-        crate::modules::catalog::application::objects::classification_batch::list_canonical_classification_catalog(
+        crate::modules::catalog::api::objects::classification_batch::list_canonical_classification_catalog(
             &master_db,
         ),
     )
@@ -110,11 +112,11 @@ pub async fn apply_object_classification_batch(
         .items
         .iter()
         .map(|item| match item.decision {
-            crate::modules::catalog::application::objects::classification_batch::ObjectClassificationDecision::Canonical { .. } => {
-                crate::modules::system::application::telemetry::TelemetryOutcome::AutoAccepted
+            crate::modules::catalog::api::objects::classification_batch::ObjectClassificationDecision::Canonical { .. } => {
+                crate::modules::system::api::telemetry::TelemetryOutcome::AutoAccepted
             }
-            crate::modules::catalog::application::objects::classification_batch::ObjectClassificationDecision::Manual { .. } => {
-                crate::modules::system::application::telemetry::TelemetryOutcome::NeedsReview
+            crate::modules::catalog::api::objects::classification_batch::ObjectClassificationDecision::Manual { .. } => {
+                crate::modules::system::api::telemetry::TelemetryOutcome::NeedsReview
             }
         })
         .collect::<Vec<_>>();
@@ -126,21 +128,40 @@ pub async fn apply_object_classification_batch(
         .iter()
         .map(|item| item.object_id.clone())
         .collect::<Vec<_>>();
+    let disk_reconcile = app
+        .try_state::<crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState>()
+        .ok_or_else(|| AppError::Internal("DiskReconcileState is unavailable".to_string()))?;
+    let game_guard = disk_reconcile.game_lock(&game_id).lock_owned().await;
+    disk_reconcile.ensure_core_ready_for_mutation(&game_id)?;
+    let pre_class_snapshots =
+        snapshot_object_classifications(pool.inner(), &game_id, &object_ids).await;
+    let pre_class_cp = crate::modules::history::api::create_checkpoint_for_trigger(
+        pool.inner(),
+        &game_id,
+        "auto_classify",
+        &format!("Before classifying {} object(s)", object_ids.len()),
+        false,
+        false,
+    )
+    .await
+    .ok()
+    .map(|cp| cp.id);
     let mut result =
-        crate::modules::catalog::application::objects::classification_batch::apply_object_classification_batch(
+        crate::modules::catalog::api::objects::classification_batch::apply_object_classification_batch_with_canonical(
             pool.inner(),
             input,
             &ctx.master_db,
+            ctx.canonical_db,
             &ctx.filters,
             &ctx.match_extensions,
         )
         .await?;
+    drop(game_guard);
     if result.aliases_changed {
-        crate::modules::workspace::application::scanner::master_db::MasterDbCache::invalidate(&app)
-            .await;
+        crate::modules::workspace::api::scanner::master_db::MasterDbCache::invalidate(&app).await;
     }
     if disable_after_apply {
-        match crate::modules::mutation::application::workspace_mutation::object_status::disable_object_roots(
+        match crate::modules::mutation::api::workspace_mutation::object_status::disable_object_roots(
             &app,
             pool.inner(),
             &game_id,
@@ -160,9 +181,43 @@ pub async fn apply_object_classification_batch(
         }
     }
     settle_classification_runtime_effects(&app, pool.inner(), &game_id).await;
+    if !pre_class_snapshots.is_empty() {
+        let post_class_snapshots =
+            snapshot_object_classifications(pool.inner(), &game_id, &object_ids).await;
+        let steps = pre_class_snapshots
+            .into_iter()
+            .enumerate()
+            .map(
+                |(idx, (id, snap))| crate::modules::history::api::NewHistoryStep {
+                    sequence: idx as u32,
+                    step_kind: "object_classification".to_string(),
+                    target_scope: "object".to_string(),
+                    old_path: None,
+                    new_path: None,
+                    quarantine_path: None,
+                    expected_identity: None,
+                    before_json: Some(snap.to_string()),
+                    after_json: post_class_snapshots.get(&id).map(ToString::to_string),
+                },
+            )
+            .collect();
+        let _ = crate::modules::history::api::record_best_effort(
+            pool.inner(),
+            crate::modules::history::api::NewHistoryRecord::undoable(
+                game_id.clone(),
+                crate::modules::history::api::HistoryCategory::Classification,
+                "classification-batch",
+                format!("Classified {} object(s)", object_ids.len()),
+            )
+            .with_params(serde_json::json!({ "count": object_ids.len() }).to_string())
+            .with_checkpoint(pre_class_cp)
+            .with_steps(steps),
+        )
+        .await;
+    }
     record_ingestion_operation(
         &telemetry,
-        crate::modules::system::application::telemetry::TelemetryOperation::Classification,
+        crate::modules::system::api::telemetry::TelemetryOperation::Classification,
         true,
         started_at,
     )
@@ -170,7 +225,7 @@ pub async fn apply_object_classification_batch(
     for outcome in classification_modes {
         record_ingestion_outcome(
             &telemetry,
-            crate::modules::system::application::telemetry::TelemetryOperation::Classification,
+            crate::modules::system::api::telemetry::TelemetryOperation::Classification,
             outcome,
         )
         .await;
@@ -178,39 +233,57 @@ pub async fn apply_object_classification_batch(
     Ok(result)
 }
 
+async fn snapshot_object_classifications(
+    pool: &sqlx::SqlitePool,
+    game_id: &str,
+    object_ids: &[String],
+) -> std::collections::HashMap<String, serde_json::Value> {
+    use sqlx::Row;
+    let mut out = std::collections::HashMap::with_capacity(object_ids.len());
+    const OBJECT_SNAPSHOT_CHUNK_SIZE: usize = 900;
+    for chunk in object_ids.chunks(OBJECT_SNAPSHOT_CHUNK_SIZE) {
+        let mut query = sqlx::QueryBuilder::new(
+            "SELECT id, object_type, sub_category, matched_entry_key, matched_alias_name, tags, metadata, custom_skins FROM objects WHERE game_id = ",
+        );
+        query.push_bind(game_id);
+        query.push(" AND id IN (");
+        let mut separated = query.separated(", ");
+        for obj_id in chunk {
+            separated.push_bind(obj_id);
+        }
+        separated.push_unseparated(")");
+        if let Ok(rows) = query.build().fetch_all(pool).await {
+            for row in rows {
+                let id: String = row.get("id");
+                let snap = serde_json::json!({
+                    "id": id,
+                    "object_type": row.get::<Option<String>, _>("object_type"),
+                    "sub_category": row.get::<Option<String>, _>("sub_category"),
+                    "matched_entry_key": row.get::<Option<String>, _>("matched_entry_key"),
+                    "matched_alias_name": row.get::<Option<String>, _>("matched_alias_name"),
+                    "tags": row.get::<Option<String>, _>("tags"),
+                    "metadata": row.get::<Option<String>, _>("metadata"),
+                    "custom_skins": row.get::<Option<String>, _>("custom_skins"),
+                });
+                out.insert(id, snap);
+            }
+        }
+    }
+    out
+}
+
 async fn settle_classification_runtime_effects(
     app: &tauri::AppHandle,
     pool: &sqlx::SqlitePool,
     game_id: &str,
 ) {
-    let Some(config) =
-        app.try_state::<crate::modules::settings::application::config::ConfigService>()
-    else {
-        log::warn!("Classification completed but ConfigService is unavailable");
-        return;
-    };
-    let Some(state) =
-        app.try_state::<crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState>()
-    else {
-        log::warn!("Classification completed but DiskReconcileState is unavailable");
-        return;
-    };
-    let settlement = crate::modules::system::api::app::runtime_effects::settle_committed_runtime_effects(
-        state.inner(),
-        crate::modules::system::api::app::runtime_effects::RuntimeSideEffects {
-            pool,
-            config: config.inner(),
-            game_id,
-            collections_dirty: true,
-            overlay_refresh: true,
-            overlay_cause: crate::modules::system::api::app::post_apply::OverlaySyncCause::EffectiveModsChanged,
-            overlay_roots: None,
-        },
+    crate::modules::system::api::app::runtime_effects::settle_effective_mods_for_app(
+        app,
+        pool,
+        game_id,
+        "Classification",
     )
     .await;
-    if let Some(warning) = settlement.warning {
-        log::warn!("Classification runtime effects pending: {warning}");
-    }
 }
 
 #[tauri::command]

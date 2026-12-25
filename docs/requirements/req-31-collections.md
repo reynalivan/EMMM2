@@ -1,17 +1,18 @@
 # Epic 31: Virtual Collections (Loadouts)
 
-> **[2026-08-09] Architecture note:** The `disabled_reason` column has been REMOVED. Enabled/disabled status is now derived solely from the `DISABLED ` folder prefix through disk reconcile (the sole writer of `mods.status`/`objects.status`). References to `disabled_reason` in this document are historical.
+> **[2026-12-20] History & Revisions note:** Collection updates, member replacements, deletes, and pre-apply snapshots now record immutable entries in `collection_revisions` (surfaced in History & Backups -> Preset Revisions). Restoring a revision enforces the `is_locked` guard: locked collections must be unlocked before restoring.
+>
+> **[2026-12-14] Architecture note:** The legacy `disabled_reason`, `is_unsaved`, `last_active`, and `is_safe_context` columns have been REMOVED. Enabled/disabled status derives from the disk `DISABLED ` prefix via Disk Reconcile; runtime baseline/draft state lives in `collection_runtime_state` (`active_collection_id`, `draft_collection_id`, `draft_base_collection_id`); Safe Mode filtering is applied dynamically at apply/preview time (`safe_mode_enabled`, `effective_target_tree_nodes`, `is_safe` + `safety_source`).
 
 ## 1. Executive Summary
 
 - **Problem Statement**: Users frequently switch gameplay contexts (e.g., streaming, full-overhaul, vanilla), making manual toggling of dozens of mods error-prone. Restoring exact loadouts requires a system capable of atomic mass activation, conflict resolution, graceful failure handling, and self-healing when folders are moved.
-- **Proposed Solution**: Virtual Collections built on a robust `collections`, `collection_mods`, and `collection_objects` mapping. The system features an **Exclusive Swap** (disabling non-collection mods within the same safety corridor), **Dirty State Tracking** (auto-generating an `Unsaved` collection on manual or Disk Reconcile runtime edits), **Pre-Apply Disk Validation** (preventing ghost applies), **Cross-Collection Auto-Healing** (updating paths if mods move), **preview-tree metadata persistence** (`preview_path`, `node_type`, `warnings_json`), and **Task Recovery** to resume operations interrupted by app crashes. Filesystem toggles for collection apply, safe/unsafe switch, and manual runtime toggle share the same runtime mutation engine.
+- **Proposed Solution**: Virtual Collections built on `collections`, `collection_mods`, `collection_objects`, and `collection_runtime_state`. The system features an **Exclusive Swap**, **Runtime Drift & `Last changes` Draft Tracking** (capturing a single restore draft in `collection_runtime_state.draft_collection_id` before applying another preset and clearing it on `restore_last_changes` / `clear_last_changes`), **Pre-Apply Path & Traversal Validation** (preventing ghost applies or writes outside `mods_path`), **Cross-Collection Auto-Healing** (case-insensitive object/mod path rewrites with conflict deduplication), **preview-tree metadata persistence** (`preview_path`, `node_type`, `warnings_json`), and **Task Recovery** (`recovery:required` events) to resume interrupted operations. Filesystem toggles for collection apply, safe/unsafe switch, and manual runtime toggle share the same runtime mutation engine.
 - **Success Criteria**:
-  - `apply_collection` exclusively enables target mods and disables the rest within the same safety corridor in ≤ 5s for 100 mods on an SSD.
-  - Manual mod toggles or external Disk Reconcile results immediately flag the state as "Dirty", generating a single corridor-scoped Unsaved collection as the active state.
-  - Pre-Apply Validation accurately detects physically missing mods before any disk mutations occur. `ignore_missing = false` returns `MissingModsError`; `ignore_missing = true` skips missing members and returns warnings.
-  - Moving or renaming a mod cascades path updates to all saved collections automatically.
-  - App crashes during `apply_collection` or Safe Mode `switch_mode` are caught on next boot via the `tasks` table, prompting a Recovery Action.
+  - `apply_collection` exclusively enables target mods (filtering out Safe-Mode-ineligible entries when runtime Safe Mode is enabled) and disables the rest cleanly.
+  - Pre-Apply Validation verifies relative path boundaries and disk existence BEFORE mutating `Last changes` draft state or writing filesystem renames; `ignore_missing = false` returns `CollectionError::MissingMods` while leaving any existing draft untouched.
+  - Moving or renaming objects/mods cascades path updates across saved collections case-insensitively and removes stale conflicting `(collection_id, path_key)` rows safely.
+  - Interrupted `apply_collection` / Safe Mode transitions leave `PENDING` rows in `tasks` and trigger `recovery:required` recovery prompts on startup or failure.
 
 ---
 
@@ -134,31 +135,26 @@ As a user, I want collection previews to reflect the real active hierarchy of my
 // Backend Service: Collections (apply.rs, storage.rs, recovery.rs, preview.rs)
 
 apply_collection(game_id, collection_id, ignore_missing):
-  1. Insert into `tasks` table -> status = 'PENDING'.
+  1. Write `PENDING` / `RUNNING` record to `tasks`.
   2. Pre-Apply Validation:
-     - Query collection_mods.
-     - Check `Path::exists()` for all items.
-     - If missing && !ignore_missing -> Return MissingModsError(paths).
-  3. Acquire OperationLock(game_id) & Suppress Watcher.
-  4. Exclusive Diff Calculation:
-     - `to_enable`: Targets that are currently disabled.
-     - `to_disable`: Non-targets currently enabled in the same `is_safe_context`.
-  5. Runtime Mutation Engine:
+     - Query `collection_mods` + validate relative path boundaries (`mods_path` containment) and physical existence BEFORE mutating `Last changes` draft state.
+     - If missing && !ignore_missing -> Return `CollectionError::MissingMods { count, paths }`.
+  3. Capture `Last changes` restore draft (if switching away from another active state) and persist draft intent only after pre-apply path checks pass.
+  4. Acquire `OperationLock(game_id)` & Suppress Watcher.
+  5. Exclusive Diff Calculation:
+     - `to_enable`: Targets currently disabled and eligible under active `safe_mode_enabled` policy (`is_safe` + `safety_source`).
+     - `to_disable`: Non-targets currently enabled.
+  6. Runtime Mutation Engine:
      - Resolve targets by `mod_id` or canonical `folder_path_key`.
      - Preflight missing paths, path traversal, target collisions, and no-op plans before renaming.
-     - Apply/strip "DISABLED " for target mod folders.
-     - Converge the DB projection (`status`, `folder_path`, `folder_path_key`) via the inline scoped Disk Reconcile before later pipeline steps read it.
-     - Roll back successful filesystem renames best-effort if a mid-batch rename fails; a failed reconcile surfaces as an error and the next reconcile heals from disk.
-  6. DB State Update: Set target collection `last_active = true`, others false.
-  7. Update `tasks` table -> status = 'COMPLETED'.
-  8. Return `ApplyCollectionResult { collection_id, changed_count, warnings }`.
+     - Apply/strip `"DISABLED "` for target mod folders and converge DB projection via inline scoped Disk Reconcile.
+  7. Finalize runtime baseline in `collection_runtime_state` (clearing consumed `draft_collection_id` / draft row when restoring `Last changes`).
+  8. Mark `tasks` -> `COMPLETED` (on crash/interruption, emit `recovery:required`).
+  9. Return `ApplyResult`.
 
-dirty-state snapshot service:
-  1. Triggered by Disk Reconcile runtime results or explicit backend runtime mutations.
-  2. Upsert `is_unsaved = true` collection for `current_context`.
-  3. Internal name may use a timestamp, but all user-facing surfaces resolve the same canonical corridor-aware unsaved label.
-  4. Snapshot current ENABLED mods/objects into DB, including collection preview metadata per mod (`preview_path`, `node_type`, `warnings_json`).
-  5. Set the unsaved collection as active for that same corridor immediately.
+dirty-state snapshot & `Last changes` service:
+  1. Runtime drift (`collection_runtime_state`) tracks active baseline (`active_collection_id`), `runtime_status` (`clean` | `modified` | `unsaved`), and optional `Last changes` draft (`draft_collection_id`).
+  2. `save_collection_changes` updates the baseline collection snapshot; `restore_last_changes` applies and consumes the draft; `clear_last_changes` discards the draft.
 
 build_collection_preview_tree(objects, mods, mods_path):
   1. Group snapshot rows by Object and use `CollectionObject.path_key` as the folder anchor.
@@ -205,8 +201,8 @@ build_collection_preview_tree(objects, mods, mods_path):
 
 ### Security & Privacy
 
-- **Corridor Enforcement**: A Safe Mode collection query strictly appends `AND is_safe_context = ?`. An unsafe collection is mathematically impossible to apply while the frontend is in Safe Mode.
-- **SSoT Validation**: The `save_collection` command strictly validates `Path::exists()` before committing to DB, preventing ghost entries from creeping into long-term storage.
+- **Corridor Enforcement**: When runtime Safe Mode (`runtime_safe_mode_for`) is active for a game, apply and preview dynamically filter `effective_target_tree_nodes` / `effective_target_projected_state` to exclude unsafe or unclassified (`safety_source = 'unknown'`) members while reporting excluded counts clearly in `ApplyPreview` and `ApplyResult`.
+- **Path & Validation Guards**: All persisted relative member paths validate strictly inside `mods_path`, preventing path-traversal writes across `validate_paths` and `batch_rename`.
 
 ---
 

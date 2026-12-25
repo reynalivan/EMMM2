@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useBrowserStore } from '@/entities/browser';
 import { commands } from '@/shared/api/tauri/bindings';
-import { openBrowserTabForSession } from './openBrowserTab';
+import { adoptOpenedBrowserTab, openBrowserTabForSession } from './openBrowserTab';
 
 const activeGame = { id: 'game-1' };
 const closeWebview = vi.fn().mockResolvedValue(undefined);
@@ -56,5 +56,22 @@ describe('openBrowserTabForSession', () => {
     finish('browser-tab-old');
     expect(await pending).toBeNull();
     expect(useBrowserStore.getState().tabs).toEqual([]);
+  });
+
+  it('adopts a backend-opened tab when browser store gameId was uninitialized', async () => {
+    useBrowserStore.setState({ gameId: null, generation: 0, tabs: [], activeTabId: null });
+    const adopted = await adoptOpenedBrowserTab({
+      label: 'browser-tab-src',
+      url: 'https://gamebanana.com/mods/123',
+      title: 'source.zip',
+      expectedGameId: 'game-1',
+    });
+
+    expect(adopted).toBe(true);
+    expect(useBrowserStore.getState().gameId).toBe('game-1');
+    expect(useBrowserStore.getState().tabs).toEqual([
+      { id: 'browser-tab-src', url: 'https://gamebanana.com/mods/123', title: 'source.zip' },
+    ]);
+    expect(useBrowserStore.getState().activeTabId).toBe('browser-tab-src');
   });
 });

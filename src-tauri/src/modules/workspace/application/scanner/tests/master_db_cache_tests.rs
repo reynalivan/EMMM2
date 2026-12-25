@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
 use super::attach_user_aliases;
-use crate::modules::matching::application::deep_matcher::analysis::ai_rerank::AiRerankConfig;
-use crate::modules::matching::application::deep_matcher::analysis::content::IniTokenizationConfig;
-use crate::modules::matching::application::deep_matcher::match_folder_phased;
-use crate::modules::matching::application::deep_matcher::models::types::{
+use crate::modules::matching::api::deep_matcher::analysis::ai_rerank::AiRerankConfig;
+use crate::modules::matching::api::deep_matcher::analysis::content::IniTokenizationConfig;
+use crate::modules::matching::api::deep_matcher::match_folder_phased;
+use crate::modules::matching::api::deep_matcher::models::types::{
     CustomSkin, DbEntry, MatchStatus,
 };
-use crate::modules::matching::application::deep_matcher::state::master_db::MasterDb;
+use crate::modules::matching::api::deep_matcher::state::master_db::MasterDb;
 use crate::modules::workspace::application::scanner::core::walker::{FolderContent, ModCandidate};
 use crate::modules::workspace::application::scanner::sync::helpers::canonical_entry_key;
 
@@ -48,7 +48,7 @@ fn user_aliases(name: &str, aliases: &[&str]) -> HashMap<String, Vec<String>> {
 fn match_folder(
     db: &MasterDb,
     folder: &str,
-) -> crate::modules::matching::application::deep_matcher::StagedMatchResult {
+) -> crate::modules::matching::api::deep_matcher::StagedMatchResult {
     let candidate = ModCandidate {
         path: format!("mods/{folder}").into(),
         raw_name: folder.to_string(),
@@ -200,7 +200,7 @@ async fn invalidation_during_load_retries_instead_of_publishing_stale_entries() 
 
 #[tokio::test]
 async fn user_aliases_are_scoped_to_the_requested_game_type() {
-    use crate::modules::games::domain::models::GameType;
+    use crate::modules::games::api::domain::models::GameType;
     use crate::test_utils::{
         insert_test_game, insert_test_object, TestGameFixture, TestObjectFixture,
     };
@@ -256,7 +256,7 @@ async fn user_aliases_are_scoped_to_the_requested_game_type() {
 
 #[tokio::test]
 async fn committed_object_prune_removes_alias_from_warm_matcher() {
-    use crate::modules::games::domain::models::GameType;
+    use crate::modules::games::api::domain::models::GameType;
     use crate::test_utils::{
         insert_test_game, insert_test_object, TestGameFixture, TestObjectFixture,
     };
@@ -305,11 +305,11 @@ async fn committed_object_prune_removes_alias_from_warm_matcher() {
 
     sqlx::query("CREATE TRIGGER prevent_alias_prune BEFORE DELETE ON objects BEGIN SELECT RAISE(ABORT, 'injected alias prune failure'); END")
         .execute(&pool).await.unwrap();
-    let failed = crate::modules::reconciliation::application::disk_reconcile::reconcile::reconcile_disk_projection(
-        crate::modules::reconciliation::application::disk_reconcile::reconcile::ReconcileDiskProjectionRequest {
+    let failed = crate::modules::reconciliation::api::disk_reconcile::reconcile::reconcile_disk_projection(
+        crate::modules::reconciliation::api::disk_reconcile::reconcile::ReconcileDiskProjectionRequest {
             pool: &pool, game_id: "alias-prune-game", mods_path: tmp.path(),
             safe_mode_keywords: &[],
-            reason: &crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason::WatcherBatch,
+            reason: &crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileReason::WatcherBatch,
             changed_paths: &[], force_full: true, watcher_events: None, path_hints: &[],
             trusted_mutation_scope: false, progress_reporter: None, precomputed_discovery: None,
         },
@@ -331,11 +331,11 @@ async fn committed_object_prune_removes_alias_from_warm_matcher() {
         .await
         .unwrap();
 
-    crate::modules::reconciliation::application::disk_reconcile::reconcile::reconcile_disk_projection(
-        crate::modules::reconciliation::application::disk_reconcile::reconcile::ReconcileDiskProjectionRequest {
+    crate::modules::reconciliation::api::disk_reconcile::reconcile::reconcile_disk_projection(
+        crate::modules::reconciliation::api::disk_reconcile::reconcile::ReconcileDiskProjectionRequest {
             pool: &pool, game_id: "alias-prune-game", mods_path: tmp.path(),
             safe_mode_keywords: &[],
-            reason: &crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason::WatcherBatch,
+            reason: &crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileReason::WatcherBatch,
             changed_paths: &[], force_full: true, watcher_events: None, path_hints: &[],
             trusted_mutation_scope: false, progress_reporter: None, precomputed_discovery: None,
         },

@@ -1,11 +1,10 @@
 import type { LiquidGlassConfig } from 'quick-liquid';
-import { createContext, useContext, useMemo } from 'react';
+import { createContext, useContext, useMemo, useSyncExternalStore } from 'react';
 import type { CustomTheme, LiquidRoleConfig } from '@/shared/api/tauri/bindings';
+import { getGlassBlurIntensity, subscribeDisplayComfort } from '@/shared/lib/displayComfort';
 import { usePrefersReducedMotion } from '@/shared/lib/hooks/usePrefersReducedMotion';
 
-export const LIQUID_ROLES = ['nav', 'control', 'indicator', 'overlay'] as const;
-
-export type LiquidRole = (typeof LIQUID_ROLES)[number];
+export type LiquidRole = 'nav' | 'control' | 'indicator' | 'overlay';
 
 export interface LiquidThemeContextValue {
   theme: string;
@@ -135,7 +134,7 @@ function computedRgb(value: string): string | null {
 }
 
 /** Converts theme CSS colours to the RGB triplet required by QuickLiquid. */
-export function resolveLiquidTint(tint?: string): string {
+function resolveLiquidTint(tint?: string): string {
   if (!tint) return 'var(--liquid-tint-rgb)';
   return rgbList(tint) ?? computedRgb(tint) ?? 'var(--liquid-tint-rgb)';
 }
@@ -154,6 +153,11 @@ export function useLiquidThemeConfig(role: LiquidRole): {
   const theme = contextValue?.theme ?? 'onyx';
   const customTheme = contextValue?.customTheme;
   const prefersReducedMotion = usePrefersReducedMotion();
+  const glassBlurScale = useSyncExternalStore(
+    subscribeDisplayComfort,
+    getGlassBlurIntensity,
+    () => 1.0,
+  );
 
   const config = useMemo(() => {
     const overrides = customRoleConfig(customTheme, role);
@@ -171,6 +175,10 @@ export function useLiquidThemeConfig(role: LiquidRole): {
       ...toEngineConfig(overrides),
     };
 
+    if (typeof nextConfig.blur === 'number') {
+      nextConfig.blur = Math.round(nextConfig.blur * glassBlurScale * 10) / 10;
+    }
+
     if (prefersReducedMotion) {
       nextConfig.cursorTracking = false;
       nextConfig.dynamicLighting = false;
@@ -186,7 +194,7 @@ export function useLiquidThemeConfig(role: LiquidRole): {
     }
 
     return nextConfig;
-  }, [customTheme, prefersReducedMotion, role, theme]);
+  }, [customTheme, glassBlurScale, prefersReducedMotion, role, theme]);
 
   return { config, prefersReducedMotion };
 }

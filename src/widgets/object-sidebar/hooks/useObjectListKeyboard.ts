@@ -1,5 +1,6 @@
 import { useCallback, type FocusEvent, type KeyboardEvent } from 'react';
 import type { WorkspaceObjectNode } from '@/entities/workspace';
+import { isEditableTarget } from '@/shared/lib/isEditableTarget';
 import type { useObjectBulkSelect } from './useObjectBulkSelect';
 
 interface UseObjectListKeyboardInput {
@@ -11,17 +12,6 @@ interface UseObjectListKeyboardInput {
   setActivePane: (pane: 'objectList' | 'folderGrid') => void;
   onRequestBulkDelete: () => void;
   handleDeleteObject: (id: string) => void;
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) {
-    return false;
-  }
-  if (target.isContentEditable) {
-    return true;
-  }
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
 
 export function useObjectListKeyboard({

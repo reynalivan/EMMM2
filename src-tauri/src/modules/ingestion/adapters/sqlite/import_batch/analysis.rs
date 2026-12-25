@@ -9,10 +9,8 @@ fn should_store_destination(suggestion: &DestinationSuggestion) -> bool {
 pub async fn get_stored_inspection(
     db: &SqlitePool,
     item_id: &str,
-) -> Result<
-    Option<crate::modules::catalog::application::match_engine::types::SourceInspection>,
-    sqlx::Error,
-> {
+) -> Result<Option<crate::modules::catalog::api::match_engine::types::SourceInspection>, sqlx::Error>
+{
     let raw: Option<String> =
         sqlx::query_scalar("SELECT source_inspection FROM import_jobs WHERE id = ?")
             .bind(item_id)
@@ -329,4 +327,3 @@ pub async fn store_match_suggestions(
     .await?;
     Ok(result.rows_affected() == 1)
 }
-

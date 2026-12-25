@@ -102,7 +102,9 @@ pub struct WorkspaceSwitchResult {
     pub duplicates: Vec<WorkspaceSwitchDuplicate>,
     pub parent_enable_requirement: Option<WorkspaceParentEnableRequirement>,
     pub impact: WorkspaceImpact,
-    pub sync_warning: Option<crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarning>,
+    pub sync_warning: Option<
+        crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarning,
+    >,
     pub runtime_sync_generation: Option<u64>,
     pub disk_revision: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]

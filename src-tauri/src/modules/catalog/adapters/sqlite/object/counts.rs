@@ -26,19 +26,27 @@ pub async fn load_object_count_candidates(
         return Ok(Vec::new());
     }
 
-    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
-        "SELECT m.object_id, m.folder_path, m.actual_name, m.status, m.is_safe, m.safety_source FROM mods m WHERE m.game_id = ",
-    );
-    qb.push_bind(game_id);
-    qb.push(" AND m.object_id IN (");
-    {
-        let mut separated = qb.separated(", ");
-        for object in objects {
-            separated.push_bind(&object.id);
+    // Keep room for game_id below SQLite's common 999 bind-variable limit.
+    const OBJECT_CHUNK_SIZE: usize = 900;
+    let mut candidates = Vec::new();
+    for chunk in objects.chunks(OBJECT_CHUNK_SIZE) {
+        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
+            "SELECT m.object_id, m.folder_path, m.actual_name, m.status, m.is_safe, m.safety_source FROM mods m WHERE m.game_id = ",
+        );
+        qb.push_bind(game_id);
+        qb.push(" AND m.object_id IN (");
+        {
+            let mut separated = qb.separated(", ");
+            for object in chunk {
+                separated.push_bind(&object.id);
+            }
         }
+        qb.push(")");
+        candidates.extend(
+            qb.build_query_as::<ObjectCountCandidate>()
+                .fetch_all(pool)
+                .await?,
+        );
     }
-    qb.push(")");
-    qb.build_query_as::<ObjectCountCandidate>()
-        .fetch_all(pool)
-        .await
+    Ok(candidates)
 }

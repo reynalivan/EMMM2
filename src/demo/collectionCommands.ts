@@ -11,14 +11,18 @@ import { demoCollections } from './collectionData';
 import { getDemoCollectionPreview } from './collectionPreviewData';
 import { handled, type DemoCommandResult } from './commandResult';
 
-let activeId = 'demo-collection-story';
+let activeId: string | null = 'demo-collection-story';
 let partial = false;
 let liveTree: PreviewTreeNode[] | null = null;
+let collectionsStore = demoCollections.map((item) => ({ ...item }));
+const customPreviewTrees = new Map<string, PreviewTreeNode[]>();
+let draftId: string | null = null;
+let draftBaseId: string | null = null;
 
-function preview(id: string): CollectionPreview {
-  const collection = demoCollections.find((item) => item.id === id);
-  if (!collection) throw new Error(`Unknown demo collection: ${id}`);
-  const tree = getDemoCollectionPreview(id).tree_nodes.map((object) => {
+function resolveCollectionTree(id: string): PreviewTreeNode[] {
+  const custom = customPreviewTrees.get(id);
+  if (custom) return custom;
+  return getDemoCollectionPreview(id).tree_nodes.map((object) => {
     const disabled = id === 'demo-collection-photo' && object.id === 'demo-object-interface';
     const children = disabled
       ? []
@@ -35,6 +39,12 @@ function preview(id: string): CollectionPreview {
       mod_count: children.length,
     };
   });
+}
+
+function preview(id: string): CollectionPreview {
+  const collection = collectionsStore.find((item) => item.id === id);
+  if (!collection) throw new Error(`Unknown demo collection: ${id}`);
+  const tree = resolveCollectionTree(id);
   const state = projected(tree);
   return {
     collection: {
@@ -81,19 +91,31 @@ function projected(tree: PreviewTreeNode[]): ProjectedCollectionState {
 }
 
 function runtime(): CollectionRuntimeSnapshot {
-  const current = preview(activeId);
-  const tree = liveTree ?? current.tree_nodes;
+  const fallbackId = activeId ?? collectionsStore[0]?.id ?? 'demo-collection-story';
+  const activeCollection = activeId
+    ? (collectionsStore.find((item) => item.id === activeId) ?? null)
+    : null;
+  const tree = liveTree ?? resolveCollectionTree(fallbackId);
   return {
     game_id: 'demo-zenless',
-    active_collection_id: activeId,
-    active_collection_name: current.collection.name,
-    current_signature: current.collection.signature ?? '',
-    is_dirty: partial,
-    runtime_status: partial ? 'modified' : 'clean',
+    active_collection_id: activeCollection?.id ?? null,
+    active_collection_name: activeCollection?.name ?? null,
+    current_signature: activeCollection?.signature ?? '',
+    is_dirty: partial || activeCollection === null,
+    runtime_status: activeCollection ? (partial ? 'modified' : 'clean') : 'unsaved',
     is_safe: true,
     is_safety_classified: true,
-    missing_count: current.projected_state.summary.missing_root_count,
-    last_changes: null,
+    missing_count: activeCollection
+      ? preview(activeCollection.id).projected_state.summary.missing_root_count
+      : 0,
+    last_changes: draftId
+      ? {
+          source: 'draft',
+          collection_id: draftId,
+          base_collection_id: draftBaseId,
+          can_restore: true,
+        }
+      : null,
     current_mods: [],
     current_objects: [],
     current_tree_nodes: tree,
@@ -145,6 +167,11 @@ function apply(id: string, ignoreMissing: boolean): ApplyResult {
   if (missing.length > 0 && !ignoreMissing) {
     throw { type: 'MissingMods', payload: { count: missing.length, paths: missing } };
   }
+  if (activeId && !draftId) {
+    draftId = `demo-draft-${Date.now()}`;
+    draftBaseId = activeId;
+    customPreviewTrees.set(draftId, structuredClone(runtime().current_tree_nodes));
+  }
   activeId = id;
   partial = missing.length > 0;
   liveTree = target.tree_nodes.map((object) => {
@@ -172,13 +199,13 @@ export function resolveDemoCollectionCommand(
 ): DemoCommandResult | null {
   switch (name) {
     case 'listCollections':
-      return handled(demoCollections.map((collection) => preview(collection.id).collection));
+      return handled(collectionsStore.map((collection) => preview(collection.id).collection));
     case 'getCollectionRuntimeState':
       return handled(runtime());
     case 'getCollectionRuntimeDescriptor':
       return handled(descriptor());
     case 'getCollectionPreview':
-      return handled(preview(String(args[0] ?? '')));
+      return handled(preview(String(args[1] ?? args[0] ?? '')));
     case 'previewApplyCollection':
       return handled(applyPreview(String(args[1] ?? '')));
     case 'applyCollection': {
@@ -187,6 +214,157 @@ export function resolveDemoCollectionCommand(
       } catch (error) {
         return handled(Promise.reject(error));
       }
+    }
+    case 'createCollection': {
+      const collectionName = String(args[1] ?? '').trim() || 'Untitled Collection';
+      const saveMode = String(args[2] ?? 'save_current_state');
+      const sourceId = typeof args[3] === 'string' ? args[3] : null;
+      const newId = `demo-collection-${collectionsStore.length + 1}`;
+      const sourceTree =
+        saveMode === 'clone_snapshot' && sourceId
+          ? structuredClone(resolveCollectionTree(sourceId))
+          : structuredClone(runtime().current_tree_nodes);
+      customPreviewTrees.set(newId, sourceTree);
+      const count = projected(sourceTree).summary.active_root_count;
+      const summary = {
+        id: newId,
+        name: collectionName,
+        is_safe: true,
+        is_safety_classified: true,
+        signature: `sig-${newId}`,
+        is_active: saveMode !== 'clone_snapshot',
+        updated_at: new Date().toISOString(),
+        mod_count: count,
+        is_locked: false,
+      };
+      collectionsStore = [...collectionsStore, summary];
+      if (saveMode !== 'clone_snapshot') {
+        activeId = newId;
+        partial = false;
+        draftId = null;
+        draftBaseId = null;
+      }
+      return handled(summary);
+    }
+    case 'updateCollection': {
+      const id = String(args[1] ?? '');
+      const existing = collectionsStore.find((item) => item.id === id);
+      if (existing?.is_locked) {
+        return handled(
+          Promise.reject(
+            new Error(
+              `Collection '${existing.name}' is locked; unlock it before editing or deleting`,
+            ),
+          ),
+        );
+      }
+      const updatedName = typeof args[2] === 'string' ? args[2].trim() : null;
+      const updatedSync = typeof args[3] === 'boolean' ? args[3] : null;
+      const updatedSwapLock =
+        args[4] === 'inherit' ||
+        args[4] === 'lock_gameplay' ||
+        args[4] === 'lock_all' ||
+        args[4] === 'unlocked'
+          ? args[4]
+          : null;
+      collectionsStore = collectionsStore.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              ...(updatedName ? { name: updatedName } : {}),
+              ...(updatedSync !== null ? { sync_ini_preferences: updatedSync } : {}),
+              ...(updatedSwapLock !== null ? { swaplock_mode: updatedSwapLock } : {}),
+            }
+          : item,
+      );
+      return handled(preview(id).collection);
+    }
+    case 'replaceCollectionWithCurrentState':
+    case 'saveCollectionChanges': {
+      const id = String(args[1] ?? '');
+      const existing = collectionsStore.find((item) => item.id === id);
+      if (existing?.is_locked) {
+        return handled(
+          Promise.reject(
+            new Error(
+              `Collection '${existing.name}' is locked; unlock it before editing or deleting`,
+            ),
+          ),
+        );
+      }
+      customPreviewTrees.set(id, structuredClone(runtime().current_tree_nodes));
+      activeId = id;
+      partial = false;
+      draftId = null;
+      draftBaseId = null;
+      return handled(preview(id).collection);
+    }
+    case 'restoreLastChanges': {
+      const targetTree = draftId ? customPreviewTrees.get(draftId) : null;
+      if (targetTree) {
+        liveTree = structuredClone(targetTree);
+      }
+      activeId = draftBaseId;
+      partial = false;
+      draftId = null;
+      draftBaseId = null;
+      return handled(apply(activeId ?? collectionsStore[0]?.id ?? 'demo-collection-story', true));
+    }
+    case 'clearLastChanges': {
+      draftId = null;
+      draftBaseId = null;
+      return handled(null);
+    }
+    case 'deleteCollection': {
+      const id = String(args[1] ?? '');
+      const existing = collectionsStore.find((item) => item.id === id);
+      if (existing?.is_locked) {
+        return handled(
+          Promise.reject(
+            new Error(
+              `Collection '${existing.name}' is locked; unlock it before editing or deleting`,
+            ),
+          ),
+        );
+      }
+      collectionsStore = collectionsStore.filter((item) => item.id !== id);
+      if (activeId === id) {
+        activeId = null;
+      }
+      return handled(null);
+    }
+    case 'setCollectionLocked': {
+      const id = String(args[1] ?? '');
+      const isLocked = Boolean(args[2]);
+      collectionsStore = collectionsStore.map((item) =>
+        item.id === id ? { ...item, is_locked: isLocked } : item,
+      );
+      return handled(preview(id).collection);
+    }
+    case 'replaceCollectionModMember': {
+      const id = String(args[1] ?? '');
+      const oldModPath = String(args[2] ?? '');
+      const newModId = String(args[3] ?? '');
+      const existing = collectionsStore.find((item) => item.id === id);
+      if (existing?.is_locked) {
+        return handled(
+          Promise.reject(
+            new Error(
+              `Collection '${existing.name}' is locked; unlock it before editing or deleting`,
+            ),
+          ),
+        );
+      }
+      const nextTree = structuredClone(resolveCollectionTree(id)).map((obj) => ({
+        ...obj,
+        children: obj.children.map((child) =>
+          child.path === oldModPath || child.name === oldModPath
+            ? { ...child, id: newModId, status_kind: 'enabled' as const }
+            : child,
+        ),
+      }));
+      customPreviewTrees.set(id, nextTree);
+      return handled(preview(id).collection);
     }
     case 'getApplyProgress':
       return handled(null);

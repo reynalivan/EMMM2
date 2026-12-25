@@ -9,10 +9,6 @@ const devAppIdentifier = 'com.reynalivan.emmm.dev';
 const packDirectory = 'asset-pack';
 const packEntries = ['manifest.json', 'catalog', 'assets'];
 
-function hasErrorCode(error, code) {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
-}
-
 async function pathExists(path) {
   try {
     await access(path, fsConstants.F_OK);

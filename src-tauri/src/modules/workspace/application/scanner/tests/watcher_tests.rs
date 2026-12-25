@@ -1015,3 +1015,151 @@ fn watcher_session_coverage_includes_runtime_config_path() {
         .current_session_for_coverage(&mods_root, Some(&new_runtime))
         .is_none());
 }
+
+#[test]
+fn event_filter_keeps_gif_and_visibility_json_and_filters_unrelated_json() {
+    let fixture = TempDir::new().unwrap();
+    let root = fixture.path().join("Mods");
+    let mod_dir = root.join("Alice/Skin");
+    fs::create_dir_all(&mod_dir).unwrap();
+
+    let gif_path = mod_dir.join("preview.gif");
+    let info_path = mod_dir.join("info.json");
+    let visibility_path = mod_dir.join(".emmm-preview-visibility.json");
+    let unrelated_json = mod_dir.join("other.json");
+    for path in [&gif_path, &info_path, &visibility_path, &unrelated_json] {
+        fs::write(path, b"x").unwrap();
+    }
+
+    let state = WatcherState::new();
+    let session = state.begin_session(&root);
+
+    for (path, should_emit) in [
+        (&gif_path, true),
+        (&info_path, true),
+        (&visibility_path, true),
+        (&unrelated_json, false),
+    ] {
+        let event = Event::new(EventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(path.clone());
+        let emitted = std::cell::RefCell::new(Vec::new());
+        classify_event_with_runtime_config(
+            &event,
+            &root,
+            None,
+            &state.suppressor,
+            &session,
+            &|ev| emitted.borrow_mut().push(ev),
+        );
+        assert_eq!(
+            !emitted.borrow().is_empty(),
+            should_emit,
+            "unexpected filter outcome for {}",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn prune_inactive_watchers_removes_deleted_and_reconfigured_entries() {
+    let fixture = TempDir::new().expect("tempdir");
+    let root_a = fixture.path().join("GameA/Mods");
+    let inst_a = fixture.path().join("GameA/Instance");
+    let root_b = fixture.path().join("GameB/Mods");
+    let inst_b = fixture.path().join("GameB/Instance");
+    let inst_b_new = fixture.path().join("GameB/NewInstance");
+    let root_c = fixture.path().join("GameC/Mods");
+    let inst_c = fixture.path().join("GameC/Instance");
+    for dir in [
+        &root_a,
+        &inst_a,
+        &root_b,
+        &inst_b,
+        &inst_b_new,
+        &root_c,
+        &inst_c,
+    ] {
+        fs::create_dir_all(dir).expect("create test dirs");
+    }
+
+    let state = WatcherState::new();
+    for (id, root, inst) in [
+        ("game-a", &root_a, &inst_a),
+        ("game-b", &root_b, &inst_b),
+        ("game-c", &root_c, &inst_c),
+    ] {
+        let rt_cfg = inst.join("d3dx.ini");
+        let session = state.prepare_session_with_runtime_config(root, Some(&rt_cfg));
+        let (watcher, receiver) = super::watch_mod_directory_with_runtime_config(
+            root,
+            Some(&rt_cfg),
+            state.suppressor.clone(),
+            session.clone(),
+        )
+        .expect("start watcher");
+        state.install_inactive_watcher(
+            id.to_string(),
+            root,
+            Some(&rt_cfg),
+            session,
+            watcher,
+            receiver,
+        );
+    }
+
+    let retained_games = vec![
+        crate::modules::settings::api::config::GameConfig {
+            id: "game-a".to_string(),
+            name: "A".to_string(),
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
+            instance_path: inst_a.clone(),
+            mod_path: root_a.clone(),
+            ready_to_move_path: None,
+            launch_mode: crate::modules::games::api::domain::models::LaunchMode::Standalone,
+            game_exe: None,
+            loader_exe: None,
+            xxmi_launcher_exe: None,
+            launch_args: None,
+            warnings: Vec::new(),
+            pre_launch: None,
+        },
+        crate::modules::settings::api::config::GameConfig {
+            id: "game-b".to_string(),
+            name: "B".to_string(),
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
+            instance_path: inst_b_new,
+            mod_path: root_b.clone(),
+            ready_to_move_path: None,
+            launch_mode: crate::modules::games::api::domain::models::LaunchMode::Standalone,
+            game_exe: None,
+            loader_exe: None,
+            xxmi_launcher_exe: None,
+            launch_args: None,
+            warnings: Vec::new(),
+            pre_launch: None,
+        },
+    ];
+
+    assert_eq!(state.prune_inactive_watchers(&retained_games), 2);
+    assert!(state
+        .inactive_session_for_coverage("game-a", &root_a, Some(&inst_a.join("d3dx.ini")))
+        .is_some());
+    assert!(state
+        .inactive_session_for_coverage("game-b", &root_b, Some(&inst_b.join("d3dx.ini")))
+        .is_none());
+    assert!(state
+        .inactive_session_for_coverage("game-c", &root_c, Some(&inst_c.join("d3dx.ini")))
+        .is_none());
+}
+
+#[test]
+fn suppressor_ancestor_lookup_matches_children_without_false_sibling_hits() {
+    let suppressor = Arc::new(WatcherSuppressor::new(false));
+    let _guard = suppressor.suppress_paths([r"E:\Mods\Alice\Blue"]);
+    assert!(suppressor.is_path_suppressed(Path::new(r"E:\Mods\Alice\Blue")));
+    assert!(suppressor.is_path_suppressed(Path::new(r"\\?\e:\mods\alice\DISABLED Blue\info.json")));
+    assert!(!suppressor.is_path_suppressed(Path::new(r"E:\Mods\Alice\BlueV2\info.json")));
+    assert!(!suppressor.is_path_suppressed(Path::new(r"E:\Mods\Alice")));
+}

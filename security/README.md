@@ -30,16 +30,18 @@ dependency fix. Existing notices remain visible in the raw audit and decision lo
 - `fxhash`, `paste` and Unicode tables retain explicitly accepted, temporary
   maintenance risk through selectors, Specta and URLPattern. Follow up with the
   owning upstream; unrelated new vulnerabilities are not accepted.
-- Production ZIP reading uses `compress-tools` (statically linked `libarchive`)
-  paired with `modules/library/application/mods/archive/zip_metadata.rs` for
-  flag-aware CP437/UTF-8 Central Directory names and pre-decompression quotas.
-  `zip` is no longer in `[dependencies]` (retained only as `zip 9` in
-  `[dev-dependencies]` for test fixture generation), clearing all `zip` RustSec
-  advisories. Mod extraction rejects links, unsafe entry types, path traversal,
-  and collisions, and uses bounded copying with no-overwrite creation. Catalog
-  extraction accepts bounded metadata/avatar entries, not arbitrary archive
-  destinations. The updater disables its legacy ZIP feature and retains
-  signature-verified raw MSI/NSIS support. Do not re-enable ZIP updater assets.
+- Production mod and catalog ZIP reading uses `compress-tools` (statically
+  linked `libarchive`) paired with
+  `modules/library/application/mods/archive/zip_metadata.rs` for flag-aware
+  CP437/UTF-8 Central Directory names and pre-decompression quotas. `zip 9`
+  remains in `[dependencies]` in `src-tauri/Cargo.toml` for preset diffing,
+  cold-storage archive writing, and export packaging (`preset_diff.rs`,
+  `cold_storage/archive.rs`, `export/mod.rs`) as well as test fixtures. Mod
+  extraction rejects links, unsafe entry types, path traversal, and collisions,
+  and uses bounded copying with no-overwrite creation. Catalog extraction
+  accepts bounded metadata/avatar entries, not arbitrary archive destinations.
+  The updater disables its legacy ZIP feature and retains signature-verified
+  raw MSI/NSIS support. Do not re-enable ZIP updater assets.
 
 Existing archive tests cover flag-aware CP437/UTF-8 filenames
 (`staging_preserves_cp437_asset_names_that_also_form_valid_utf8`), traversal,
@@ -67,12 +69,21 @@ The 2026-12-13 audit remediation pass (`ARCH-02`, `ARCH-03`, `SEC-01`..`SEC-03`,
 window and source digest. Archive readers (`zip_reader.rs`), `tauri-plugin-updater`
 features (`rustls-tls` only), and extraction entry points did not change.
 
-The subsequent `zip 2.4.2` → `compress-tools` migration (`0014 #20`) removed
-`zip` from `[dependencies]`, routed mod and catalog ZIP extraction through
-`compress-tools` + `zip_metadata.rs` (preserving flag-aware CP437/UTF-8 parity),
-moved `zip 9` to `[dev-dependencies]`, removed all 6 `zip` exceptions, and
-renewed the source digest.
+The subsequent `zip 2.4.2` → `compress-tools` migration (`0014 #20`) routed mod
+and catalog ZIP extraction through `compress-tools` + `zip_metadata.rs`
+(preserving flag-aware CP437/UTF-8 parity), upgraded `zip` to `9` in
+`[dependencies]` (used by `preset_diff.rs`, `cold_storage/archive.rs`, and
+`export/mod.rs`), removed the 6 old `zip 2.4.2` exceptions, and renewed the
+source digest.
 
 References: [RustSec ignores](https://github.com/rustsec/rustsec/blob/main/cargo-audit/README.md#ignoring-advisories),
 [OpenVEX justifications](https://github.com/openvex/spec/blob/main/OPENVEX-SPEC.md#status-labels),
 [ZIP advisory](https://rustsec.org/advisories/RUSTSEC-2026-0368.html).
+
+## Pre-release AV verification
+
+Before publishing a draft GitHub Release:
+
+- Upload the draft `.msi` installer to VirusTotal to check for heuristic false positives.
+- If Microsoft Defender flags the `.msi`, submit it via [Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/filesubmission) (_Software developer_ -> _Incorrectly detected as malware_) before publishing.
+- Confirm `SHA256SUMS.txt` is attached to the release and matches the uploaded `.msi`.

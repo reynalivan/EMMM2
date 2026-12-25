@@ -1,16 +1,16 @@
-# Epic 30: Privacy & Safe Mode (Lightweight View Filter)
+# Epic 30: Privacy & Safe Mode (Hybrid Runtime Isolation + UI View Mask)
 
-> **[2026-08-29] Architecture note:** The "Dual Corridor Handoff" design (physically disabling unsafe folders with the `DISABLED ` prefix) and PIN lock/boot guard **have been cancelled**. The architecture has been reworked into a much lighter design: Safe Mode now operates solely as a **View Filter (UI Masking)** and **Collection Tagging** (collections may contain unsafe tags/mods).
+> **[2026-12-14] Architecture note:** Safe Mode runs as a two-layer **Hybrid Runtime Isolation + UI Masking** architecture: toggling per-game runtime Safe Mode (`settings.safety.runtime_safe_mode_by_game[game_id]`) physically disables active unsafe/unclassified mods and checkpoints a restore snapshot (`safe_mode_restore`) via crash-resilient `tasks` execution (`prepare_safe_mode_transition` / `execute_safe_mode_transition`), while the frontend also masks/blurs ineligible cards and preview items (`is_safe = false` or `isHiddenByMask`). Legacy PIN gate and standalone `switch_corridor` remain removed.
 
 ## 1. Executive Summary
 
-- **Problem Statement**: Users manage mods with varying content sensitivity. Opening the app on stream or in public risks displaying NSFW thumbnails and names. A fast, trustworthy privacy layer is required to prevent accidental exposure in the UI.
-- **Proposed Solution**: A lightweight View Filter system backed by the `is_safe` flag on individual mods. Rather than physically disabling mods on the disk, the frontend simply hides or blurs out mods marked as unsafe (`is_safe = false`) when Safe Mode is active. Collections themselves can contain unsafe mods, and applying them simply operates on the database/disk normally, while the UI masks the unsafe items.
+- **Problem Statement**: Users manage mods with varying content sensitivity. Opening the app on stream or in public risks activating or displaying NSFW/unclassified mods and thumbnails.
+- **Proposed Solution**: Per-game runtime Safe Mode isolation backed by `is_safe` and `safety_source` classification plus immediate frontend privacy masking (`isHiddenByMask` / blur). Unclassified mods (`safety_source = 'unknown'` or empty/null) are treated as Safe-Mode-ineligible until explicitly classified safe (`manual`, `auto_tagged` safe, or preset rule).
 - **Success Criteria**:
-  - **View-Level Isolation**: When Safe Mode is ON, the Object List and Folder Grid either hide or blur unsafe items. The backend still returns the full dataset (as seen in `workspace_read_model` containing `contains_unsafe_mods`, `is_safe`, etc.), and the frontend applies the filter.
-  - **Collection Integration**: Collections can safely snapshot and restore loadouts containing unsafe mods without triggering a physical corridor wipe.
-  - **No Physical File Manipulation for Privacy**: Privacy toggles no longer cause massive disk I/O (renaming folders to `DISABLED `). Disk state remains untouched; only the UI presentation changes.
-  - **Auto-Tagging**: New imports containing restricted keywords are automatically tagged `is_safe = false` during the scan engine phase (via `services::scanner::sync::helpers::classify_safety`).
+  - **Runtime Isolation**: Entering Safe Mode disables active unsafe/unclassified mods and persists a `safe_mode_restore` snapshot. Exiting Safe Mode restores previously disabled unsafe mods only when their owning parent Object is still enabled (`live.object_states`).
+  - **Mutation & Breach Guards**: While runtime Safe Mode is enabled for a game, direct unsafe/unclassified enable toggles, `set_mod_safe(false)` / `bulk_set_safe(false)` on active mods, and unsafe/unclassified Randomizer candidates are blocked. External activation of ineligible mods triggers a `DiskReconcileWarningKind::SafeModeBreach` warning.
+  - **View-Level Masking**: When Safe Mode is active, `FolderCard` and `ObjectRowItem` mask/blur unsafe/unclassified thumbnails, backed by the UI shield button (`toggle_safe_mode`) in `TopBar` and `PrivacyTab` synchronized over `hotkey:notice` (`safe_mode_changed`).
+  - **Auto-Tagging**: New imports containing restricted keywords are tagged `is_safe = false` (`SAFETY_SOURCE_AUTO_TAGGED`) during scan/import.
 
 ---
 
@@ -62,6 +62,6 @@ As a user, I want to manually override the safety tag of a mod or object.
 
 ### Removed Mechanisms (Historical)
 
-- `switch_corridor` command and physical prefix renaming for Safe Mode.
-- Boot guard, UI PIN locking, and Crash Resiliency `tasks` (PENDING state).
-- Complex `active_collection_id` corridor handoffs.
+- Legacy `switch_corridor` command (replaced by `toggle_safe_mode` + `prepare_safe_mode_transition` / `execute_safe_mode_transition`).
+- Legacy UI PIN locking screen (`is_pinned` boot lock).
+- Legacy `is_safe_context` collection partitioning (Safe Mode filtering applies dynamically against `effective_target_tree_nodes` and `is_safe` + `safety_source`).

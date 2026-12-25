@@ -11,7 +11,7 @@ use crate::modules::automation::application::hotkeys::notice::{
 use crate::modules::reconciliation::api::disk_reconcile::types::{
     RuntimeSyncPhase, RuntimeSyncStatus,
 };
-use crate::modules::settings::application::config::{AppSettings, ConfigService};
+use crate::modules::settings::api::config::{AppSettings, ConfigService};
 use crate::modules::system::api::{focused_game_window, GameWindowGeometry};
 use crate::shared::errors::AppError;
 use crate::shared::sync::lock;
@@ -31,8 +31,10 @@ enum NativeHideOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NativeWindowLifecycle {
-    creation_token: String,
+    creation_token: u64,
+    expected_notice_id: Option<String>,
     ready: bool,
+    retiring: bool,
     ready_deadline: Instant,
 }
 
@@ -47,6 +49,7 @@ struct NoticeState {
 #[derive(Default)]
 pub struct HotkeyNoticeController {
     sequence: AtomicU64,
+    next_creation_token: AtomicU64,
     state: Mutex<NoticeState>,
 }
 
@@ -106,17 +109,25 @@ impl HotkeyNoticeController {
             return;
         }
 
-        let previous_shown = {
+        let (previous_shown, can_reuse_existing) = {
             let mut state = lock(&self.state);
             let previous = state.shown_id.clone();
             state.current = Some(notice.clone());
-            if let Some(lifecycle) = state.native_window.as_mut() {
-                if !lifecycle.ready {
-                    lifecycle.ready_deadline =
-                        Instant::now() + Duration::from_millis(HOTKEY_NOTICE_LIFETIME_MS);
+            let can_reuse = if let Some(lifecycle) = state.native_window.as_mut() {
+                if lifecycle.retiring {
+                    false
+                } else {
+                    if !lifecycle.ready {
+                        lifecycle.expected_notice_id = Some(notice.id.clone());
+                        lifecycle.ready_deadline =
+                            Instant::now() + Duration::from_millis(HOTKEY_NOTICE_LIFETIME_MS);
+                    }
+                    true
                 }
-            }
-            previous
+            } else {
+                false
+            };
+            (previous, can_reuse)
         };
         if let Some(id) = previous_shown {
             hide_window_if_token(app.clone(), id);
@@ -129,7 +140,7 @@ impl HotkeyNoticeController {
             return;
         }
 
-        if app.get_webview_window(NOTICE_WINDOW_LABEL).is_some() {
+        if app.get_webview_window(NOTICE_WINDOW_LABEL).is_some() && can_reuse_existing {
             if let Err(error) = app.emit_to(NOTICE_WINDOW_LABEL, NOTICE_EVENT, &notice) {
                 log::warn!("Could not emit hotkey notice to the native overlay: {error}");
             }
@@ -169,26 +180,51 @@ impl HotkeyNoticeController {
         lock(&self.state).shown_id.as_deref() == Some(id)
     }
 
-    fn begin_native_window_creation(&self) -> String {
-        let creation_token = uuid::Uuid::new_v4().to_string();
+    fn begin_native_window_creation(&self, expected_notice_id: String) -> u64 {
+        let creation_token = self.next_creation_token.fetch_add(1, Ordering::Relaxed) + 1;
         lock(&self.state).native_window = Some(NativeWindowLifecycle {
-            creation_token: creation_token.clone(),
+            creation_token,
+            expected_notice_id: Some(expected_notice_id),
             ready: false,
+            retiring: false,
             ready_deadline: Instant::now() + Duration::from_millis(HOTKEY_NOTICE_LIFETIME_MS),
         });
         creation_token
     }
 
-    fn mark_native_window_ready(&self) -> bool {
+    fn mark_native_window_ready(&self, notice_id: &str) -> bool {
         let mut state = lock(&self.state);
         let Some(lifecycle) = state.native_window.as_mut() else {
             return false;
         };
+        if lifecycle.retiring || lifecycle.expected_notice_id.as_deref() != Some(notice_id) {
+            return false;
+        }
         lifecycle.ready = true;
         true
     }
 
-    fn clear_native_window_if(&self, creation_token: &str) -> bool {
+    fn mark_native_window_retiring(&self, creation_token: u64) -> bool {
+        let mut state = lock(&self.state);
+        let Some(lifecycle) = state
+            .native_window
+            .as_mut()
+            .filter(|lifecycle| lifecycle.creation_token == creation_token)
+        else {
+            return false;
+        };
+        lifecycle.retiring = true;
+        true
+    }
+
+    fn is_active_ready_window(&self) -> bool {
+        lock(&self.state)
+            .native_window
+            .as_ref()
+            .is_some_and(|lifecycle| !lifecycle.retiring && lifecycle.ready)
+    }
+
+    fn clear_native_window_if(&self, creation_token: u64) -> bool {
         let mut state = lock(&self.state);
         let should_clear = state
             .native_window
@@ -200,7 +236,7 @@ impl HotkeyNoticeController {
         should_clear
     }
 
-    fn unready_window_deadline(&self, creation_token: &str) -> Option<Instant> {
+    fn unready_window_deadline(&self, creation_token: u64) -> Option<Instant> {
         lock(&self.state)
             .native_window
             .as_ref()
@@ -209,7 +245,7 @@ impl HotkeyNoticeController {
     }
 
     #[cfg(test)]
-    fn native_window_is_unready(&self, creation_token: &str) -> bool {
+    fn native_window_is_unready(&self, creation_token: u64) -> bool {
         self.unready_window_deadline(creation_token).is_some()
     }
 
@@ -351,12 +387,14 @@ fn create_notice_window(app: tauri::AppHandle, expected_id: String) {
             return;
         }
         if app.get_webview_window(NOTICE_WINDOW_LABEL).is_some() {
-            if let Err(error) = app.emit_to(NOTICE_WINDOW_LABEL, NOTICE_EVENT, &notice) {
-                log::warn!("Could not emit hotkey notice to existing native overlay: {error}");
+            if controller.is_active_ready_window() {
+                if let Err(error) = app.emit_to(NOTICE_WINDOW_LABEL, NOTICE_EVENT, &notice) {
+                    log::warn!("Could not emit hotkey notice to existing native overlay: {error}");
+                }
             }
             return;
         }
-        let creation_token = controller.begin_native_window_creation();
+        let creation_token = controller.begin_native_window_creation(notice.id.clone());
         let result = tauri::WebviewWindowBuilder::new(
             &app,
             NOTICE_WINDOW_LABEL,
@@ -386,9 +424,10 @@ fn create_notice_window(app: tauri::AppHandle, expected_id: String) {
                     );
                     match destroy_window_verified(&app, &window) {
                         Ok(()) => {
-                            controller.clear_native_window_if(&creation_token);
+                            controller.clear_native_window_if(creation_token);
                         }
                         Err(destroy_error) => {
+                            controller.mark_native_window_retiring(creation_token);
                             log::error!(
                                 "Could not destroy rejected native hotkey notice window: {destroy_error}; ownership is retained for retry"
                             );
@@ -405,7 +444,7 @@ fn create_notice_window(app: tauri::AppHandle, expected_id: String) {
                 }
             }
             Err(error) => {
-                controller.clear_native_window_if(&creation_token);
+                controller.clear_native_window_if(creation_token);
                 log::warn!("Could not create native hotkey notice window: {error}");
             }
         }
@@ -414,7 +453,7 @@ fn create_notice_window(app: tauri::AppHandle, expected_id: String) {
     }
 }
 
-fn start_readiness_watchdog(app: tauri::AppHandle, creation_token: String) {
+fn start_readiness_watchdog(app: tauri::AppHandle, creation_token: u64) {
     start_unready_window_retirement(
         app,
         creation_token,
@@ -425,7 +464,7 @@ fn start_readiness_watchdog(app: tauri::AppHandle, creation_token: String) {
 
 fn start_unready_window_retirement(
     app: tauri::AppHandle,
-    creation_token: String,
+    creation_token: u64,
     attempt: u8,
     delay: Duration,
 ) {
@@ -436,7 +475,7 @@ fn start_unready_window_retirement(
             let Some(controller) = app.try_state::<HotkeyNoticeController>() else {
                 return;
             };
-            let Some(deadline) = controller.unready_window_deadline(&creation_token) else {
+            let Some(deadline) = controller.unready_window_deadline(creation_token) else {
                 return;
             };
             let now = Instant::now();
@@ -449,13 +488,14 @@ fn start_unready_window_retirement(
                 );
                 return;
             }
+            controller.mark_native_window_retiring(creation_token);
             let Some(window) = app.get_webview_window(NOTICE_WINDOW_LABEL) else {
-                controller.clear_native_window_if(&creation_token);
+                controller.clear_native_window_if(creation_token);
                 return;
             };
             match destroy_window_verified(&app, &window) {
                 Ok(()) => {
-                    controller.clear_native_window_if(&creation_token);
+                    controller.clear_native_window_if(creation_token);
                 }
                 Err(error) => {
                     log::error!(
@@ -464,7 +504,7 @@ fn start_unready_window_retirement(
                     if attempt < MAX_HIDE_RETRIES {
                         start_unready_window_retirement(
                             app.clone(),
-                            creation_token.clone(),
+                            creation_token,
                             attempt + 1,
                             Duration::from_millis(100),
                         );
@@ -488,6 +528,7 @@ fn configure_nonactivating_window(window: &tauri::WebviewWindow) -> Result<(), A
         .map_err(|error| AppError::Internal(error.to_string()))?;
     let raw = hwnd.0 as windows_sys::Win32::Foundation::HWND;
     unsafe {
+        SetLastError(0);
         let styles = GetWindowLongPtrW(raw, GWL_EXSTYLE);
         let required = WS_EX_NOACTIVATE as isize | WS_EX_TRANSPARENT as isize;
         SetLastError(0);
@@ -790,9 +831,9 @@ pub fn hotkey_notice_ready(
     }
     native_notice_geometry(&settings, &notice)
         .ok_or_else(|| AppError::Validation("Hotkey notice cannot be shown now".to_string()))?;
-    if !controller.mark_native_window_ready() {
+    if !controller.mark_native_window_ready(&id) {
         return Err(AppError::Validation(
-            "Hotkey notice window does not have an active creation token".to_string(),
+            "Hotkey notice window does not match the active creation token".to_string(),
         ));
     }
     show_notice_window(app, notice);
@@ -809,11 +850,11 @@ mod tests {
     use crate::modules::automation::application::hotkeys::notice::{
         HotkeyActionOutcome, HotkeyNoticeKind,
     };
-    use crate::modules::games::domain::models::GameType;
+    use crate::modules::games::api::domain::models::GameType;
     use crate::modules::reconciliation::api::disk_reconcile::types::{
         RuntimeSyncPhase, RuntimeSyncReloadStatus, RuntimeSyncStatus,
     };
-    use crate::modules::settings::application::config::{AppSettings, GameConfig};
+    use crate::modules::settings::api::config::{AppSettings, GameConfig};
     use crate::shared::sync::lock;
     use std::path::PathBuf;
 
@@ -832,6 +873,7 @@ mod tests {
                 xxmi_launcher_exe: None,
                 launch_args: None,
                 warnings: Vec::new(),
+                pre_launch: None,
             }],
             active_game_id: Some("game".to_string()),
             ..Default::default()
@@ -991,25 +1033,27 @@ mod tests {
     #[test]
     fn unready_creation_can_expire_and_allow_the_next_creation() {
         let controller = HotkeyNoticeController::default();
-        let failed = controller.begin_native_window_creation();
-        assert!(controller.native_window_is_unready(&failed));
-        assert!(controller.clear_native_window_if(&failed));
+        let failed = controller.begin_native_window_creation("notice-1".to_string());
+        assert!(controller.native_window_is_unready(failed));
+        assert!(controller.clear_native_window_if(failed));
 
-        let successor = controller.begin_native_window_creation();
-        assert_ne!(successor, failed);
-        assert!(controller.mark_native_window_ready());
-        assert!(!controller.native_window_is_unready(&successor));
+        let successor = controller.begin_native_window_creation("notice-2".to_string());
+        assert!(successor > failed);
+        assert!(!controller.mark_native_window_ready("notice-1"));
+        assert!(controller.mark_native_window_ready("notice-2"));
+        assert!(!controller.native_window_is_unready(successor));
     }
 
     #[test]
     fn stale_creation_watchdog_cannot_close_a_ready_successor() {
         let controller = HotkeyNoticeController::default();
-        let stale = controller.begin_native_window_creation();
-        let successor = controller.begin_native_window_creation();
-        assert!(controller.mark_native_window_ready());
+        let stale = controller.begin_native_window_creation("notice-old".to_string());
+        let successor = controller.begin_native_window_creation("notice-new".to_string());
+        assert!(!controller.mark_native_window_ready("notice-old"));
+        assert!(controller.mark_native_window_ready("notice-new"));
 
-        assert!(!controller.native_window_is_unready(&stale));
-        assert!(!controller.native_window_is_unready(&successor));
+        assert!(!controller.native_window_is_unready(stale));
+        assert!(!controller.native_window_is_unready(successor));
     }
 
     #[test]

@@ -4,7 +4,7 @@ use super::{
     store_decision, store_match_suggestions, transition_item_status, CreateImportBatchRecord,
     NewImportItemRecord,
 };
-use crate::modules::catalog::application::match_engine::types::SourceInspection;
+use crate::modules::catalog::api::match_engine::types::SourceInspection;
 use crate::modules::ingestion::application::import_batch::payload_manifest::{
     PayloadManifest, PayloadManifestFile,
 };
@@ -36,7 +36,7 @@ async fn zero_score_specific_target_survives_analysis_and_refresh_without_auto_r
         &TestGameFixture {
             id: "specific-game",
             name: "Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Game",
             mods_path: Some("C:/Game/Mods"),
         },
@@ -152,7 +152,7 @@ async fn batch_and_items_round_trip_without_frontend_owned_scoring() {
         &TestGameFixture {
             id: "gimi",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },
@@ -198,7 +198,7 @@ async fn applying_analysis_result_is_atomic_and_invalidates_acknowledgment_once(
         &TestGameFixture {
             id: "gimi-analysis",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods/character"),
         },
@@ -381,7 +381,7 @@ async fn review_defaults_follow_destination_confidence_on_analysis_and_refresh()
         &TestGameFixture {
             id: "review-defaults",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },
@@ -502,7 +502,7 @@ async fn auto_matched_identity_uses_the_default_destination_without_overwriting_
         &TestGameFixture {
             id: "gimi",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },
@@ -613,7 +613,7 @@ async fn high_confidence_destination_defaults_to_proceed_when_identity_needs_rev
         &TestGameFixture {
             id: "gimi-high-destination",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },
@@ -708,7 +708,7 @@ async fn high_destination_defaults_on_refresh_but_package_review_remains_unselec
         &TestGameFixture {
             id: "gimi-review",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods/character"),
         },
@@ -847,7 +847,7 @@ async fn batch_commit_requires_review_marker_and_current_item_acknowledgment() {
         &TestGameFixture {
             id: "gimi",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },
@@ -922,7 +922,7 @@ async fn transition_is_compare_and_swap_and_rejects_stale_state() {
         &TestGameFixture {
             id: "gimi",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },
@@ -977,7 +977,7 @@ async fn replacing_a_decision_clears_stale_canonical_identity() {
         &TestGameFixture {
             id: "gimi",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },
@@ -1065,6 +1065,39 @@ async fn replacing_a_decision_clears_stale_canonical_identity() {
     assert_eq!(stored, (None, None));
 
     sqlx::query(
+        "UPDATE import_jobs
+         SET status = 'failed', result = 'target_conflict', error_msg = 'previous boom'
+         WHERE id = ?",
+    )
+    .bind("item-decision")
+    .execute(&context.pool)
+    .await
+    .unwrap();
+    assert!(store_decision(
+        &context.pool,
+        &SetImportItemDecisionInput {
+            item_id: "item-decision".to_string(),
+            decision: ImportDecision::Skip,
+            destination_object_id: None,
+            destination_path: None,
+            canonical_entry_key: None,
+            matched_alias: None,
+        },
+        0,
+        ConfidenceTier::NoMatch,
+        &ReviewGate::default(),
+    )
+    .await
+    .unwrap());
+    let skipped_state: (String, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT status, result, error_msg FROM import_jobs WHERE id = ?")
+            .bind("item-decision")
+            .fetch_one(&context.pool)
+            .await
+            .unwrap();
+    assert_eq!(skipped_state, ("skipped".to_string(), None, None));
+
+    sqlx::query(
         "UPDATE import_jobs SET match_entry_key = 'ayaka', match_alias_name = 'Ayaka',
          destination_object_id = 'object-ayaka', match_object_id = 'object-ayaka',
          destination_path = 'C:/Mods/Ayaka', placed_path = 'C:/Mods/Ayaka/old-name'
@@ -1098,7 +1131,7 @@ async fn refreshing_suggestions_invalidates_a_ready_decision() {
         &TestGameFixture {
             id: "gimi",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },
@@ -1185,7 +1218,7 @@ async fn successful_filesystem_rollback_restores_a_commit_item_to_ready() {
         &TestGameFixture {
             id: "gimi",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },
@@ -1250,7 +1283,7 @@ async fn interrupted_metadata_finalization_becomes_resumable_on_startup() {
         &TestGameFixture {
             id: "gimi",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },
@@ -1311,7 +1344,7 @@ async fn startup_recovers_analysis_completed_commits_and_pending_ready_to_move_a
         &TestGameFixture {
             id: "gimi",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },
@@ -1423,4 +1456,384 @@ async fn startup_recovers_analysis_completed_commits_and_pending_ready_to_move_a
     );
     assert_eq!(direct.items[0].status, ImportItemStatus::Partial);
     assert_eq!(direct.items[0].result.as_deref(), Some("archive_pending"));
+}
+
+#[tokio::test]
+async fn finish_batch_from_items_transitions_terminal_skipped_and_cancelled_batches() {
+    let context = init_test_db().await;
+    insert_test_game(
+        &context.pool,
+        &TestGameFixture {
+            id: "gimi",
+            name: "Genshin",
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
+            path: "C:/Games/Genshin",
+            mods_path: Some("C:/Games/Genshin/Mods"),
+        },
+    )
+    .await
+    .unwrap();
+
+    for (batch_id, statuses) in [
+        ("batch-done-skip", vec![("i1", "done"), ("i2", "skipped")]),
+        ("batch-all-skip", vec![("i3", "skipped")]),
+        (
+            "batch-all-cancel",
+            vec![("i4", "cancelled"), ("i5", "cancelled")],
+        ),
+        ("batch-partial", vec![("i6", "done"), ("i7", "failed")]),
+    ] {
+        let items = statuses
+            .iter()
+            .map(|(id, _)| NewImportItemRecord {
+                id: (*id).to_string(),
+                source_kind: ImportSourceKind::ReadyToMove,
+                source_path: format!("C:/Inbox/{id}"),
+                staging_path: None,
+                planned_name: format!("DISABLED {id}"),
+            })
+            .collect::<Vec<_>>();
+        create_batch(
+            &context.pool,
+            &CreateImportBatchRecord {
+                id: batch_id.to_string(),
+                game_id: "gimi".to_string(),
+                flow: ImportFlow::ReadyToMove,
+                target_mode: TargetMode::Auto,
+                target_object_id: None,
+                target_subpath: None,
+                source_archive_path: None,
+            },
+            &items,
+        )
+        .await
+        .unwrap();
+        for (item_id, status) in statuses {
+            sqlx::query("UPDATE import_jobs SET status = ? WHERE id = ?")
+                .bind(status)
+                .bind(item_id)
+                .execute(&context.pool)
+                .await
+                .unwrap();
+        }
+        super::finish_batch_from_items(&context.pool, batch_id)
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(
+        get_batch(&context.pool, "batch-done-skip")
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        crate::modules::ingestion::application::import_batch::types::ImportBatchStatus::Done
+    );
+    assert_eq!(
+        get_batch(&context.pool, "batch-all-skip")
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        crate::modules::ingestion::application::import_batch::types::ImportBatchStatus::Done
+    );
+    assert_eq!(
+        get_batch(&context.pool, "batch-all-cancel")
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        crate::modules::ingestion::application::import_batch::types::ImportBatchStatus::Cancelled
+    );
+    assert_eq!(
+        get_batch(&context.pool, "batch-partial")
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        crate::modules::ingestion::application::import_batch::types::ImportBatchStatus::Partial
+    );
+}
+
+#[tokio::test]
+async fn restore_item_after_rollback_handles_reconciling_and_rejects_done() {
+    let context = init_test_db().await;
+    insert_test_game(
+        &context.pool,
+        &TestGameFixture {
+            id: "gimi",
+            name: "Genshin",
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
+            path: "C:/Games/Genshin",
+            mods_path: Some("C:/Games/Genshin/Mods"),
+        },
+    )
+    .await
+    .unwrap();
+    create_batch(
+        &context.pool,
+        &CreateImportBatchRecord {
+            id: "batch-rb".to_string(),
+            game_id: "gimi".to_string(),
+            flow: ImportFlow::AutoImport,
+            target_mode: TargetMode::Auto,
+            target_object_id: None,
+            target_subpath: None,
+            source_archive_path: None,
+        },
+        &[
+            NewImportItemRecord {
+                id: "item-rec".to_string(),
+                source_kind: ImportSourceKind::Folder,
+                source_path: "C:/Inbox/ModA".to_string(),
+                staging_path: None,
+                planned_name: "DISABLED ModA".to_string(),
+            },
+            NewImportItemRecord {
+                id: "item-done".to_string(),
+                source_kind: ImportSourceKind::Folder,
+                source_path: "C:/Inbox/ModB".to_string(),
+                staging_path: None,
+                planned_name: "DISABLED ModB".to_string(),
+            },
+        ],
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE import_jobs SET status = 'reconciling', placed_path = 'C:/Placed' WHERE id = 'item-rec'")
+        .execute(&context.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE import_jobs SET status = 'done' WHERE id = 'item-done'")
+        .execute(&context.pool)
+        .await
+        .unwrap();
+
+    restore_item_after_rollback(&context.pool, "item-rec", "reconcile failed")
+        .await
+        .unwrap();
+    let batch = get_batch(&context.pool, "batch-rb").await.unwrap().unwrap();
+    assert_eq!(batch.items[0].status, ImportItemStatus::Ready);
+    assert_eq!(batch.items[0].error.as_deref(), Some("reconcile failed"));
+    let placed_path: Option<String> =
+        sqlx::query_scalar("SELECT placed_path FROM import_jobs WHERE id = 'item-rec'")
+            .fetch_one(&context.pool)
+            .await
+            .unwrap();
+    assert!(placed_path.is_none());
+
+    let missing = restore_item_after_rollback(&context.pool, "item-done", "should fail")
+        .await
+        .unwrap_err();
+    assert!(matches!(missing, sqlx::Error::RowNotFound));
+}
+
+#[tokio::test]
+async fn mod_inbox_queries_scope_game_handle_null_group_id_and_fetch_resumable() {
+    let context = init_test_db().await;
+    for id in ["gimi", "hsr"] {
+        insert_test_game(
+            &context.pool,
+            &TestGameFixture {
+                id,
+                name: id,
+                game_type: crate::modules::games::api::domain::models::GameType::Gimi,
+                path: &format!("C:/Games/{id}"),
+                mods_path: Some(&format!("C:/Games/{id}/Mods")),
+            },
+        )
+        .await
+        .unwrap();
+    }
+    create_batch(
+        &context.pool,
+        &CreateImportBatchRecord {
+            id: "b-gimi-old".to_string(),
+            game_id: "gimi".to_string(),
+            flow: ImportFlow::ReadyToMove,
+            target_mode: TargetMode::Auto,
+            target_object_id: None,
+            target_subpath: None,
+            source_archive_path: None,
+        },
+        &[NewImportItemRecord {
+            id: "j-gimi".to_string(),
+            source_kind: ImportSourceKind::ReadyToMove,
+            source_path: "C:/Inbox/Pack.zip".to_string(),
+            staging_path: None,
+            planned_name: "DISABLED Pack".to_string(),
+        }],
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE import_jobs
+         SET source_group_id = NULL, status = 'done', placed_path = 'C:/Games/gimi/Mods/Pack',
+             processed_source_path = 'C:/Inbox/Processed/Pack.zip', source_processed_at = CURRENT_TIMESTAMP
+         WHERE id = 'j-gimi'",
+    )
+    .execute(&context.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE import_batches SET status = 'done' WHERE id = 'b-gimi-old'")
+        .execute(&context.pool)
+        .await
+        .unwrap();
+
+    // Active HSR batch using same-case/mixed-case source path checks NOCASE & latest resumable
+    create_batch(
+        &context.pool,
+        &CreateImportBatchRecord {
+            id: "b-hsr-active".to_string(),
+            game_id: "hsr".to_string(),
+            flow: ImportFlow::ReadyToMove,
+            target_mode: TargetMode::Auto,
+            target_object_id: None,
+            target_subpath: None,
+            source_archive_path: None,
+        },
+        &[NewImportItemRecord {
+            id: "j-hsr".to_string(),
+            source_kind: ImportSourceKind::ReadyToMove,
+            source_path: "C:/Inbox/ActiveMod.zip".to_string(),
+            staging_path: None,
+            planned_name: "DISABLED ActiveMod".to_string(),
+        }],
+    )
+    .await
+    .unwrap();
+
+    assert!(super::get_latest_resumable_batch(&context.pool, "gimi")
+        .await
+        .unwrap()
+        .is_none());
+    let hsr_resumable = super::get_latest_resumable_batch(&context.pool, "hsr")
+        .await
+        .unwrap()
+        .expect("hsr should have active resumable batch");
+    assert_eq!(hsr_resumable.id, "b-hsr-active");
+
+    let active_matches = super::list_active_mod_inbox_sources_for_paths(
+        &context.pool,
+        "hsr",
+        &["c:/inbox/activemod.zip".to_string()],
+    )
+    .await
+    .unwrap();
+    assert_eq!(active_matches.len(), 1);
+    assert_eq!(active_matches[0].batch_id, "b-hsr-active");
+
+    // Cross-game delete does NOT affect gimi's row, while gimi delete marks NULL source_group_id row.
+    assert_eq!(
+        super::mark_mod_inbox_source_deleted(&context.pool, "hsr", "j-gimi")
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        super::mark_mod_inbox_source_deleted(&context.pool, "gimi", "j-gimi")
+            .await
+            .unwrap(),
+        1
+    );
+
+    let hsr_history = super::list_mod_inbox_history_rows(&context.pool, "hsr")
+        .await
+        .unwrap();
+    assert!(hsr_history.is_empty());
+    let gimi_history = super::list_mod_inbox_history_rows(&context.pool, "gimi")
+        .await
+        .unwrap();
+    assert_eq!(gimi_history.len(), 1);
+    assert_eq!(gimi_history[0].source_group_id, "j-gimi");
+    assert!(gimi_history[0].source_deleted_at.is_some());
+}
+
+#[tokio::test]
+async fn cancel_batch_rejects_partial_or_done_items_and_cancels_pending_batch() {
+    let context = init_test_db().await;
+    insert_test_game(
+        &context.pool,
+        &TestGameFixture {
+            id: "gimi",
+            name: "Genshin",
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
+            path: "C:/Games/Genshin",
+            mods_path: Some("C:/Games/Genshin/Mods"),
+        },
+    )
+    .await
+    .unwrap();
+
+    for (batch_id, item_id, status) in [
+        ("batch-with-partial", "job-partial", "partial"),
+        ("batch-with-done", "job-done", "done"),
+    ] {
+        create_batch(
+            &context.pool,
+            &CreateImportBatchRecord {
+                id: batch_id.to_string(),
+                game_id: "gimi".to_string(),
+                flow: ImportFlow::AutoImport,
+                target_mode: TargetMode::Auto,
+                target_object_id: None,
+                target_subpath: None,
+                source_archive_path: None,
+            },
+            &[NewImportItemRecord {
+                id: item_id.to_string(),
+                source_kind: ImportSourceKind::Folder,
+                source_path: format!("C:/Inbox/{item_id}"),
+                staging_path: None,
+                planned_name: item_id.to_string(),
+            }],
+        )
+        .await
+        .unwrap();
+        sqlx::query("UPDATE import_jobs SET status = ? WHERE id = ?")
+            .bind(status)
+            .bind(item_id)
+            .execute(&context.pool)
+            .await
+            .unwrap();
+        assert!(!super::cancel_batch(&context.pool, batch_id).await.unwrap());
+        let batch = get_batch(&context.pool, batch_id).await.unwrap().unwrap();
+        assert_ne!(
+            batch.status,
+            crate::modules::ingestion::application::import_batch::types::ImportBatchStatus::Cancelled
+        );
+    }
+
+    create_batch(
+        &context.pool,
+        &CreateImportBatchRecord {
+            id: "batch-cancellable".to_string(),
+            game_id: "gimi".to_string(),
+            flow: ImportFlow::AutoImport,
+            target_mode: TargetMode::Auto,
+            target_object_id: None,
+            target_subpath: None,
+            source_archive_path: None,
+        },
+        &[NewImportItemRecord {
+            id: "job-cancellable".to_string(),
+            source_kind: ImportSourceKind::Folder,
+            source_path: "C:/Inbox/job-cancellable".to_string(),
+            staging_path: None,
+            planned_name: "job-cancellable".to_string(),
+        }],
+    )
+    .await
+    .unwrap();
+    assert!(super::cancel_batch(&context.pool, "batch-cancellable")
+        .await
+        .unwrap());
+    let cancelled = get_batch(&context.pool, "batch-cancellable")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        cancelled.status,
+        crate::modules::ingestion::application::import_batch::types::ImportBatchStatus::Cancelled
+    );
 }

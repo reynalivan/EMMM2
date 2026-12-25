@@ -245,7 +245,9 @@ export default function RenameConfirmationManager() {
                 )}
                 <label
                   className={`flex items-start gap-3 rounded-lg border border-base-content/10 p-3 has-[:checked]:border-info has-[:checked]:bg-info/5 ${
-                    selected.candidates_truncated ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
+                    selected.candidates_truncated
+                      ? 'cursor-not-allowed opacity-50'
+                      : 'cursor-pointer'
                   }`}
                 >
                   <input

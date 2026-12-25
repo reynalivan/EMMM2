@@ -4,6 +4,33 @@ import { formatCollectionReferenceImpact } from '@/features/workspace-runtime/@x
 import { toast } from '@/shared/ui/toast';
 
 const TOAST_SAMPLE_LIMIT = 2;
+const COALESCE_WINDOW_MS = 6_000;
+
+interface CoalescedExternalChange {
+  gameId: string;
+  at: number;
+  objectCount: number;
+  modCount: number;
+  objectNames: string[];
+  modNames: string[];
+  collectionImpact: string | null;
+}
+
+let pendingExternalChange: CoalescedExternalChange | null = null;
+
+export function resetExternalChangeToastState(): void {
+  pendingExternalChange = null;
+}
+
+function mergeUniqueNames(existing: string[], incoming: string[]): string[] {
+  const merged = [...existing];
+  for (const name of incoming) {
+    if (!merged.includes(name)) {
+      merged.push(name);
+    }
+  }
+  return merged;
+}
 
 function totalChangeCount(counts: {
   added: number;
@@ -23,7 +50,8 @@ function formatToastNames(names: string[]): string {
     return names.join(', ');
   }
 
-  return `${names.slice(0, TOAST_SAMPLE_LIMIT).join(', ')}, +${names.length - TOAST_SAMPLE_LIMIT} others`;
+  const remaining = names.length - TOAST_SAMPLE_LIMIT;
+  return `${names.slice(0, TOAST_SAMPLE_LIMIT).join(', ')}, ${i18next.t('common:watcher.toast.more_others', { count: remaining, defaultValue: `+${remaining} others` })}`;
 }
 
 export function maybeShowExternalChangeToast(result: DiskReconcileResult): void {
@@ -40,34 +68,72 @@ export function maybeShowExternalChangeToast(result: DiskReconcileResult): void 
 
   const objectCount = totalChangeCount(result.change_summary.object_changes);
   const modCount = totalChangeCount(result.change_summary.mod_changes);
-  const messages: string[] = [];
-
-  if (objectCount > 0) {
-    const names = formatToastNames(result.change_summary.object_sample_names);
-    messages.push(
-      names
-        ? i18next.t('common:watcher.toast.object_changes', { count: objectCount, names })
-        : i18next.t('common:watcher.toast.object_changes_detected', { count: objectCount }),
-    );
-  }
-
-  if (modCount > 0) {
-    const names = formatToastNames(result.change_summary.mod_sample_names);
-    messages.push(
-      names
-        ? i18next.t('common:watcher.toast.mod_changes', { count: modCount, names })
-        : i18next.t('common:watcher.toast.mod_changes_detected', { count: modCount }),
-    );
-  }
-
   const collectionImpactMessage = formatCollectionReferenceImpact(
     result.collection_reference_impact,
   );
-  if (collectionImpactMessage) {
-    messages.push(collectionImpactMessage);
+  const now = Date.now();
+  const canCoalesce =
+    pendingExternalChange !== null &&
+    pendingExternalChange.gameId === result.game_id &&
+    now - pendingExternalChange.at <= COALESCE_WINDOW_MS;
+  const accumulated: CoalescedExternalChange =
+    canCoalesce && pendingExternalChange
+      ? {
+          gameId: result.game_id,
+          at: now,
+          objectCount: pendingExternalChange.objectCount + objectCount,
+          modCount: pendingExternalChange.modCount + modCount,
+          objectNames: mergeUniqueNames(
+            pendingExternalChange.objectNames,
+            result.change_summary.object_sample_names,
+          ),
+          modNames: mergeUniqueNames(
+            pendingExternalChange.modNames,
+            result.change_summary.mod_sample_names,
+          ),
+          collectionImpact: collectionImpactMessage || pendingExternalChange.collectionImpact,
+        }
+      : {
+          gameId: result.game_id,
+          at: now,
+          objectCount,
+          modCount,
+          objectNames: [...result.change_summary.object_sample_names],
+          modNames: [...result.change_summary.mod_sample_names],
+          collectionImpact: collectionImpactMessage || null,
+        };
+  pendingExternalChange = accumulated;
+
+  const messages: string[] = [];
+
+  if (accumulated.objectCount > 0) {
+    const names = formatToastNames(accumulated.objectNames);
+    messages.push(
+      names
+        ? i18next.t('common:watcher.toast.object_changes', {
+            count: accumulated.objectCount,
+            names,
+          })
+        : i18next.t('common:watcher.toast.object_changes_detected', {
+            count: accumulated.objectCount,
+          }),
+    );
+  }
+
+  if (accumulated.modCount > 0) {
+    const names = formatToastNames(accumulated.modNames);
+    messages.push(
+      names
+        ? i18next.t('common:watcher.toast.mod_changes', { count: accumulated.modCount, names })
+        : i18next.t('common:watcher.toast.mod_changes_detected', { count: accumulated.modCount }),
+    );
+  }
+
+  if (accumulated.collectionImpact) {
+    messages.push(accumulated.collectionImpact);
   }
 
   if (messages.length > 0) {
-    toast.info(messages.join(' | '), 5000);
+    toast.upsert(`watcher-external-changes:${result.game_id}`, 'info', messages.join(' | '), 5000);
   }
 }

@@ -9,10 +9,10 @@ use crate::modules::collections::application::collection::ApplyCollectionRequest
 use crate::modules::collections::domain::collection::{
     ApplyResult, Collection, CollectionMod, CollectionObject,
 };
-use crate::modules::settings::application::config::AppSettings;
-use crate::modules::workspace::application::scanner::watcher::WatcherSuppressor;
-use crate::modules::workspace::domain::task::TaskStatus;
-use crate::modules::workspace::domain::workspace::WorkspacePathRewrite;
+use crate::modules::settings::api::config::AppSettings;
+use crate::modules::workspace::api::domain::task::TaskStatus;
+use crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite;
+use crate::modules::workspace::api::scanner::watcher::WatcherSuppressor;
 use crate::shared::errors::CollectionError;
 
 /// Context passed through all pipeline steps during a collection apply.
@@ -26,6 +26,10 @@ pub struct ApplyContext {
     pub settings: AppSettings,
     pub finalize_active_collection: bool,
     pub final_active_collection_id: Option<String>,
+    pub capture_last_changes: bool,
+    pub consume_draft_id: Option<String>,
+    pub task_id: Option<String>,
+    pub rollback_active_collection_id: Option<String>,
     pub mutation_started: bool,
     pub runtime_target_state:
         Option<crate::modules::collections::domain::collection::ProjectedCollectionState>,
@@ -92,6 +96,10 @@ impl ApplyContext {
             final_active_collection_id: request
                 .capture_last_changes
                 .then(|| request.collection_id.to_string()),
+            capture_last_changes: request.capture_last_changes,
+            consume_draft_id: None,
+            task_id: None,
+            rollback_active_collection_id: None,
             mutation_started: false,
             runtime_target_state: None,
             requested_target_state: None,
@@ -127,7 +135,7 @@ pub async fn execute(
     settle_normal_failure: bool,
     mutation_coordinator: Option<&crate::modules::mutation::coordinator::MutationCoordinator>,
 ) -> Result<ApplyResult, CollectionError> {
-    crate::modules::library::application::apply_progress::start(&ctx.game_id);
+    crate::modules::library::api::apply_progress::start(&ctx.game_id);
 
     match execute_inner(ctx, mutation_coordinator).await {
         Ok(result) => {
@@ -140,8 +148,19 @@ pub async fn execute(
             }
             if let Some(guard) = ctx.mutation_guard.take() {
                 let receipt_operation_id = guard.operation_id().map(str::to_string);
-                guard.mark_db_committed().map_err(mutation_error)?;
-                guard.commit().map_err(mutation_error)?;
+                let journal_result = (|| {
+                    guard.mark_db_committed()?;
+                    guard.commit()
+                })();
+                if let Err(error) = journal_result {
+                    let message = format!(
+                        "SQLite finalization already committed, but mutation journal completion failed (recovery can reconcile the journal): {error}"
+                    );
+                    log::error!("apply_pipeline: {message}");
+                    ctx.final_state_name = result.final_state_name.clone();
+                    finish_failed_apply(ctx);
+                    return Err(CollectionError::Io(message));
+                }
                 if let Some(operation_id) = receipt_operation_id {
                     if let Err(error) = crate::modules::mutation::api::delete_projection_receipt(
                         &ctx.pool,
@@ -153,7 +172,7 @@ pub async fn execute(
                     }
                 }
             }
-            crate::modules::library::application::apply_progress::finish(
+            crate::modules::library::api::apply_progress::finish(
                 &ctx.game_id,
                 result.final_state_name.clone(),
                 result.warnings.clone(),
@@ -206,6 +225,22 @@ async fn finalize_apply(
             .await?;
         }
         finalize_task_snapshot(ctx, &mut tx, task_id, expected_status).await?;
+        if let Some(draft_id) = ctx.consume_draft_id.as_deref() {
+            crate::modules::collections::api::collection::ensure_rollback_collection_is_unreferenced(
+                &mut tx, draft_id,
+            )
+            .await
+            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+            crate::modules::collections::adapters::sqlite::runtime::clear_draft_tx(
+                &mut tx,
+                &ctx.game_id,
+            )
+            .await
+            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+            crate::modules::collections::adapters::sqlite::delete_tx(&mut tx, draft_id)
+                .await
+                .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+        }
         if let Some(receipt) = &receipt {
             crate::modules::mutation::api::insert_projection_receipt_tx(&mut tx, receipt).await?;
         }
@@ -235,7 +270,7 @@ async fn finalize_task_snapshot(
     if ctx.defer_task_completion {
         return Ok(());
     }
-    let completed = crate::modules::workspace::adapters::sqlite::task::compare_and_set_status_tx(
+    let completed = crate::modules::workspace::api::sqlite::task::compare_and_set_status_tx(
         conn,
         task_id,
         expected,
@@ -267,7 +302,7 @@ async fn settle_normal_apply_failure(ctx: &ApplyContext, task_id: &str, finaliza
     } else {
         TaskStatus::Failed
     };
-    if let Err(error) = crate::modules::workspace::adapters::sqlite::task::compare_and_set_status(
+    if let Err(error) = crate::modules::workspace::api::sqlite::task::compare_and_set_status(
         &ctx.pool,
         task_id,
         TaskStatus::Running,
@@ -280,7 +315,7 @@ async fn settle_normal_apply_failure(ctx: &ApplyContext, task_id: &str, finaliza
 }
 
 fn finish_failed_apply(ctx: &ApplyContext) {
-    crate::modules::library::application::apply_progress::finish(
+    crate::modules::library::api::apply_progress::finish(
         &ctx.game_id,
         ctx.final_state_name.clone(),
         ctx.warnings.clone(),
@@ -292,13 +327,7 @@ async fn execute_inner(
     ctx: &mut ApplyContext,
     mutation_coordinator: Option<&crate::modules::mutation::coordinator::MutationCoordinator>,
 ) -> Result<ApplyResult, CollectionError> {
-    crate::modules::library::application::apply_progress::update(
-        &ctx.game_id,
-        "preparing",
-        0,
-        0,
-        None,
-    );
+    crate::modules::library::api::apply_progress::update(&ctx.game_id, "preparing", 0, 0, None);
     if !ctx.mods_path.exists() || !ctx.mods_path.is_dir() {
         return Err(CollectionError::RuntimeState(
             crate::shared::errors::RuntimeStateError::NoModsPath {
@@ -315,20 +344,32 @@ async fn execute_inner(
         super::steps::validate_collection::validate(ctx).await?;
     }
 
-    crate::modules::library::application::apply_progress::update(
-        &ctx.game_id,
-        "diffing",
-        0,
-        0,
-        None,
-    );
+    crate::modules::library::api::apply_progress::update(&ctx.game_id, "diffing", 0, 0, None);
     super::steps::resolve_target::resolve(ctx).await?;
 
     super::steps::validate_paths::validate(ctx).await?;
-    crate::modules::library::application::apply_progress::set_warnings(
-        &ctx.game_id,
-        ctx.warnings.clone(),
-    );
+    if ctx.capture_last_changes {
+        if let Some(task_id) = ctx.task_id.as_deref() {
+            let captured_draft_id =
+                crate::modules::collections::api::collection::capture_last_changes_if_needed(
+                    &ctx.pool,
+                    &ctx.game_id,
+                )
+                .await?;
+            if let Some(draft_id) = captured_draft_id {
+                crate::modules::workspace::api::sqlite::task::update_rollback_intent(
+                    &ctx.pool,
+                    task_id,
+                    Some(draft_id.as_str()),
+                    ctx.rollback_active_collection_id.as_deref(),
+                    TaskStatus::Running,
+                )
+                .await
+                .map_err(|error| CollectionError::Db(error.to_string()))?;
+            }
+        }
+    }
+    crate::modules::library::api::apply_progress::set_warnings(&ctx.game_id, ctx.warnings.clone());
 
     super::steps::resolve_current_state::resolve(ctx).await?;
     super::steps::resolve_current_state::compute_diff(ctx);
@@ -363,7 +404,7 @@ async fn execute_inner(
         .validate(&ctx.mods_path)
         .map_err(mutation_error)?;
 
-    crate::modules::library::application::apply_progress::update(
+    crate::modules::library::api::apply_progress::update(
         &ctx.game_id,
         "renaming",
         0,
@@ -380,7 +421,7 @@ async fn execute_inner(
         ));
     }
 
-    crate::modules::library::application::apply_progress::update(
+    crate::modules::library::api::apply_progress::update(
         &ctx.game_id,
         "verifying",
         ctx.mods_enabled + ctx.mods_disabled,

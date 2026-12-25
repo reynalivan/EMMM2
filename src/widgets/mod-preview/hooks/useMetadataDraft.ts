@@ -6,7 +6,6 @@ import { toast } from '@/shared/ui/toast';
 export interface MetadataDraftValues {
   actual_name: string;
   author: string;
-  version: string;
   description: string;
 }
 
@@ -45,7 +44,6 @@ interface MetadataSelection {
 const FIELD_LABELS: Record<keyof MetadataDraftValues, string> = {
   actual_name: 'Title',
   author: 'Author',
-  version: 'Version',
   description: 'Description',
 };
 
@@ -54,7 +52,6 @@ const FIELD_KEYS = Object.keys(FIELD_LABELS) as Array<keyof MetadataDraftValues>
 const EMPTY_DRAFT: MetadataDraftValues = {
   actual_name: '',
   author: '',
-  version: '',
   description: '',
 };
 
@@ -82,20 +79,24 @@ export function useMetadataDraft({
     revision: 0,
     save: null,
   });
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeSavePromiseRef = useRef<{
+    values: MetadataDraftValues;
+    revision: number;
+    promise: Promise<boolean>;
+  } | null>(null);
 
   const sourceTitle = source?.actual_name ?? fallbackTitle;
   const sourceAuthor = source?.author ?? 'Unknown';
-  const sourceVersion = source?.version ?? '1.0';
   const sourceDescription = source?.description ?? '';
 
   const sourceValues = useMemo<MetadataDraftValues>(
     () => ({
       actual_name: sourceTitle,
       author: sourceAuthor,
-      version: sourceVersion,
       description: sourceDescription,
     }),
-    [sourceAuthor, sourceDescription, sourceTitle, sourceVersion],
+    [sourceAuthor, sourceDescription, sourceTitle],
   );
 
   useEffect(() => {
@@ -166,6 +167,10 @@ export function useMetadataDraft({
   }, [draft, metadataDirty, synced]);
 
   const saveMetadata = useCallback(async (): Promise<boolean> => {
+    if (autoSaveTimerRef.current !== null) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
     if (!activePath || !metadataDirty) {
       return true;
     }
@@ -182,37 +187,60 @@ export function useMetadataDraft({
       selection.filesystemIdentity !== filesystemIdentity
     )
       return false;
+
+    const currentInFlight = activeSavePromiseRef.current;
+    if (
+      currentInFlight &&
+      currentInFlight.revision === selection.revision &&
+      FIELD_KEYS.every((key) => currentInFlight.values[key] === draft[key])
+    ) {
+      return currentInFlight.promise;
+    }
+
     const attempt = { values: draft, revision: selection.revision };
     selection.save = attempt;
-    try {
-      const saved = await onSave(activePath, draft);
-      if (
-        selectionRef.current !== selection ||
-        selection.save !== attempt ||
-        selection.revision !== attempt.revision
-      )
+    const entry = {
+      values: draft,
+      revision: selection.revision,
+      promise: Promise.resolve(false),
+    };
+    const run = (async (): Promise<boolean> => {
+      try {
+        const saved = await onSave(activePath, draft);
+        if (
+          selectionRef.current !== selection ||
+          selection.save !== attempt ||
+          selection.revision !== attempt.revision
+        )
+          return false;
+        setState((previous) => {
+          const merged = { ...previous.draft };
+          for (const key of FIELD_KEYS) {
+            if (previous.draft[key] === attempt.values[key]) merged[key] = saved[key];
+          }
+          return { ...previous, draft: merged, synced: saved };
+        });
+        return true;
+      } catch (error) {
+        if (
+          selectionRef.current !== selection ||
+          selection.save !== attempt ||
+          selection.revision !== attempt.revision
+        )
+          return false;
+        toast.error(t('preview:metadata.save_error', { error: formatAppError(error) }));
         return false;
-      setState((previous) => {
-        const merged = { ...previous.draft };
-        for (const key of FIELD_KEYS) {
-          if (previous.draft[key] === attempt.values[key]) merged[key] = saved[key];
+      } finally {
+        if (selection.save === attempt && selection.revision === attempt.revision)
+          selection.save = null;
+        if (activeSavePromiseRef.current === entry) {
+          activeSavePromiseRef.current = null;
         }
-        return { ...previous, draft: merged, synced: saved };
-      });
-      return true;
-    } catch (error) {
-      if (
-        selectionRef.current !== selection ||
-        selection.save !== attempt ||
-        selection.revision !== attempt.revision
-      )
-        return false;
-      toast.error(t('preview:metadata.save_error', { error: formatAppError(error) }));
-      return false;
-    } finally {
-      if (selection.save === attempt && selection.revision === attempt.revision)
-        selection.save = null;
-    }
+      }
+    })();
+    entry.promise = run;
+    activeSavePromiseRef.current = entry;
+    return run;
   }, [activePath, gameId, filesystemIdentity, draft, metadataDirty, onSave, t]);
 
   // Auto-save with long debounce
@@ -227,10 +255,17 @@ export function useMetadataDraft({
     }
 
     const timer = setTimeout(() => {
+      autoSaveTimerRef.current = null;
       void saveMetadata();
     }, 2500); // 2.5 seconds duration to allow reverting back
+    autoSaveTimerRef.current = timer;
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      if (autoSaveTimerRef.current === timer) {
+        autoSaveTimerRef.current = null;
+      }
+    };
   }, [activePath, draft.actual_name, metadataDirty, saveMetadata]);
 
   const discardMetadata = useCallback(() => {
@@ -243,8 +278,6 @@ export function useMetadataDraft({
         setState((prev) => ({ ...prev, draft: { ...prev.draft, actual_name: value } })),
       setAuthorDraft: (value: string) =>
         setState((prev) => ({ ...prev, draft: { ...prev.draft, author: value } })),
-      setVersionDraft: (value: string) =>
-        setState((prev) => ({ ...prev, draft: { ...prev.draft, version: value } })),
       setDescriptionDraft: (value: string) =>
         setState((prev) => ({ ...prev, draft: { ...prev.draft, description: value } })),
       setMetadataEditing: (value: boolean) => setState((prev) => ({ ...prev, isEditing: value })),
@@ -255,7 +288,6 @@ export function useMetadataDraft({
   return {
     titleDraft: draft.actual_name,
     authorDraft: draft.author,
-    versionDraft: draft.version,
     descriptionDraft: draft.description,
     ...setters,
     isMetadataEditing: isEditing,

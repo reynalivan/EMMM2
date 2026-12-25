@@ -47,6 +47,7 @@ export default function PreviewPanelContextMenu({
     onToggleSafe: () => onToggleSafe(folder),
     onOpenMoveDialog,
     onOpenExplorer: contextActions.openExplorer,
+    onOpenCodeEditor: contextActions.openCodeEditor,
     onPasteThumbnail: contextActions.pasteThumbnailFromClipboard,
     onImportThumbnail: contextActions.importThumbnail,
   });

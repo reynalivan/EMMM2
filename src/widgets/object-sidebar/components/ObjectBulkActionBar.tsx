@@ -62,7 +62,6 @@ export default function ObjectBulkActionBar({
         more: t('bulk.more_actions'),
       }}
       iconActions={[
-        { icon: Trash2, label: t('bulk.delete_selected'), onClick: onDelete },
         { icon: Pin, label: t('bulk.pin_selected'), onClick: () => onPin(true) },
         { icon: Star, label: t('bulk.favorite'), onClick: () => onFavorite(true) },
       ]}
@@ -88,6 +87,12 @@ export default function ObjectBulkActionBar({
           icon: Tags,
           label: t('bulk.remove_tags'),
           onClick: onRemoveTags,
+        },
+        {
+          icon: Trash2,
+          label: t('bulk.delete_selected'),
+          onClick: onDelete,
+          dividerBefore: true,
         },
       ]}
     />

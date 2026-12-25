@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::modules::collections::domain::collection::CollectionReferenceImpact;
+use crate::modules::collections::api::domain::collection::CollectionReferenceImpact;
 use crate::modules::reconciliation::application::disk_reconcile::change_summary::ChangeSummaryBuilder;
 use crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcilePathUpdate;
 

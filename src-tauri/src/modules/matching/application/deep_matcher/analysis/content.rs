@@ -31,16 +31,47 @@ pub use tokenizer::{
 /// Returns lowercase 8-hex strings only. Invalid tokens ignored.
 ///
 /// # Covers: Task 6 - Hash Extraction
+fn is_shader_override_section(section_name: &str) -> bool {
+    section_name
+        .trim()
+        .get(..14)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("shaderoverride"))
+}
+
+fn strip_ini_inline_comment(value: &str) -> &str {
+    let cutoff = value.find([';', '#']).unwrap_or(value.len());
+    value[..cutoff].trim()
+}
+
 pub fn extract_hashes_from_ini_text(text: &str) -> Vec<String> {
     let mut hashes = Vec::new();
+    let mut in_shader_override = false;
 
     for line in text.lines() {
         let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with(';')
+            || trimmed.starts_with('#')
+            || trimmed.starts_with("//")
+        {
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix('[') {
+            if let Some(header) = rest.split(']').next() {
+                in_shader_override = is_shader_override_section(header);
+                continue;
+            }
+        }
+
+        if in_shader_override {
+            continue;
+        }
 
         // Split on '=' to separate key and value. No pre-filter on the whole
         // line: it would allocate a lowercased copy of every line in the file
         // to answer a question the key check below answers exactly.
-        let Some((key, value)) = trimmed.split_once('=') else {
+        let Some((key, raw_value)) = trimmed.split_once('=') else {
             continue;
         };
 
@@ -48,52 +79,29 @@ pub fn extract_hashes_from_ini_text(text: &str) -> Vec<String> {
             continue;
         }
 
-        let value = value.trim();
+        let value = strip_ini_inline_comment(raw_value);
         if value.is_empty() {
             continue;
         }
 
-        // Normalize and validate hash
-        if let Some(normalized) = normalize_hash(value) {
+        // Normalize and validate single or comma-separated hashes
+        if let Some(normalized) = super::indexes::normalize_hash(value) {
             hashes.push(normalized);
+        } else if value.contains(',') {
+            for part in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(normalized) = super::indexes::normalize_hash(part) {
+                    hashes.push(normalized);
+                }
+            }
         }
     }
 
     hashes
 }
 
-/// Normalize a hash value to lowercase 8-hex.
-///
-/// Handles:
-/// - Strip `0x` prefix
-/// - Trim leading zeros (16-hex -> last 8)
-/// - Validate hex characters
+#[cfg(test)]
 fn normalize_hash(raw: &str) -> Option<String> {
-    let mut value = raw.trim().to_string();
-
-    // Remove `0x` or `0X` prefix
-    if value.len() > 2 && value.to_lowercase().starts_with("0x") {
-        value = value[2..].to_string();
-    }
-
-    // If 16-hex (32 chars), take last 8
-    if value.len() == 16 {
-        value = value[8..].to_string();
-    }
-
-    // Validate: must be exactly 8 hex digits
-    if value.len() != 8 {
-        return None;
-    }
-
-    let lower = value.to_lowercase();
-
-    // Check all chars are valid hex
-    if !lower.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-
-    Some(lower)
+    super::indexes::normalize_hash(raw)
 }
 
 /// Decode INI file content with UTF-8 first, then UTF-16 LE / lossy fallback.
@@ -116,8 +124,14 @@ pub(crate) fn decode_ini_content_with_cap(
 ) -> Result<String, ScannerError> {
     let bytes = match max_bytes {
         Some(cap) => {
-            let mut bytes = Vec::with_capacity(cap);
-            File::open(path)?.take(cap as u64).read_to_end(&mut bytes)?;
+            let file = File::open(path)?;
+            let reserve = file
+                .metadata()
+                .ok()
+                .map(|m| m.len().min(cap as u64) as usize)
+                .unwrap_or(0);
+            let mut bytes = Vec::with_capacity(reserve);
+            file.take(cap as u64).read_to_end(&mut bytes)?;
             bytes
         }
         None => std::fs::read(path)?,

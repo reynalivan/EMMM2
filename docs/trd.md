@@ -183,7 +183,7 @@ To ensure EMMM maintains stability across its hybrid architecture, the following
 
 - Framework: `vitest` + `@testing-library/react`
 - Scope: React component rendering, Zustand store logic, TanStack Query caching, and UI focus management (e.g., Virtualizer arrow navigation).
-- Mocks: `vi.mock('../../lib/bindings')` to mock the typed `commands` object (Specta-generated from `bindings.ts`). Raw `window.__TAURI_INTERNALS__` mocking is prohibited.
+- Mocks: `vi.mock('@/shared/api/tauri/bindings')` to mock the typed `commands` object (Specta-generated in `bindings.gen.ts`). Raw `window.__TAURI_INTERNALS__` mocking is prohibited.
 
 ### 7.3 Localization Verification
 

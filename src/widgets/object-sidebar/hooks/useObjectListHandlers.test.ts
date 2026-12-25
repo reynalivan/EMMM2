@@ -134,6 +134,7 @@ describe('useObjectListHandlers', () => {
         safe_mod_count: 0,
         unsafe_mod_count: 0,
         unclassified_mod_count: 0,
+        available_update_count: 0,
         tags: '[]',
         metadata: '{}',
         is_auto_sync: false,

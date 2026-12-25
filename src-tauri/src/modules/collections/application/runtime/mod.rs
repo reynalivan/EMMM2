@@ -1,11 +1,11 @@
 use sqlx::SqlitePool;
 
 use crate::modules::collections::adapters::sqlite as collection;
-use crate::modules::workspace::application::projected_state;
-use crate::modules::workspace::domain::runtime_state::{
+use crate::modules::workspace::api::domain::runtime_state::{
     CollectionRuntimeDescriptor, CollectionRuntimeSnapshot, LastChangesSnapshot, LastChangesSource,
     RuntimeCounts, RuntimeSafetySummary, RuntimeStatus,
 };
+use crate::modules::workspace::api::projected_state;
 use crate::shared::errors::RuntimeStateError;
 
 /// Read the compact global collection status from one SQLite snapshot.
@@ -126,35 +126,46 @@ pub async fn get_collection_runtime_state(
         )
         .await
         .map_err(RuntimeStateError::from)?;
-    let is_safe =
-        crate::modules::collections::application::collection::live_runtime_is_safe(pool, game_id)
-            .await
-            .map_err(RuntimeStateError::from)?;
-    let is_safety_classified = current_mods
+    let active_members: Vec<_> = current_mods
         .iter()
         .filter(|member| {
             crate::modules::collections::application::collection::is_mod_effectively_active(
                 &member.mod_path,
             )
         })
-        .all(|member| {
-            member.safety_source.as_deref().is_some_and(|source| {
-                source != crate::shared::safety_constants::SAFETY_SOURCE_UNKNOWN
-            })
-        });
-    let projected_state = projected_state::build_projected_state(
-        &current_mods,
-        &current_objects,
-        mods_path.as_deref(),
-    );
+        .collect();
+    let is_safe = active_members.iter().all(|member| member.is_safe);
+    let is_safety_classified = active_members.iter().all(|member| {
+        member
+            .safety_source
+            .as_deref()
+            .is_some_and(|source| source != crate::shared::safety_constants::SAFETY_SOURCE_UNKNOWN)
+    });
+    let projected_state = if mods_path.is_some() {
+        let mods_clone = current_mods.clone();
+        let objects_clone = current_objects.clone();
+        let mods_path_clone = mods_path.clone();
+        tokio::task::spawn_blocking(move || {
+            projected_state::build_projected_state(
+                &mods_clone,
+                &objects_clone,
+                mods_path_clone.as_deref(),
+            )
+        })
+        .await
+        .map_err(|error| RuntimeStateError::Db(error.to_string()))?
+    } else {
+        projected_state::build_projected_state(&current_mods, &current_objects, None)
+    };
     let current_tree_nodes = projected_state::build_live_active_preview_tree(&projected_state);
     let current_signature = projected_state::signature_for_projected_state(&projected_state);
-    let runtime = collection::runtime::get(pool, game_id).await?;
+    let mut tx = pool.begin().await?;
+    let runtime = collection::runtime::get_tx(&mut tx, game_id).await?;
     let active_collection = match runtime
         .as_ref()
         .and_then(|state| state.active_collection_id.as_deref())
     {
-        Some(id) => collection::get_by_id(pool, id).await?,
+        Some(id) => collection::get_by_id_tx(&mut tx, id).await?,
         None => None,
     }
     .filter(|collection| collection.game_id == game_id && !collection.is_draft);
@@ -174,18 +185,17 @@ pub async fn get_collection_runtime_state(
     };
     let missing_count = match active_collection.as_ref() {
         Some(collection) => {
-            crate::modules::collections::application::collection::load_projected_collection_state(
-                pool,
-                collection,
-                mods_path.as_deref(),
+            crate::modules::collections::application::collection::missing_collection_member_count_tx(
+                &mut tx,
+                game_id,
+                &collection.id,
             )
             .await
             .map_err(RuntimeStateError::from)?
-            .summary
-            .missing_root_count
         }
         None => 0,
     };
+    tx.commit().await?;
     let last_changes = if let Some(state) = runtime
         .as_ref()
         .filter(|state| state.draft_collection_id.is_some())

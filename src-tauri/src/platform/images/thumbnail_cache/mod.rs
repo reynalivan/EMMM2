@@ -24,8 +24,11 @@ static GEN_SEMAPHORE: Semaphore = Semaphore::const_new(4);
 /// How long an unused thumbnail is kept on disk before maintenance prunes it.
 pub const THUMBNAIL_RETENTION_DAYS: u64 = 30;
 
-/// TTL for L1 entries — skip mtime stat() calls within this window.
-const ENTRY_TTL_SECS: u64 = 60;
+/// TTL for L1 hit entries — skip re-crawl stats within this window.
+const ENTRY_TTL_SECS: u64 = 300;
+/// Short negative cache TTL so empty folders or corrupt/oversized images
+/// do not re-crawl/re-decode on every scroll mount.
+const NEGATIVE_ENTRY_TTL_SECS: u64 = 30;
 const MAX_RESOLVE_ATTEMPTS: usize = 3;
 
 /// How many resolved folders the in-memory L1 keeps before evicting.
@@ -35,11 +38,16 @@ type InFlightResult = Result<Option<String>, String>;
 
 static THUMBNAIL_CACHE: OnceLock<Mutex<ThumbnailCache>> = OnceLock::new();
 
+enum CachedOutcome {
+    Hit(PathBuf),
+    Negative,
+}
+
 struct CachedEntry {
-    webp_path: PathBuf,
+    outcome: CachedOutcome,
     cached_at: Instant,
     location: PathBuf,
-    source_location: PathBuf,
+    source_location: Option<PathBuf>,
 }
 
 struct ResolutionScope {
@@ -175,14 +183,14 @@ impl ThumbnailCache {
         let fast_path = path.clone();
         let (folder_key, fast_hit) = tokio::task::spawn_blocking(move || {
             let folder_key = Self::identity_key(&fast_path);
-            let hit = Self::folder_l1_path(fast_cache.borrow(), &folder_key);
+            let hit = Self::folder_l1_lookup(fast_cache.borrow(), &folder_key);
             (folder_key, hit)
         })
         .await?;
 
         if let Some(hit) = fast_hit {
-            debug!("[Thumbnail] L1 hit for {}", folder_path);
-            return Ok(Some(hit));
+            debug!("[Thumbnail] L1 lookup hit for {}", folder_path);
+            return Ok(hit);
         }
 
         // Singleflight: coalesce concurrent cold requests for the same folder_key.
@@ -220,8 +228,8 @@ impl ThumbnailCache {
             // Cancellation of the async waiter must not admit another decoder
             // while this blocking generation is still running.
             let _permit = permit;
-            if let Some(hit) = Self::folder_l1_path(blocking_cache.borrow(), &blocking_key) {
-                return Ok(Some(hit));
+            if let Some(hit) = Self::folder_l1_lookup(blocking_cache.borrow(), &blocking_key) {
+                return Ok(hit);
             }
             Self::resolve_cold(blocking_cache.borrow(), &path, &blocking_key)
         })
@@ -263,21 +271,34 @@ impl ThumbnailCache {
         ))
     }
 
-    /// Returns the cached `.webp` path when the L1 entry is still usable.
-    fn folder_l1_path(cache_state: &Mutex<Self>, folder_key: &str) -> Option<String> {
-        let fresh_path = {
+    /// Returns `Some(Some(path))` for valid hits, `Some(None)` for active negative cache,
+    /// or `None` for L1 miss.
+    fn folder_l1_lookup(cache_state: &Mutex<Self>, folder_key: &str) -> Option<Option<String>> {
+        let entry_state = {
             let mut cache = lock(cache_state);
             let entry = cache.folder_cache.get(folder_key)?;
-            (entry.cached_at.elapsed().as_secs() < ENTRY_TTL_SECS).then(|| entry.webp_path.clone())
+            match &entry.outcome {
+                CachedOutcome::Hit(path) => (entry.cached_at.elapsed().as_secs() < ENTRY_TTL_SECS)
+                    .then(|| Some(path.clone())),
+                CachedOutcome::Negative => {
+                    (entry.cached_at.elapsed().as_secs() < NEGATIVE_ENTRY_TTL_SECS).then_some(None)
+                }
+            }
         };
 
-        match fresh_path {
-            Some(path) if path.exists() => Some(path.to_string_lossy().to_string()),
+        match entry_state {
+            Some(Some(path)) if path.exists() => Some(Some(path.to_string_lossy().to_string())),
+            Some(None) => Some(None),
             _ => {
                 lock(cache_state).folder_cache.pop(folder_key);
                 None
             }
         }
+    }
+
+    #[cfg(test)]
+    fn folder_l1_path(cache_state: &Mutex<Self>, folder_key: &str) -> Option<String> {
+        Self::folder_l1_lookup(cache_state, folder_key).flatten()
     }
 
     fn resolve_cold(
@@ -300,14 +321,43 @@ impl ThumbnailCache {
         for _ in 0..MAX_RESOLVE_ATTEMPTS {
             let attempt = ResolutionAttempt::begin(cache_state, folder_path, folder_key);
             let Some(original) = find_thumbnail(folder_path) else {
+                let current_folder_key = Self::identity_key(folder_path);
+                let mut cache = lock(cache_state);
+                if attempt.is_current(&cache) && current_folder_key == folder_key {
+                    cache.folder_cache.put(
+                        folder_key.to_string(),
+                        CachedEntry {
+                            outcome: CachedOutcome::Negative,
+                            cached_at: Instant::now(),
+                            location: attempt.scope.location.clone(),
+                            source_location: None,
+                        },
+                    );
+                }
                 return Ok(None);
             };
-            let webp_path = generate(&original).map_err(|e| {
-                warn!("[Thumbnail] Generate failed for {:?}: {}", original, e);
-                e
-            })?;
-            let current_folder_key = Self::identity_key(folder_path);
             let source_location = Self::location_key(&original);
+            let webp_path = match generate(&original) {
+                Ok(path) => path,
+                Err(e) => {
+                    warn!("[Thumbnail] Generate failed for {:?}: {}", original, e);
+                    let current_folder_key = Self::identity_key(folder_path);
+                    let mut cache = lock(cache_state);
+                    if attempt.is_current(&cache) && current_folder_key == folder_key {
+                        cache.folder_cache.put(
+                            folder_key.to_string(),
+                            CachedEntry {
+                                outcome: CachedOutcome::Negative,
+                                cached_at: Instant::now(),
+                                location: attempt.scope.location.clone(),
+                                source_location: Some(source_location),
+                            },
+                        );
+                    }
+                    return Err(e);
+                }
+            };
+            let current_folder_key = Self::identity_key(folder_path);
             let mut cache = lock(cache_state);
             if !attempt.is_current(&cache) {
                 continue;
@@ -320,10 +370,10 @@ impl ThumbnailCache {
             cache.folder_cache.put(
                 folder_key.to_string(),
                 CachedEntry {
-                    webp_path: webp_path.clone(),
+                    outcome: CachedOutcome::Hit(webp_path.clone()),
                     cached_at: Instant::now(),
                     location: attempt.scope.location.clone(),
-                    source_location,
+                    source_location: Some(source_location),
                 },
             );
             return Ok(Some(webp_path.to_string_lossy().to_string()));
@@ -344,24 +394,51 @@ impl ThumbnailCache {
         let location = Self::location_key(path);
         let ancestor_keys = path.ancestors().map(Self::identity_key).collect::<Vec<_>>();
         let overlaps = |root: &Path| root.starts_with(&location) || location.starts_with(root);
-        let mut cache = lock(cache_state);
-        cache.pending_resolutions.retain(|pending| {
-            pending.upgrade().is_some_and(|scope| {
-                !ancestor_keys.contains(&scope.folder_key) && !overlaps(&scope.location)
-            })
-        });
-        let stale_keys = cache
-            .folder_cache
-            .iter()
-            .filter(|(key, entry)| {
-                ancestor_keys.contains(key)
-                    || overlaps(&entry.location)
-                    || overlaps(&entry.source_location)
-            })
-            .map(|(key, _)| key.clone())
-            .collect::<Vec<_>>();
-        for key in stale_keys {
-            cache.folder_cache.pop(&key);
+        let (stale_keys, candidate_orphans) = {
+            let mut cache = lock(cache_state);
+            cache.pending_resolutions.retain(|pending| {
+                pending.upgrade().is_some_and(|scope| {
+                    !ancestor_keys.contains(&scope.folder_key) && !overlaps(&scope.location)
+                })
+            });
+            let stale_keys = cache
+                .folder_cache
+                .iter()
+                .filter(|(key, entry)| {
+                    ancestor_keys.contains(key)
+                        || overlaps(&entry.location)
+                        || entry
+                            .source_location
+                            .as_ref()
+                            .is_some_and(|src| overlaps(src))
+                })
+                .map(|(key, _)| key.clone())
+                .collect::<Vec<_>>();
+            let mut evicted_webps = Vec::new();
+            for key in &stale_keys {
+                if let Some(entry) = cache.folder_cache.pop(key) {
+                    if let CachedOutcome::Hit(webp) = entry.outcome {
+                        evicted_webps.push(webp);
+                    }
+                }
+            }
+            let still_referenced: std::collections::HashSet<PathBuf> = cache
+                .folder_cache
+                .iter()
+                .filter_map(|(_, entry)| match &entry.outcome {
+                    CachedOutcome::Hit(webp) => Some(webp.clone()),
+                    CachedOutcome::Negative => None,
+                })
+                .collect();
+            let orphan_webps: Vec<PathBuf> = evicted_webps
+                .into_iter()
+                .filter(|webp| !still_referenced.contains(webp))
+                .collect();
+            (stale_keys.len(), orphan_webps)
+        };
+        let _ = stale_keys;
+        for webp in candidate_orphans {
+            let _ = fs::remove_file(webp);
         }
     }
 
@@ -393,19 +470,26 @@ impl ThumbnailCache {
     }
 }
 
+pub(crate) const THUMBNAIL_CACHE_REL_PATH: &[&str] = &["cache", "thumbnails"];
+
 #[cfg(not(test))]
 pub(crate) fn thumbnail_cache_dir(app_data_dir: &Path) -> PathBuf {
-    app_data_dir.join("cache").join("thumbnails")
+    THUMBNAIL_CACHE_REL_PATH
+        .iter()
+        .fold(app_data_dir.to_path_buf(), |path, segment| {
+            path.join(segment)
+        })
 }
 
 #[cfg(test)]
 pub(crate) fn thumbnail_cache_dir(app_data_dir: &Path) -> PathBuf {
     let key = ThumbnailCache::cache_key(&app_data_dir.to_string_lossy());
-    std::env::temp_dir()
-        .join("emmm-thumbnail-cache-tests")
-        .join(key)
-        .join("cache")
-        .join("thumbnails")
+    THUMBNAIL_CACHE_REL_PATH.iter().fold(
+        std::env::temp_dir()
+            .join("emmm-thumbnail-cache-tests")
+            .join(key),
+        |path, segment| path.join(segment),
+    )
 }
 
 #[cfg(test)]

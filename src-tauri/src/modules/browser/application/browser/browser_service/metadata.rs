@@ -49,6 +49,29 @@ pub async fn list_bookmarks(db: &SqlitePool) -> Result<Vec<BrowserBookmark>, Bro
     .await?)
 }
 
+const MAX_FAVICON_DATA_URI_CHARS: usize = 700_000;
+const MAX_SESSION_TAB_TITLE_CHARS: usize = 512;
+
+fn sanitize_favicon_data_uri(raw: Option<&str>) -> Option<&str> {
+    let value = raw?.trim();
+    if value.len() > MAX_FAVICON_DATA_URI_CHARS {
+        return None;
+    }
+    let lower = value.to_ascii_lowercase();
+    let allowed_prefix = [
+        "data:image/png;base64,",
+        "data:image/jpeg;base64,",
+        "data:image/jpg;base64,",
+        "data:image/webp;base64,",
+        "data:image/gif;base64,",
+        "data:image/x-icon;base64,",
+        "data:image/vnd.microsoft.icon;base64,",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix));
+    allowed_prefix.then_some(value)
+}
+
 pub async fn add_bookmark(
     db: &SqlitePool,
     url: &str,
@@ -59,11 +82,11 @@ pub async fn add_bookmark(
     let now = Utc::now().timestamp();
     let id = uuid::Uuid::new_v4().to_string();
     let title = title.unwrap_or_default().trim();
-    let favicon = favicon.filter(|value| value.starts_with("data:image/"));
+    let favicon = sanitize_favicon_data_uri(favicon);
     sqlx::query(
         "INSERT INTO browser_bookmarks (id, url, title, favicon, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(url) DO UPDATE SET title = excluded.title, favicon = excluded.favicon, updated_at = excluded.updated_at",
+         ON CONFLICT(url) DO UPDATE SET title = excluded.title, favicon = COALESCE(excluded.favicon, browser_bookmarks.favicon), updated_at = excluded.updated_at",
     )
     .bind(&id)
     .bind(&url)
@@ -152,7 +175,7 @@ pub async fn record_history(
         .and_then(|parsed| parsed.host_str().map(str::to_owned))
         .unwrap_or_default();
     let now = Utc::now().timestamp();
-    let favicon = favicon.filter(|value| value.starts_with("data:image/"));
+    let favicon = sanitize_favicon_data_uri(favicon);
     sqlx::query(
         "INSERT INTO browser_history (url, hostname, title, favicon, visit_count, last_visited_at)
          VALUES (?, ?, ?, ?, 1, ?)
@@ -238,22 +261,39 @@ pub async fn save_session_tabs(
             "Discover session supports at most 12 tabs".into(),
         ));
     }
+    let mut seen_positions = std::collections::HashSet::with_capacity(tabs.len());
+    let mut validated = Vec::with_capacity(tabs.len());
+    for tab in tabs {
+        if !seen_positions.insert(tab.position) {
+            return Err(BrowserError::InvalidSetting(format!(
+                "duplicate session tab position {}",
+                tab.position
+            )));
+        }
+        let url = canonical_http_url(&tab.url)?;
+        let title: String = tab
+            .title
+            .trim()
+            .chars()
+            .take(MAX_SESSION_TAB_TITLE_CHARS)
+            .collect();
+        validated.push((tab.position, url, title, tab.active));
+    }
     let mut transaction = db.begin().await?;
     sqlx::query("DELETE FROM browser_session_tabs WHERE game_id = ?")
         .bind(game_id)
         .execute(&mut *transaction)
         .await?;
     let now = Utc::now().timestamp();
-    for tab in tabs {
-        let url = canonical_http_url(&tab.url)?;
+    for (position, url, title, active) in validated {
         sqlx::query(
             "INSERT INTO browser_session_tabs (game_id, position, url, title, active, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
         )
         .bind(game_id)
-        .bind(tab.position)
+        .bind(position)
         .bind(url)
-        .bind(tab.title.trim())
-        .bind(tab.active)
+        .bind(title)
+        .bind(active)
         .bind(now)
         .execute(&mut *transaction)
         .await?;

@@ -105,6 +105,9 @@ pub(crate) fn map_workspace_node(
         contains_unsafe_mods: folder.contains_unsafe_mods,
         metadata: folder.metadata,
         category: folder.category,
+        thumbnail_crop: folder.thumbnail_crop,
+        target_skin: folder.target_skin,
+        target_skin_source: folder.target_skin_source,
         conflict_group_id: folder.conflict_group_id,
         conflict_state: folder.conflict_state,
         warnings: folder.warnings,
@@ -121,7 +124,8 @@ pub(crate) fn map_workspace_node(
         switch_reason,
         switch_policy_key,
         capabilities,
-        can_navigate: folder.node_type == NodeType::ContainerFolder.as_str(),
+        can_navigate: folder.node_type == NodeType::ContainerFolder.as_str()
+            || folder.node_type == NodeType::VariantContainer.as_str(),
     }
 }
 

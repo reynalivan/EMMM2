@@ -181,4 +181,25 @@ describe('FilterPanel Component', () => {
     fireEvent.click(clearBtn);
     expect(mockOnClearAll).toHaveBeenCalled();
   });
+
+  it('toggles Has Updates filter chip when callback is provided', () => {
+    const onHasUpdatesOnlyChange = vi.fn();
+    render(
+      <FilterPanel
+        filters={[]}
+        activeFilters={{}}
+        onFilterChange={mockOnFilterChange}
+        onClearAll={mockOnClearAll}
+        statusFilter="all"
+        onStatusFilterChange={vi.fn()}
+        hasUpdatesOnly={false}
+        onHasUpdatesOnlyChange={onHasUpdatesOnlyChange}
+        {...defaultCategorySortProps}
+      />,
+    );
+
+    const chip = screen.getByRole('button', { name: 'Has Updates' });
+    fireEvent.click(chip);
+    expect(onHasUpdatesOnlyChange).toHaveBeenCalledWith(true);
+  });
 });

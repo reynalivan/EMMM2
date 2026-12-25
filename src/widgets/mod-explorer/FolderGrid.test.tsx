@@ -8,7 +8,19 @@ import type { ReactNode } from 'react';
 // Mock the hook!
 const mockUseFolderGrid = vi.fn();
 vi.mock('./hooks/useFolderGrid', () => ({
-  useFolderGrid: () => mockUseFolderGrid(),
+  useFolderGrid: (
+    _dropTargetRef: unknown,
+    displayFilter?: (folders: ModFolder[], ancestorDisabledBy: string | null) => ModFolder[],
+  ) => {
+    const model = mockUseFolderGrid();
+    const baseFolders = model.sortedFolders ?? [];
+    return {
+      ...model,
+      displayedFolders: displayFilter
+        ? displayFilter(baseFolders, model.ancestorDisabledBy ?? null)
+        : (model.displayedFolders ?? baseFolders),
+    };
+  },
 }));
 
 vi.mock('@/shared/ui/liquid', () => ({
@@ -36,6 +48,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 vi.mock('@/features/mod-runtime', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/features/mod-runtime')>()),
   useActiveConflicts: () => ({ data: [] }),
+  useIgnoredActiveModConflictGroupKeys: () => ({ data: [] }),
 }));
 
 vi.mock('@/entities/game', () => ({
@@ -84,7 +97,9 @@ vi.mock('./components/BulkProgressBar', () => ({
 }));
 
 vi.mock('./components/FolderGridFooter', () => ({
-  default: () => <div data-testid="folder-grid-footer" />,
+  default: ({ visibleCount }: { visibleCount: number }) => (
+    <div data-testid="folder-grid-footer">{visibleCount}</div>
+  ),
 }));
 
 const defaultHookReturn = {
@@ -101,6 +116,10 @@ const defaultHookReturn = {
   selfIsEnabled: false,
   selfReasons: [],
   isGridView: true,
+  isCompactView: false,
+  isCards3dView: false,
+  hoveredImageTargetPath: null,
+  handleDropCoverImageUrl: vi.fn(),
   isMobile: false,
   currentPath: [],
   explorerSearchQuery: '',
@@ -392,5 +411,74 @@ describe('FolderGrid', () => {
     });
     render(<FolderGrid />, { wrapper: createWrapper });
     expect(screen.getByText('DragOverlay')).toBeInTheDocument();
+  });
+
+  it('filters enabled mods excluding ancestor-disabled folders and syncs footer + empty state', () => {
+    mockUseFolderGrid.mockReturnValue({
+      ...defaultHookReturn,
+      sortedFolders: [
+        {
+          name: 'Enabled Mod',
+          path: '/Enabled',
+          is_directory: true,
+          is_enabled: true,
+        } as unknown as ModFolder,
+        {
+          name: 'Disabled Mod',
+          path: '/Disabled',
+          is_directory: true,
+          is_enabled: false,
+        } as unknown as ModFolder,
+      ],
+      totalMatching: 2,
+      displayedMatching: 2,
+      virtualItems: [{ index: 0, start: 0, size: 200, key: '0' }],
+      columnCount: 2,
+    });
+
+    const { rerender } = render(<FolderGrid />, { wrapper: createWrapper });
+    expect(screen.getByText('Enabled Mod')).toBeInTheDocument();
+    expect(screen.getByText('Disabled Mod')).toBeInTheDocument();
+    expect(screen.getByTestId('folder-grid-footer')).toHaveTextContent('2');
+
+    fireEvent.click(screen.getByRole('button', { name: /enabled/i }));
+    expect(screen.getByText('Enabled Mod')).toBeInTheDocument();
+    expect(screen.queryByText('Disabled Mod')).not.toBeInTheDocument();
+    expect(screen.getByTestId('folder-grid-footer')).toHaveTextContent('1');
+
+    mockUseFolderGrid.mockReturnValue({
+      ...defaultHookReturn,
+      ancestorDisabledBy: 'ParentObj',
+      sortedFolders: [
+        {
+          name: 'Parent Locked Mod',
+          path: '/Locked',
+          is_directory: true,
+          is_enabled: true,
+        } as unknown as ModFolder,
+      ],
+      totalMatching: 1,
+      displayedMatching: 1,
+      virtualItems: [{ index: 0, start: 0, size: 200, key: '0' }],
+      columnCount: 1,
+    });
+    rerender(<FolderGrid />);
+    expect(screen.queryByText('Parent Locked Mod')).not.toBeInTheDocument();
+    expect(screen.getByTestId('folder-grid-footer')).toHaveTextContent('0');
+    expect(screen.getByRole('button', { name: /clear filters/i })).toBeInTheDocument();
+  });
+
+  it('omits compact view option and switches between grid/list/3d modes', () => {
+    const setViewMode = vi.fn();
+    mockUseFolderGrid.mockReturnValue({
+      ...defaultHookReturn,
+      setViewMode,
+    });
+
+    render(<FolderGrid />, { wrapper: createWrapper });
+    fireEvent.click(screen.getByTestId('folder-view-switcher'));
+    expect(screen.queryByTestId('view-compact')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('view-cards3d'));
+    expect(setViewMode).toHaveBeenCalledWith('cards3d');
   });
 });

@@ -46,12 +46,22 @@ pub struct ConflictInfo {
     pub evidence: Vec<ConflictEvidence>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct HashEntry {
     kind: ConflictKind,
     hash: String,
     evidence: ConflictEvidence,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CachedConflictModPayload {
+    version: u8,
+    mod_root: String,
+    manifest: crate::shared::fs_manifest::ModDirFileManifest,
+    entries: Vec<HashEntry>,
+}
+
+const CONFLICT_CACHE_VERSION: u8 = 1;
 
 /// Detect collisions across INI overrides and legacy ShaderFixes replacements.
 pub fn detect_conflicts(ini_files: &[(PathBuf, PathBuf)]) -> Vec<ConflictInfo> {
@@ -135,6 +145,128 @@ pub(crate) fn detect_runtime_conflicts(mod_roots: &[PathBuf]) -> Vec<ConflictInf
     }
 
     collect_conflicts(groups)
+}
+
+/// Incremental conflict scanner backed by a stat-only per-mod manifest cache.
+///
+/// Unchanged mods are validated using only `metadata()` calls on recorded
+/// directories and tracked files (zero `WalkDir`, zero file reads). Only new
+/// or modified mods are walked and parsed, and only those entries are returned
+/// in `dirty_entries` for SQLite persistence.
+pub(crate) fn detect_runtime_conflicts_cached(
+    game_id: &str,
+    mods_root: &Path,
+    enabled_paths: &[crate::modules::system::api::domain::mod_path::ModFolderPath],
+    cache: &HashMap<String, String>,
+) -> (Vec<ConflictInfo>, Vec<(String, String)>) {
+    use rayon::prelude::*;
+
+    let mut seen_keys = HashSet::new();
+    let targets: Vec<(String, PathBuf)> = enabled_paths
+        .iter()
+        .filter_map(|stored| {
+            let resolved = stored.resolve(mods_root);
+            let cache_key = format!(
+                "{game_id}::{}",
+                crate::shared::path_key::folder_path_key(stored.as_stored(), None)
+            );
+            seen_keys
+                .insert(cache_key.clone())
+                .then_some((cache_key, resolved))
+        })
+        .collect();
+
+    let per_root: Vec<(ConflictGroupMap, Option<(String, String)>)> = targets
+        .into_par_iter()
+        .map(|(cache_key, mod_root)| {
+            let mod_root_str = mod_root.to_string_lossy().to_string();
+            if let Some(payload_json) = cache.get(&cache_key) {
+                if let Ok(cached) = serde_json::from_str::<CachedConflictModPayload>(payload_json) {
+                    let same_root = if cfg!(windows) {
+                        cached
+                            .mod_root
+                            .replace('\\', "/")
+                            .eq_ignore_ascii_case(&mod_root_str.replace('\\', "/"))
+                    } else {
+                        cached.mod_root == mod_root_str
+                    };
+                    if cached.version == CONFLICT_CACHE_VERSION
+                        && same_root
+                        && cached.manifest.is_fresh(&mod_root)
+                    {
+                        let mut local = HashMap::new();
+                        add_entries(&mut local, cached.entries);
+                        return (local, None);
+                    }
+                }
+            }
+            if !mod_root.is_dir() {
+                return (HashMap::new(), None);
+            }
+
+            let mut dirs = Vec::new();
+            let mut files = Vec::new();
+            let mut entries = Vec::new();
+            for entry in runtime_entries(&mod_root) {
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if meta.is_dir() {
+                    dirs.push((
+                        crate::shared::fs_manifest::relative_slash_path(&mod_root, entry.path()),
+                        crate::shared::fs_manifest::metadata_mtime_ns(&meta),
+                    ));
+                    continue;
+                }
+                if !meta.is_file() {
+                    continue;
+                }
+                let is_ini = is_runtime_ini(&entry);
+                let replacement = replacement_entry(entry.path(), &mod_root);
+                if is_ini || replacement.is_some() {
+                    files.push((
+                        crate::shared::fs_manifest::relative_slash_path(&mod_root, entry.path()),
+                        meta.len(),
+                        crate::shared::fs_manifest::metadata_mtime_ns(&meta),
+                    ));
+                }
+                if is_ini {
+                    entries.extend(parse_ini_hashes(entry.path(), &mod_root));
+                }
+                if let Some(rep) = replacement {
+                    entries.push(rep);
+                }
+            }
+            dirs.sort_by(|left, right| left.0.cmp(&right.0));
+            files.sort_by(|left, right| left.0.cmp(&right.0));
+
+            let dirty = serde_json::to_string(&CachedConflictModPayload {
+                version: CONFLICT_CACHE_VERSION,
+                mod_root: mod_root_str,
+                manifest: crate::shared::fs_manifest::ModDirFileManifest { dirs, files },
+                entries: entries.clone(),
+            })
+            .ok()
+            .map(|json| (cache_key, json));
+
+            let mut local = HashMap::new();
+            add_entries(&mut local, entries);
+            (local, dirty)
+        })
+        .collect();
+
+    let mut groups: ConflictGroupMap = HashMap::new();
+    let mut dirty_entries = Vec::new();
+    for (local, dirty) in per_root {
+        for (key, entries) in local {
+            groups.entry(key).or_default().extend(entries);
+        }
+        if let Some(entry) = dirty {
+            dirty_entries.push(entry);
+        }
+    }
+
+    (collect_conflicts(groups), dirty_entries)
 }
 
 fn collect_conflicts(
@@ -271,8 +403,7 @@ fn parse_ini_hashes(ini_path: &Path, mod_root: &Path) -> Vec<HashEntry> {
             return Vec::new();
         }
     };
-    let (content, _, _) =
-        crate::modules::library::application::ini::document::decode_ini_bytes(&bytes);
+    let (content, _, _) = crate::modules::library::api::ini::document::decode_ini_bytes(&bytes);
     let namespace = content
         .lines()
         .find_map(|line| property(line, "namespace").map(str::to_string));
@@ -358,9 +489,7 @@ impl SectionEvidence {
 }
 
 fn section_name(line: &str) -> Option<String> {
-    let trimmed = line.trim();
-    let name = trimmed.strip_prefix('[')?.split_once(']')?.0.trim();
-    (!name.is_empty()).then(|| name.to_string())
+    crate::modules::library::api::ini::document::parse_ini_section_name(line).map(str::to_string)
 }
 
 fn section_kind(name: &str) -> Option<ConflictKind> {
@@ -466,3 +595,56 @@ fn replacement_entry(path: &Path, mod_root: &Path) -> Option<HashEntry> {
 #[cfg(test)]
 #[path = "tests/conflict_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod conflict_cache_tests {
+    use super::*;
+    use crate::modules::system::api::domain::mod_path::ModFolderPath;
+
+    #[test]
+    fn conflict_hash_cache_hits_when_clean_and_invalidates_only_changed_mod() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let mod_a = temp.path().join("Alice").join("ModA");
+        let mod_b = temp.path().join("Bob").join("ModB");
+        fs::create_dir_all(&mod_a).expect("mod_a");
+        fs::create_dir_all(&mod_b).expect("mod_b");
+        let ini_a = mod_a.join("a.ini");
+        let ini_b = mod_b.join("b.ini");
+        fs::write(&ini_a, "[TextureOverrideA]\nhash = 12345678\n").expect("write a");
+        fs::write(&ini_b, "[TextureOverrideB]\nhash = 12345678\n").expect("write b");
+
+        let paths = vec![
+            ModFolderPath::from_stored("Alice/ModA"),
+            ModFolderPath::from_stored("Bob/ModB"),
+        ];
+
+        // Cold pass parses both mods and populates dirty entries.
+        let empty = HashMap::new();
+        let (conflicts, dirty) = detect_runtime_conflicts_cached("g1", temp.path(), &paths, &empty);
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(dirty.len(), 2);
+
+        let mut cache: HashMap<String, String> = dirty.into_iter().collect();
+
+        // Warm pass with zero changes produces zero dirty entries and identical conflicts.
+        let (warm_conflicts, warm_dirty) =
+            detect_runtime_conflicts_cached("g1", temp.path(), &paths, &cache);
+        assert_eq!(warm_conflicts.len(), 1);
+        assert!(warm_dirty.is_empty());
+
+        // Modify only ModA's INI (different length so mtime tick resolution never hides it).
+        fs::write(&ini_a, "[TextureOverrideA]\nhash = deadbeef\n; changed\n").expect("rewrite a");
+        let (after_conflicts, after_dirty) =
+            detect_runtime_conflicts_cached("g1", temp.path(), &paths, &cache);
+        assert!(after_conflicts.is_empty());
+        assert_eq!(after_dirty.len(), 1, "only changed mod should be reparsed");
+
+        for (key, value) in after_dirty {
+            cache.insert(key, value);
+        }
+        let (settled_conflicts, settled_dirty) =
+            detect_runtime_conflicts_cached("g1", temp.path(), &paths, &cache);
+        assert!(settled_conflicts.is_empty());
+        assert!(settled_dirty.is_empty());
+    }
+}

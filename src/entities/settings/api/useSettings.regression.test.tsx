@@ -53,4 +53,35 @@ describe('settings typed error feedback', () => {
     hook.unmount();
     client.clear();
   });
+
+  it('updates theme and language via atomic commands without whole-snapshot CAS', async () => {
+    vi.mocked(invoke).mockImplementation(async (command, payload) => {
+      if (command === 'get_settings') return settings;
+      if (command === 'set_theme') {
+        return { ...settings, revision: 5, theme: (payload as { theme: string }).theme };
+      }
+      if (command === 'set_language') {
+        return { ...settings, revision: 6, language: (payload as { language: string }).language };
+      }
+      throw new Error(`Unexpected command: ${command}`);
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const hook = renderHook(() => useSettings(), { wrapper });
+    await waitFor(() => expect(hook.result.current.settings).toEqual(settings));
+
+    await act(async () => {
+      await hook.result.current.updateTheme.mutateAsync('ocean');
+      await hook.result.current.updateLanguage.mutateAsync('id');
+    });
+
+    expect(invoke).toHaveBeenCalledWith('set_theme', { theme: 'ocean' });
+    expect(invoke).toHaveBeenCalledWith('set_language', { language: 'id' });
+    expect(invoke).not.toHaveBeenCalledWith('save_settings', expect.anything());
+    hook.unmount();
+    client.clear();
+  });
 });

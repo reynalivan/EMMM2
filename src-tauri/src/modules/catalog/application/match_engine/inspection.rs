@@ -1,12 +1,11 @@
 use super::types::SourceInspection;
-use crate::modules::ingestion::application::import_batch::types::{
-    MatchEvidence, SourceFingerprint,
-};
-use crate::modules::workspace::application::scanner::core::walker::{
+use crate::modules::ingestion::api::import_batch::types::{MatchEvidence, SourceFingerprint};
+use crate::modules::workspace::api::scanner::core::walker::{
     is_scannable_extension, FileInfo, FolderContent,
 };
 use crate::shared::errors::ScannerError;
 use std::collections::BTreeSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -25,12 +24,9 @@ pub struct InspectedSource {
 }
 
 pub fn normalized_match_name(value: &str) -> String {
-    let without_disabled = value
-        .trim()
-        .strip_prefix(crate::DISABLED_PREFIX)
-        .or_else(|| value.trim().strip_prefix("disabled "))
-        .unwrap_or(value.trim());
-    deunicode::deunicode(without_disabled)
+    let without_disabled =
+        crate::modules::workspace::api::domain::normalizer::normalize_display_name(value);
+    deunicode::deunicode(without_disabled.as_ref())
         .chars()
         .filter(|character| character.is_alphabetic())
         .flat_map(char::to_lowercase)
@@ -38,12 +34,7 @@ pub fn normalized_match_name(value: &str) -> String {
 }
 
 pub fn source_display_name(value: &str) -> String {
-    value
-        .trim()
-        .strip_prefix(crate::DISABLED_PREFIX)
-        .or_else(|| value.trim().strip_prefix("disabled "))
-        .unwrap_or(value.trim())
-        .to_string()
+    crate::modules::workspace::api::domain::normalizer::normalize_display_name(value).into_owned()
 }
 
 pub fn inspect_source(request: &InspectionRequest) -> Result<SourceInspection, ScannerError> {
@@ -91,13 +82,20 @@ pub fn inspect_source_with_content(
         .max_depth(3)
         .follow_links(false)
         .into_iter()
+        .filter_entry(|entry| entry.depth() == 0 || !is_reparse_or_symlink_path(entry.path()))
         .filter_map(Result::ok)
     {
         let path = entry.path();
+        if is_reparse_or_symlink_path(path) {
+            continue;
+        }
         if entry.file_type().is_dir() {
             let name = entry.file_name().to_string_lossy().into_owned();
             nested_names.insert(name.clone());
             subfolder_names.push(name);
+            continue;
+        }
+        if !entry.file_type().is_file() {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -114,12 +112,6 @@ pub fn inspect_source_with_content(
                 name,
                 extension: extension.clone(),
             });
-        }
-
-        // `scan_folder_content` includes symlinks in matcher content, while
-        // source inspection intentionally excludes them from fingerprints.
-        if entry.file_type().is_symlink() || !entry.file_type().is_file() {
-            continue;
         }
         file_count = file_count.saturating_add(1);
         if let Ok(metadata) = entry.metadata() {
@@ -175,10 +167,26 @@ pub fn inspect_source_with_content(
     })
 }
 
+fn is_reparse_or_symlink_path(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|meta| crate::platform::fs::file_utils::is_reparse_or_symlink(&meta))
+}
+
 fn collect_ini_sections(path: &Path, sections: &mut BTreeSet<String>) {
-    let Ok(bytes) = std::fs::read(path) else {
+    let max_bytes = crate::modules::library::api::ini::document::MAX_INI_BYTES;
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
         return;
     };
+    if crate::platform::fs::file_utils::is_reparse_or_symlink(&meta) || meta.len() > max_bytes {
+        return;
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return;
+    };
+    let mut bytes = Vec::new();
+    if file.take(max_bytes + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > max_bytes {
+        return;
+    }
     let text = String::from_utf8_lossy(&bytes);
     for line in text.lines() {
         let trimmed = line.trim();

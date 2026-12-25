@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use crate::modules::collections::domain::collection::{
+use crate::modules::collections::api::domain::collection::{
     CollectionMod, CollectionObject, MemberKind, PreviewTreeNode, PreviewTreeNodeKind,
     ProjectedActiveRoot, ProjectedCollectionState,
 };

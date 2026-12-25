@@ -124,7 +124,7 @@ function selectedFilesystemIdentities(snapshot: ToggleExecutionSnapshot): string
   return identities.sort();
 }
 
-export function samePathSet(left: string[], right: string[]): boolean {
+function samePathSet(left: string[], right: string[]): boolean {
   if (left.length !== right.length) {
     return false;
   }

@@ -48,6 +48,8 @@ impl ImportExtractionState {
 
         loop {
             let completed = operation.completed.notified();
+            tokio::pin!(completed);
+            completed.as_mut().enable();
             if !operation.active.load(Ordering::Acquire) {
                 break;
             }
@@ -131,5 +133,53 @@ fn remove_current_operation(
         .is_some_and(|current| Arc::ptr_eq(current, expected))
     {
         operations.remove(batch_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::task::{Context, Poll, Waker};
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn cancel_and_wait_completes_when_lease_drops_before_poll() {
+        let state = ImportExtractionState::default();
+        let lease = state.acquire("batch-1").expect("acquire lease");
+        let cancel_token = lease.cancel_token();
+
+        let mut cancel_future = Box::pin(state.cancel_and_wait("batch-1"));
+        drop(lease);
+
+        let cancellation_lease = tokio::time::timeout(Duration::from_secs(1), &mut cancel_future)
+            .await
+            .expect("cancel_and_wait should not hang when lease drops before polling");
+        // Rust futures are lazy: dropping `lease` before the first poll removes the entry
+        // before `cancel_and_wait` runs, so it returns immediately without hanging.
+        assert!(!cancel_token.load(Ordering::SeqCst));
+        drop(cancellation_lease);
+    }
+
+    #[tokio::test]
+    async fn cancel_and_wait_completes_when_lease_drops_while_waiting() {
+        let state = ImportExtractionState::default();
+        let lease = state.acquire("batch-2").expect("acquire lease");
+        let cancel_token = lease.cancel_token();
+
+        let mut cancel_future = Box::pin(state.cancel_and_wait("batch-2"));
+        let waker = Waker::noop();
+        let mut cx = Context::from_waker(waker);
+        assert!(matches!(
+            std::future::Future::poll(cancel_future.as_mut(), &mut cx),
+            Poll::Pending
+        ));
+        assert!(cancel_token.load(Ordering::SeqCst));
+
+        drop(lease);
+
+        let cancellation_lease = tokio::time::timeout(Duration::from_secs(1), &mut cancel_future)
+            .await
+            .expect("cancel_and_wait should wake promptly when lease drops");
+        drop(cancellation_lease);
     }
 }

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import GlobalActions from './GlobalActions';
@@ -15,7 +15,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('@/shared/api/tauri/bindings', () => ({
-  commands: { openRecycleBin: vi.fn(), reconcileDiskStateCmd: vi.fn() },
+  commands: { reconcileDiskStateCmd: vi.fn() },
 }));
 
 vi.mock('@/features/file-watcher/hooks/useFileWatcher', () => ({
@@ -82,7 +82,6 @@ function reconcileResult(status: DiskReconcileResult['status'] = 'Applied'): Dis
 
 function renderActions() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  vi.mocked(useQueryClient).mockReturnValue(queryClient);
   render(
     <QueryClientProvider client={queryClient}>
       <GlobalActions />
@@ -105,6 +104,7 @@ describe('GlobalActions', () => {
       isLoading: false,
       error: null,
       games: [activeGame],
+      hasLoadedSettings: true,
     });
   });
 
@@ -122,12 +122,13 @@ describe('GlobalActions', () => {
     expect(document.getElementById('topbar-more-launch-portal')).toBeInTheDocument();
   });
 
-  it('shows sync only in Mods Manager', () => {
+  it('shows sync and collection menu only in Mods Manager while keeping launch menu reachable', () => {
     useAppStore.setState({ workspaceView: 'dashboard' });
     renderActions();
 
     expect(screen.queryByTitle('actions.refresh')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('actions.more')).not.toBeInTheDocument();
+    expect(document.getElementById('topbar-more-collection-portal')).not.toBeInTheDocument();
+    expect(document.getElementById('topbar-more-launch-portal')).toBeInTheDocument();
   });
 
   it('runs one forced full reconcile from the global refresh action', async () => {
@@ -135,7 +136,7 @@ describe('GlobalActions', () => {
     vi.mocked(commands.reconcileDiskStateCmd).mockResolvedValue(result);
     const queryClient = renderActions();
 
-    fireEvent.click(screen.getByTitle('actions.refresh'));
+    fireEvent.click(screen.getByRole('button', { name: 'actions.refresh' }));
 
     await waitFor(() =>
       expect(commands.reconcileDiskStateCmd).toHaveBeenCalledWith(
@@ -162,7 +163,7 @@ describe('GlobalActions', () => {
     );
     renderActions();
 
-    const refreshButton = screen.getByTitle('actions.refresh');
+    const refreshButton = screen.getByRole('button', { name: 'actions.refresh' });
     fireEvent.click(refreshButton);
     fireEvent.click(refreshButton);
 
@@ -201,7 +202,7 @@ describe('GlobalActions', () => {
 
     renderActions();
 
-    expect(screen.getByTitle('actions.refresh')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'actions.refresh' })).toBeDisabled();
   });
 
   it.each([
@@ -212,7 +213,7 @@ describe('GlobalActions', () => {
     vi.mocked(commands.reconcileDiskStateCmd).mockResolvedValue(reconcileResult(status));
     renderActions();
 
-    fireEvent.click(screen.getByTitle('actions.refresh'));
+    fireEvent.click(screen.getByRole('button', { name: 'actions.refresh' }));
 
     await waitFor(() =>
       expect(useToastStore.getState().toasts).toContainEqual(

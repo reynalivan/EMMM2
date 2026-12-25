@@ -1,5 +1,5 @@
 // use super::*;
-use crate::modules::settings::application::config::ConfigService;
+use crate::modules::settings::api::config::ConfigService;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,9 +34,9 @@ fn test_xxmi_launch_args_select_the_importer_without_a_direct_game_exe() {
 #[test]
 fn test_launch_rejects_directories_as_executables() {
     let temp = TempDir::new().unwrap();
-    let error = super::ensure_executable_file(temp.path(), "Game").unwrap_err();
+    let error = super::ensure_executable_file(temp.path(), "Game", true).unwrap_err();
 
-    assert!(error.to_string().contains("Game executable not found"));
+    assert!(error.to_string().contains("regular, non-symlink file"));
 }
 
 #[cfg(windows)]
@@ -49,6 +49,14 @@ fn agl_launch_keeps_the_users_quoted_windows_command_line() {
         command.get_args().collect::<Vec<_>>(),
         [std::ffi::OsStr::new(arguments)]
     );
+}
+
+#[test]
+fn agl_launch_rejects_control_characters_in_arguments() {
+    assert!(super::validate_launch_arguments("--dx11 -popupwindow").is_ok());
+    assert!(super::validate_launch_arguments("--bad\n--flag").is_err());
+    assert!(super::validate_launch_arguments("--bad\r").is_err());
+    assert!(super::validate_launch_arguments("--bad\0").is_err());
 }
 
 #[test]
@@ -206,4 +214,59 @@ async fn test_add_game_manual_rejects_unicode_duplicate_with_ascii_case_and_slas
         .unwrap_err()
         .to_string()
         .contains("already registered"));
+}
+
+#[test]
+fn test_ensure_executable_file_accepts_shortcuts_and_scripts() {
+    let tmp = TempDir::new().unwrap();
+    for ext in ["exe", "lnk", "bat", "cmd"] {
+        let candidate = tmp.path().join(format!("launcher.{ext}"));
+        fs::write(&candidate, "payload").unwrap();
+        assert!(
+            super::ensure_executable_file(&candidate, "Launcher", true).is_ok(),
+            "expected .{ext} to be accepted when scripts allowed"
+        );
+        let expected_elevated = ext == "exe";
+        assert_eq!(
+            super::ensure_executable_file(&candidate, "Launcher", false).is_ok(),
+            expected_elevated,
+            "unexpected elevated launch decision for .{ext}"
+        );
+    }
+
+    let text_file = tmp.path().join("notes.txt");
+    fs::write(&text_file, "not runnable").unwrap();
+    let rejected = super::ensure_executable_file(&text_file, "Launcher", true);
+    assert!(rejected.is_err());
+}
+
+#[test]
+fn test_validate_launch_arguments_rejects_control_newlines_and_nul() {
+    assert!(super::validate_launch_arguments("--nogui --xxmi GIMI").is_ok());
+    assert!(super::validate_launch_arguments("--nogui\nwhoami").is_err());
+    assert!(super::validate_launch_arguments("--nogui\0").is_err());
+    assert!(super::validate_launch_arguments_for_target("--flag", true).is_ok());
+    assert!(super::validate_launch_arguments_for_target("--flag & calc", true).is_err());
+    assert!(super::validate_launch_arguments_for_target("--flag | whoami", true).is_err());
+    assert!(super::validate_launch_arguments_for_target("%COMSPEC%", true).is_err());
+}
+
+#[test]
+fn test_validate_pre_launch_executable_rejects_shells_scripts_and_unc() {
+    let tmp = TempDir::new().unwrap();
+    let bat = tmp.path().join("setup.bat");
+    fs::write(&bat, "echo hi").unwrap();
+    assert!(super::validate_pre_launch_executable(&bat).is_err());
+
+    let cmd_exe = tmp.path().join("cmd.exe");
+    fs::write(&cmd_exe, "mz").unwrap();
+    assert!(super::validate_pre_launch_executable(&cmd_exe).is_err());
+
+    assert!(
+        super::validate_pre_launch_executable(&PathBuf::from(r"\\server\share\tool.exe")).is_err()
+    );
+
+    let valid_exe = tmp.path().join("ReshadeHelper.exe");
+    fs::write(&valid_exe, "mz").unwrap();
+    assert!(super::validate_pre_launch_executable(&valid_exe).is_ok());
 }

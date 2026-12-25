@@ -15,6 +15,9 @@ mod alias_resolution_tests;
 #[cfg(test)]
 pub mod golden_corpus;
 #[cfg(test)]
+#[path = "tests/learned_hash_tests.rs"]
+mod learned_hash_tests;
+#[cfg(test)]
 #[path = "tests/required_tests.rs"]
 mod required_tests;
 
@@ -24,13 +27,13 @@ pub use models::types::{
     MatchMode, MatchStatus, Reason, ScoreState, StagedMatchResult, MAX_EVIDENCE_HASHES,
     MAX_EVIDENCE_SECTIONS, MAX_EVIDENCE_TOKENS, MAX_REASONS_PER_CANDIDATE,
 };
-pub use pipeline::full_pipeline::{match_folder_full, score_forced_candidates};
+pub use pipeline::full_pipeline::match_folder_full;
 pub use pipeline::quick_pipeline::match_folder_quick;
 pub use state::master_db::MasterDb;
 
 pub use analysis::gamebanana::GameBananaResult;
 
-use crate::modules::workspace::application::scanner::core::walker::{FolderContent, ModCandidate};
+use crate::modules::workspace::api::scanner::core::walker::{FolderContent, ModCandidate};
 use analysis::content::PreparedTokenFilters;
 
 /// Parse a GameBanana item only from a canonical site URL.
@@ -83,6 +86,26 @@ pub fn match_folder_phased_cached<'a>(
     ai_config: &crate::modules::matching::application::deep_matcher::analysis::ai_rerank::AiRerankConfig<'a>,
     cache: &mut state::signal_cache::SignalCache,
 ) -> StagedMatchResult {
+    match_folder_phased_cached_with_metadata(
+        candidate,
+        db,
+        content,
+        ini_filters,
+        ai_config,
+        None,
+        cache,
+    )
+}
+
+pub fn match_folder_phased_cached_with_metadata<'a>(
+    candidate: &ModCandidate,
+    db: &MasterDb,
+    content: &FolderContent,
+    ini_filters: &PreparedTokenFilters,
+    ai_config: &crate::modules::matching::application::deep_matcher::analysis::ai_rerank::AiRerankConfig<'a>,
+    gb_preflight: Option<&GameBananaResult>,
+    cache: &mut state::signal_cache::SignalCache,
+) -> StagedMatchResult {
     let quick_result = pipeline::quick_pipeline::match_folder_quick_cached(
         candidate,
         db,
@@ -98,13 +121,14 @@ pub fn match_folder_phased_cached<'a>(
     }
 
     // Fall back to full scoring for NeedsReview and NoMatch
-    pipeline::full_pipeline::match_folder_full_cached(
+    pipeline::full_pipeline::match_folder_full_cached_with_gb(
         candidate,
         db,
         content,
         ini_filters,
         ai_config,
         &crate::modules::matching::application::deep_matcher::analysis::gamebanana::GameBananaConfig::default(),
+        gb_preflight,
         cache,
     )
 }

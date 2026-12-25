@@ -73,4 +73,19 @@ fn disabled_controls_are_explicit_and_status_is_bounded() {
     assert!(text.contains("manual reload required"));
     assert!(text.lines().count() <= 10);
     assert!(text.len() <= 4096);
+    assert!(text.is_ascii());
+}
+
+#[test]
+fn status_text_sanitizes_non_ascii_to_ascii_for_textprinter() {
+    let text = generate_status_text(
+        &StatusFields {
+            preset_name: Some("Maid — 绫华 Pack".to_string()),
+            ..Default::default()
+        },
+        &crate::modules::automation::application::hotkeys::HotkeyConfig::default(),
+    );
+
+    assert!(text.is_ascii());
+    assert!(text.contains("Collection: Maid - Pack"));
 }

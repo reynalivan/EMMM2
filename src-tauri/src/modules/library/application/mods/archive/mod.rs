@@ -3,13 +3,13 @@
 //!
 //! # Covers: US-2.1, TC-2.1-01, TC-2.1-02
 
-mod analyze;
 pub mod classify;
 mod destination;
 mod extractors;
 mod progress;
 mod security;
-mod staging;
+pub mod split;
+pub mod staging;
 mod types;
 mod zip_metadata;
 
@@ -25,13 +25,13 @@ pub(super) fn is_cancelled(cancel_token: &Option<Arc<AtomicBool>>) -> bool {
 }
 
 // Re-export public API
-pub use analyze::{analyze_archive, analyze_archive_with_limits};
+pub use progress::emit_throttled_progress;
 pub use security::ArchiveLimits;
 pub use staging::{
     extract_archive_to_staging_with_limits, extract_archive_to_staging_with_options,
     StagingExtractOptions,
 };
-pub use types::{ArchiveAnalysis, ArchiveFormat, ExtractionEvent, StagedArchive};
+pub use types::{ArchiveFormat, ExtractionEvent, StagedArchive};
 
 /// Extract an archive into app-owned staging without changing the source archive.
 /// Placement remains a separate, explicitly confirmed mutation.

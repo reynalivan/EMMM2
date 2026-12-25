@@ -24,6 +24,21 @@ pub fn apply_hash_contribution(
     upsert_hash_reason(state);
 }
 
+/// Applies bounded supporting boost from locally learned hashes without conferring primary hash status.
+pub fn apply_learned_hash_contribution(state: &mut ScoreState, score_delta: f32) {
+    let bounded = score_delta.clamp(0.0, 2.5);
+    if bounded <= 0.0 {
+        return;
+    }
+    add_score(state, bounded);
+    push_reason_capped(
+        state,
+        Reason::MechanicalRerank {
+            reason: "learned_hash".to_string(),
+        },
+    );
+}
+
 pub fn apply_alias_contribution(state: &mut ScoreState, alias: &str, score_delta: f32) {
     if alias.trim().is_empty() {
         return;
@@ -118,6 +133,7 @@ pub fn has_primary_evidence(reasons: &[Reason]) -> bool {
         Reason::DirectNameSupport { .. }
         | Reason::TokenOverlap { .. }
         | Reason::AiRerank { .. }
+        | Reason::MechanicalRerank { .. }
         | Reason::NegativeEvidence { .. }
         | Reason::FolderNameRescue { .. }
         | Reason::FuzzyName { .. } => false,
@@ -191,8 +207,9 @@ fn reason_priority(reason: &Reason) -> usize {
         Reason::IniContentToken { .. } => 7,
         Reason::DirectNameSupport { .. } => 8,
         Reason::AiRerank { .. } => 9,
-        Reason::FolderNameRescue { .. } => 10,
-        Reason::FuzzyName { .. } => 11,
+        Reason::MechanicalRerank { .. } => 10,
+        Reason::FolderNameRescue { .. } => 11,
+        Reason::FuzzyName { .. } => 12,
     }
 }
 

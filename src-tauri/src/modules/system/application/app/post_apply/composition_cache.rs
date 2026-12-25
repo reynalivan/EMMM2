@@ -135,6 +135,31 @@ pub(super) fn composition_cache_identity(
     )
 }
 
+pub(super) fn peek_cached_mod_composition(
+    game_id: &str,
+    mods_root: &Path,
+    capabilities: &harvester::HarvestCapabilities,
+) -> Result<Option<PreparedModComposition>, AppError> {
+    let (mods_root, capability_slots) = composition_cache_identity(mods_root, capabilities);
+    let caches = KEYVIEWER_COMPOSITION_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let caches = caches.lock().map_err(|_| {
+        AppError::Internal(
+            "KeyViewer composition cache was poisoned; restart the application".to_string(),
+        )
+    })?;
+    let Some(cached) = caches.get(game_id) else {
+        return Ok(None);
+    };
+    if cached.cache.mods_root != mods_root || cached.cache.capability_slots != capability_slots {
+        return Ok(None);
+    }
+    Ok(Some(PreparedModComposition {
+        cache: Arc::clone(&cached.cache),
+        mode: CompositionMode::Full,
+        harvested_mods: 0,
+    }))
+}
+
 pub(super) fn take_cached_mod_composition(
     game_id: &str,
     mods_root: &Path,

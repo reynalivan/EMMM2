@@ -11,14 +11,12 @@ export function PreviewLoadingState() {
 
   return (
     <div
-      className="flex h-full w-full max-w-none flex-col border-l border-base-content/5 bg-base-100/85"
+      className="flex h-full w-full max-w-none flex-col overflow-hidden border-l border-base-content/5 bg-base-100/85 pt-[var(--workspace-topbar-height)]"
       role="status"
       aria-busy="true"
     >
       <WorkspacePanelSkeleton variant="preview" />
-      <p className="px-6 pb-6 text-center text-sm text-base-content/60">
-        {t('preview:loading.selected_mod')}
-      </p>
+      <span className="sr-only">{t('preview:loading.selected_mod')}</span>
     </div>
   );
 }

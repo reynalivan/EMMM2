@@ -675,3 +675,161 @@ async fn object_prefix_rewrite_treats_sql_wildcards_as_literal_folder_names() {
         vec!["1000/Other", "AXB/Two", "Percent/Three", "Under Score/One"]
     );
 }
+
+#[tokio::test]
+async fn handle_object_renamed_rewrites_case_mismatched_and_colliding_member_paths() {
+    let ctx = init_test_db().await;
+    seed_game(&ctx.pool, "game-1", Some("E:/Mods")).await;
+    collection::create(&ctx.pool, "collection-1", "game-1", "Preset", true, false)
+        .await
+        .expect("create collection");
+
+    let old_path = "alice/Blue";
+    let dup_target_path = "NewAlice/Blue";
+    for path in [old_path, dup_target_path] {
+        sqlx::query(
+            "INSERT INTO collection_mods (collection_id, mod_path, mod_path_key, object_ref_key, object_id, node_type) VALUES ('collection-1', ?, ?, ?, NULL, 'FlatModRoot')",
+        )
+        .bind(path)
+        .bind(crate::shared::path_key::folder_path_key(path, None))
+        .bind(crate::shared::path_key::folder_path_key(path, None).split('/').next().unwrap())
+        .execute(&ctx.pool)
+        .await
+        .expect("seed member");
+    }
+
+    let mut tx = ctx.pool.begin().await.expect("begin");
+    handle_object_renamed_tx(&mut tx, "game-1", "Alice", "NewAlice")
+        .await
+        .expect("rewrite case-mismatched object prefix and dedupe collision");
+    tx.commit().await.expect("commit");
+
+    let paths: Vec<String> = sqlx::query_scalar(
+        "SELECT mod_path FROM collection_mods WHERE collection_id = 'collection-1' ORDER BY mod_path",
+    )
+    .fetch_all(&ctx.pool)
+    .await
+    .expect("paths");
+    assert_eq!(paths, vec!["NewAlice/Blue"]);
+}
+
+#[tokio::test]
+async fn deferred_collection_renames_and_batched_identities_converge_across_120_mods() {
+    let ctx = init_test_db().await;
+    seed_game(&ctx.pool, "game-1", Some("E:/Mods")).await;
+    seed_ainoz_object(&ctx.pool, "object-1", "game-1").await;
+    for col_id in ["collection-a", "collection-b"] {
+        collection::create(&ctx.pool, col_id, "game-1", col_id, true, false)
+            .await
+            .expect("create collection");
+    }
+
+    let mut mod_ids = Vec::with_capacity(120);
+    let mut members_a = Vec::with_capacity(120);
+    let mut members_b = Vec::with_capacity(120);
+    for i in 0..120 {
+        let id = format!("mod-{i:03}");
+        let old_path = format!("AINOZ/OldMod_{i:03}");
+        insert_test_mod(
+            &ctx.pool,
+            &TestModFixture {
+                id: &id,
+                game_id: "game-1",
+                object_id: Some("object-1"),
+                actual_name: &format!("OldMod_{i:03}"),
+                folder_path: &old_path,
+                status: ItemStatus::Enabled,
+                is_safe: true,
+                object_type: Some("Character"),
+                mods_path: Some("E:/Mods"),
+            },
+        )
+        .await
+        .expect("seed mod");
+        let mut ma = test_collection_mod("collection-a", &old_path, &format!("OldMod_{i:03}"));
+        ma.object_id = "object-1".to_string();
+        members_a.push(ma);
+        let mut mb = test_collection_mod("collection-b", &old_path, &format!("OldMod_{i:03}"));
+        mb.object_id = "object-1".to_string();
+        members_b.push(mb);
+        mod_ids.push(id);
+    }
+    for (col_id, members) in [("collection-a", members_a), ("collection-b", members_b)] {
+        let object = test_collection_object(col_id);
+        let state = projected_state::build_projected_state(
+            &members,
+            std::slice::from_ref(&object),
+            Some("E:/Mods"),
+        );
+        persist_projected_state(&ctx.pool, col_id, &members, &[object], &state)
+            .await
+            .expect("persist projected state");
+    }
+
+    let mut tx = ctx.pool.begin().await.expect("begin");
+    let mut deferred_ids = std::collections::BTreeSet::new();
+    let mut batch_identities: Vec<(String, String)> = Vec::with_capacity(120);
+    for (i, id) in mod_ids.iter().enumerate() {
+        let old_path = format!("AINOZ/OldMod_{i:03}");
+        let new_path = format!("AINOZ/NewMod_{i:03}");
+        super::super::references::handle_mod_moved_or_renamed_deferred_tx(
+            &mut tx,
+            "game-1",
+            &old_path,
+            &new_path,
+            Some("object-1"),
+            &mut deferred_ids,
+        )
+        .await
+        .expect("deferred rename");
+        batch_identities.push((id.clone(), format!("fs-id-{i:03}")));
+    }
+    let identity_refs: Vec<(String, Option<&str>)> = batch_identities
+        .iter()
+        .map(|(id, ident)| (id.clone(), Some(ident.as_str())))
+        .collect();
+    crate::modules::library::api::testing::adapters::sqlite::mods::set_filesystem_identities_batch_tx(
+        &mut tx,
+        &identity_refs,
+    )
+    .await
+    .expect("batch filesystem identities");
+    let deferred_vec: Vec<String> = deferred_ids.iter().cloned().collect();
+    super::super::references::refresh_collection_signatures_tx(&mut tx, &deferred_vec)
+        .await
+        .expect("single-pass refresh collection signatures");
+    tx.commit().await.expect("commit");
+
+    assert_eq!(deferred_ids.len(), 2);
+    for col_id in ["collection-a", "collection-b"] {
+        let paths: Vec<String> = sqlx::query_scalar(
+            "SELECT mod_path FROM collection_mods WHERE collection_id = ? ORDER BY mod_path",
+        )
+        .bind(col_id)
+        .fetch_all(&ctx.pool)
+        .await
+        .expect("load updated member paths");
+        assert_eq!(paths.len(), 120);
+        assert_eq!(paths[0], "AINOZ/NewMod_000");
+        assert_eq!(paths[119], "AINOZ/NewMod_119");
+        let sig: Option<String> =
+            sqlx::query_scalar("SELECT signature FROM collections WHERE id = ?")
+                .bind(col_id)
+                .fetch_one(&ctx.pool)
+                .await
+                .expect("signature");
+        assert!(sig.is_some());
+    }
+    let first_fs: Option<String> =
+        sqlx::query_scalar("SELECT filesystem_identity FROM mods WHERE id = 'mod-000'")
+            .fetch_one(&ctx.pool)
+            .await
+            .expect("first identity");
+    let last_fs: Option<String> =
+        sqlx::query_scalar("SELECT filesystem_identity FROM mods WHERE id = 'mod-119'")
+            .fetch_one(&ctx.pool)
+            .await
+            .expect("last identity");
+    assert_eq!(first_fs.as_deref(), Some("fs-id-000"));
+    assert_eq!(last_fs.as_deref(), Some("fs-id-119"));
+}

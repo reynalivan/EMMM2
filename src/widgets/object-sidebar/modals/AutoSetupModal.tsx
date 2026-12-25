@@ -12,7 +12,7 @@ import { useCreateObject } from '@/features/workspace-runtime';
 import { useActiveGame } from '@/entities/game';
 import { toast } from '@/shared/ui/toast';
 import type { JsonValue } from '@/entities/game-object';
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { getFileUrl } from '@/shared/lib/utils';
 import { publishRuntimeDescriptor } from '@/shared/lib/queryRefresh';
 import { buildRuntimeMutationDescriptor } from '@/features/workspace-runtime';
 import { type DbEntryFull, mapToUiFormat } from '../hooks/useMasterDbSync';
@@ -252,7 +252,7 @@ export default function AutoSetupModal({ open, onClose }: AutoSetupModalProps) {
                   {filteredEntries.map((entry) => {
                     const isSelected = selectedNames.has(entry.name);
                     const thumbUrl = entry.thumbnail_path
-                      ? convertFileSrc(entry.thumbnail_path)
+                      ? getFileUrl(entry.thumbnail_path)
                       : undefined;
 
                     return (
@@ -274,7 +274,12 @@ export default function AutoSetupModal({ open, onClose }: AutoSetupModalProps) {
                         <div className="avatar">
                           <div className="w-10 h-10 rounded-md bg-base-300 shrink-0 object-cover">
                             {thumbUrl ? (
-                              <img src={thumbUrl} alt={entry.name} />
+                              <img
+                                src={thumbUrl}
+                                alt={entry.name}
+                                loading="lazy"
+                                decoding="async"
+                              />
                             ) : (
                               <div className="w-full h-full flex items-center justify-center text-xs opacity-30">
                                 {t('auto_setup_modal.no_thumbnail')}

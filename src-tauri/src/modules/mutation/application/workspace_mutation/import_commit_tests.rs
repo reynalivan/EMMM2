@@ -1,5 +1,5 @@
 use super::{apply_item_classification, mark_unproven_recovery_target, DestinationAncestryProof};
-use crate::modules::ingestion::application::import_batch::types::{
+use crate::modules::ingestion::api::import_batch::types::{
     ConfidenceTier, ImportContentKind, ImportDecision, ImportFlow, ImportItem, ImportItemStatus,
     ImportMatchStatus, ImportPackageShape, ImportSourceKind, ReviewGate, StableCategory,
     TargetMode,
@@ -55,7 +55,7 @@ async fn existing_object_fixture() -> sqlx::SqlitePool {
         &crate::test_utils::TestGameFixture {
             id: "game-1",
             name: "Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some("/Mods"),
         },
@@ -82,7 +82,7 @@ async fn existing_object_fixture() -> sqlx::SqlitePool {
             object_id: Some("object-1"),
             actual_name: "Existing Mod",
             folder_path: "Existing Object/Existing Mod",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: Some("Character"),
             mods_path: Some("/Mods"),
@@ -180,16 +180,16 @@ async fn interrupted_recovery_preserves_unproven_target_and_requires_repair() {
         &crate::test_utils::TestGameFixture {
             id: "game-1",
             name: "Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some("/Mods"),
         },
     )
     .await
     .unwrap();
-    crate::modules::ingestion::adapters::sqlite::import_batch::create_batch(
+    crate::modules::ingestion::api::sqlite::import_batch::create_batch(
         &pool,
-        &crate::modules::ingestion::adapters::sqlite::import_batch::CreateImportBatchRecord {
+        &crate::modules::ingestion::api::sqlite::import_batch::CreateImportBatchRecord {
             id: "batch-recovery".to_string(),
             game_id: "game-1".to_string(),
             flow: ImportFlow::AutoImport,
@@ -199,7 +199,7 @@ async fn interrupted_recovery_preserves_unproven_target_and_requires_repair() {
             source_archive_path: None,
         },
         &[
-            crate::modules::ingestion::adapters::sqlite::import_batch::NewImportItemRecord {
+            crate::modules::ingestion::api::sqlite::import_batch::NewImportItemRecord {
                 id: "item-recovery".to_string(),
                 source_kind: ImportSourceKind::Folder,
                 source_path: "missing-source".to_string(),

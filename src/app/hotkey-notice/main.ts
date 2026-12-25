@@ -5,6 +5,8 @@ import type { HotkeyNotice } from '@/shared/api/tauri/bindings.gen';
 import settingsEn from '@/shared/i18n/locales/en/settings.json';
 import settingsId from '@/shared/i18n/locales/id/settings.json';
 import settingsZh from '@/shared/i18n/locales/zh/settings.json';
+import settingsKo from '@/shared/i18n/locales/ko/settings.json';
+import settingsJa from '@/shared/i18n/locales/ja/settings.json';
 import { HOTKEY_NOTICE_EVENT } from '@/shared/lib/hotkeyNotice';
 import { mountHotkeyNoticeRenderer } from './renderer';
 import '../entrypoint/App.css';
@@ -17,11 +19,13 @@ async function start() {
   await translation.init({
     lng: 'en',
     fallbackLng: 'en',
-    supportedLngs: ['en', 'id', 'zh'],
+    supportedLngs: ['en', 'id', 'zh', 'ko', 'ja'],
     resources: {
       en: { settings: settingsEn },
       id: { settings: settingsId },
       zh: { settings: settingsZh },
+      ko: { settings: settingsKo },
+      ja: { settings: settingsJa },
     },
     interpolation: { escapeValue: false },
   });

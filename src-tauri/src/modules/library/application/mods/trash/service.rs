@@ -2,10 +2,7 @@
 //! runtime projection, and collection missing-state updates.
 
 use super::store::move_to_trash;
-use super::types::DeleteModResult;
-use crate::modules::collections::domain::collection::CollectionReferenceImpact;
-use crate::modules::workspace::application::scanner::watcher::WatcherState;
-use crate::platform::fs::guard::ValidatedPath;
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::shared::errors::AppError;
 use std::path::{Path, PathBuf};
 
@@ -192,7 +189,10 @@ impl PreparedTrashMove {
     }
 
     fn require_expected_identity(&self, path: &Path, label: &str) -> Result<(), AppError> {
-        let actual = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(path);
+        let actual =
+            crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+                path,
+            );
         if actual.as_deref() == Some(self.expected_identity.as_str()) {
             Ok(())
         } else {
@@ -217,7 +217,10 @@ pub fn prepare_trash_move(source: &Path) -> Result<PreparedTrashMove, AppError> 
     let parent = source
         .parent()
         .ok_or_else(|| AppError::Validation("Trash source has no parent directory".to_string()))?;
-    let expected_identity = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(source)
+    let expected_identity =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            source,
+        )
         .ok_or_else(|| {
             AppError::Io(format!(
                 "Could not determine trash source identity: {}",
@@ -377,25 +380,58 @@ fn validate_recorded_quarantine(
     Ok(pins)
 }
 
-/// Move a mod folder to the OS recycle bin.
-pub async fn delete_mod_service(
-    state: &WatcherState,
-    path: &ValidatedPath,
-) -> Result<DeleteModResult, AppError> {
-    let original = path.original();
-
-    let _guard = state.suppressor.suppress_paths([original]);
-
-    move_to_trash(Path::new(original))?;
-    Ok(DeleteModResult {
-        collection_impact: CollectionReferenceImpact::default(),
-        sync_warning: None,
-    })
-}
-
 /// Helper that suppresses the watcher for the single move action.
+#[cfg(test)]
 pub async fn move_to_trash_guarded(state: &WatcherState, path: String) -> Result<(), AppError> {
     let path_obj = Path::new(&path);
     let _guard = state.suppressor.suppress_paths([path_obj]);
     move_to_trash(path_obj)
+}
+
+/// Deterministic Stage-2 OS Recycle Bin item matcher: matches only our UUID quarantine leaf under the same parent.
+pub fn matches_prepared_trash_item(
+    item_original_parent: &Path,
+    item_name: &str,
+    expected_quarantine: &Path,
+) -> bool {
+    let Some(expected_parent) = expected_quarantine.parent() else {
+        return false;
+    };
+    let Some(expected_name) = expected_quarantine.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    if !expected_name.starts_with(".emmm-trash-") || !item_name.eq_ignore_ascii_case(expected_name)
+    {
+        return false;
+    }
+    crate::shared::path_key::canonical_path_key_for_path(item_original_parent)
+        == crate::shared::path_key::canonical_path_key_for_path(expected_parent)
+}
+
+#[cfg(test)]
+mod stage2_recycle_match_tests {
+    use super::matches_prepared_trash_item;
+    use std::path::Path;
+
+    #[test]
+    fn matches_unique_quarantine_leaf_with_verbatim_or_casing_variants_and_rejects_collisions() {
+        let quarantine = Path::new(r"C:\Mods\Amber\.emmm-trash-a1b2c3d4");
+        assert!(matches_prepared_trash_item(
+            Path::new(r"\\?\c:\mods\amber"),
+            ".EMMM-TRASH-a1b2c3d4",
+            quarantine
+        ));
+        // Non-EMMM user-facing folder name never collides even inside the same directory.
+        assert!(!matches_prepared_trash_item(
+            Path::new(r"C:\Mods\Amber"),
+            "Skin",
+            quarantine
+        ));
+        // Different quarantine UUID in the same directory never matches.
+        assert!(!matches_prepared_trash_item(
+            Path::new(r"C:\Mods\Amber"),
+            ".emmm-trash-99999999",
+            quarantine
+        ));
+    }
 }

@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const MOD_ROOT_MAX_DEPTH: usize = 12;
 pub const MOD_ROOT_MAX_ENTRIES: usize = 10_000;
+pub const LIBRARY_MOD_ROOT_MAX_ENTRIES: usize = 250_000;
 
 /// Section families that give an INI file executable 3DMigoto behavior.
 const VALID_INI_SECTION_PREFIXES: &[&str] = &[
@@ -21,6 +22,7 @@ const VALID_INI_SECTION_PREFIXES: &[&str] = &[
 /// That folder is the mod root — its subfolders are internal assets or variants.
 ///
 /// Returns the list of mod root paths found.
+#[cfg(test)]
 pub fn find_mod_roots(folder: &Path, max_depth: usize) -> Vec<PathBuf> {
     find_mod_roots_with_limits(folder, max_depth, MOD_ROOT_MAX_ENTRIES, None)
         .map(|search| search.roots)
@@ -145,14 +147,6 @@ fn visit_mod_roots(
     Ok(())
 }
 
-/// Check if a folder's root (non-recursive) contains at least one valid 3DMigoto .ini.
-///
-/// A valid .ini must contain an override/resource, input, command-list,
-/// shader-regex, or include section.
-pub fn has_valid_mod_ini(folder: &Path) -> bool {
-    has_valid_mod_ini_with_diagnostics(folder, &mut 0)
-}
-
 fn has_valid_mod_ini_with_diagnostics(folder: &Path, unreadable_ini_files: &mut usize) -> bool {
     let entries = match fs::read_dir(folder) {
         Ok(e) => e,
@@ -160,10 +154,13 @@ fn has_valid_mod_ini_with_diagnostics(folder: &Path, unreadable_ini_files: &mut 
     };
 
     for entry in entries.filter_map(|e| e.ok()) {
-        let path = entry.path();
-        if !path.is_file() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() || !file_type.is_file() {
             continue;
         }
+        let path = entry.path();
 
         let ext = path
             .extension()
@@ -193,10 +190,8 @@ fn has_valid_mod_ini_with_diagnostics(folder: &Path, unreadable_ini_files: &mut 
 }
 
 fn is_runtime_section(line: &str) -> bool {
-    let trimmed = line.trim();
-    let Some(section) = trimmed
-        .strip_prefix('[')
-        .and_then(|rest| rest.split_once(']').map(|(name, _)| name.trim()))
+    let Some(section) =
+        crate::modules::library::application::ini::document::parse_ini_section_name(line)
     else {
         return false;
     };

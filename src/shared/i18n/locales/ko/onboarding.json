@@ -1,0 +1,104 @@
+{
+  "welcome": {
+    "title": "모드 라이브러리 설정",
+    "subtitle": "3DMigoto 게임의 모드를 관리하세요",
+    "auto_detect": "XXMI로 게임 자동 감지",
+    "auto_detect_tip": "XXMI Launcher 폴더를 선택하세요 (예: D:/Games/XXMI Launcher/)",
+    "manual_setup": "게임 직접 추가",
+    "description": "XXMI Launcher 폴더에서 설치된 게임을 검색합니다",
+    "select_folder_title": "XXMI Launcher 폴더 선택",
+    "duplicate_error": "이 게임 폴더는 이미 \"{{name}}\"(으)로 추가되어 있습니다.",
+    "diagnostics": {
+      "title": "익명 진단 정보",
+      "description": "안정성 통계 및 오류 코드만 전송합니다."
+    },
+    "language": {
+      "change": "언어 변경",
+      "options": {
+        "en": "English",
+        "id": "Bahasa Indonesia",
+        "zh": "中文",
+        "ko": "한국어",
+        "ja": "日本語"
+      }
+    }
+  },
+  "manual_setup": {
+    "title": "게임 추가",
+    "subtitle": "게임 유형과 설치 폴더를 선택하세요",
+    "game_type": "게임 유형",
+    "game_type_placeholder": "게임 선택",
+    "game_folder": "게임 폴더",
+    "game_folder_placeholder": "폴더 선택",
+    "browse": "찾아보기",
+    "hint": "d3dx.ini, d3d11.dll 및 Mods 폴더가 있는 게임 루트 폴더를 선택하세요",
+    "submit_button": "게임 추가",
+    "submitting": "확인 중...",
+    "game_types": {
+      "gimi": "GIMI",
+      "srmi": "SRMI",
+      "zzmi": "ZZMI",
+      "wwmi": "WWMI",
+      "efmi": "EFMI"
+    },
+    "validation": {
+      "game_type_required": "게임 유형을 선택하세요",
+      "path_required": "게임 폴더를 선택하세요",
+      "select_folder_title": "3DMigoto 게임 폴더 선택"
+    }
+  },
+  "result": {
+    "managed_by_xxmi": "XXMI에서 관리됨",
+    "back_to_welcome": "시작 화면으로 돌아가기",
+    "back": "뒤로",
+    "title_one": "게임을 찾았습니다",
+    "title_other": "게임 {{count}}개를 찾았습니다",
+    "subtitle": "추가할 게임을 확인하세요",
+    "remove_tip": "게임 제거",
+    "warnings_header": "설정 경고 · 계속 진행할 수 있습니다",
+    "add_another": "다른 게임 추가",
+    "confirm": "계속"
+  },
+  "scanning": {
+    "title": "설치된 게임 검색 중",
+    "subtitle": "선택한 XXMI Launcher 폴더를 확인하고 있습니다"
+  },
+  "indexing": {
+    "title": "라이브러리 인덱싱 중",
+    "activating_title": "작업 공간 준비 중",
+    "subtitle": "EMMM이 게임 폴더를 스캔하고 있습니다",
+    "overall_progress": "전체 진행률",
+    "phase_progress": "현재 단계",
+    "preparation_progress": "준비 진행률",
+    "folders_complete": "{{total}}개 중 {{completed}}개 폴더 완료",
+    "mods_complete": "모드 {{completed}} / {{total}}개 처리됨",
+    "folders_classified": "폴더 {{count}}개 분류됨",
+    "current_root": "현재 폴더: {{root}}",
+    "elapsed": "경과 시간 {{duration}}",
+    "waiting_for_stage": "다음 단계를 시작하는 중",
+    "preparation": {
+      "metadata": "폴더 구조 확인 중",
+      "classifying": "모드 폴더 분류 중",
+      "rechecking": "라이브러리가 변경됨 · 다시 확인 중"
+    },
+    "game_progress": "게임 {{current}} / {{total}} · {{game}}",
+    "activity": {
+      "activating_first_game": "게임 준비 상태 확인 중",
+      "discovering": "스캔 계획 준비 중 · {{step}}/{{total}}단계",
+      "scanning": "모드 폴더 스캔 중 [{{folder}}] · {{step}}/{{total}}단계",
+      "scanning_without_folder": "모드 폴더 스캔 중 · {{step}}/{{total}}단계",
+      "projecting": "라이브러리 동기화 중 · {{step}}/{{total}}단계",
+      "finalizing": "인덱싱 마무리 중 · {{step}}/{{total}}단계",
+      "completed": "인덱싱 마무리 중 · {{step}}/{{total}}단계",
+      "failed": "인덱싱 마무리 중 · {{step}}/{{total}}단계"
+    },
+    "preparing": "라이브러리 준비 중…",
+    "progress_label": "인덱싱 진행률",
+    "estimating": "스캔 속도를 바탕으로 예상 시간 계산 중…",
+    "estimated_remaining": "약 {{duration}} 남음",
+    "finishing_up": "마무리 중",
+    "first_game_not_ready": "{{game}}을(를) 인덱싱할 수 없습니다. 문제를 해결한 뒤 대시보드를 열기 전에 다시 시도하세요.",
+    "initializing": "작업 공간 초기화 중",
+    "processing": "{{game}} 처리 중"
+  }
+}

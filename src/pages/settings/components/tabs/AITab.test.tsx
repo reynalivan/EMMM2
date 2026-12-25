@@ -53,7 +53,7 @@ function renderAI() {
 }
 
 function endpointInput() {
-  return screen.getByRole('textbox', { name: /Endpoint/i });
+  return screen.getByRole('textbox', { name: /Service URL/i });
 }
 
 function keyInput() {

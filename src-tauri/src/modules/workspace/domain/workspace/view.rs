@@ -1,4 +1,4 @@
-use crate::modules::catalog::domain::objects::ObjectFilter;
+use crate::modules::catalog::api::domain::objects::ObjectFilter;
 use serde::{Deserialize, Serialize};
 
 use super::*;
@@ -79,6 +79,7 @@ pub struct WorkspaceExplorerSelectionInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
 pub enum WorkspaceExplorerBulkAction {
     Toggle {
         enable: bool,
@@ -88,7 +89,7 @@ pub enum WorkspaceExplorerBulkAction {
         operation_id: String,
     },
     UpdateInfo {
-        update: crate::modules::library::application::mods::info_json::ModInfoUpdate,
+        update: crate::modules::library::api::mods::info_json::ModInfoUpdate,
     },
     SetSafety {
         safe: bool,

@@ -1,4 +1,6 @@
 import { useMemo } from 'react';
+import { formatAppError } from '@/shared/lib/appError';
+import { toast } from '@/shared/ui/toast';
 import type { useObjectBulkSelect } from './useObjectBulkSelect';
 
 interface BulkTagModalState {
@@ -45,9 +47,12 @@ export function useObjectListBulkToolbarProps({
           return;
         }
 
+        // The selection is kept on failure so the user can retry the same action.
         void action(bulkSelect.selectedIds, ...args)
           .then(bulkSelect.clearSelection)
-          .catch(() => undefined);
+          .catch((error: unknown) => {
+            toast.error(formatAppError(error));
+          });
       };
 
     const openTagModal = (mode: BulkTagModalState['mode']) => () => {

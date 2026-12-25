@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { emit } from '@tauri-apps/api/event';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Keyboard, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -188,9 +189,15 @@ export function DashboardKeybindingInlineEditor({
       });
       await publishQueryInvalidations(
         queryClient,
-        [['active-keybindings', gameId], editorDocumentsQueryKey(gameId, keybinding.folder_path)],
+        [
+          ['active-keybindings', gameId],
+          ['keyviewerPreview', gameId],
+          ['overlayKeybinds', gameId],
+          editorDocumentsQueryKey(gameId, keybinding.folder_path),
+        ],
         'active',
       );
+      void emit('overlay:keybinds_changed', { gameId }).catch(() => undefined);
       toast.success(t('preview:ini_editor.saved'));
       onClose();
     } catch (error) {

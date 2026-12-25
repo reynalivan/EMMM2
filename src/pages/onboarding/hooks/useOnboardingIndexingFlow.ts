@@ -137,10 +137,8 @@ export function useOnboardingIndexingFlow({
       }
       if (!indexingInFlightRef.current) return;
 
-      if (shareDiagnostics) {
-        await commands.setTelemetryEnabled(true);
-        setFrontendTelemetryEnabled(true);
-      }
+      await commands.setTelemetryEnabled(shareDiagnostics);
+      setFrontendTelemetryEnabled(shareDiagnostics);
 
       // Save the games to DB — this is mandatory
       await commands.saveOnboardingGames(games);

@@ -3,10 +3,11 @@
  * Category/Sort/Status filtering is fully delegated to FilterPanel.
  */
 
-import { Search, RefreshCw, Plus, SlidersHorizontal, X, Sparkles } from 'lucide-react';
+import { Search, FolderSync, Plus, SlidersHorizontal, X, Sparkles } from 'lucide-react';
 import { useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { GameSchema, FilterDef, CategoryDef } from '@/entities/game-object';
+import { useAppStore } from '@/app/store';
 import FilterPanel from './FilterPanel';
 import ObjectBulkActionBar from './ObjectBulkActionBar';
 
@@ -28,6 +29,12 @@ interface ToolbarProps {
   onClearFilters: () => void;
   statusFilter: 'all' | 'enabled' | 'disabled';
   onStatusFilterChange: (val: 'all' | 'enabled' | 'disabled') => void;
+  hasUpdatesOnly?: boolean;
+  onHasUpdatesOnlyChange?: (val: boolean) => void;
+  noPreviewsOnly?: boolean;
+  onNoPreviewsOnlyChange?: (val: boolean) => void;
+  noPreviewsCount?: number;
+  displayedCount?: number;
   showFilterPanel: boolean;
   /** True when any file is dragged over the app */
   isDragging?: boolean;
@@ -70,14 +77,20 @@ export default function ObjectListToolbar({
   onClearFilters,
   statusFilter,
   onStatusFilterChange,
+  hasUpdatesOnly = false,
+  onHasUpdatesOnlyChange,
+  noPreviewsOnly = false,
+  onNoPreviewsOnlyChange,
+  noPreviewsCount,
+  displayedCount,
   showFilterPanel,
   isDragging,
   isActiveZone,
   mutationsDisabled = false,
   bulkSelect,
 }: ToolbarProps) {
-  const { t } = useTranslation(['objects']);
-  const [filterOpen, setFilterOpen] = useState(true);
+  const { t } = useTranslation(['objects', 'layout']);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [isSearchActive, setIsSearchActive] = useState(false);
 
   /** Count of active filters for badge */
@@ -85,8 +98,10 @@ export default function ObjectListToolbar({
     const metaCount = Object.values(activeFilters).reduce((sum, arr) => sum + arr.length, 0);
     const statusActive = statusFilter !== 'all' ? 1 : 0;
     const categoryActive = selectedObjectType ? 1 : 0;
-    return metaCount + statusActive + categoryActive;
-  }, [activeFilters, statusFilter, selectedObjectType]);
+    const updatesActive = hasUpdatesOnly ? 1 : 0;
+    const noPreviewsActive = noPreviewsOnly ? 1 : 0;
+    return metaCount + statusActive + categoryActive + updatesActive + noPreviewsActive;
+  }, [activeFilters, statusFilter, selectedObjectType, hasUpdatesOnly, noPreviewsOnly]);
 
   const categories: CategoryDef[] = schema?.categories ?? [];
 
@@ -173,12 +188,12 @@ export default function ObjectListToolbar({
               )}
 
               <button
-                className={`btn btn-sm btn-square btn-ghost ${isSyncing ? 'animate-spin motion-reduce:animate-none' : ''} text-base-content/50 hover:text-primary`}
+                className={`btn btn-sm btn-square btn-ghost ${isSyncing ? 'animate-pulse motion-reduce:animate-none' : ''} text-base-content/50 hover:text-primary`}
                 onClick={onSync}
                 title={t('toolbar.auto_reorganize')}
                 disabled={isSyncing || mutationsDisabled}
               >
-                <RefreshCw size={16} />
+                <FolderSync size={16} />
               </button>
               <button
                 className="btn btn-sm btn-square btn-ghost text-base-content/50 hover:text-primary"
@@ -202,6 +217,12 @@ export default function ObjectListToolbar({
           onClearAll={onClearFilters}
           statusFilter={statusFilter}
           onStatusFilterChange={onStatusFilterChange}
+          hasUpdatesOnly={hasUpdatesOnly}
+          onHasUpdatesOnlyChange={onHasUpdatesOnlyChange}
+          noPreviewsOnly={noPreviewsOnly}
+          onNoPreviewsOnlyChange={onNoPreviewsOnlyChange}
+          noPreviewsCount={noPreviewsCount}
+          displayedCount={displayedCount}
           categories={categories}
           selectedCategory={selectedObjectType}
           onSelectCategory={onSelectObjectType}
@@ -261,12 +282,43 @@ export default function ObjectListToolbar({
               <X size={12} />
             </span>
           )}
+          {hasUpdatesOnly && onHasUpdatesOnlyChange && (
+            <span
+              className="badge badge-sm badge-info gap-1 cursor-pointer hover:badge-error transition-colors"
+              onClick={() => onHasUpdatesOnlyChange(false)}
+              title={`${t('toolbar.filter_has_updates')} — ${t('toolbar.click_to_clear')}`}
+            >
+              <span className="text-xs">{t('toolbar.filter_has_updates')}</span>
+              <X size={12} />
+            </span>
+          )}
+          {noPreviewsOnly && onNoPreviewsOnlyChange && (
+            <>
+              <span
+                className="badge badge-sm badge-warning gap-1 cursor-pointer hover:badge-error transition-colors"
+                onClick={() => onNoPreviewsOnlyChange(false)}
+                title={`${t('toolbar.filter_no_previews')} — ${t('toolbar.click_to_clear')}`}
+              >
+                <span className="text-xs">{t('toolbar.filter_no_previews')}</span>
+                <X size={12} />
+              </span>
+              <button
+                type="button"
+                className="link link-primary text-[11px]"
+                onClick={() => useAppStore.getState().setWorkspaceView('discover')}
+              >
+                {t('toolbar.backfill_previews_link')}
+              </button>
+            </>
+          )}
           <button
             className="ml-1 text-xs text-base-content/60 transition-colors hover:text-error"
             onClick={() => {
               onClearFilters();
               onSelectObjectType(null);
               onStatusFilterChange('all');
+              onHasUpdatesOnlyChange?.(false);
+              onNoPreviewsOnlyChange?.(false);
             }}
             title={t('states.clear_filters')}
           >

@@ -64,13 +64,25 @@ export default function ListStateView({
   children,
 }: ListStateViewProps) {
   if (isLoading) {
+    if (loadingContent) {
+      return (
+        <div
+          className="min-h-0 flex-1 overflow-hidden"
+          data-testid="loading-spinner"
+          aria-busy="true"
+        >
+          {loadingContent}
+        </div>
+      );
+    }
+
     return (
       <div
         className="flex flex-1 items-center justify-center"
         data-testid="loading-spinner"
         aria-busy="true"
       >
-        {loadingContent ?? <Loader2 size={24} className="animate-spin text-primary/50" />}
+        <Loader2 size={24} className="animate-spin text-primary/50" />
       </div>
     );
   }

@@ -34,6 +34,7 @@ enum DiskMutationOperationGuard {
     LockOnly {
         _guard: crate::platform::fs::operation_lock::OpGuard,
     },
+    Exempt(crate::modules::mutation::coordinator::MutationExemptionGuard),
     Durable(crate::modules::mutation::coordinator::MutationGuard),
 }
 
@@ -47,6 +48,16 @@ impl DiskMutationLease {
             operation_guard: DiskMutationOperationGuard::LockOnly {
                 _guard: operation_guard,
             },
+        }
+    }
+
+    pub(crate) fn from_exempt_guard(
+        game_guard: OwnedMutexGuard<()>,
+        operation_guard: crate::modules::mutation::coordinator::MutationExemptionGuard,
+    ) -> Self {
+        Self {
+            _game_guard: game_guard,
+            operation_guard: DiskMutationOperationGuard::Exempt(operation_guard),
         }
     }
 
@@ -122,6 +133,7 @@ impl DiskMutationLease {
     pub(crate) fn operation_guard(&self) -> &crate::platform::fs::operation_lock::OpGuard {
         match &self.operation_guard {
             DiskMutationOperationGuard::LockOnly { _guard } => _guard,
+            DiskMutationOperationGuard::Exempt(guard) => guard.op_guard(),
             DiskMutationOperationGuard::Durable(guard) => guard.op_guard(),
         }
     }
@@ -131,9 +143,11 @@ impl DiskMutationLease {
     ) -> Result<&crate::modules::mutation::coordinator::MutationGuard, AppError> {
         match &self.operation_guard {
             DiskMutationOperationGuard::Durable(guard) => Ok(guard),
-            DiskMutationOperationGuard::LockOnly { .. } => Err(AppError::Internal(
-                "Mutation lease has no durable operation plan".to_string(),
-            )),
+            DiskMutationOperationGuard::LockOnly { .. } | DiskMutationOperationGuard::Exempt(_) => {
+                Err(AppError::Internal(
+                    "Mutation lease has no durable operation plan".to_string(),
+                ))
+            }
         }
     }
 
@@ -142,9 +156,11 @@ impl DiskMutationLease {
     ) -> Result<crate::modules::mutation::coordinator::MutationGuard, AppError> {
         match self.operation_guard {
             DiskMutationOperationGuard::Durable(guard) => Ok(guard),
-            DiskMutationOperationGuard::LockOnly { .. } => Err(AppError::Internal(
-                "Mutation lease has no durable operation plan".to_string(),
-            )),
+            DiskMutationOperationGuard::LockOnly { .. } | DiskMutationOperationGuard::Exempt(_) => {
+                Err(AppError::Internal(
+                    "Mutation lease has no durable operation plan".to_string(),
+                ))
+            }
         }
     }
 
@@ -185,6 +201,44 @@ impl DiskMutationLease {
 
     pub(crate) fn commit(self) -> Result<(), AppError> {
         self.into_durable_guard()?.commit()
+    }
+
+    /// Commits the durable operation journal and releases the global operation
+    /// lock while keeping the per-game lock active for post-reconcile
+    /// metadata, cache, and archive finalization.
+    pub(crate) fn commit_keeping_game_lock(self) -> Result<OwnedMutexGuard<()>, AppError> {
+        let Self {
+            _game_guard,
+            operation_guard,
+        } = self;
+        match operation_guard {
+            DiskMutationOperationGuard::Durable(guard) => {
+                guard.commit()?;
+                Ok(_game_guard)
+            }
+            DiskMutationOperationGuard::LockOnly { .. } | DiskMutationOperationGuard::Exempt(_) => {
+                Err(AppError::Internal(
+                    "Mutation lease has no durable operation plan".to_string(),
+                ))
+            }
+        }
+    }
+
+    /// Releases a non-durable lock-only operation guard while retaining the
+    /// per-game lock across post-reconcile metadata and archive cleanup.
+    pub(crate) fn into_game_lock(self) -> Result<OwnedMutexGuard<()>, AppError> {
+        let Self {
+            _game_guard,
+            operation_guard,
+        } = self;
+        match operation_guard {
+            DiskMutationOperationGuard::LockOnly { .. } => Ok(_game_guard),
+            DiskMutationOperationGuard::Durable(_) | DiskMutationOperationGuard::Exempt(_) => {
+                Err(AppError::Internal(
+                    "Mutation lease must commit or abort before releasing".to_string(),
+                ))
+            }
+        }
     }
 
     pub(crate) fn fail(self, error: impl Into<String>) -> Result<(), AppError> {

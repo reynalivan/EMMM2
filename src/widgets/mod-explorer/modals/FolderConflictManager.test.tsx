@@ -492,4 +492,60 @@ describe('FolderConflictManager', () => {
 
     await waitFor(() => expect(screen.getAllByRole('textbox')[0]).toHaveValue('Blue Alternative'));
   });
+
+  it('displays Identical content badge only when two or more candidates share a content fingerprint', async () => {
+    getFolderConflictDetails.mockResolvedValue([
+      {
+        path: 'C:/Mods/Alice/Blue',
+        folder_name: 'Blue',
+        is_enabled: true,
+        total_size: 1024,
+        file_count: 4,
+        created_at: null,
+        modified_at: null,
+        files: [],
+        thumbnail_path: null,
+        partial: false,
+        warnings: [],
+        content_fingerprint: 'fp-abc-123',
+      },
+      {
+        path: 'C:/Mods/Alice/DISABLED Blue',
+        folder_name: 'DISABLED Blue',
+        is_enabled: false,
+        total_size: 1024,
+        file_count: 4,
+        created_at: null,
+        modified_at: null,
+        files: [],
+        thumbnail_path: null,
+        partial: false,
+        warnings: [],
+        content_fingerprint: 'fp-abc-123',
+      },
+      {
+        path: 'C:/Mods/DISABLED Alice/Blue',
+        folder_name: 'Blue',
+        is_enabled: false,
+        total_size: 512,
+        file_count: 2,
+        created_at: null,
+        modified_at: null,
+        files: [],
+        thumbnail_path: null,
+        partial: false,
+        warnings: [],
+        content_fingerprint: null,
+      },
+    ]);
+
+    render(<FolderConflictManager />, {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+      ),
+    });
+
+    const badges = await screen.findAllByText('Identical content');
+    expect(badges).toHaveLength(2);
+  });
 });

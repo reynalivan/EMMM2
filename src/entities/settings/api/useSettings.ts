@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { commands } from '@/shared/api/tauri/bindings';
+import { commands, type DisplayComfortConfig } from '@/shared/api/tauri/bindings';
 import type { AppSettings, AiConfig, HotkeyConfig, KeyViewerConfig } from '../model/settings';
 import { useToastStore } from '@/shared/ui/toast';
 import { normalizeThemeSetting, type ThemeSetting } from '@/shared/lib/themeOptions';
@@ -19,10 +19,19 @@ async function persistSettings(settings: AppSettings): Promise<AppSettings> {
   return result.settings;
 }
 
+export function useSettingsValue() {
+  const settingsQuery = useQuery<AppSettings>(settingsQueryOptions);
+  return {
+    settings: settingsQuery.data,
+    isLoading: settingsQuery.isLoading,
+    error: settingsQuery.error,
+  };
+}
+
 export function useSettings() {
   const { t } = useTranslation(['settings', 'common', 'layout']);
   const queryClient = useQueryClient();
-  const { addToast } = useToastStore();
+  const addToast = useToastStore((state) => state.addToast);
 
   const settingsQuery = useQuery<AppSettings>(settingsQueryOptions);
 
@@ -87,9 +96,8 @@ export function useSettings() {
       };
       return persistSettings(newSettings);
     },
-    onSuccess: async (savedSettings) => {
+    onSuccess: (savedSettings) => {
       publishSettingsSnapshot(queryClient, savedSettings);
-      await publishQueryScopes(queryClient, ['settings']);
     },
     onError: (err) => {
       console.error(err);
@@ -115,21 +123,9 @@ export function useSettings() {
   };
 
   const updateThemeMutation = useMutation({
-    mutationFn: async (theme: ThemeSetting) => {
-      const currentSettings =
-        queryClient.getQueryData<AppSettings>(settingsKeys.all) ?? settingsQuery.data;
-      if (!currentSettings) throw new Error('Settings not loaded');
-
-      const newSettings = {
-        ...currentSettings,
-        theme: normalizeThemeSetting(theme),
-      };
-
-      return persistSettings(newSettings);
-    },
-    onSuccess: async (savedSettings) => {
+    mutationFn: (theme: ThemeSetting) => commands.setTheme(normalizeThemeSetting(theme)),
+    onSuccess: (savedSettings) => {
       publishSettingsSnapshot(queryClient, savedSettings);
-      await publishQueryScopes(queryClient, ['settings']);
       addToast('success', t('settings:toast.theme_success'));
     },
     onError: (err) => {
@@ -143,37 +139,41 @@ export function useSettings() {
     },
   });
 
-  const modViewerExecutableMutation = useMutation({
-    mutationFn: (path: string | null) => commands.setModViewerExecutable(path),
-    onSuccess: (savedSettings, path) => {
+  const mod3dBaseAssetsMutation = useMutation({
+    mutationFn: ({ dir, autoDownload }: { dir: string | null; autoDownload: boolean }) =>
+      commands.setMod3dBaseAssetsConfig(dir, autoDownload),
+    onSuccess: (savedSettings) => {
       publishSettingsSnapshot(queryClient, savedSettings);
-      addToast(
-        'success',
-        t(
-          path === null
-            ? 'settings:integrations.mod_viewer.removed_success'
-            : 'settings:integrations.mod_viewer.configured_success',
-        ),
-      );
+      addToast('success', t('settings:integrations.base_assets.saved_success'));
     },
     onError: (err) => {
       console.error(err);
       addToast(
         'error',
-        t('settings:integrations.mod_viewer.save_failed', { error: formatAppError(err) }),
+        t('settings:integrations.base_assets.save_failed', { error: formatAppError(err) }),
       );
     },
   });
 
   const telemetryEnabledMutation = useMutation({
     mutationFn: (enabled: boolean) => commands.setTelemetryEnabled(enabled),
-    onSuccess: async (savedSettings) => {
+    onSuccess: (savedSettings) => {
       publishSettingsSnapshot(queryClient, savedSettings);
-      await publishQueryScopes(queryClient, ['settings']);
     },
     onError: (err) => {
       console.error(err);
       addToast('error', t('settings:diagnostics.save_failed', { error: formatAppError(err) }));
+    },
+  });
+
+  const displayComfortMutation = useMutation({
+    mutationFn: (comfort: DisplayComfortConfig) => commands.setDisplayComfort(comfort),
+    onSuccess: (savedSettings) => {
+      publishSettingsSnapshot(queryClient, savedSettings);
+    },
+    onError: (err) => {
+      console.error(err);
+      addToast('error', t('settings:toast.save_failed', { error: formatAppError(err) }));
     },
   });
 
@@ -185,7 +185,6 @@ export function useSettings() {
     const result = await commands.saveHotkeyConfiguration(expectedRevision, hotkeys, keyviewer);
     notifyCommittedMutationSyncWarning(result);
     publishSettingsSnapshot(queryClient, result.settings);
-    await publishQueryScopes(queryClient, ['settings']);
     return result.settings;
   };
 
@@ -200,25 +199,18 @@ export function useSettings() {
     setAiApiKey,
     deleteAiApiKey,
     updateTheme: updateThemeMutation,
-    setModViewerExecutable: modViewerExecutableMutation,
+    setMod3dBaseAssetsConfig: mod3dBaseAssetsMutation,
     setTelemetryEnabled: telemetryEnabledMutation,
+    setDisplayComfort: displayComfortMutation,
     saveHotkeyConfiguration,
     updateLanguage: useMutation({
       mutationFn: async (language: string) => {
-        const currentSettings =
-          queryClient.getQueryData<AppSettings>(settingsKeys.all) ?? settingsQuery.data;
-        if (!currentSettings) throw new Error('Settings not loaded');
-        const newSettings = {
-          ...currentSettings,
-          language,
-        };
-        const savedSettings = await persistSettings(newSettings);
+        const savedSettings = await commands.setLanguage(language);
         await changeAppLanguage(language);
         return savedSettings;
       },
-      onSuccess: async (savedSettings) => {
+      onSuccess: (savedSettings) => {
         publishSettingsSnapshot(queryClient, savedSettings);
-        await publishQueryScopes(queryClient, ['settings']);
         addToast('success', t('settings:toast.lang_success'));
       },
       onError: (err) => {

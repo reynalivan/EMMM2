@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { open } from '@tauri-apps/plugin-dialog';
 import { LoaderCircle, Search, X } from 'lucide-react';
+import type { GameExecutableCandidate } from '@/shared/api/tauri/bindings';
 import { formatAppError } from '@/shared/lib/appError';
 import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import { validateExecutable } from './executableGateway';
@@ -14,6 +15,7 @@ interface GameExecutableFieldProps {
   gameType: number;
   value: string;
   onChange: (value: string, detected: boolean) => void;
+  onCandidateSelected?: (candidate: GameExecutableCandidate) => void;
   xxmiRoots?: string[];
   disabled?: boolean;
   placeholder?: string;
@@ -25,11 +27,13 @@ interface GameExecutableFieldProps {
 }
 
 const CANDIDATE_PAGE_SIZE = 50;
+const EMPTY_ROOTS: string[] = [];
 
 export function GameExecutableField({
   gameType,
   value,
   onChange,
+  onCandidateSelected,
   xxmiRoots,
   disabled = false,
   placeholder,
@@ -42,7 +46,7 @@ export function GameExecutableField({
   const { t } = useTranslation('settings');
   const generatedId = useId();
   const id = inputId ?? generatedId;
-  const localDiscovery = useGameExecutableDiscovery(xxmiRoots);
+  const localDiscovery = useGameExecutableDiscovery(discovery ? EMPTY_ROOTS : xxmiRoots);
   const detector = discovery ?? localDiscovery;
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const [isValidating, setIsValidating] = useState(false);
@@ -101,7 +105,10 @@ export function GameExecutableField({
         game_type: gameType,
         executable_path: path,
       });
-      if (request === revision.current) change(candidate.executable_path, true);
+      if (request === revision.current) {
+        onCandidateSelected?.(candidate);
+        change(candidate.executable_path, true);
+      }
     } catch (error) {
       if (request === revision.current) setSelectionError(formatAppError(error));
     } finally {
@@ -150,26 +157,27 @@ export function GameExecutableField({
               {t('games.executable_detection.checking')}
             </span>
           )}
-          {showResults && candidates.length > 0 && (
-            <select
-              className="select select-sm min-w-0 flex-1 basis-32"
-              value=""
-              aria-label={t('games.executable_detection.choose')}
-              disabled={disabled || isValidating}
-              onChange={(event) => {
-                if (event.target.value) void select(event.target.value);
-              }}
-            >
-              <option value="" disabled>
-                {t('games.executable_detection.choose')}
-              </option>
-              {candidates.map((candidate) => (
-                <option key={candidate.executable_path} value={candidate.executable_path}>
-                  {formatWindowsPath(candidate.executable_path)}
+          {(showResults || (!dismissed && !scanning && candidates.length > 1)) &&
+            candidates.length > 0 && (
+              <select
+                className="select select-sm min-w-0 flex-1 basis-32"
+                value=""
+                aria-label={t('games.executable_detection.choose')}
+                disabled={disabled || isValidating}
+                onChange={(event) => {
+                  if (event.target.value) void select(event.target.value);
+                }}
+              >
+                <option value="" disabled>
+                  {t('games.executable_detection.choose')}
                 </option>
-              ))}
-            </select>
-          )}
+                {candidates.map((candidate) => (
+                  <option key={candidate.executable_path} value={candidate.executable_path}>
+                    {formatWindowsPath(candidate.executable_path)}
+                  </option>
+                ))}
+              </select>
+            )}
           {!scanning && (
             <button
               type="button"

@@ -1,4 +1,5 @@
 use super::*;
+use std::time::{Duration, Instant};
 
 #[test]
 fn onboarding_reports_activity_inside_one_root() {
@@ -55,7 +56,6 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
 };
-use std::time::Instant;
 
 fn mixed_onboarding_fixture(total_mods: usize) -> tempfile::TempDir {
     mixed_onboarding_fixture_with_roots(total_mods, 1)
@@ -200,7 +200,7 @@ fn onboarding_child_parallelism_preserves_mixed_roots_and_partial_root_batch() {
 }
 
 #[test]
-fn onboarding_child_failure_never_emits_terminal_success() {
+fn onboarding_child_lossy_ini_completes_with_warning() {
     for width in [1, 2, 4, 8] {
         let fixture = mixed_onboarding_fixture(24);
         std::fs::write(
@@ -215,18 +215,27 @@ fn onboarding_child_failure_never_emits_terminal_success() {
             None,
             None,
             NonZeroUsize::new(width).unwrap(),
+        )
+        .expect("lossy INI must not fail onboarding classification");
+        assert!(
+            result
+                .discovery
+                .ini_warnings
+                .iter()
+                .any(|warning| warning.contains("Lossy INI encoding")),
+            "expected lossy INI warning in {:?}",
+            result.discovery.ini_warnings
         );
-        assert!(matches!(result, Err(DiskProjectionError::Failed(_))));
         assert!(events
             .into_inner()
             .unwrap()
             .iter()
-            .all(|event| !event.is_terminal));
+            .any(|event| event.is_terminal));
     }
 }
 
 #[test]
-fn onboarding_does_not_count_a_folder_before_classification_succeeds() {
+fn onboarding_lossy_ini_folder_counts_after_tolerant_classification() {
     for width in [1, 2, 4, 8] {
         let fixture = tempfile::tempdir().unwrap();
         let folder = fixture.path().join("Object/BadMod");
@@ -239,13 +248,23 @@ fn onboarding_does_not_count_a_folder_before_classification_succeeds() {
             None,
             None,
             NonZeroUsize::new(width).unwrap(),
+        )
+        .expect("lossy INI must be tolerated during onboarding");
+        assert!(
+            result
+                .discovery
+                .ini_warnings
+                .iter()
+                .any(|warning| warning.contains("Lossy INI encoding")),
+            "expected lossy INI warning in {:?}",
+            result.discovery.ini_warnings
         );
-        assert!(matches!(result, Err(DiskProjectionError::Failed(_))));
-        assert!(events
-            .into_inner()
-            .unwrap()
+        let captured = events.into_inner().unwrap();
+        assert!(captured.iter().any(|event| event.is_terminal));
+        assert!(captured
             .iter()
-            .all(|event| event.folders_classified == 0));
+            .filter(|event| event.is_terminal)
+            .all(|event| event.folders_classified >= 1));
     }
 }
 
@@ -319,7 +338,14 @@ fn benchmark_onboarding_single_root_classification() {
             let elapsed = started.elapsed();
             assert_onboarding_parity(&expected, &actual);
             samples.entry(width).or_default().push(elapsed);
-            eprintln!("single_root_trial round={} width={} mods=2000 elapsed_ms={:.3} census_work_ms={} classification_work_ms={} parity=exact", round + 1, width, elapsed.as_secs_f64() * 1_000.0, actual.timings.census_ms, actual.timings.classification_ms);
+            eprintln!(
+                "single_root_trial round={} width={} mods=2000 elapsed_ms={:.3} census_work_ms={} classification_work_ms={} parity=exact",
+                round + 1,
+                width,
+                elapsed.as_secs_f64() * 1_000.0,
+                actual.timings.census_ms,
+                actual.timings.classification_ms
+            );
         }
     }
     for (width, mut values) in samples {
@@ -824,11 +850,13 @@ fn normal_terminal_mods_original_reference(
 ) -> DiskProjectionResult<()> {
     classified_directories.fetch_add(1, Ordering::Relaxed);
     let node_type = if path.is_dir() {
-        let scan = crate::modules::workspace::domain::classifier::scan_folder_strict(path)
+        let scan = crate::modules::workspace::api::domain::classifier::scan_folder_strict(path)
             .map_err(|error| DiskProjectionError::Failed(error.to_string()))?;
         let (node_type, _, _) =
-            crate::modules::workspace::domain::classifier::classify_folder_strict_from_scan(&scan)
-                .map_err(|error| DiskProjectionError::Failed(error.to_string()))?;
+            crate::modules::workspace::api::domain::classifier::classify_folder_onboarding_from_scan(
+                &scan,
+            )
+            .map_err(|error| DiskProjectionError::Failed(error.to_string()))?;
         node_type
     } else {
         NodeType::ContainerFolder
@@ -996,14 +1024,15 @@ fn normal_scan_reuse_preserves_nested_container_fields_order_and_errors() {
     }
     let bad_ini = root.join("Container00/深層/DISABLED 衣装/mod.ini");
     std::fs::write(&bad_ini, [0xff, 0xfe, 0xfd]).unwrap();
-    let expected = normal_projection_serial_reference(fixture.path(), &[], false)
-        .unwrap_err()
-        .into_message();
+    let (expected, _expected_count) =
+        normal_projection_serial_reference(fixture.path(), &[], false)
+            .expect("serial reference should tolerate lossy INI");
     let actual = collect_disk_projection(fixture.path(), &[], false)
-        .unwrap_err()
-        .into_message();
-    assert_eq!(expected, actual);
-    assert!(actual.contains("encoding"));
+        .expect("disk projection should tolerate lossy INI");
+    assert_eq!(
+        normal_projection_shape(&expected),
+        normal_projection_shape(&actual)
+    );
 }
 
 #[test]
@@ -1143,7 +1172,7 @@ fn normal_sync_child_parallelism_preserves_full_scoped_fields_order_and_progress
 }
 
 #[test]
-fn normal_sync_child_parallelism_rejects_invalid_ini_without_complete_progress() {
+fn normal_sync_child_parallelism_tolerates_lossy_ini_and_completes_progress() {
     for width in [1, 2, 4, 8] {
         let fixture = normal_sync_risk_fixture(3);
         std::fs::write(
@@ -1154,21 +1183,19 @@ fn normal_sync_child_parallelism_rejects_invalid_ini_without_complete_progress()
         for scoped in [false, true] {
             let events = Mutex::new(Vec::new());
             let progress = |event| events.lock().unwrap().push(event);
-            let result = collect_disk_projection_with_parallelism(
+            let _result = collect_disk_projection_with_parallelism(
                 fixture.path(),
                 &["DISABLED Ω".to_string()],
                 scoped,
                 Some(&progress),
                 NonZeroUsize::new(width).unwrap(),
-            );
-            assert!(
-                matches!(result, Err(DiskProjectionError::Failed(message)) if message.contains("encoding"))
-            );
+            )
+            .expect("lossy INI must not abort normal sync projection");
             assert!(events
                 .into_inner()
                 .unwrap()
                 .iter()
-                .all(|event| event.completed_roots < event.total_roots));
+                .any(|event| event.completed_roots == event.total_roots));
         }
     }
 }
@@ -1222,7 +1249,10 @@ fn normal_sync_child_parallelism_rejects_removed_child_without_partial_success()
 #[test]
 #[ignore = "manual synthetic normal-sync production classification versus original serial reference"]
 fn benchmark_normal_sync_child_classification() {
-    eprintln!("normal_sync_context pool_threads={} cache=warm_uncontrolled progress_callback=false baseline=test_only_serial candidate=production existing_root_parallelism=unchanged", rayon::current_num_threads());
+    eprintln!(
+        "normal_sync_context pool_threads={} cache=warm_uncontrolled progress_callback=false baseline=test_only_serial candidate=production existing_root_parallelism=unchanged",
+        rayon::current_num_threads()
+    );
     for (scenario, total_mods, total_roots) in [
         ("single_large", 2_000, 1),
         ("many_small", 64, 32),
@@ -1269,12 +1299,31 @@ fn benchmark_normal_sync_child_classification() {
                     assert_eq!(classified, actual_classified);
                     assert_eq!(expected_shape, normal_projection_shape(&actual));
                     timings.entry(width).or_default().push(elapsed);
-                    eprintln!("normal_sync_trial scenario={} scoped={} round={} width={} roots={} mods={} classified={} elapsed_ms={:.3} parity=exact", scenario, scoped, round + 1, width, total_roots, total_mods, actual_classified, elapsed.as_secs_f64() * 1_000.0);
+                    eprintln!(
+                        "normal_sync_trial scenario={} scoped={} round={} width={} roots={} mods={} classified={} elapsed_ms={:.3} parity=exact",
+                        scenario,
+                        scoped,
+                        round + 1,
+                        width,
+                        total_roots,
+                        total_mods,
+                        actual_classified,
+                        elapsed.as_secs_f64() * 1_000.0
+                    );
                 }
             }
             for (width, mut values) in timings {
                 values.sort();
-                eprintln!("normal_sync_summary scenario={} scoped={} width={} samples={} min_ms={:.3} median_ms={:.3} max_ms={:.3}", scenario, scoped, width, values.len(), values[0].as_secs_f64() * 1_000.0, values[values.len()/2].as_secs_f64() * 1_000.0, values[values.len()-1].as_secs_f64() * 1_000.0);
+                eprintln!(
+                    "normal_sync_summary scenario={} scoped={} width={} samples={} min_ms={:.3} median_ms={:.3} max_ms={:.3}",
+                    scenario,
+                    scoped,
+                    width,
+                    values.len(),
+                    values[0].as_secs_f64() * 1_000.0,
+                    values[values.len() / 2].as_secs_f64() * 1_000.0,
+                    values[values.len() - 1].as_secs_f64() * 1_000.0
+                );
             }
         }
         for round in 0..5 {
@@ -1288,7 +1337,17 @@ fn benchmark_normal_sync_child_classification() {
                 expected_shape,
                 normal_projection_shape(&discovery.projection)
             );
-            eprintln!("normal_sync_discovery scenario={} round={} roots={} mods={} census_directories={} elapsed_ms={:.3} census_ms={} classification_ms={} parity=exact", scenario, round + 1, total_roots, total_mods, discovery.census.entries.len(), elapsed.as_secs_f64() * 1_000.0, discovery.timings.census_ms, discovery.timings.classification_ms);
+            eprintln!(
+                "normal_sync_discovery scenario={} round={} roots={} mods={} census_directories={} elapsed_ms={:.3} census_ms={} classification_ms={} parity=exact",
+                scenario,
+                round + 1,
+                total_roots,
+                total_mods,
+                discovery.census.entries.len(),
+                elapsed.as_secs_f64() * 1_000.0,
+                discovery.timings.census_ms,
+                discovery.timings.classification_ms
+            );
         }
     }
 }
@@ -1758,7 +1817,11 @@ fn benchmark_readonly_census_production_scheduling() {
             eprintln!(
                 "census_production_trial round={} mode={} elapsed_ms={:.3} entry_order_progress_parity=exact",
                 round + 1,
-                if original { "original_batches" } else { "production_continuous" },
+                if original {
+                    "original_batches"
+                } else {
+                    "production_continuous"
+                },
                 elapsed.as_secs_f64() * 1_000.0
             );
         }
@@ -1767,7 +1830,11 @@ fn benchmark_readonly_census_production_scheduling() {
         timings.sort();
         eprintln!(
             "census_production_summary mode={} samples={} min_ms={:.3} median_ms={:.3} max_ms={:.3}",
-            if original { "original_batches" } else { "production_continuous" },
+            if original {
+                "original_batches"
+            } else {
+                "production_continuous"
+            },
             timings.len(),
             timings[0].as_secs_f64() * 1_000.0,
             timings[timings.len() / 2].as_secs_f64() * 1_000.0,
@@ -1866,7 +1933,11 @@ fn benchmark_readonly_census_root_skew() {
             eprintln!(
                 "census_scheduling_trial round={} mode={} elapsed_ms={:.3} parity=exact pool_creation=included progress_callback=false",
                 round + 1,
-                if upper_bound { "bounded_pool_upper_bound" } else { "original_batches" },
+                if upper_bound {
+                    "bounded_pool_upper_bound"
+                } else {
+                    "original_batches"
+                },
                 elapsed.as_secs_f64() * 1_000.0
             );
         }
@@ -1875,7 +1946,11 @@ fn benchmark_readonly_census_root_skew() {
         timings.sort();
         eprintln!(
             "census_scheduling_summary mode={} samples={} min_ms={:.3} median_ms={:.3} max_ms={:.3}",
-            if upper_bound { "bounded_pool_upper_bound" } else { "original_batches" },
+            if upper_bound {
+                "bounded_pool_upper_bound"
+            } else {
+                "original_batches"
+            },
             timings.len(),
             timings[0].as_secs_f64() * 1_000.0,
             timings[timings.len() / 2].as_secs_f64() * 1_000.0,

@@ -1,6 +1,6 @@
 use super::{prepare_object_root_switch, toggle_object_root_service};
-use crate::modules::games::domain::models::{GameType, ItemStatus};
-use crate::modules::workspace::application::scanner::watcher::WatcherState;
+use crate::modules::games::api::domain::models::{GameType, ItemStatus};
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::platform::fs::operation_lock::OperationLock;
 use crate::test_utils::{insert_test_game, insert_test_object, TestGameFixture, TestObjectFixture};
 

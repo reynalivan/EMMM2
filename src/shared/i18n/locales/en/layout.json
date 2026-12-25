@@ -8,16 +8,24 @@
     "mods_manager": "Mods Manager",
     "mod_inbox": "Mod Inbox",
     "collections": "Collections",
+    "history": "History & Backups",
     "settings": "Settings",
     "discover": "Discover",
+    "web_browser": "Web Browser",
     "downloads": "Downloads",
     "storage_optimizer": "Storage Optimizer",
     "mod_conflicts": "Mod Conflicts",
+    "diagnostics": "Diagnostics",
     "folder_conflicts": "Folder Conflicts",
     "app_menu_tip": "App Menu",
     "quick_play": "Quick Play",
     "no_game_selected": "No game selected",
-    "back_to_dashboard": "Back to Dashboard"
+    "back_to_dashboard": "Back to Dashboard",
+    "groups": {
+      "workspace": "Workspace",
+      "online": "Online",
+      "system": "System"
+    }
   },
   "empty": {
     "no_selection": "Choose an object",
@@ -95,7 +103,9 @@
         "NeedsAttention": "Indexing needs attention",
         "Failed": "Indexing needs attention"
       }
-    }
+    },
+    "game_not_found": "Game \"{{target}}\" was not found in your library.",
+    "no_active_game": "No active game selected."
   },
   "context": {
     "loading": "Loading...",
@@ -103,15 +113,88 @@
     "active_collection": "Active collection",
     "save_current": "Save Current",
     "no_collections": "No collections saved",
-    "manage_collections": "Manage Collections"
+    "manage_collections": "Manage Collections",
+    "current_changes": "Current changes"
   },
   "launch_bar": {
     "play": "Play",
     "launching": "Launching...",
     "randomizer": "Randomizer (Gacha)",
+    "actions_menu": "Actions",
     "conflicts": "Enabled Conflicts",
     "shared_hashes": "Shared hashes",
     "conflict_toast": "{{count}} Enabled Mod Conflicts",
-    "conflict_warning": "{{count}} Enabled Mod Conflicts"
+    "conflict_warning": "{{count}} Enabled Mod Conflicts",
+    "conflict_confirm_title": "Launch with active conflicts?",
+    "conflict_confirm_message": "{{count}} enabled mod conflict(s) detected. Launching anyway may cause missing textures or visual glitches.",
+    "conflict_confirm_play": "Play Anyway",
+    "auto_reload_triggered": "Sent {{key}} reload automatically on game focus",
+    "auto_reload_elevation_blocked": "Game is running elevated; press {{key}} manually in-game to reload mods",
+    "pending_reload_hint": "Will send {{key}} automatically when game focuses",
+    "pending_reload_badge": "Pending {{key}}",
+    "reload_now_btn": "Reload ({{key}})",
+    "reload_now_hint": "Send {{key}} to reload 3DMigoto and check d3dx_user.ini",
+    "reload_confirmed": "Reload confirmed via d3dx_user.ini ({{key}})",
+    "reload_sent_unconfirmed": "Sent {{key}} — reload not confirmed by d3dx_user.ini",
+    "reload_game_not_running": "Game is not running",
+    "reload_manual_required": "Manual reload required ({{key}})",
+    "custom_tools": "Custom tools"
+  },
+  "keysheet": {
+    "title": "Active Mod Keybinds",
+    "shortcut": "Ctrl+Shift+M",
+    "open_tip": "Open Key Sheet (Ctrl+Shift+M)",
+    "search_placeholder": "Search mod, section, key, or cycle...",
+    "refresh": "Refresh keybinds",
+    "filter_all": "All",
+    "filter_cycles": "Cycles",
+    "filter_conflicts": "Shared ({{count}})",
+    "conflict_badge": "Shared ({{count}} mods)",
+    "shared_same_target": "Same target ({{count}} mods)",
+    "shared_hint_active": "Usually only the active mod on screen responds.",
+    "shared_hint_same_target": "Multiple enabled mods for the same target share this key.",
+    "shared_more": "+{{count}} more",
+    "shared_tab_tip": "Keys shared across mods ({{sameTarget}} on the same target)",
+    "rebind_conflict_hint": "Click to rebind this shared key",
+    "rebind_input_label": "New key binding",
+    "rebind_invalid": "Enter a valid key binding without line breaks or brackets.",
+    "rebind_missing": "Could not locate the matching key line in the mod INI.",
+    "rebind_ambiguous": "Multiple matching key lines found; edit this mod in Home instead.",
+    "rebind_saved": "Updated key binding to {{binding}}",
+    "rebind_failed": "Could not update key binding: {{error}}",
+    "open_dashboard": "Open in Home",
+    "open_settings": "KeyViewer Settings",
+    "trigger_binding": "Trigger {{binding}}",
+    "trigger_sent": "Triggered {{binding}}",
+    "trigger_focus_required": "Focus the game window before triggering {{binding}}",
+    "trigger_failed": "Could not trigger keybind: {{error}}",
+    "empty": "No active keybinds found."
+  },
+  "log_drawer": {
+    "title": "Logs",
+    "resize": "Resize log drawer",
+    "copy": "Copy visible logs",
+    "refresh": "Refresh logs",
+    "open_folder": "Open log folder",
+    "support_bundle": "Support Bundle",
+    "empty": "No log entries match this filter.",
+    "filter": {
+      "all": "All",
+      "info": "Info",
+      "warn": "Warnings",
+      "error": "Errors"
+    }
+  },
+  "window_controls": {
+    "label": "Window controls",
+    "minimize_label": "Minimize window",
+    "minimize": "Minimize",
+    "close_label": "Close window"
+  },
+  "fallback": {
+    "loading_mods_workspace": "Loading mods workspace",
+    "loading_view": "Loading view",
+    "loading_workspace": "Loading workspace",
+    "syncing_disk_changes": "Syncing disk changes…"
   }
 }

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildKeyBindSections,
+  canonicalizeKeyBinding,
+  getConflictingKeys,
+  getRawFallbackIniFiles,
   shouldLoadGalleryImage,
   toFieldValueMap,
   toIniWritePayload,
@@ -104,5 +107,80 @@ describe('previewPanelUtils', () => {
     expect(payloadInvalidKey.fieldErrors).toEqual({
       'config.ini:KeySwap:key:1': 'Invalid key token: "INVALID_KEY".',
     });
+  });
+
+  it('canonicalizes bindings and detects conflicts across aliases, back fields, and multi-file sections', () => {
+    expect(canonicalizeKeyBinding('ctrl alt VK_F1')).toBe('alt ctrl F1');
+    expect(canonicalizeKeyBinding('NO_MODIFIERS+F1')).toBe('no_alt no_ctrl no_shift F1');
+
+    const sections = buildKeyBindSections([
+      {
+        fileName: 'a.ini',
+        document: {
+          source_hash: 'h1',
+          mode: 'Structured',
+          raw_lines: ['[KeySwap]', 'key = ctrl alt VK_F1', 'back = b'],
+          variables: [],
+          key_bindings: [
+            {
+              section_name: 'KeySwap',
+              key: 'ctrl alt VK_F1',
+              back: 'b',
+              key_line_idx: 1,
+              back_line_idx: 2,
+            },
+          ],
+        },
+      },
+      {
+        fileName: 'b.ini',
+        document: {
+          source_hash: 'h2',
+          mode: 'Structured',
+          raw_lines: ['[KeySwap]', 'key = ALT+CTRL+F1', 'back = B'],
+          variables: [],
+          key_bindings: [
+            {
+              section_name: 'KeySwap',
+              key: 'ALT+CTRL+F1',
+              back: 'B',
+              key_line_idx: 1,
+              back_line_idx: 2,
+            },
+          ],
+        },
+      },
+    ]);
+
+    const conflicts = getConflictingKeys(sections, {});
+    expect(conflicts.has('alt ctrl F1')).toBe(true);
+    expect(conflicts.has('B')).toBe(true);
+  });
+
+  it('collects RawFallback ini filenames cleanly', () => {
+    expect(
+      getRawFallbackIniFiles([
+        {
+          fileName: 'ok.ini',
+          document: {
+            source_hash: 'h1',
+            mode: 'Structured',
+            raw_lines: [],
+            variables: [],
+            key_bindings: [],
+          },
+        },
+        {
+          fileName: 'Citlali.ini',
+          document: {
+            source_hash: 'h2',
+            mode: 'RawFallback',
+            raw_lines: [],
+            variables: [],
+            key_bindings: [],
+          },
+        },
+      ]),
+    ).toEqual(['Citlali.ini']);
   });
 });

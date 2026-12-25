@@ -59,6 +59,12 @@ struct ObservedTarget {
     metadata: PayloadManifestMetadata,
 }
 
+#[derive(Clone)]
+pub(crate) struct ObservedModRootsSnapshot {
+    key: BatchRootKey,
+    observed: Vec<ObservedTarget>,
+}
+
 impl TargetManifestIndexState {
     pub fn new() -> Self {
         Self::default()
@@ -67,6 +73,60 @@ impl TargetManifestIndexState {
     pub fn clear_batch(&self, batch_id: &str) {
         let mut entries = crate::shared::sync::lock(&self.entries);
         entries.retain(|key, _| key.batch_id != batch_id);
+    }
+
+    pub(crate) fn observe_root(
+        &self,
+        batch_id: &str,
+        game_id: &str,
+        mods_root: &Path,
+    ) -> Result<ObservedModRootsSnapshot, AppError> {
+        let key = BatchRootKey {
+            batch_id: batch_id.to_string(),
+            game_id: game_id.to_string(),
+            mods_root_key: crate::shared::path_key::canonical_path_key_for_path(mods_root),
+        };
+        let observed = observe_mod_roots(mods_root)?;
+        self.refresh_root_snapshot(&key, &observed);
+        Ok(ObservedModRootsSnapshot { key, observed })
+    }
+
+    pub(crate) fn find_existing_payload_match_in_snapshot(
+        &self,
+        snapshot: &ObservedModRootsSnapshot,
+        source: &PayloadManifest,
+    ) -> Result<Option<PathBuf>, AppError> {
+        for target in &snapshot.observed {
+            if target.metadata.file_count != source.file_count
+                || target.metadata.total_size_bytes != source.total_size_bytes
+            {
+                continue;
+            }
+            let manifest = self.manifest_for(&snapshot.key, target)?;
+            if compare_payload_manifests(source, &manifest).kind == ManifestComparisonKind::Exact {
+                return Ok(Some(target.path.clone()));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn manifest_for_path_in_snapshot(
+        &self,
+        snapshot: &ObservedModRootsSnapshot,
+        target_path: &Path,
+    ) -> Result<PayloadManifest, AppError> {
+        let target_key = target_root_key(target_path);
+        let target = snapshot
+            .observed
+            .iter()
+            .find(|candidate| candidate.key == target_key)
+            .ok_or_else(|| {
+                AppError::Validation(format!(
+                    "Existing target is no longer a mod root: {}",
+                    target_path.display()
+                ))
+            })?;
+        self.manifest_for(&snapshot.key, target)
     }
 
     /// Finds a byte-identical installed payload while reusing a manifest only
@@ -78,26 +138,8 @@ impl TargetManifestIndexState {
         mods_root: &Path,
         source: &PayloadManifest,
     ) -> Result<Option<PathBuf>, AppError> {
-        let key = BatchRootKey {
-            batch_id: batch_id.to_string(),
-            game_id: game_id.to_string(),
-            mods_root_key: crate::shared::path_key::canonical_path_key_for_path(mods_root),
-        };
-        let observed = observe_mod_roots(mods_root)?;
-        self.refresh_root_snapshot(&key, &observed);
-
-        for target in observed {
-            if target.metadata.file_count != source.file_count
-                || target.metadata.total_size_bytes != source.total_size_bytes
-            {
-                continue;
-            }
-            let manifest = self.manifest_for(&key, &target)?;
-            if compare_payload_manifests(source, &manifest).kind == ManifestComparisonKind::Exact {
-                return Ok(Some(target.path));
-            }
-        }
-        Ok(None)
+        let snapshot = self.observe_root(batch_id, game_id, mods_root)?;
+        self.find_existing_payload_match_in_snapshot(&snapshot, source)
     }
 
     pub fn manifest_for_path(
@@ -107,24 +149,8 @@ impl TargetManifestIndexState {
         mods_root: &Path,
         target_path: &Path,
     ) -> Result<PayloadManifest, AppError> {
-        let key = BatchRootKey {
-            batch_id: batch_id.to_string(),
-            game_id: game_id.to_string(),
-            mods_root_key: crate::shared::path_key::canonical_path_key_for_path(mods_root),
-        };
-        let observed = observe_mod_roots(mods_root)?;
-        self.refresh_root_snapshot(&key, &observed);
-        let target_key = target_root_key(target_path);
-        let target = observed
-            .into_iter()
-            .find(|candidate| candidate.key == target_key)
-            .ok_or_else(|| {
-                AppError::Validation(format!(
-                    "Existing target is no longer a mod root: {}",
-                    target_path.display()
-                ))
-            })?;
-        self.manifest_for(&key, &target)
+        let snapshot = self.observe_root(batch_id, game_id, mods_root)?;
+        self.manifest_for_path_in_snapshot(&snapshot, target_path)
     }
 
     fn refresh_root_snapshot(&self, key: &BatchRootKey, observed: &[ObservedTarget]) {
@@ -206,14 +232,13 @@ fn observe_mod_roots(mods_root: &Path) -> Result<Vec<ObservedTarget>, AppError> 
             mods_root.display()
         )));
     }
-    let roots =
-        crate::modules::library::application::mods::archive::classify::find_mod_roots_with_limits(
-            mods_root,
-            crate::modules::library::application::mods::archive::classify::MOD_ROOT_MAX_DEPTH,
-            crate::modules::library::application::mods::archive::classify::MOD_ROOT_MAX_ENTRIES,
-            None,
-        )?
-        .roots;
+    let roots = crate::modules::library::api::mods::archive::classify::find_mod_roots_with_limits(
+        mods_root,
+        crate::modules::library::api::mods::archive::classify::MOD_ROOT_MAX_DEPTH,
+        crate::modules::library::api::mods::archive::classify::LIBRARY_MOD_ROOT_MAX_ENTRIES,
+        None,
+    )?
+    .roots;
     roots
         .into_iter()
         .map(|path| {
@@ -239,10 +264,9 @@ fn target_root_key(path: &Path) -> TargetRootKey {
         .unwrap_or(&folder_name);
     TargetRootKey {
         path_key: crate::shared::path_key::canonical_path_key_for_path(path),
-        active_identity: crate::modules::workspace::domain::normalizer::normalize_display_name(
-            active_name,
-        )
-        .to_string(),
+        active_identity:
+            crate::modules::workspace::api::domain::normalizer::normalize_display_name(active_name)
+                .to_string(),
     }
 }
 
@@ -269,27 +293,28 @@ fn snapshot_target(root: &Path) -> Result<(TargetSnapshot, PayloadManifestMetada
         if entry.path() == canonical {
             continue;
         }
-        if entry.file_type().is_symlink() {
-            return Err(AppError::Security(format!(
-                "Target manifest rejects symbolic link: {}",
-                entry.path().display()
-            )));
-        }
-        if entry.file_type().is_dir() {
-            continue;
-        }
-        if !entry.file_type().is_file() {
-            return Err(AppError::Validation(format!(
-                "Target manifest rejects unsupported entry: {}",
-                entry.path().display()
-            )));
-        }
-        let metadata = entry.metadata().map_err(|error| {
+        let link_meta = std::fs::symlink_metadata(entry.path()).map_err(|error| {
             AppError::Io(format!(
                 "Could not read target metadata for '{}': {error}",
                 entry.path().display()
             ))
         })?;
+        if crate::platform::fs::file_utils::is_reparse_or_symlink(&link_meta) {
+            return Err(AppError::Security(format!(
+                "Target manifest rejects symbolic link or reparse point: {}",
+                entry.path().display()
+            )));
+        }
+        if link_meta.is_dir() {
+            continue;
+        }
+        if !link_meta.is_file() {
+            return Err(AppError::Validation(format!(
+                "Target manifest rejects unsupported entry: {}",
+                entry.path().display()
+            )));
+        }
+        let metadata = link_meta;
         let relative = entry.path().strip_prefix(&canonical).map_err(|error| {
             AppError::Security(format!(
                 "Target entry escaped '{}': {error}",

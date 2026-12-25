@@ -5,7 +5,7 @@ use crate::shared::errors::AppError;
 #[tauri::command]
 #[specta::specta]
 pub async fn list_folder_entries_cmd(
-    config: tauri::State<'_, crate::modules::settings::application::config::ConfigService>,
+    config: tauri::State<'_, crate::modules::settings::api::config::ConfigService>,
     folder_path: String,
     game_id: String,
 ) -> Result<

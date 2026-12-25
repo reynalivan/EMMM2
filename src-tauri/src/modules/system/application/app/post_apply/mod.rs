@@ -1,9 +1,9 @@
-use crate::modules::automation::application::hotkeys::HotkeyConfig;
-use crate::modules::automation::application::keyviewer::generator;
-use crate::modules::automation::application::keyviewer::harvester;
-use crate::modules::automation::application::keyviewer::matcher;
-use crate::modules::automation::application::keyviewer::models::KeyViewerPanel;
-use crate::modules::matching::application::deep_matcher::models::types::{
+use crate::modules::automation::api::hotkeys::{HotkeyConfig, KeyViewerConfig};
+use crate::modules::automation::api::keyviewer::generator;
+use crate::modules::automation::api::keyviewer::harvester;
+use crate::modules::automation::api::keyviewer::matcher;
+use crate::modules::automation::api::keyviewer::models::KeyViewerPanel;
+use crate::modules::matching::api::deep_matcher::models::types::{
     RuntimeResourceKind, RuntimeTarget,
 };
 use crate::modules::reconciliation::api::ActivationAuthority;
@@ -61,7 +61,7 @@ mod composition_cache;
 mod composition_scoped;
 mod fallback;
 mod migration;
-mod preflight;
+pub(crate) mod preflight;
 mod preview;
 mod publication_helpers;
 mod runner;
@@ -75,6 +75,9 @@ use migration::*;
 
 use fallback::*;
 use preflight::*;
+pub(crate) use preflight::{
+    detect_text_renderer_namespace, has_active_debugger_include, invalidate_runtime_preflight_cache,
+};
 pub use preview::*;
 use publication_helpers::*;
 pub use runner::*;
@@ -93,15 +96,13 @@ pub struct PostApplyContext {
     /// mutation — a full `AppSettings` dragged every game, keyword and binding
     /// along with it.
     pub hotkeys: HotkeyConfig,
-    /// Whether EMMM should publish its one owned KeyViewer entrypoint.
-    pub keyviewer_enabled: bool,
+    /// KeyViewer settings controlling enablement, viewport position, scale, and compact text.
+    pub keyviewer: KeyViewerConfig,
     /// Per-game Safe Mode state rendered by the unified overlay banner.
     pub safe_mode: bool,
     /// Optional status overrides (e.g. preset name, folder name) from the mutation source.
     pub status_fields: Option<generator::StatusFields>,
 }
-
-
 
 #[cfg(test)]
 mod tests;

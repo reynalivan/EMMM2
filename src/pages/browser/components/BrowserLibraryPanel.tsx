@@ -69,7 +69,7 @@ export function BrowserLibraryPanel({
       </header>
 
       {privacy && (
-        <div className="grid grid-cols-3 gap-2 border-b border-base-200 p-4 text-center text-xs">
+        <div className="grid grid-cols-2 gap-2 border-b border-base-200 p-4 text-center text-xs">
           <div>
             <strong className="block text-base">{privacy.bookmarks}</strong>
             {t('library.bookmarks')}
@@ -77,10 +77,6 @@ export function BrowserLibraryPanel({
           <div>
             <strong className="block text-base">{privacy.history_entries}</strong>
             {t('library.history')}
-          </div>
-          <div>
-            <strong className="block text-base">{privacy.saved_permissions}</strong>
-            {t('library.permissions')}
           </div>
         </div>
       )}

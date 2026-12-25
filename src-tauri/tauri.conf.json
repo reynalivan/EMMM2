@@ -1,9 +1,14 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "EMMM",
-  "version": "2.0.2",
+  "version": "3.0.0",
   "identifier": "com.reynalivan.emmm",
   "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["emmm"]
+      }
+    },
     "updater": {
       "endpoints": ["https://github.com/reynalivan/EMMM2/releases/latest/download/latest.json"],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk3ODI2Mjg1MUMzREJCNTUKUldSVnV6MGNoV0tDbDZqOSt1WGRCMFNXdFV1bmhyRTVOZDVzV0FIVHBLc3BVT2wwZExmbHFYN1oK"
@@ -24,6 +29,7 @@
         "url": "index.html",
         "width": 1280,
         "height": 800,
+        "decorations": false,
         "backgroundColor": "#0b0b0f"
       }
     ],
@@ -51,7 +57,12 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["msi"],
+    "publisher": "reynalivan",
+    "copyright": "Copyright (c) 2026 reynalivan",
+    "shortDescription": "Open-source 3DMigoto mod manager for Windows",
+    "longDescription": "Local folder-based mod manager for GIMI, SRMI, ZZMI, WWMI, and EFMI 3DMigoto libraries.",
+    "homepage": "https://github.com/reynalivan/EMMM2",
     "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",

@@ -18,11 +18,11 @@ pub async fn list_move_targets_for_object_service(
     game_id: &str,
     object_id: &str,
 ) -> Result<Vec<WorkspaceMoveTarget>, AppError> {
-    let game_mod_path = crate::modules::games::adapters::sqlite::game::get_mod_path(pool, game_id)
+    let game_mod_path = crate::modules::games::api::sqlite::game::get_mod_path(pool, game_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Game not found".to_string()))?;
     let target_obj =
-        crate::modules::catalog::adapters::sqlite::object::get_game_object_by_id(pool, object_id)
+        crate::modules::catalog::api::sqlite::object::get_game_object_by_id(pool, object_id)
             .await?
             .ok_or_else(|| AppError::NotFound("Target object not found".to_string()))?;
 
@@ -118,8 +118,8 @@ fn is_hidden_dir(path: &Path) -> bool {
 
 fn is_move_container(path: &Path) -> bool {
     let (node_type, _reasons, _warnings) =
-        crate::modules::workspace::domain::classifier::classify_folder(path);
-    node_type == crate::modules::workspace::domain::classifier::NodeType::ContainerFolder
+        crate::modules::workspace::api::domain::classifier::classify_folder(path);
+    node_type == crate::modules::workspace::api::domain::classifier::NodeType::ContainerFolder
 }
 
 fn normalize_relative_path(path: &Path) -> String {

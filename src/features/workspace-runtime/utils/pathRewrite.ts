@@ -1,14 +1,12 @@
+import { normalizePathSlashes } from '@/shared/lib/pathKey';
+
 export interface WorkspacePathRewriteInput {
   oldPath: string;
   newPath: string;
 }
 
-// ponytail: single path normalizer for the whole app. Trailing slashes are
-// stripped because every consumer prefix-matches against `${base}/`, and a
-// retained trailing slash silently turns that into a never-matching `base//`.
-export function normalizeWorkspacePath(path: string): string {
-  return path.replace(/\\/g, '/').replace(/\/+$/, '');
-}
+// Single path normalizer re-exported from @/shared/lib/pathKey.
+export const normalizeWorkspacePath = normalizePathSlashes;
 
 /** ASCII-only case fold, mirroring the backend's path-key comparison rule. */
 function foldCase(value: string): string {

@@ -5,6 +5,60 @@ use super::paths::get_game_mod_path;
 use crate::shared::path_key::{folder_path_key, strip_path_prefix_preserve_display};
 use sqlx::{Row, SqlitePool};
 
+pub async fn set_mod_is_safe_by_folder_key(
+    pool: &SqlitePool,
+    game_id: &str,
+    folder_path_key: &str,
+    is_safe: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE mods SET is_safe = ? WHERE game_id = ? AND folder_path_key = ?")
+        .bind(if is_safe { 1_i32 } else { 0_i32 })
+        .bind(game_id)
+        .bind(folder_path_key)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn set_mod_target_skin_by_folder_key(
+    pool: &SqlitePool,
+    game_id: &str,
+    folder_path_key: &str,
+    target_skin: Option<&str>,
+    source: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE mods SET target_skin = ?, target_skin_source = ? WHERE game_id = ? AND folder_path_key = ?",
+    )
+    .bind(target_skin)
+    .bind(source)
+    .bind(game_id)
+    .bind(folder_path_key)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn set_mod_target_skin_fields(
+    pool: &SqlitePool,
+    game_id: &str,
+    mod_id: &str,
+    target_skin: Option<&str>,
+    source: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE mods SET target_skin = ?, target_skin_source = ? WHERE game_id = ? AND id = ?",
+    )
+    .bind(target_skin)
+    .bind(source)
+    .bind(game_id)
+    .bind(mod_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[allow(dead_code)]
 pub async fn set_filesystem_identity_tx(
     conn: &mut sqlx::SqliteConnection,
     mod_id: &str,
@@ -38,6 +92,7 @@ pub async fn update_mod_path_by_old_path_in_game(
     Ok(())
 }
 
+#[allow(dead_code)]
 pub async fn update_child_paths(
     pool: &SqlitePool,
     game_id: &str,
@@ -57,6 +112,7 @@ pub async fn update_child_paths(
 /// Pass the bare folder paths: any trailing separator is stripped here and the
 /// rebuilt paths always use `/`, so calling this once per separator only repeats
 /// the same query.
+#[allow(dead_code)]
 pub async fn update_child_paths_tx(
     conn: &mut sqlx::SqliteConnection,
     game_id: &str,
@@ -67,11 +123,14 @@ pub async fn update_child_paths_tx(
     let old_root = old_prefix.trim_end_matches(['\\', '/']);
     let new_root = new_prefix.trim_end_matches(['\\', '/']);
     let old_path_key = folder_path_key(old_root, mods_path);
+    let (lower_bound, upper_bound) =
+        crate::shared::path_key::descendant_path_key_bounds(&old_path_key);
     let rows = sqlx::query(
-        "SELECT id, folder_path FROM mods WHERE game_id = ? AND folder_path_key LIKE ?",
+        "SELECT id, folder_path FROM mods WHERE game_id = ? AND folder_path_key >= ? AND folder_path_key < ?",
     )
     .bind(game_id)
-    .bind(format!("{old_path_key}/%"))
+    .bind(&lower_bound)
+    .bind(&upper_bound)
     .fetch_all(&mut *conn)
     .await?;
 

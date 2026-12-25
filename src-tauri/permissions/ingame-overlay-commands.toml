@@ -1,0 +1,20 @@
+[[permission]]
+identifier = "allow-ingame-overlay"
+description = "Least-privilege command set for the always-on-top in-game overlay window"
+commands.allow = [
+    "get_overlay_state",
+    "get_overlay_keybinds",
+    "get_workspace_structure",
+    "save_overlay_bounds",
+    "reset_overlay_position",
+    "set_overlay_layout_mode",
+    "select_overlay_game",
+    "focus_main_window_from_overlay",
+    "bulk_toggle_mods",
+    "hide_ingame_overlay",
+    "reload_game_config_confirmed",
+    "get_mod_preferences",
+    "read_mod_readme_snippet",
+    "get_mod_quick_meta_cmd",
+    "overlay_press_mod_hotkey",
+]

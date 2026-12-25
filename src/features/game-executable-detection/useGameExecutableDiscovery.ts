@@ -4,7 +4,7 @@ import type {
   GameExecutableDiscoveryIssue,
 } from '@/shared/api/tauri/bindings.gen';
 import { formatAppError } from '@/shared/lib/appError';
-import { discoverExecutables } from './executableGateway';
+import { cancelExecutableDiscovery, discoverExecutables } from './executableGateway';
 
 export interface ExecutableDiscoveryController {
   candidates: GameExecutableCandidate[];
@@ -27,11 +27,16 @@ export function useGameExecutableDiscovery(
   const [completedTypes, setCompletedTypes] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
   const generation = useRef(0);
+  const activeScanRef = useRef(false);
   const rootsKey = JSON.stringify([...new Set(xxmiRoots.filter(Boolean))].sort());
 
   const cancel = useCallback(() => {
     generation.current += 1;
     setPendingTypes([]);
+    if (activeScanRef.current) {
+      activeScanRef.current = false;
+      void cancelExecutableDiscovery();
+    }
   }, []);
 
   useEffect(() => {
@@ -43,6 +48,10 @@ export function useGameExecutableDiscovery(
     setError(null);
     return () => {
       generation.current += 1;
+      if (activeScanRef.current) {
+        activeScanRef.current = false;
+        void cancelExecutableDiscovery();
+      }
     };
   }, [rootsKey]);
 
@@ -51,6 +60,7 @@ export function useGameExecutableDiscovery(
       const types = [...new Set(gameTypes)];
       if (types.length === 0) return;
       const request = ++generation.current;
+      activeScanRef.current = true;
       setPendingTypes(types);
       setCandidates((current) =>
         current.filter((candidate) => !types.includes(candidate.game_type)),
@@ -73,7 +83,10 @@ export function useGameExecutableDiscovery(
       } catch (scanError) {
         if (request === generation.current) setError(formatAppError(scanError));
       } finally {
-        if (request === generation.current) setPendingTypes([]);
+        if (request === generation.current) {
+          activeScanRef.current = false;
+          setPendingTypes([]);
+        }
       }
     },
     [rootsKey],

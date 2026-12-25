@@ -1,0 +1,149 @@
+{
+  "title": "Riwayat & Pemulihan",
+  "subtitle": "Batalkan perubahan terbaru, pulihkan mod yang dihapus, atau kembali ke titik simpan.",
+  "tabs": {
+    "activity": "Aktivitas",
+    "recovery": "Pemulihan"
+  },
+  "filters": {
+    "search_placeholder": "Cari perubahan...",
+    "only_undoable": "Bisa di-undo",
+    "all_logs": "Semua log",
+    "all": "Semua kategori",
+    "move": "Pindah",
+    "toggle": "Toggle",
+    "collection": "Preset",
+    "classification": "Klasifikasi",
+    "import": "Impor",
+    "delete": "Hapus",
+    "rename": "Ubah Nama",
+    "tooling": "Tool & Fix",
+    "backup": "Backup"
+  },
+  "groups": {
+    "today": "Hari ini",
+    "yesterday": "Kemarin",
+    "earlier": "Sebelumnya"
+  },
+  "status": {
+    "undoable": "Bisa di-undo",
+    "undone": "Sudah di-undo",
+    "superseded": "Digantikan",
+    "unavailable": "Tidak tersedia",
+    "info_only": "Log",
+    "failed": "Gagal"
+  },
+  "step_status": {
+    "applied": "Selesai",
+    "undone": "Dikembalikan",
+    "skipped": "Dilewati",
+    "recycle_bin_missing": "Hilang di Recycle Bin",
+    "missing": "Hilang",
+    "blocked": "Terblokir"
+  },
+  "revision_kinds": {
+    "pre_apply": "Sebelum diterapkan",
+    "pre_save": "Sebelum disimpan",
+    "pre_replace": "Sebelum diganti",
+    "pre_delete": "Sebelum dihapus",
+    "manual": "Tersimpan"
+  },
+  "actions": {
+    "undo": "Undo",
+    "redo": "Redo",
+    "restore": "Pulihkan",
+    "delete": "Hapus",
+    "pin": "Sematkan",
+    "unpin": "Lepas sematan",
+    "refresh": "Segarkan",
+    "cancel": "Batal",
+    "confirm_undo": "Batalkan Perubahan",
+    "confirm_restore": "Pulihkan Sekarang",
+    "open_recycle_bin": "Recycle Bin",
+    "create_checkpoint": "Simpan Titik",
+    "new_checkpoint": "Titik Baru",
+    "snapshot_now": "Snapshot Sekarang",
+    "restore_keyviewer": "Pulihkan KeyViewer",
+    "skip_missing_recycle": "Lewati item yang hilang di Recycle Bin",
+    "allow_partial": "Undo item yang tersedia saja",
+    "more_options": "Opsi lanjutan",
+    "back": "Kembali"
+  },
+  "checkpoints": {
+    "title": "Titik Pemulihan",
+    "desc": "Simpan kondisi mod saat ini supaya bisa dikembalikan kapan saja.",
+    "label_placeholder": "Label (mis. Sebelum rapikan folder)",
+    "default_label": "Titik simpan · {{date}}",
+    "empty": "Belum ada titik pemulihan yang disimpan.",
+    "pinned": "Disematkan",
+    "meta": "{{mods}} mod",
+    "meta_detail": "{{mods}} mod · {{objects}} objek · {{collections}} preset · {{size}}",
+    "created": "Titik pemulihan disimpan: {{label}}",
+    "restored": "Dipulihkan ({{toggled}} berubah, {{objects}} objek, {{collections}} preset).",
+    "deleted": "Titik pemulihan dihapus.",
+    "pinned_toast": "Titik pemulihan disematkan.",
+    "unpinned_toast": "Sematan titik pemulihan dilepas.",
+    "restore_mod_states": "Status aktif/nonaktif mod",
+    "restore_object_metadata": "Kategori & info objek",
+    "restore_collections": "Preset yang tidak terkunci"
+  },
+  "revisions": {
+    "title": "Riwayat Preset",
+    "desc": "Versi sebelumnya yang tersimpan otomatis saat preset berubah.",
+    "empty": "Belum ada versi preset tersimpan.",
+    "locked": "Terkunci",
+    "unlock_hint": "Buka kunci preset sebelum memulihkan versi lama.",
+    "restored": "Preset {{name}} dipulihkan."
+  },
+  "backups": {
+    "quick_title": "Snapshot & Backup",
+    "quick_desc": "Buat snapshot sekarang, pulihkan KeyViewer, atau kelola file backup profil.",
+    "open_settings": "Backup & migrasi di Pengaturan",
+    "snapshot_created": "Snapshot dibuat: {{filename}}.",
+    "keyviewer_restored": "Backup KeyViewer.ini dipulihkan."
+  },
+  "preview": {
+    "undo_title": "Batalkan Perubahan?",
+    "checkpoint_title": "Pulihkan ke Titik Ini?",
+    "loading": "Memeriksa file dan Recycle Bin...",
+    "blockers": "Tidak bisa di-undo otomatis",
+    "warnings": "Perhatian",
+    "steps": "Item terdampak",
+    "safe_mode_masked": "Disembunyikan (Safe Mode)",
+    "mods_to_enable": "Aktifkan: {{count}}",
+    "mods_to_disable": "Nonaktifkan: {{count}}",
+    "objects_to_revert": "Kategori dikembalikan: {{count}}",
+    "collections_to_restore": "Preset dipulihkan: {{count}}",
+    "missing_mods": "Hilang: {{count}}",
+    "cold_skipped": "Di Cold Storage: {{count}}",
+    "locked_skipped": "Preset terkunci dilewati: {{count}}",
+    "safe_excluded": "Disembunyikan Safe Mode: {{count}}",
+    "safe_mode_blocked": "Diblokir Safe Mode: {{count}}",
+    "no_changes": "Tidak ada yang perlu diubah — kondisinya sudah sama."
+  },
+  "activity": {
+    "empty": "Belum ada perubahan yang cocok.",
+    "empty_hint": "Pilih Semua log untuk melihat catatan, link, dan aksi tool lainnya.",
+    "no_game": "Pilih game untuk melihat Riwayat dan opsi Pemulihan.",
+    "items_count": "{{count}} item",
+    "undo_success": "{{count}} item berhasil dikembalikan.",
+    "undo_failed": "Gagal undo: {{error}}",
+    "undo_needs_review": "Periksa perubahan ini di Riwayat sebelum di-undo.",
+    "redo_success": "{{count}} item berhasil diterapkan ulang.",
+    "redo_failed": "Gagal redo: {{error}}",
+    "redo_needs_review": "Aksi ini tidak dapat di-redo secara otomatis.",
+    "renamed_toast": "Nama folder mod diubah.",
+    "deleted_toast": "Mod dipindahkan ke Recycle Bin.",
+    "moved_toast": "Memindahkan {{count}} mod.",
+    "toggled_toast": "Mengubah status {{count}} mod.",
+    "details_toggle": "Detail",
+    "details_loading": "Memuat...",
+    "details_empty": "Tidak ada detail file untuk entri ini.",
+    "load_more": "Lihat lebih lama"
+  },
+  "popover": {
+    "title": "Perubahan Terbaru",
+    "empty": "Belum ada perubahan yang bisa di-undo.",
+    "see_all": "Buka Riwayat & Pemulihan"
+  }
+}

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use crate::modules::catalog::domain::objects::ObjectSummary;
-use crate::modules::games::domain::models::ItemStatus;
+use crate::modules::catalog::api::domain::objects::ObjectSummary;
+use crate::modules::games::api::domain::models::ItemStatus;
 use crate::modules::workspace::application::explorer::types::ModFolder;
 use crate::modules::workspace::application::workspace_read_model::common::{
     build_folder_warning, build_inactive_warning, build_naming_conflict_warning,
@@ -135,6 +135,7 @@ fn runtime_root_object(folder: &ModFolder) -> ObjectSummary {
         safe_mod_count: 0,
         unsafe_mod_count: 0,
         unclassified_mod_count: 0,
+        available_update_count: 0,
         is_object_disabled: !folder.is_enabled,
         has_naming_conflict: folder.conflict_group_id.is_some(),
         active_mod_paths: None,
@@ -217,4 +218,67 @@ pub(crate) fn map_workspace_objects(
         map_workspace_object(object, folder_exists)
     }));
     roots
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::games::api::domain::models::{CustomSkinsPayload, StoredCustomSkin};
+
+    #[test]
+    fn db_backed_custom_skins_survive_workspace_object_mapping() {
+        let object = ObjectSummary {
+            id: "obj-amber".to_string(),
+            name: "Amber".to_string(),
+            folder_path: "Amber".to_string(),
+            matched_entry_key: None,
+            matched_alias_name: None,
+            matched_confidence: None,
+            matched_reason: None,
+            matched_source: None,
+            object_type: "Character".to_string(),
+            randomizer_mode: None,
+            sub_category: None,
+            status: ItemStatus::Enabled,
+            metadata: "{}".to_string(),
+            tags: "[]".to_string(),
+            hash_db: None,
+            custom_skins: Some(CustomSkinsPayload(vec![StoredCustomSkin {
+                name: "100% Outrider".to_string(),
+                aliases: vec!["AmberCN".to_string(), "Amber2".to_string()],
+                thumbnail_skin_path: None,
+                rarity: Some("4".to_string()),
+            }])),
+            is_pinned: false,
+            is_auto_sync: false,
+            thumbnail_path: None,
+            created_at: None,
+            mod_count: 1,
+            enabled_count: 1,
+            safe_mod_count: 1,
+            unsafe_mod_count: 0,
+            unclassified_mod_count: 0,
+            available_update_count: 0,
+            is_object_disabled: false,
+            has_naming_conflict: false,
+            active_mod_paths: None,
+        };
+
+        let mapped = map_workspace_objects(WorkspaceObjectMapping {
+            objects: vec![object],
+            root_folders: &[],
+            mods_path: "E:/Mods",
+            source_available: false,
+            include_unregistered: false,
+        });
+        assert_eq!(mapped.len(), 1);
+        assert_eq!(
+            mapped[0].object.custom_skins.as_ref().map(|p| p.0.len()),
+            Some(1)
+        );
+        assert_eq!(
+            mapped[0].object.custom_skins.as_ref().unwrap().0[0].name,
+            "100% Outrider"
+        );
+    }
 }

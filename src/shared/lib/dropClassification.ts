@@ -11,13 +11,13 @@ const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
 const INI_EXTENSIONS = new Set(['ini']);
 
 /** Lowercased extension of a path, or '' when it has none. */
-function getExtension(path: string): string {
+export function getExtension(path: string): string {
   const lastDot = path.lastIndexOf('.');
   if (lastDot === -1) return '';
-  // Handle paths with backslash/forward slash after the dot
-  const afterDot = path.slice(lastDot + 1);
-  if (afterDot.includes('\\') || afterDot.includes('/')) return '';
-  return afterDot.toLowerCase();
+  // Handle paths with backslash/forward slash after the dot, and dotfiles/dotfolders
+  const lastSep = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
+  if (lastDot <= lastSep + 1 || lastDot === path.length - 1) return '';
+  return path.slice(lastDot + 1).toLowerCase();
 }
 
 /** Result of classifying dropped file paths */

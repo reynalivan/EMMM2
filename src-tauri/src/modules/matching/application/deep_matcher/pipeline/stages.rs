@@ -8,8 +8,7 @@ use crate::modules::matching::application::deep_matcher::analysis::scoring::{
     apply_alias_contribution, apply_deep_token_contribution, apply_ini_token_contribution,
 };
 use crate::modules::matching::application::deep_matcher::state::master_db::MasterDb;
-use crate::modules::matching::application::deep_matcher::ScoreState;
-use crate::modules::workspace::domain::normalizer;
+use crate::modules::matching::application::deep_matcher::{Reason, ScoreState};
 
 pub const DEFAULT_SEED_CAP: usize = 200;
 pub const DEFAULT_MIN_POOL: usize = 5;
@@ -225,26 +224,56 @@ pub(super) fn entry_tokens(db: &MasterDb, entry_id: usize) -> &HashSet<String> {
     &db.keywords[entry_id].1
 }
 
+pub(super) fn apply_alias_stage_with<F>(
+    alias_groups: &[Vec<(String, HashSet<String>)>],
+    contains: F,
+    states: &mut HashMap<usize, ScoreState>,
+    skip_existing: bool,
+) where
+    F: Fn(&str) -> bool,
+{
+    for (entry_id, state) in states.iter_mut() {
+        if skip_existing
+            && state
+                .reasons
+                .iter()
+                .any(|reason| matches!(reason, Reason::AliasStrict { .. }))
+        {
+            continue;
+        }
+        if let Some((alias, _)) = alias_groups[*entry_id]
+            .iter()
+            .find(|(_, alias_tokens)| alias_tokens.iter().all(|token| contains(token)))
+        {
+            apply_alias_contribution(state, alias, 12.0);
+        }
+    }
+}
+
 pub(super) fn apply_alias_stage(
     db: &MasterDb,
     folder_tokens: &BTreeSet<String>,
     states: &mut HashMap<usize, ScoreState>,
 ) {
-    for (entry_id, state) in states.iter_mut() {
-        let entry = &db.entries[*entry_id];
-        for skin in &entry.custom_skins {
-            if let Some(alias) = skin.aliases.iter().find(|alias| {
-                let alias_tokens = normalizer::preprocess_text(alias);
-                !alias_tokens.is_empty()
-                    && alias_tokens
-                        .iter()
-                        .all(|token| folder_tokens.contains(token))
-            }) {
-                apply_alias_contribution(state, alias, 12.0);
-                break;
-            }
-        }
-    }
+    apply_alias_stage_with(
+        &db.strict_skin_aliases,
+        |token| folder_tokens.contains(token),
+        states,
+        false,
+    );
+}
+
+pub(super) fn apply_entry_alias_stage(
+    db: &MasterDb,
+    folder_tokens: &BTreeSet<String>,
+    states: &mut HashMap<usize, ScoreState>,
+) {
+    apply_alias_stage_with(
+        &db.strict_entry_aliases,
+        |token| folder_tokens.contains(token),
+        states,
+        true,
+    );
 }
 
 pub(super) fn apply_deep_stage(

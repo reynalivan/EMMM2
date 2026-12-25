@@ -1,3 +1,12 @@
+import type { UpdateCarryoverOptions } from '@/shared/api/tauri/bindings';
+
+/** Default mod update carry-over preferences (preserve metadata, custom preview, and INI keybinds). */
+export const DEFAULT_UPDATE_CARRYOVER: UpdateCarryoverOptions = {
+  preserve_info_json: true,
+  preserve_custom_preview: true,
+  preserve_ini_keybinds: true,
+};
+
 /**
  * Frontend-only vocabulary for the mod explorer.
  *
@@ -13,7 +22,7 @@ export type SortField = 'name' | 'modified_at' | 'size_bytes';
 export type SortOrder = 'asc' | 'desc';
 
 /** Explorer view mode. */
-export type ViewMode = 'grid' | 'list';
+export type ViewMode = 'grid' | 'compact' | 'list' | 'cards3d';
 
 /** What happens to a mod's enabled state when it is moved to another object. */
 export type MoveStatus = 'disabled' | 'only-enable' | 'keep';

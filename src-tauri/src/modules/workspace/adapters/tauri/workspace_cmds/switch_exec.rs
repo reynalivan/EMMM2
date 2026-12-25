@@ -13,7 +13,7 @@ pub(super) async fn execute_workspace_switch_request_once(
     let pool = app.state::<sqlx::SqlitePool>();
     let watcher_state = app.state::<WatcherState>();
     let disk_reconcile_state = app.state::<
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     >();
     let op_lock = app.state::<MutationCoordinator>();
     let diagnostics_enabled = config.get_settings().diagnostics.telemetry_enabled;
@@ -76,7 +76,7 @@ pub(super) async fn execute_workspace_switch_request_once(
         ownership.validate_request(&request, config.inner())?;
     }
     let lock_wait_elapsed = lock_wait_started_at.elapsed();
-    crate::modules::reconciliation::application::disk_reconcile::emit::ensure_initial_recovery_allows_preflight(
+    crate::modules::reconciliation::api::disk_reconcile::emit::ensure_initial_recovery_allows_preflight(
         &app,
         &game_id,
     )?;
@@ -170,7 +170,7 @@ pub(super) async fn execute_workspace_switch_request_once(
                 crate::modules::mutation::coordinator::MutationExemption::Reconciliation,
             )
             .await?;
-        let mut preflight = crate::modules::reconciliation::application::disk_reconcile::emit::mutation_preflight_report_under_game_lock(
+        let mut preflight = crate::modules::reconciliation::api::disk_reconcile::emit::mutation_preflight_report_under_game_lock(
         &app,
         pool.inner(),
         &game_id,
@@ -203,7 +203,7 @@ pub(super) async fn execute_workspace_switch_request_once(
                     crate::modules::mutation::coordinator::MutationExemption::Reconciliation,
                 )
                 .await?;
-            preflight = crate::modules::reconciliation::application::disk_reconcile::emit::mutation_preflight_report_under_game_lock(
+            preflight = crate::modules::reconciliation::api::disk_reconcile::emit::mutation_preflight_report_under_game_lock(
             &app,
             pool.inner(),
             &game_id,
@@ -249,14 +249,16 @@ pub(super) async fn execute_workspace_switch_request_once(
             }
             return prepared.execute(&app, &watcher_state).await;
         }
-        if !trusted_toggle_scope(&scope, &mods_root) && crate::modules::reconciliation::application::disk_reconcile::emit::conflicts_intersect_paths(
-        &preflight.folder_conflicts,
-        &scope.changed_paths,
-    ) {
-        return Err(
-            crate::modules::reconciliation::application::disk_reconcile::emit::folder_conflict_mutation_error(),
+        if !trusted_toggle_scope(&scope, &mods_root)
+            && crate::modules::reconciliation::api::disk_reconcile::emit::conflicts_intersect_paths(
+                &preflight.folder_conflicts,
+                &scope.changed_paths,
+            )
+        {
+            return Err(
+            crate::modules::reconciliation::api::disk_reconcile::emit::folder_conflict_mutation_error(),
         );
-    }
+        }
     }
     enforce_safe_mode_for_switch(
         pool.inner(),
@@ -298,7 +300,7 @@ pub(super) async fn execute_workspace_switch_request_once(
         )
         .await?;
     let journal_prepare_elapsed = journal_started_at.elapsed();
-    let mutation_lease = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease::from_toggle_scope_guard(
+    let mutation_lease = crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskMutationLease::from_toggle_scope_guard(
         disk_reconcile_state.inner(),
         &game_id,
         &mods_root,
@@ -307,7 +309,7 @@ pub(super) async fn execute_workspace_switch_request_once(
         operation_guard,
         storage_proof.map(|proof| (proof, watcher_state.inner())),
         async |game_guard, operation_guard| {
-            let preflight = crate::modules::reconciliation::application::disk_reconcile::emit::mutation_preflight_report_under_game_lock(
+            let preflight = crate::modules::reconciliation::api::disk_reconcile::emit::mutation_preflight_report_under_game_lock(
                 &app,
                 pool.inner(),
                 &game_id,
@@ -318,12 +320,12 @@ pub(super) async fn execute_workspace_switch_request_once(
                 operation_guard.op_guard(),
             ).await?;
             if !trusted_toggle_scope(&scope, &mods_root)
-                && crate::modules::reconciliation::application::disk_reconcile::emit::conflicts_intersect_paths(
+                && crate::modules::reconciliation::api::disk_reconcile::emit::conflicts_intersect_paths(
                     &preflight.folder_conflicts,
                     &scope.changed_paths,
                 )
             {
-                return Err(crate::modules::reconciliation::application::disk_reconcile::emit::folder_conflict_mutation_error());
+                return Err(crate::modules::reconciliation::api::disk_reconcile::emit::folder_conflict_mutation_error());
             }
             Ok(())
         },
@@ -493,6 +495,30 @@ pub(super) async fn execute_workspace_switch_request_once(
     let storage_durable_elapsed = storage_started_at.elapsed();
     result.disk_revision = Some(disk_revision);
     result.source_epoch = Some(source_epoch);
+    if !scope.renames.is_empty() {
+        if let Some(instance_path) = config
+            .get_settings()
+            .games
+            .iter()
+            .find(|g| g.id == game_id)
+            .map(|g| g.instance_path.clone())
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            let pairs: Vec<(&std::path::Path, &std::path::Path)> = scope
+                .renames
+                .iter()
+                .map(|r| (r.old_path.as_path(), r.new_path.as_path()))
+                .collect();
+            let _ = crate::modules::library::api::ini::user_ini::migrate_mod_paths_in_user_ini(
+                &instance_path,
+                &mods_root,
+                &pairs,
+            );
+        }
+        crate::modules::automation::api::hotkeys::deferred_reload::mark_pending_reload_if_enabled(
+            &app, &game_id,
+        );
+    }
     let diagnostic_operation_id =
         crate::modules::reconciliation::api::finalize_committed_toggle_projection(
             &app,
@@ -543,6 +569,76 @@ pub(super) async fn execute_workspace_switch_request_once(
             started_at.elapsed().as_millis(),
         );
     }
+    let mods_root_for_safety = config.mods_root_for(&game_id);
+    let safety_by_rel: std::collections::HashMap<String, (bool, String)> =
+        if let Some(ref root) = mods_root_for_safety {
+            let paths: Vec<std::path::PathBuf> =
+                scope.renames.iter().map(|r| r.new_path.clone()).collect();
+            crate::modules::history::api::lookup_mod_safety_for_paths(
+                pool.inner(),
+                &game_id,
+                root,
+                &paths,
+            )
+            .await
+            .into_iter()
+            .map(|(rel, safe, src)| (rel, (safe, src)))
+            .collect()
+        } else {
+            std::collections::HashMap::new()
+        };
+    let history_steps: Vec<crate::modules::history::api::NewHistoryStep> = scope
+        .renames
+        .iter()
+        .enumerate()
+        .map(|(idx, r)| {
+            let before_json = mods_root_for_safety
+                .as_deref()
+                .and_then(|root| r.new_path.strip_prefix(root).ok())
+                .map(|p| p.to_string_lossy().replace('\\', "/").to_ascii_lowercase())
+                .and_then(|rel| safety_by_rel.get(&rel))
+                .map(|(is_safe, src)| {
+                    serde_json::json!({ "is_safe": is_safe, "safety_source": src }).to_string()
+                });
+            crate::modules::history::api::NewHistoryStep {
+                sequence: idx as u32,
+                step_kind: "toggle_prefix".to_string(),
+                target_scope: "mod".to_string(),
+                old_path: Some(r.old_path.to_string_lossy().into_owned()),
+                new_path: Some(r.new_path.to_string_lossy().into_owned()),
+                quarantine_path: None,
+                expected_identity: r.expected_identity.clone(),
+                before_json,
+                after_json: None,
+            }
+        })
+        .collect();
+    if !history_steps.is_empty() {
+        let count = history_steps.len();
+        let summary_text = if count == 1 {
+            let target = history_steps[0]
+                .new_path
+                .as_deref()
+                .and_then(|p| std::path::Path::new(p).file_name().and_then(|n| n.to_str()))
+                .unwrap_or("mod");
+            format!("Toggled {target}")
+        } else {
+            format!("Toggled {count} mod(s)")
+        };
+        let _ = crate::modules::history::api::record_best_effort(
+            pool.inner(),
+            crate::modules::history::api::NewHistoryRecord::undoable(
+                game_id.clone(),
+                crate::modules::history::api::HistoryCategory::Toggle,
+                "workspace-switch",
+                summary_text,
+            )
+            .with_params(serde_json::json!({ "count": count }).to_string())
+            .with_source_epoch(result.source_epoch.clone())
+            .with_steps(history_steps),
+        )
+        .await;
+    }
     Ok(result)
 }
 
@@ -559,7 +655,10 @@ pub(super) fn verify_switch_storage_outcome(
         let expected = rename.expected_identity.as_deref().ok_or_else(|| {
             AppError::Validation("Switch rename has no source identity".to_string())
         })?;
-        let actual = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&final_path);
+        let actual =
+            crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+                &final_path,
+            );
         if actual.as_deref() != Some(expected) {
             return Err(AppError::Io(format!(
                 "Switched folder did not settle at expected disk path: {}",
@@ -655,7 +754,7 @@ async fn enforce_safe_mode_for_switch(
             )
         })
         .collect();
-    if crate::modules::library::adapters::sqlite::mods::any_unsafe_mod_in_subtrees(
+    if crate::modules::library::api::sqlite::mods::any_unsafe_mod_in_subtrees(
         pool,
         game_id,
         &enabling_keys,
@@ -670,134 +769,5 @@ async fn enforce_safe_mode_for_switch(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn safe_mode_blocks_enabling_unsafe_mod_even_when_direct_prefix_fast_path_applies() {
-        let context = crate::test_utils::init_test_db().await;
-        let pool = &context.pool;
-        let game_id = "g-safe";
-        let mods_root = std::path::Path::new("E:/Mods");
-        sqlx::query(
-            "INSERT INTO games (id, name, game_type, path, mods_path) VALUES (?, 'Game', 1, 'E:/Game', ?)",
-        )
-        .bind(game_id)
-        .bind(mods_root.to_string_lossy().as_ref())
-        .execute(pool)
-        .await
-        .unwrap();
-        sqlx::query("INSERT INTO objects (id, game_id, name, folder_path, object_type) VALUES ('obj-1', ?, 'Char', 'Char', 'Character')")
-            .bind(game_id)
-            .execute(pool)
-            .await
-            .unwrap();
-        let old_path = mods_root.join("Char/DISABLED UnsafeMod");
-        let new_path = mods_root.join("Char/UnsafeMod");
-        let key =
-            crate::shared::path_key::folder_path_key(&old_path.to_string_lossy(), Some("E:/Mods"));
-        sqlx::query(
-            "INSERT INTO mods (id, game_id, object_id, actual_name, folder_path, folder_path_key, status, is_safe) VALUES ('mod-1', ?, 'obj-1', 'UnsafeMod', 'Char/DISABLED UnsafeMod', ?, 0, 0)",
-        )
-        .bind(game_id)
-        .bind(&key)
-        .execute(pool)
-        .await
-        .unwrap();
-
-        let mut settings = crate::modules::settings::api::config::AppSettings::default();
-        settings
-            .safety
-            .runtime_safe_mode_by_game
-            .insert(game_id.to_string(), true);
-
-        let renames = vec![
-            crate::modules::workspace::application::workspace::switch::WorkspaceMutationRename {
-                sequence: 0,
-                old_path,
-                new_path,
-                identity_path: std::path::PathBuf::new(),
-                expected_identity: None,
-            },
-        ];
-
-        let err = enforce_safe_mode_for_switch(pool, &settings, game_id, mods_root, &renames)
-            .await
-            .unwrap_err();
-        assert!(matches!(err, AppError::Validation(_)));
-    }
-
-    #[tokio::test]
-    async fn safe_mode_blocks_enabling_object_root_with_active_unsafe_descendant_only() {
-        let context = crate::test_utils::init_test_db().await;
-        let pool = &context.pool;
-        let game_id = "g-safe-sub";
-        let mods_root = std::path::Path::new("E:/Mods");
-        sqlx::query(
-            "INSERT INTO games (id, name, game_type, path, mods_path) VALUES (?, 'Game', 1, 'E:/Game', ?)",
-        )
-        .bind(game_id)
-        .bind(mods_root.to_string_lossy().as_ref())
-        .execute(pool)
-        .await
-        .unwrap();
-        sqlx::query("INSERT INTO objects (id, game_id, name, folder_path, object_type) VALUES ('obj-1', ?, 'Alice', 'DISABLED Alice', 'Character')")
-            .bind(game_id)
-            .execute(pool)
-            .await
-            .unwrap();
-
-        let child_disabled_key = crate::shared::path_key::folder_path_key(
-            &mods_root.join("DISABLED Alice/DISABLED nsfw").to_string_lossy(),
-            Some("E:/Mods"),
-        );
-        sqlx::query(
-            "INSERT INTO mods (id, game_id, object_id, actual_name, folder_path, folder_path_key, status, is_safe) VALUES ('mod-disabled', ?, 'obj-1', 'nsfw', 'DISABLED Alice/DISABLED nsfw', ?, 0, 0)",
-        )
-        .bind(game_id)
-        .bind(&child_disabled_key)
-        .execute(pool)
-        .await
-        .unwrap();
-
-        let mut settings = crate::modules::settings::api::config::AppSettings::default();
-        settings
-            .safety
-            .runtime_safe_mode_by_game
-            .insert(game_id.to_string(), true);
-
-        let renames = vec![
-            crate::modules::workspace::application::workspace::switch::WorkspaceMutationRename {
-                sequence: 0,
-                old_path: mods_root.join("DISABLED Alice"),
-                new_path: mods_root.join("Alice"),
-                identity_path: std::path::PathBuf::new(),
-                expected_identity: None,
-            },
-        ];
-
-        // Child is itself DISABLED -> stays inactive when parent is enabled -> allowed
-        enforce_safe_mode_for_switch(pool, &settings, game_id, mods_root, &renames)
-            .await
-            .expect("disabled unsafe child must remain allowed");
-
-        // Now add an active-named unsafe child under DISABLED Alice -> must be blocked
-        let child_active_key = crate::shared::path_key::folder_path_key(
-            &mods_root.join("DISABLED Alice/nsfw_active").to_string_lossy(),
-            Some("E:/Mods"),
-        );
-        sqlx::query(
-            "INSERT INTO mods (id, game_id, object_id, actual_name, folder_path, folder_path_key, status, is_safe) VALUES ('mod-active', ?, 'obj-1', 'nsfw_active', 'DISABLED Alice/nsfw_active', ?, 1, 0)",
-        )
-        .bind(game_id)
-        .bind(&child_active_key)
-        .execute(pool)
-        .await
-        .unwrap();
-
-        let err = enforce_safe_mode_for_switch(pool, &settings, game_id, mods_root, &renames)
-            .await
-            .unwrap_err();
-        assert!(matches!(err, AppError::Validation(_)));
-    }
-}
+#[path = "tests/switch_exec_tests.rs"]
+mod tests;

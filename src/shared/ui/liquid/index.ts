@@ -1,2 +1,2 @@
 export { LiquidSurface } from './LiquidSurface';
-export { LIQUID_ROLES, type LiquidRole } from './liquidTheme';
+export type { LiquidRole } from './liquidTheme';

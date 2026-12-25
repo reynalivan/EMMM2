@@ -1,8 +1,13 @@
 import type { ActiveKeyBinding } from '@/entities/settings';
 
+export const KEYBINDING_DESKTOP_GRID =
+  'grid grid-cols-[minmax(12rem,1.4fr)_minmax(12rem,1.2fr)] items-center gap-3 pl-3';
+
 export interface KeybindingGroup {
   folderPath: string;
   modName: string;
+  objectType: string | null;
+  alias: string | null;
   keybindings: ActiveKeyBinding[];
 }
 

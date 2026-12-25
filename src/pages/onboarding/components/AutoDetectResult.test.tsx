@@ -14,6 +14,7 @@ const discovery = vi.hoisted(() => ({
 vi.mock('@/features/game-executable-detection', () => ({
   useGameExecutableDiscovery: () => ({ ...discovery, pendingTypes: [] }),
   validateSelectedGameExecutables: discovery.validate,
+  XxmiInstallCard: () => null,
   GameExecutableField: ({
     value,
     onChange,

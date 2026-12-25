@@ -5,7 +5,7 @@ use super::live_state::load_apply_projection_state;
 use super::projection::{load_projected_collection_state, require_collection, require_game_match};
 use crate::modules::collections::adapters::sqlite as collection;
 use crate::modules::collections::domain::collection::{ApplyPreview, CollectionPreview};
-use crate::modules::workspace::application::projected_state;
+use crate::modules::workspace::api::projected_state;
 use crate::shared::errors::CollectionError;
 use sqlx::SqlitePool;
 
@@ -15,19 +15,24 @@ pub async fn get_collection_preview(
     collection_id: &str,
     mods_path: Option<&str>,
 ) -> Result<CollectionPreview, CollectionError> {
-    let collection = require_collection(pool, collection_id).await?;
+    let mut collection = require_collection(pool, collection_id).await?;
     require_game_match(&collection, game_id)?;
 
     let projected_state = load_projected_collection_state(pool, &collection, mods_path).await?;
+    let safety =
+        collection::member_safety_summary(pool, &collection.game_id, &collection.id).await?;
+    collection.is_safe = !safety.contains_unsafe;
     let runtime = collection::runtime::get(pool, &collection.game_id).await?;
     let active_id = runtime
         .as_ref()
         .and_then(|state| state.active_collection_id.as_deref());
 
     let tree_nodes = projected_state::build_preview_tree_from_projected_state(&projected_state);
+    let mut summary = collection::to_summary(&collection, active_id);
+    summary.is_safety_classified = safety.is_fully_classified;
 
     Ok(CollectionPreview {
-        collection: collection::to_summary(&collection, active_id),
+        collection: summary,
         tree_nodes,
         projected_state,
     })

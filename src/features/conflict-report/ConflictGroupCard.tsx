@@ -1,11 +1,15 @@
 import { FileCode2, Folder, FolderOpen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { ModThumbnail } from '@/entities/mod';
 import type { ConflictModSet, ConflictDecisions } from './conflictResolution';
 import { formatWindowsPath } from '@/shared/lib/windowsPath';
 
 interface ConflictGroupCardProps {
+  gameId?: string;
+  modsRoot?: string | null;
   conflictSet: ConflictModSet;
   decisions: ConflictDecisions;
+  appliedPaths?: ReadonlySet<string>;
   pathErrors: ReadonlyMap<string, string>;
   disabled: boolean;
   readOnly?: boolean;
@@ -13,6 +17,7 @@ interface ConflictGroupCardProps {
   applied: boolean;
   onKeep: (path: string) => void;
   onDisable: (path: string) => void;
+  onToggleMod?: (path: string, enable: boolean) => void;
   onOpenFolder: (path: string) => void;
   onIgnoreGroup: () => void;
   onRestoreGroup: () => void;
@@ -26,9 +31,22 @@ function fileName(path: string): string {
   return path.split(/[\\/]/).pop() || path;
 }
 
+function relativeDisplayPath(fullPath: string, modsRoot?: string | null): string {
+  const formatted = formatWindowsPath(fullPath);
+  if (!modsRoot) return formatted;
+  const normRoot = formatWindowsPath(modsRoot).replace(/[\\/]+$/, '');
+  if (formatted.toLowerCase().startsWith(`${normRoot.toLowerCase()}\\`)) {
+    return formatted.slice(normRoot.length + 1);
+  }
+  return formatted;
+}
+
 export default function ConflictGroupCard({
+  gameId = '',
+  modsRoot = null,
   conflictSet,
   decisions,
+  appliedPaths,
   pathErrors,
   disabled,
   readOnly = false,
@@ -36,6 +54,7 @@ export default function ConflictGroupCard({
   applied,
   onKeep,
   onDisable,
+  onToggleMod,
   onOpenFolder,
   onIgnoreGroup,
   onRestoreGroup,
@@ -45,6 +64,8 @@ export default function ConflictGroupCard({
   const remainingEnabled = modPaths.filter((path) => decisions.get(path) !== 'disable');
   const readyToApply = remainingEnabled.length <= 1;
   const headingId = `conflict-${encodeURIComponent(conflictSet.key)}`;
+  const hasDefinite = conflicts.some((conflict) => conflict.certainty === 'definite');
+  const kinds = [...new Set(conflicts.map((conflict) => conflict.kind))];
 
   return (
     <section className="min-w-0" aria-labelledby={headingId}>
@@ -72,6 +93,19 @@ export default function ConflictGroupCard({
                 conflicts: conflicts.length,
               })}
             </span>
+            {kinds.map((kind) => (
+              <span
+                key={kind}
+                className="badge badge-xs border-base-content/15 bg-base-200/70 text-base-content/75"
+              >
+                {t(`scanner:conflict_modal.kind.${kind}`)}
+              </span>
+            ))}
+            <span
+              className={`badge badge-xs ${hasDefinite ? 'badge-error badge-soft' : 'badge-warning badge-soft'}`}
+            >
+              {t(`scanner:conflict_modal.${hasDefinite ? 'definite' : 'potential'}`)}
+            </span>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -96,6 +130,7 @@ export default function ConflictGroupCard({
         {modPaths.map((path) => {
           const name = pathName(path);
           const decision = decisions.get(path);
+          const isModActive = !applied && !appliedPaths?.has(path);
           const evidence = [
             ...new Set(
               conflicts.flatMap((conflict) =>
@@ -110,17 +145,22 @@ export default function ConflictGroupCard({
               key={path}
               className="grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-2 p-3 sm:grid-cols-[minmax(0,1fr)_auto]"
             >
-              <div className="flex min-w-0 items-start gap-2 text-sm">
-                <Folder size={15} className="mt-0.5 shrink-0 text-base-content/55" />
-                <div className="min-w-0">
+              <div className="flex min-w-0 items-start gap-3 text-sm">
+                <ModThumbnail
+                  gameId={gameId}
+                  folderPath={path}
+                  sizeClassName="h-12 w-12 rounded-lg border border-base-content/10"
+                  fallbackIcon={<Folder size={18} className="text-base-content/35" />}
+                />
+                <div className="min-w-0 flex-1">
                   <div className="truncate font-medium" title={name}>
                     {name}
                   </div>
                   <div
-                    className="mt-0.5 truncate text-[11px] leading-4 text-base-content/45"
+                    className="mt-0.5 truncate font-mono text-[11px] leading-4 text-base-content/50"
                     title={formatWindowsPath(path)}
                   >
-                    {formatWindowsPath(path)}
+                    {relativeDisplayPath(path, modsRoot)}
                   </div>
                   {evidence.length > 0 && (
                     <div
@@ -136,7 +176,25 @@ export default function ConflictGroupCard({
                   )}
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {!readOnly && !ignored && !applied && onToggleMod && (
+                  <label className="flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md border border-base-content/10 bg-base-100/60 px-2.5">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      className="toggle toggle-xs toggle-success"
+                      checked={isModActive}
+                      aria-label={t('scanner:conflict_modal.toggle_mod_active', { name })}
+                      onChange={(event) => onToggleMod(path, event.target.checked)}
+                      disabled={disabled || !isModActive}
+                    />
+                    <span className="text-xs font-medium text-base-content/75">
+                      {t(
+                        `scanner:conflict_modal.${isModActive ? 'active_switch' : 'disabled_switch'}`,
+                      )}
+                    </span>
+                  </label>
+                )}
                 {!readOnly && !ignored && !applied && (
                   <div className="join rounded-md border border-base-content/10">
                     <button

@@ -1,9 +1,10 @@
 use sqlx::{QueryBuilder, Sqlite};
 
 use crate::modules::catalog::domain::objects::UpdateObjectInput;
-use crate::modules::games::domain::models::ItemStatus;
+use crate::modules::games::api::domain::models::ItemStatus;
 use crate::shared::path_key::{canonical_name_key, folder_path_key};
 
+#[allow(dead_code)]
 pub async fn set_filesystem_identity_tx(
     conn: &mut sqlx::SqliteConnection,
     object_id: &str,
@@ -17,6 +18,35 @@ pub async fn set_filesystem_identity_tx(
     Ok(())
 }
 
+pub async fn set_filesystem_identities_batch_tx(
+    conn: &mut sqlx::SqliteConnection,
+    updates: &[(String, Option<&str>)],
+) -> Result<(), sqlx::Error> {
+    const CHUNK_SIZE: usize = 100;
+    for chunk in updates.chunks(CHUNK_SIZE) {
+        if chunk.is_empty() {
+            continue;
+        }
+        let mut qb =
+            QueryBuilder::<Sqlite>::new("UPDATE objects SET filesystem_identity = CASE id ");
+        for (id, identity) in chunk {
+            qb.push("WHEN ")
+                .push_bind(id)
+                .push(" THEN ")
+                .push_bind(*identity);
+        }
+        qb.push(" ELSE filesystem_identity END WHERE id IN (");
+        let mut separated = qb.separated(", ");
+        for (id, _) in chunk {
+            separated.push_bind(id);
+        }
+        separated.push_unseparated(")");
+        qb.build().execute(&mut *conn).await?;
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
 pub async fn update_object_runtime_folder_path<'c, E>(
     executor: E,
     game_id: &str,
@@ -128,10 +158,6 @@ pub async fn stage_object_identity_tx(
     Ok(())
 }
 
-/// JSON sentinels persisted when a value fails to serialize.
-const EMPTY_JSON_OBJECT: &str = "{}";
-const EMPTY_JSON_ARRAY: &str = "[]";
-
 pub async fn update_object<'c, E>(
     executor: E,
     id: &str,
@@ -173,19 +199,18 @@ where
         wrote_any = true;
     }
     if let Some(hash) = &updates.hash_db {
-        sets.push("hash_db = ").push_bind_unseparated(
-            serde_json::to_string(hash).unwrap_or_else(|_| EMPTY_JSON_OBJECT.to_string()),
-        );
+        let json = serde_json::to_string(hash).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+        sets.push("hash_db = ").push_bind_unseparated(json);
         wrote_any = true;
     }
     if let Some(skins) = &updates.custom_skins {
-        sets.push("custom_skins = ").push_bind_unseparated(
-            serde_json::to_string(skins).unwrap_or_else(|_| EMPTY_JSON_OBJECT.to_string()),
-        );
+        let json = serde_json::to_string(skins).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+        sets.push("custom_skins = ").push_bind_unseparated(json);
         wrote_any = true;
     }
     if let Some(thumb) = &updates.thumbnail_path {
         sets.push("thumbnail_path = ").push_bind_unseparated(thumb);
+        sets.push("thumbnail_source = NULL");
         wrote_any = true;
     }
     if let Some(auto) = updates.is_auto_sync {
@@ -197,9 +222,8 @@ where
         wrote_any = true;
     }
     if let Some(tags) = &updates.tags {
-        sets.push("tags = ").push_bind_unseparated(
-            serde_json::to_string(tags).unwrap_or_else(|_| EMPTY_JSON_ARRAY.to_string()),
-        );
+        let json = serde_json::to_string(tags).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+        sets.push("tags = ").push_bind_unseparated(json);
         wrote_any = true;
     }
 

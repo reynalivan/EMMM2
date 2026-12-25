@@ -10,13 +10,13 @@ use crate::modules::collections::adapters::sqlite as collection;
 use crate::modules::collections::domain::collection::{
     CollectionPathRewrite, CollectionReferenceImpact,
 };
-use crate::modules::workspace::application::projected_state;
+use crate::modules::workspace::api::projected_state;
 use crate::shared::errors::CollectionError;
 use sqlx::SqlitePool;
 
 pub(crate) use super::references_transitions::stage_identity_path_transitions_tx;
 
-pub(crate) async fn refresh_collection_signatures_tx(
+pub async fn refresh_collection_signatures_tx(
     conn: &mut sqlx::SqliteConnection,
     collection_ids: &[String],
 ) -> Result<(), CollectionError> {
@@ -47,6 +47,31 @@ pub async fn handle_mod_moved_or_renamed_tx(
     old_mod_path: &str,
     new_mod_path: &str,
     new_object_id: Option<&str>,
+) -> Result<CollectionReferenceImpact, CollectionError> {
+    let mut deferred_ids = std::collections::BTreeSet::new();
+    let impact = handle_mod_moved_or_renamed_deferred_tx(
+        conn,
+        game_id,
+        old_mod_path,
+        new_mod_path,
+        new_object_id,
+        &mut deferred_ids,
+    )
+    .await?;
+    if !deferred_ids.is_empty() {
+        let ids: Vec<String> = deferred_ids.into_iter().collect();
+        refresh_collection_signatures_tx(&mut *conn, &ids).await?;
+    }
+    Ok(impact)
+}
+
+pub async fn handle_mod_moved_or_renamed_deferred_tx(
+    conn: &mut sqlx::SqliteConnection,
+    game_id: &str,
+    old_mod_path: &str,
+    new_mod_path: &str,
+    new_object_id: Option<&str>,
+    deferred_collection_ids: &mut std::collections::BTreeSet<String>,
 ) -> Result<CollectionReferenceImpact, CollectionError> {
     if classify_collection_path_transition(old_mod_path, new_mod_path)
         == CollectionPathTransitionKind::RuntimeTogglePrefix
@@ -96,9 +121,7 @@ pub async fn handle_mod_moved_or_renamed_tx(
         return Ok(CollectionReferenceImpact::default());
     }
 
-    for collection in affected_collections.values() {
-        recompute_signature_tx(&mut *conn, &collection.id).await?;
-    }
+    deferred_collection_ids.extend(affected_collections.keys().cloned());
 
     Ok(CollectionReferenceImpact {
         affected_collection_count: affected_collections.len(),
@@ -181,7 +204,7 @@ pub async fn handle_object_renamed_tx(
             &old_ref_key,
             &old_candidate,
             &new_ref_key,
-            &crate::modules::workspace::domain::normalizer::normalize_display_name(
+            &crate::modules::workspace::api::domain::normalizer::normalize_display_name(
                 &new_logical_folder,
             ),
         )
@@ -201,9 +224,15 @@ pub async fn handle_object_renamed_tx(
         ] {
             let rows =
                 collection::find_mods_with_path_prefix(&mut *conn, game_id, &old_sep).await?;
+            let old_root = old_sep.trim_end_matches(['/', '\\']);
+            let new_root = new_sep.trim_end_matches(['/', '\\']);
 
             for (col_id, collection_name, old_path) in rows {
-                let new_path = old_path.replacen(&old_sep, &new_sep, 1);
+                let Some(new_path) =
+                    super::path_transition::rewrite_descendant_path(&old_path, old_root, new_root)
+                else {
+                    continue;
+                };
 
                 collection::rewrite_member_path(
                     &mut *conn, &col_id, &old_path, &new_path, &old_sep, &new_sep,
@@ -239,6 +268,104 @@ pub async fn handle_object_renamed_tx(
             from: logical_collection_path(old_object_folder),
             to: new_logical_folder,
         }],
+        missing_paths: Vec::new(),
+    })
+}
+
+pub async fn relink_mod_references(
+    pool: &SqlitePool,
+    game_id: &str,
+    old_mod_id: &str,
+    new_mod_id: &str,
+    new_mod_path: &str,
+    new_object_id: Option<&str>,
+) -> Result<CollectionReferenceImpact, CollectionError> {
+    let mut tx = pool.begin().await?;
+    let impact = relink_mod_references_tx(
+        &mut tx,
+        game_id,
+        old_mod_id,
+        new_mod_id,
+        new_mod_path,
+        new_object_id,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(impact)
+}
+
+/// Relink unlocked collections referencing `old_mod_id` to an updated replacement mod.
+pub async fn relink_mod_references_tx(
+    conn: &mut sqlx::SqliteConnection,
+    game_id: &str,
+    old_mod_id: &str,
+    new_mod_id: &str,
+    new_mod_path: &str,
+    new_object_id: Option<&str>,
+) -> Result<CollectionReferenceImpact, CollectionError> {
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        r#"SELECT cm.collection_id, c.name, cm.mod_path
+           FROM collection_mods cm
+           INNER JOIN collections c ON c.id = cm.collection_id
+           WHERE c.game_id = ?
+             AND c.is_locked = 0
+             AND cm.mod_id = ?"#,
+    )
+    .bind(game_id)
+    .bind(old_mod_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    if rows.is_empty() {
+        return Ok(CollectionReferenceImpact::default());
+    }
+
+    let replacement_safety: Option<(i64, Option<String>)> =
+        sqlx::query_as("SELECT is_safe, safety_source FROM mods WHERE game_id = ? AND id = ?")
+            .bind(game_id)
+            .bind(new_mod_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let (is_safe, safety_source) = replacement_safety.unwrap_or((1, None));
+
+    let mut affected = std::collections::BTreeMap::<String, CollectionReferenceRow>::new();
+    let mut rewritten_paths = Vec::new();
+    for (col_id, col_name, old_path) in rows {
+        let (logical_new_path, replaced) = collection::replace_member_row_tx(
+            &mut *conn,
+            game_id,
+            &col_id,
+            &old_path,
+            new_mod_id,
+            new_mod_path,
+            new_object_id,
+            is_safe,
+            safety_source.as_deref(),
+        )
+        .await?;
+        if !replaced {
+            continue;
+        }
+        rewritten_paths.push(CollectionPathRewrite {
+            from: old_path,
+            to: logical_new_path,
+        });
+        affected.insert(
+            col_id.clone(),
+            CollectionReferenceRow {
+                id: col_id,
+                name: col_name,
+            },
+        );
+    }
+
+    for entry in affected.values() {
+        recompute_signature_tx(&mut *conn, &entry.id).await?;
+    }
+
+    Ok(CollectionReferenceImpact {
+        affected_collection_count: affected.len(),
+        affected_collection_names: affected.values().map(|entry| entry.name.clone()).collect(),
+        rewritten_paths,
         missing_paths: Vec::new(),
     })
 }

@@ -1,4 +1,4 @@
-export { AdvancedKeybindModal } from './components/AdvancedKeybindModal';
+export { AdvancedKeybindModal, validateKeyBinding } from '@/shared/ui/keybind';
 export { fieldsFromSections } from './hooks/iniEditorSnapshot';
 export {
   buildKeyBindSections,
@@ -8,5 +8,4 @@ export {
   type KeyBindEditableField,
   type KeyBindSectionGroup,
 } from './utils/previewPanelUtils';
-export { validateKeyBinding } from './utils/keybindingValidator';
 export { useWriteModIni } from './hooks/usePreviewData';

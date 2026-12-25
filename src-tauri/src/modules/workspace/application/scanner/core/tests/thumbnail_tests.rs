@@ -229,3 +229,27 @@ fn test_find_thumbnail_image_extension_priority() {
         "JPG should win over WEBP"
     );
 }
+
+#[test]
+fn test_find_thumbnail_community_cover_variants_and_priority() {
+    let dir = TempDir::new().unwrap();
+    let mod_dir = dir.path().join("community_mod");
+    let nested = mod_dir.join("assets");
+    fs::create_dir_all(&nested).unwrap();
+
+    fs::write(nested.join("nested_first.png"), "nested").unwrap();
+    fs::write(mod_dir.join("cover.webp"), "cover").unwrap();
+
+    // Root community cover outranks nested folder images.
+    let result = find_thumbnail(&mod_dir).unwrap();
+    assert_eq!(result.file_name().unwrap().to_string_lossy(), "cover.webp");
+
+    // preview* strictly outranks community cover* / icon*.
+    fs::write(mod_dir.join("icon.png"), "icon").unwrap();
+    fs::write(mod_dir.join("preview.jpg"), "preview").unwrap();
+    let preview_wins = find_thumbnail(&mod_dir).unwrap();
+    assert_eq!(
+        preview_wins.file_name().unwrap().to_string_lossy(),
+        "preview.jpg"
+    );
+}

@@ -1,8 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/app/store';
 import { LiquidSurface } from '@/shared/ui/liquid';
+
+const SHOW_DELAY_MS = 250;
+const MIN_VISIBLE_MS = 500;
+const FADE_OUT_MS = 150;
 
 interface FolderGridSyncToastProps {
   recoveryStatus: 'ready' | 'syncing' | 'failed';
@@ -33,17 +37,42 @@ export default function FolderGridSyncToast({ recoveryStatus }: FolderGridSyncTo
   const isSyncing = isBlockingRecovery || visibleProgress !== null;
   const [isMounted, setIsMounted] = useState(isSyncing);
   const [isVisible, setIsVisible] = useState(false);
+  const visibleSinceRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (isSyncing) {
       setIsMounted(true);
-      const showTimer = window.setTimeout(() => setIsVisible(true), 250);
+      if (visibleSinceRef.current !== null) {
+        setIsVisible(true);
+        return;
+      }
+      const showTimer = window.setTimeout(() => {
+        visibleSinceRef.current = Date.now();
+        setIsVisible(true);
+      }, SHOW_DELAY_MS);
       return () => window.clearTimeout(showTimer);
     }
 
-    setIsVisible(false);
-    const unmountTimer = window.setTimeout(() => setIsMounted(false), 150);
-    return () => window.clearTimeout(unmountTimer);
+    if (visibleSinceRef.current === null) {
+      setIsVisible(false);
+      setIsMounted(false);
+      return;
+    }
+
+    const elapsed = Date.now() - visibleSinceRef.current;
+    const holdRemaining = Math.max(0, MIN_VISIBLE_MS - elapsed);
+    let unmountTimer: number | undefined;
+    const hideTimer = window.setTimeout(() => {
+      visibleSinceRef.current = null;
+      setIsVisible(false);
+      unmountTimer = window.setTimeout(() => setIsMounted(false), FADE_OUT_MS);
+    }, holdRemaining);
+    return () => {
+      window.clearTimeout(hideTimer);
+      if (unmountTimer !== undefined) {
+        window.clearTimeout(unmountTimer);
+      }
+    };
   }, [isSyncing]);
 
   if (!isMounted) {
@@ -63,7 +92,7 @@ export default function FolderGridSyncToast({ recoveryStatus }: FolderGridSyncTo
         contentClassName="h-auto"
       >
         <div
-          className="flex max-w-[min(28rem,calc(100vw-2rem))] items-center gap-3 px-3 py-2"
+          className="flex w-80 max-w-[calc(100vw-2rem)] items-center gap-3 px-3 py-2"
           role="status"
         >
           <LoaderCircle

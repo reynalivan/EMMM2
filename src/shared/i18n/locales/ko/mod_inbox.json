@@ -1,0 +1,69 @@
+{
+  "title": "모드 수신함",
+  "subtitle": "다운로드한 모드를 라이브러리에 배치하기 전에 검토하세요",
+  "watcher_failed": "자동 수신함 새로 고침을 사용할 수 없습니다: {{error}}",
+  "no_game": {
+    "title": "먼저 게임을 선택하세요",
+    "description": "모드 수신함은 게임마다 별도로 구성됩니다."
+  },
+  "tabs": {
+    "label": "수신함 상태",
+    "ready": "대기 중",
+    "processed": "처리됨"
+  },
+  "actions": {
+    "settings": "수신함 설정",
+    "open_inbox": "수신함 열기",
+    "refresh": "새로 고침",
+    "retry": "다시 시도",
+    "select_all": "전체 선택",
+    "create_folder": "폴더 생성",
+    "choose_location": "위치 선택",
+    "cancel": "취소"
+  },
+  "missing": {
+    "title": "모드 수신함 폴더가 아직 없습니다",
+    "description": "기본 폴더를 생성하거나 설정에서 다른 위치를 선택하세요."
+  },
+  "ready": {
+    "select_all": "대기 중인 항목 모두 선택",
+    "select_entry": "{{name}} 선택",
+    "review_selected": "선택 항목 검토 ({{count}})",
+    "preparing_review": "검토 준비 중…",
+    "resume_review": "검토 이어하기",
+    "in_review": "검토 중",
+    "size_unknown": "크기 확인 불가",
+    "empty_title": "수신함이 비어 있습니다",
+    "empty_description": "여기에 추가된 폴더와 압축 파일이 자동으로 표시됩니다."
+  },
+  "processed": {
+    "select_all": "처리된 원본 모두 선택",
+    "select_source": "{{name}} 선택",
+    "delete_selected": "선택 항목 삭제 ({{count}})",
+    "source_retained": "원본 보관됨",
+    "source_deleted": "원본 삭제됨",
+    "source_moved": "원본이 Mods로 이동됨",
+    "destination_unavailable": "대상 위치 사용 불가",
+    "destination_label": "대상",
+    "no_destinations": "이 원본에 기록된 대상 위치가 없습니다.",
+    "show_all_destinations": "대상 {{count}}개 모두 보기",
+    "open_in_app": "앱에서 열기",
+    "open_in_explorer": "탐색기에서 열기",
+    "open_in_app_label": "앱에서 {{name}} 열기",
+    "open_in_explorer_label": "탐색기에서 {{name}} 열기",
+    "empty_title": "처리된 가져오기 내역이 아직 없습니다",
+    "empty_description": "완료된 가져오기 내역이 여기에 보관됩니다."
+  },
+  "delete": {
+    "title": "처리된 원본 {{count}}개를 삭제하시겠습니까?",
+    "description": "선택한 보관 원본이 휴지통으로 이동합니다. 대상 모드와 가져오기 기록은 삭제되지 않습니다.",
+    "confirm": "원본 삭제"
+  },
+  "errors": {
+    "load": "모드 수신함을 불러올 수 없습니다: {{error}}",
+    "create_folder": "모드 수신함을 생성할 수 없습니다: {{error}}",
+    "create_batch": "가져오기 검토를 시작할 수 없습니다: {{error}}",
+    "delete_sources": "처리된 원본을 삭제할 수 없습니다: {{error}}",
+    "open_destination": "대상 위치를 열 수 없습니다: {{error}}"
+  }
+}

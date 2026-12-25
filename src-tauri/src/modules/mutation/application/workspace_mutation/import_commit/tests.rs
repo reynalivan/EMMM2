@@ -104,3 +104,204 @@ fn newly_installed_identical_payload_blocks_a_commit() {
         .to_string()
         .contains("an identical payload is now installed"));
 }
+
+#[tokio::test]
+async fn reconciling_rollback_restores_item_to_ready_when_source_remains() {
+    use crate::modules::ingestion::api::import_batch::types::{
+        ConfidenceTier, ImportDecision, ImportFlow, ImportItemStatus, ImportSourceKind, ReviewGate,
+        SetImportItemDecisionInput, TargetMode,
+    };
+    use crate::modules::ingestion::api::sqlite::import_batch;
+
+    let ctx = crate::test_utils::init_test_db().await;
+    let temp = tempfile::tempdir().unwrap();
+    let mods_root = temp.path().join("Mods");
+    let source_dir = temp.path().join("Staging/AyakaMod");
+    let target_dir = mods_root.join("Ayaka/AyakaMod");
+    std::fs::create_dir_all(&mods_root).unwrap();
+    std::fs::create_dir_all(&source_dir).unwrap();
+    std::fs::write(source_dir.join("mod.ini"), "[TextureOverride]\n").unwrap();
+
+    crate::test_utils::insert_test_game(
+        &ctx.pool,
+        &crate::test_utils::TestGameFixture {
+            id: "game-1",
+            name: "Game",
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
+            path: temp.path().to_str().unwrap(),
+            mods_path: Some(mods_root.to_str().unwrap()),
+        },
+    )
+    .await
+    .unwrap();
+    let batch_id = "batch-reconcile-rollback".to_string();
+    let item_id = "item-reconcile-rollback".to_string();
+    import_batch::create_batch(
+        &ctx.pool,
+        &import_batch::CreateImportBatchRecord {
+            id: batch_id.clone(),
+            game_id: "game-1".to_string(),
+            flow: ImportFlow::AutoImport,
+            target_mode: TargetMode::Auto,
+            target_object_id: None,
+            target_subpath: None,
+            source_archive_path: None,
+        },
+        &[import_batch::NewImportItemRecord {
+            id: item_id.clone(),
+            source_kind: ImportSourceKind::Folder,
+            source_path: source_dir.to_string_lossy().into_owned(),
+            staging_path: None,
+            planned_name: "AyakaMod".to_string(),
+        }],
+    )
+    .await
+    .unwrap();
+    import_batch::store_decision(
+        &ctx.pool,
+        &SetImportItemDecisionInput {
+            item_id: item_id.clone(),
+            decision: ImportDecision::Confirm,
+            destination_object_id: None,
+            destination_path: Some(target_dir.to_string_lossy().into_owned()),
+            canonical_entry_key: None,
+            matched_alias: None,
+        },
+        100,
+        ConfidenceTier::High,
+        &ReviewGate::default(),
+    )
+    .await
+    .unwrap();
+    import_batch::set_commit_item_state(
+        &ctx.pool,
+        &item_id,
+        ImportItemStatus::Reconciling,
+        Some(&target_dir.to_string_lossy()),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    let reloaded = import_batch::get_batch(&ctx.pool, &batch_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let requested = std::collections::BTreeSet::from([item_id.clone()]);
+    let canonical_mods_root = mods_root.canonicalize().unwrap();
+    let restored = super::recovery::recover_reconciling_rollbacks(
+        &ctx.pool,
+        &reloaded,
+        &requested,
+        &canonical_mods_root,
+    )
+    .await
+    .unwrap();
+    assert!(restored);
+    let after = import_batch::get_item(&ctx.pool, &item_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.status, ImportItemStatus::Ready);
+}
+
+#[tokio::test]
+async fn sync_imported_browser_downloads_updates_finished_rows_for_auto_import_batches() {
+    use crate::modules::browser::api::sqlite::browser;
+    use crate::modules::ingestion::api::import_batch::types::{
+        ImportFlow, ImportItemStatus, ImportSourceKind, TargetMode,
+    };
+    use crate::modules::ingestion::api::sqlite::import_batch;
+
+    let ctx = crate::test_utils::init_test_db().await;
+    crate::test_utils::insert_test_game(
+        &ctx.pool,
+        &crate::test_utils::TestGameFixture {
+            id: "game-dl-sync",
+            name: "Game",
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
+            path: "C:/Game",
+            mods_path: Some("C:/Game/Mods"),
+        },
+    )
+    .await
+    .unwrap();
+
+    browser::insert_download(
+        &ctx.pool,
+        browser::NewDownloadRow {
+            id: "dl-done",
+            game_id: "game-dl-sync",
+            session_id: None,
+            filename: "skin.zip",
+            source_url: "https://example.com/skin.zip",
+            file_path: "C:\\Downloads\\skin.zip",
+            queue_order: 1,
+            started_at: "2026-12-20T00:00:00",
+            tab_label: None,
+            origin_page_url: None,
+            gamebanana_item_type: None,
+            gamebanana_item_id: None,
+            discover_meta_json: None,
+        },
+    )
+    .await
+    .unwrap();
+    browser::update_status(
+        &ctx.pool,
+        "dl-done",
+        "finished",
+        Some(1024),
+        Some(1024),
+        None,
+        Some("C:\\Downloads\\skin.zip"),
+        Some("2026-12-20T00:01:00".to_string()),
+    )
+    .await
+    .unwrap();
+
+    import_batch::create_batch(
+        &ctx.pool,
+        &import_batch::CreateImportBatchRecord {
+            id: "batch-auto-dl".to_string(),
+            game_id: "game-dl-sync".to_string(),
+            flow: ImportFlow::AutoImport,
+            target_mode: TargetMode::Auto,
+            target_object_id: None,
+            target_subpath: None,
+            source_archive_path: None,
+        },
+        &[import_batch::NewImportItemRecord {
+            id: "item-auto-dl".to_string(),
+            source_kind: ImportSourceKind::ArchiveRoot,
+            source_path: "C:/Downloads/skin.zip".to_string(),
+            staging_path: None,
+            planned_name: "SkinMod".to_string(),
+        }],
+    )
+    .await
+    .unwrap();
+    import_batch::set_commit_item_state(
+        &ctx.pool,
+        "item-auto-dl",
+        ImportItemStatus::Done,
+        Some("C:/Game/Mods/Alice/SkinMod"),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    let batch = import_batch::get_batch(&ctx.pool, "batch-auto-dl")
+        .await
+        .unwrap()
+        .unwrap();
+    super::finalization::sync_imported_browser_downloads_for_batch(&ctx.pool, None, &batch).await;
+
+    let rows = browser::list_downloads(&ctx.pool, "game-dl-sync")
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, "imported");
+}

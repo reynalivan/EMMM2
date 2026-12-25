@@ -3,6 +3,7 @@
 #[derive(sqlx::FromRow)]
 pub struct ClassificationObjectState {
     pub custom_skins: Option<String>,
+    pub matched_entry_key: Option<String>,
 }
 
 pub async fn get_classification_object_state_tx(
@@ -10,11 +11,13 @@ pub async fn get_classification_object_state_tx(
     game_id: &str,
     object_id: &str,
 ) -> Result<Option<ClassificationObjectState>, sqlx::Error> {
-    sqlx::query_as("SELECT custom_skins FROM objects WHERE game_id = ? AND id = ?")
-        .bind(game_id)
-        .bind(object_id)
-        .fetch_optional(conn)
-        .await
+    sqlx::query_as(
+        "SELECT custom_skins, matched_entry_key FROM objects WHERE game_id = ? AND id = ?",
+    )
+    .bind(game_id)
+    .bind(object_id)
+    .fetch_optional(conn)
+    .await
 }
 
 pub struct ClassificationFields<'a> {

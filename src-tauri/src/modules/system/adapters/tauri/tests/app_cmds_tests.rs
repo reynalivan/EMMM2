@@ -1,7 +1,7 @@
 use super::*;
-use crate::modules::games::adapters::sqlite::game::{upsert_game, GameRow};
-use crate::modules::settings::adapters::tauri::settings_cmds::persist_telemetry_consent;
-use crate::modules::settings::application::config::ConfigService;
+use crate::modules::games::api::sqlite::game::{upsert_game, GameRow};
+use crate::modules::settings::api::config::ConfigService;
+use crate::modules::settings::api::persist_telemetry_consent;
 use crate::modules::system::application::telemetry::TelemetryStore;
 use sqlx::SqlitePool;
 
@@ -29,7 +29,7 @@ async fn test_check_config_status_has_config() {
     let game = GameRow {
         id: "game1".into(),
         name: "Test Game".into(),
-        game_type: crate::modules::games::domain::models::GameType::Gimi,
+        game_type: crate::modules::games::api::domain::models::GameType::Gimi,
         path: "C:\\Game".into(),
         mods_path: Some("C:\\Mods".into()),
         ready_to_move_path: None,
@@ -39,6 +39,7 @@ async fn test_check_config_status_has_config() {
         launch_mode: "standalone".into(),
         xxmi_launcher_exe: None,
         launch_args: None,
+        pre_launch_json: None,
     };
     upsert_game(&pool, &game).await.unwrap();
 
@@ -138,7 +139,17 @@ async fn configured_path_check_rejects_unc_and_missing_paths() {
     assert!(!is_unc_path("C:\\Mods\\GIMI"));
     assert!(is_unc_path("\\\\attacker\\share\\probe"));
     assert!(!check_configured_path_exists_with_config(
-        ConfiguredPathTarget::ModViewerExecutable,
+        ConfiguredPathTarget::Mod3dBaseAssetsDir,
         &config
     ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn check_config_status_recovers_non_authoritative_config_when_db_is_healthy() {
+    let pool = setup_pool().await;
+    let config = ConfigService::new_for_test_async(pool.clone()).await;
+    let status = check_config_status_with_config(&pool, &config)
+        .await
+        .expect("healthy DB should pass check_config_status_with_config");
+    assert_eq!(status, ConfigStatus::FreshInstall);
 }

@@ -23,7 +23,7 @@ export default function PrivacyTab() {
     try {
       await saveSettingsAsync({
         ...settings,
-        safety: { keywords: normalizeKeywords(nextKeywords) },
+        safety: { ...settings.safety, keywords: normalizeKeywords(nextKeywords) },
       });
     } catch (error) {
       addToast(

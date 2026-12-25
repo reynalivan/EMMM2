@@ -16,6 +16,7 @@ use log::debug;
 #[path = "acceptance_controls.rs"]
 mod acceptance_controls;
 
+pub(crate) use acceptance_controls::has_primary_evidence_for_candidate;
 use acceptance_controls::{
     build_ambiguity_snapshot, collect_candidates_with_controls, primary_evidence_flags,
 };

@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalPathKey, identityPathKey, pathStartsWith, pathsEqual } from './pathKey';
+import {
+  canonicalPathKey,
+  identityPathKey,
+  normalizePathSlashes,
+  pathStartsWith,
+  pathsEqual,
+} from './pathKey';
+
+describe('normalizePathSlashes', () => {
+  it('converts backslashes and trims trailing slashes', () => {
+    expect(normalizePathSlashes('C:\\Mods\\Ayaka\\\\')).toBe('C:/Mods/Ayaka');
+    expect(normalizePathSlashes('Ayaka/Skin/')).toBe('Ayaka/Skin');
+  });
+});
 
 describe('pathKey', () => {
   it('canonicalizes path with ASCII-only case folding and preserves unicode', () => {

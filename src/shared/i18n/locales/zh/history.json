@@ -1,0 +1,149 @@
+{
+  "title": "历史与恢复",
+  "subtitle": "撤销最近更改、恢复已删除的模组，或回滚到已保存的恢复点。",
+  "tabs": {
+    "activity": "动态",
+    "recovery": "恢复"
+  },
+  "filters": {
+    "search_placeholder": "搜索更改...",
+    "only_undoable": "可撤销",
+    "all_logs": "全部日志",
+    "all": "全部分类",
+    "move": "移动",
+    "toggle": "启停",
+    "collection": "预设",
+    "classification": "分类",
+    "import": "导入",
+    "delete": "删除",
+    "rename": "重命名",
+    "tooling": "工具与修复",
+    "backup": "备份"
+  },
+  "groups": {
+    "today": "今天",
+    "yesterday": "昨天",
+    "earlier": "更早"
+  },
+  "status": {
+    "undoable": "可撤销",
+    "undone": "已撤销",
+    "superseded": "已覆盖",
+    "unavailable": "不可用",
+    "info_only": "日志",
+    "failed": "失败"
+  },
+  "step_status": {
+    "applied": "已完成",
+    "undone": "已还原",
+    "skipped": "已跳过",
+    "recycle_bin_missing": "回收站中缺失",
+    "missing": "缺失",
+    "blocked": "受阻"
+  },
+  "revision_kinds": {
+    "pre_apply": "应用前",
+    "pre_save": "保存前",
+    "pre_replace": "替换前",
+    "pre_delete": "删除前",
+    "manual": "已保存"
+  },
+  "actions": {
+    "undo": "撤销",
+    "redo": "重做",
+    "restore": "恢复",
+    "delete": "删除",
+    "pin": "置顶",
+    "unpin": "取消置顶",
+    "refresh": "刷新",
+    "cancel": "取消",
+    "confirm_undo": "确认撤销",
+    "confirm_restore": "立即恢复",
+    "open_recycle_bin": "回收站",
+    "create_checkpoint": "保存恢复点",
+    "new_checkpoint": "新建恢复点",
+    "snapshot_now": "立即快照",
+    "restore_keyviewer": "恢复 KeyViewer",
+    "skip_missing_recycle": "跳过回收站中已丢失的项",
+    "allow_partial": "仅撤销可用项",
+    "more_options": "更多选项",
+    "back": "返回"
+  },
+  "checkpoints": {
+    "title": "恢复点",
+    "desc": "保存当前模组状态，随时可以回滚。",
+    "label_placeholder": "名称（例如：批量整理前）",
+    "default_label": "恢复点 · {{date}}",
+    "empty": "尚未保存恢复点。",
+    "pinned": "已置顶",
+    "meta": "{{mods}} 模组",
+    "meta_detail": "{{mods}} 模组 · {{objects}} 对象 · {{collections}} 预设 · {{size}}",
+    "created": "已保存恢复点：{{label}}",
+    "restored": "已恢复（{{toggled}} 项变动，{{objects}} 对象，{{collections}} 预设）。",
+    "deleted": "恢复点已删除。",
+    "pinned_toast": "恢复点已置顶。",
+    "unpinned_toast": "恢复点已取消置顶。",
+    "restore_mod_states": "模组启停状态",
+    "restore_object_metadata": "对象分类与信息",
+    "restore_collections": "未锁定的预设"
+  },
+  "revisions": {
+    "title": "预设历史",
+    "desc": "预设更改时自动保存的历史版本。",
+    "empty": "暂无预设历史版本。",
+    "locked": "已锁定",
+    "unlock_hint": "请先解锁预设再恢复旧版本。",
+    "restored": "已恢复预设 {{name}}。"
+  },
+  "backups": {
+    "quick_title": "快照与备份",
+    "quick_desc": "立即创建快照、恢复 KeyViewer 或管理配置备份文件。",
+    "open_settings": "在设置中管理备份与迁移",
+    "snapshot_created": "已创建快照 {{filename}}。",
+    "keyviewer_restored": "已恢复 KeyViewer.ini 备份。"
+  },
+  "preview": {
+    "undo_title": "撤销此更改？",
+    "checkpoint_title": "恢复到此时间点？",
+    "loading": "正在检查文件和回收站...",
+    "blockers": "无法自动撤销",
+    "warnings": "提示",
+    "steps": "受影响的项",
+    "safe_mode_masked": "安全模式下已隐藏",
+    "mods_to_enable": "启用：{{count}}",
+    "mods_to_disable": "禁用：{{count}}",
+    "objects_to_revert": "恢复分类：{{count}}",
+    "collections_to_restore": "恢复预设：{{count}}",
+    "missing_mods": "缺失：{{count}}",
+    "cold_skipped": "冷存储中：{{count}}",
+    "locked_skipped": "已跳过锁定预设：{{count}}",
+    "safe_excluded": "安全模式排除：{{count}}",
+    "safe_mode_blocked": "安全模式阻止：{{count}}",
+    "no_changes": "无需更改 — 当前状态已一致。"
+  },
+  "activity": {
+    "empty": "没有匹配的更改。",
+    "empty_hint": "切换到“全部日志”可查看备注、链接和工具操作。",
+    "no_game": "请选择游戏以查看历史与恢复选项。",
+    "items_count": "{{count}} 项",
+    "undo_success": "已还原 {{count}} 项。",
+    "undo_failed": "撤销失败：{{error}}",
+    "undo_needs_review": "请在历史记录中检查后再撤销。",
+    "redo_success": "已重做 {{count}} 项。",
+    "redo_failed": "无法重做：{{error}}",
+    "redo_needs_review": "此已撤销操作无法自动重做。",
+    "renamed_toast": "已重命名模组文件夹。",
+    "deleted_toast": "已移至回收站。",
+    "moved_toast": "已移动 {{count}} 个模组。",
+    "toggled_toast": "已切换 {{count}} 个模组。",
+    "details_toggle": "详情",
+    "details_loading": "加载中...",
+    "details_empty": "此记录无文件详情。",
+    "load_more": "显示更早的更改"
+  },
+  "popover": {
+    "title": "最近更改",
+    "empty": "暂无可撤销的最近更改。",
+    "see_all": "打开历史与恢复"
+  }
+}

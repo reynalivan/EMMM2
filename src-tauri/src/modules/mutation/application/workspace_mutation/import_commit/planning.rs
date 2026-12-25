@@ -1,10 +1,7 @@
 use super::*;
 
 pub(super) fn physical_import_name(planned_name: &str, force_disabled: bool) -> String {
-    crate::modules::library::application::mods::core_ops::standardize_prefix(
-        planned_name,
-        !force_disabled,
-    )
+    crate::modules::library::api::mods::core_ops::standardize_prefix(planned_name, !force_disabled)
 }
 
 pub(super) fn validate_selected_items(
@@ -48,7 +45,7 @@ pub(super) fn validate_selected_items(
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn resolve_plan(
     pool: &sqlx::SqlitePool,
-    batch: &crate::modules::ingestion::application::import_batch::types::ImportBatch,
+    batch: &crate::modules::ingestion::api::import_batch::types::ImportBatch,
     item: &ImportItem,
     master_db: &MasterDb,
     mods_root: &Path,
@@ -80,9 +77,7 @@ pub(super) async fn resolve_plan(
     } else {
         None
     };
-    crate::modules::library::application::mods::core_ops::validate_folder_name_component(
-        &physical_name,
-    )?;
+    crate::modules::library::api::mods::core_ops::validate_folder_name_component(&physical_name)?;
     let (object_dir, creates_object) =
         resolve_object_dir(pool, batch, item, master_db, mods_root).await?;
     ensure_target_under_root(mods_root, &object_dir, creates_object)?;
@@ -104,7 +99,7 @@ pub(super) async fn resolve_plan(
 
 pub(super) async fn resolve_object_dir(
     pool: &sqlx::SqlitePool,
-    batch: &crate::modules::ingestion::application::import_batch::types::ImportBatch,
+    batch: &crate::modules::ingestion::api::import_batch::types::ImportBatch,
     item: &ImportItem,
     master_db: &MasterDb,
     mods_root: &Path,
@@ -132,8 +127,9 @@ pub(super) async fn resolve_object_dir(
             .iter()
             .find(|entry| {
                 entry.entry_kind == EntryKind::Canonical
-                    && crate::modules::workspace::application::scanner::sync::helpers::canonical_entry_key(&entry.name)
-                        == entry_key
+                    && crate::modules::workspace::api::scanner::sync::helpers::canonical_entry_key(
+                        &entry.name,
+                    ) == entry_key
             })
             .ok_or_else(|| {
                 AppError::Validation(
@@ -146,9 +142,7 @@ pub(super) async fn resolve_object_dir(
                 "Canonical entry no longer matches the confirmed category".to_string(),
             ));
         }
-        crate::modules::library::application::mods::core_ops::validate_folder_name_component(
-            &entry.name,
-        )?;
+        crate::modules::library::api::mods::core_ops::validate_folder_name_component(&entry.name)?;
         Ok((mods_root.join(&entry.name), true))
     }
 }
@@ -215,8 +209,8 @@ pub(super) fn validate_preview_fingerprint(plan: &PlannedMove) -> Result<(), App
             plan.item.id
         ))
     })?;
-    let current = crate::modules::catalog::application::match_engine::inspection::inspect_source(
-        &crate::modules::catalog::application::match_engine::inspection::InspectionRequest {
+    let current = crate::modules::catalog::api::match_engine::inspection::inspect_source(
+        &crate::modules::catalog::api::match_engine::inspection::InspectionRequest {
             source_path: plan.source.clone(),
             planned_name: Some(plan.item.planned_name.clone()),
             match_extensions: vec![
@@ -238,12 +232,16 @@ pub(super) fn validate_preview_fingerprint(plan: &PlannedMove) -> Result<(), App
     }
 }
 
-pub(super) fn validate_targets_still_available(
+pub(super) fn precompute_plan_manifests(
     plans: &[PlannedMove],
-    mods_root: &Path,
-    game_id: &str,
-    target_manifest_index: &crate::modules::ingestion::application::import_batch::target_manifest_index::TargetManifestIndexState,
-) -> Result<(), AppError> {
+) -> Result<
+    std::collections::BTreeMap<
+        String,
+        crate::modules::ingestion::api::import_batch::payload_manifest::PayloadManifest,
+    >,
+    AppError,
+> {
+    let mut manifests = std::collections::BTreeMap::new();
     for plan in plans {
         let expected_manifest = plan.item.payload_manifest.as_ref().ok_or_else(|| {
             AppError::Validation(format!(
@@ -251,7 +249,7 @@ pub(super) fn validate_targets_still_available(
                 plan.item.id
             ))
         })?;
-        let current_manifest = crate::modules::ingestion::application::import_batch::payload_manifest::build_validated_import_payload_manifest(
+        let current_manifest = crate::modules::ingestion::api::import_batch::payload_manifest::build_validated_import_payload_manifest(
             &plan.source,
             None,
         )?;
@@ -263,14 +261,49 @@ pub(super) fn validate_targets_still_available(
                 plan.item.id
             )));
         }
+        manifests.insert(plan.item.id.clone(), current_manifest);
+    }
+    Ok(manifests)
+}
+
+pub(super) fn validate_targets_still_available_with_manifests(
+    plans: &[PlannedMove],
+    manifests: &std::collections::BTreeMap<
+        String,
+        crate::modules::ingestion::api::import_batch::payload_manifest::PayloadManifest,
+    >,
+    snapshot: &crate::modules::ingestion::api::import_batch::target_manifest_index::ObservedModRootsSnapshot,
+    target_manifest_index: &crate::modules::ingestion::api::import_batch::target_manifest_index::TargetManifestIndexState,
+) -> Result<(), AppError> {
+    for plan in plans {
+        let expected_manifest = plan.item.payload_manifest.as_ref().ok_or_else(|| {
+            AppError::Validation(format!(
+                "stale_preview: import item '{}' has no payload manifest",
+                plan.item.id
+            ))
+        })?;
+        let current_manifest = manifests.get(&plan.item.id).ok_or_else(|| {
+            AppError::Validation(format!(
+                "stale_preview: import item '{}' lost its precomputed manifest",
+                plan.item.id
+            ))
+        })?;
+        let quick_meta = crate::modules::ingestion::api::import_batch::payload_manifest::payload_manifest_metadata(
+            &plan.source,
+            None,
+        )?;
+        if quick_meta.file_count != expected_manifest.file_count
+            || quick_meta.total_size_bytes != expected_manifest.total_size_bytes
+        {
+            return Err(AppError::Validation(format!(
+                "stale_preview: payload changed after analysis for item '{}'",
+                plan.item.id
+            )));
+        }
         validate_no_new_installed_duplicate(
             &plan.item.id,
-            target_manifest_index.find_existing_payload_match(
-                &plan.item.batch_id,
-                game_id,
-                mods_root,
-                &current_manifest,
-            ),
+            target_manifest_index
+                .find_existing_payload_match_in_snapshot(snapshot, current_manifest),
         )?;
         let Some(parent) = plan.target.parent() else {
             return Err(AppError::Validation(
@@ -287,7 +320,7 @@ pub(super) fn validate_targets_still_available(
             )));
         };
         if let Some(existing) =
-            crate::modules::library::application::mods::core_ops::find_sibling_identity_collision(
+            crate::modules::library::api::mods::core_ops::find_sibling_identity_collision(
                 parent,
                 target_name,
                 None,

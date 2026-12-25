@@ -8,12 +8,16 @@
 //! All writes are atomic (`.tmp` → rename).
 
 mod atomic;
+mod card_image;
+mod card_shader;
 mod ini;
 mod keybind_text;
 mod reload_key;
 mod status;
 
 pub use atomic::*;
+pub use card_image::*;
+pub use card_shader::*;
 pub use ini::*;
 pub use keybind_text::*;
 pub use reload_key::*;

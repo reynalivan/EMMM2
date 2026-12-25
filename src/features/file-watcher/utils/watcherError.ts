@@ -1,4 +1,6 @@
-const WATCHER_ERROR_DEDUPE_MS = 3_000;
+import { setBoundedMapEntry } from './boundedMap';
+
+const WATCHER_ERROR_DEDUPE_MS = 20_000;
 const WATCHER_ERROR_DEDUPE_MAX_ENTRIES = 256;
 const watcherErrorSeenAt = new Map<string, number>();
 
@@ -7,20 +9,6 @@ export interface WatchErrorPayload {
   game_id: string;
   error: string;
   path?: string | null;
-}
-
-function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number) {
-  if (map.has(key)) {
-    map.delete(key);
-  }
-  while (map.size >= maxEntries) {
-    const oldestKey = map.keys().next().value as K | undefined;
-    if (oldestKey === undefined) {
-      break;
-    }
-    map.delete(oldestKey);
-  }
-  map.set(key, value);
 }
 
 export function isDuplicateWatcherError(payload: WatchErrorPayload, now: number): boolean {
@@ -34,4 +22,13 @@ export function isDuplicateWatcherError(payload: WatchErrorPayload, now: number)
   const previous = watcherErrorSeenAt.get(key);
   setBoundedMapEntry(watcherErrorSeenAt, key, now, WATCHER_ERROR_DEDUPE_MAX_ENTRIES);
   return previous !== undefined && now - previous <= WATCHER_ERROR_DEDUPE_MS;
+}
+
+export function clearWatcherErrorDedupe(gameId: string): void {
+  const prefix = `${gameId}\u0000`;
+  for (const key of watcherErrorSeenAt.keys()) {
+    if (key.startsWith(prefix)) {
+      watcherErrorSeenAt.delete(key);
+    }
+  }
 }

@@ -1,0 +1,350 @@
+{
+  "page": {
+    "title": "コレクション",
+    "desc": "保存済みの MOD ロードアウトを管理します。",
+    "no_active_game": {
+      "title": "アクティブなゲームがありません",
+      "desc": "先にゲームを選択してから、コレクションを開いてください。"
+    },
+    "actions": {
+      "undo": "適用を元に戻す",
+      "undo_title": "最後に適用したコレクションを元に戻します",
+      "save_current": "現在の状態を保存"
+    }
+  },
+  "tab": {
+    "safe": "セーフ",
+    "unsafe": "アンセーフ"
+  },
+  "list": {
+    "empty": "{{mode}} のコレクションが見つかりません",
+    "empty_desc": "右上の「現在の状態を保存」をクリックして、最初の {{mode}} コレクションを作成してください。",
+    "table": {
+      "name": "名前",
+      "mods": "MOD",
+      "actions": "操作"
+    },
+    "item": {
+      "active": "アクティブ",
+      "undo": "元に戻す",
+      "rename": "名前を変更",
+      "apply": "適用",
+      "delete": "コレクションを削除",
+      "mod_count": "{{count}} MOD",
+      "current_runtime": "現在の変更",
+      "unsaved": "未保存の変更",
+      "modified": "変更あり",
+      "modified_from": "{{name}} から変更あり",
+      "matches_runtime": "現在の実行状態と一致",
+      "save_changes": "変更を保存",
+      "shortcut_hint": "プリセットショートカット: {{key}}",
+      "set_shortcut": "ショートカットを設定",
+      "reset_modified": "リセット",
+      "reset_modified_hint": "有効なModをこの保存済みコレクションの状態に戻します"
+    },
+    "load_failed": "コレクションの読み込みに失敗しました",
+    "active_filtered": "アクティブなロードアウトはこの安全性フィルタの対象外です。",
+    "show_active": "アクティブを表示",
+    "modal": {
+      "delete_title": "コレクションを削除",
+      "delete_confirm": "\"{{name}}\" を削除してもよろしいですか？この操作は取り消せません。"
+    },
+    "empty_all": "コレクションが見つかりません",
+    "empty_all_desc": "右上の「現在の状態を保存」をクリックして、最初のコレクションを作成してください。"
+  },
+  "last_changes": {
+    "title": "前回の変更",
+    "description": "コレクションを切り替える前に、変更済みまたは未保存のMOD状態が保持されました。",
+    "save_as": "コレクションとして保存",
+    "restore": "復元",
+    "clear": "クリア",
+    "restored": "前回の変更を復元しました",
+    "cleared": "前回の変更をクリアしました",
+    "remove_missing_confirm": "このコレクションから見つからない {{count}} 件の MOD を削除しますか？"
+  },
+  "compare": {
+    "title": "コレクションと比較",
+    "short": "比較",
+    "no_peers": "差分を比較するには、別のコレクションを作成してください。",
+    "select_label": "比較対象コレクション",
+    "run": "比較",
+    "identical": "両方のコレクションにまったく同じ MOD が含まれています。",
+    "added": "対象のみに +{{count}}",
+    "removed": "現在のみに -{{count}}"
+  },
+  "preview": {
+    "locked_update_hint": "変更を保存する前にこのコレクションのロックを解除してください。",
+    "title": "コレクションプレビュー",
+    "no_selection": "コレクションを選択すると内容が表示されます。",
+    "empty": "このコレクションは空です。",
+    "stats": {
+      "mods": "MOD",
+      "objects": "キャラクター",
+      "variants": "バリエーション"
+    },
+    "sync_ini_preferences": "バリエーション選択を記憶",
+    "lock_collection": "ロック",
+    "export_modpack": "MOD パックをエクスポート",
+    "export_short": "エクスポート",
+    "unlock_collection": "ロック解除",
+    "locked_badge": "ロック中",
+    "locked_hint": "読み取り専用コレクション: 編集・置換・削除の前にロックを解除してください",
+    "replace_missing": "置換",
+    "replace_missing_title": "見つからない MOD を置換",
+    "replace_missing_desc": "このコレクション内の \"{{name}}\" を置き換えるインストール済み MOD を選択してください。",
+    "replace_missing_select": "置換先の MOD",
+    "replace_missing_submit": "メンバーを置換",
+    "replace_missing_empty": "置換に使用できるインストール済み MOD がありません。",
+    "toast_locked": "コレクションをロックしました（読み取り専用）",
+    "toast_unlocked": "コレクションのロックを解除しました",
+    "toast_replaced_member": "コレクション内の見つからない MOD を置換しました",
+    "sync_ini_preferences_hint": "このコレクションとともに MOD ごとの d3dx_user.ini バリエーション選択を保存・復元します",
+    "ini_keys_menu": "バリアント＆キー",
+    "swaplock_policy_label": "適用時の自動 SwapLock",
+    "swaplock_modes": {
+      "inherit": "現在の状態を維持",
+      "lock_gameplay": "ゲーム操作キーをロック",
+      "lock_all": "すべての MOD キーをロック",
+      "unlocked": "コレクションのロックを解除"
+    },
+    "save_active_looks": "有効な外観を保存 (コレクション)",
+    "swaplock_guard": "SwapLock 保護 (コレクション)"
+  },
+  "export_modal": {
+    "title": "MOD パックをエクスポート ({{count}})",
+    "pack_name": "パック名",
+    "format": "形式",
+    "format_zip": "ZIP アーカイブ",
+    "format_folder": "クリーンフォルダ",
+    "destination": "出力先フォルダ",
+    "destination_placeholder": "Mods 外のエクスポートフォルダを選択…",
+    "browse": "参照…",
+    "organize_by_object": "オブジェクトごとに整理",
+    "strip_internal": "内部ファイルを除外",
+    "force_enabled_names": "有効状態で名前を出力",
+    "include_unsafe": "アンセーフ MOD を含める",
+    "ready_summary": "準備完了: {{count}} MOD · {{size}}",
+    "skipped_summary": "スキップ: {{missing}} 件見つからず · {{unsafe}} 件アンセーフ",
+    "exported_summary": "{{count}} MOD をエクスポートしました ({{size}})",
+    "open_output": "出力先を開く",
+    "copy_share_code": "共有コードをコピー",
+    "share_code_copied": "共有コードをコピーしました",
+    "share_code_failed": "共有コードのコピーに失敗しました",
+    "preview": "プレビュー",
+    "cancel_export": "エクスポートを中止",
+    "exporting": "エクスポート中…",
+    "export": "エクスポート",
+    "exported_toast": "{{count}} MOD をエクスポートしました"
+  },
+  "share_import": {
+    "import_btn": "コードをインポート",
+    "title": "MOD リストをインポート",
+    "desc": "コレクションの共有コードを貼り付けて、含まれる MOD をプレビューして開きます。",
+    "placeholder": "共有コードをここに貼り付け...",
+    "paste": "貼り付け",
+    "reset": "クリア",
+    "decoded_summary": "{{game}} 用 {{count}} MOD",
+    "load_remaining": "情報を読み込む ({{count}})",
+    "loading_info": "MOD 情報を読み込み中...",
+    "installed": "インストール済み",
+    "unavailable": "利用不可",
+    "open_in_discover": "表示",
+    "install_missing": "未導入をインストール ({{count}})",
+    "decoding": "読み込み中…",
+    "decode": "プレビュー",
+    "game_mismatch": "この共有コードは \"{{codeGame}}\" 用であり、アクティブなゲーム ({{activeGame}}) と異なります。"
+  },
+  "apply": {
+    "swaplock_policy_notice": "適用時の SwapLock 自動ポリシー: {{mode}}",
+    "title_loading": "コレクションを適用: ...",
+    "title": "コレクションを適用: {{name}}",
+    "desc": "アクティブなロードアウトを切り替えようとしています。続行する前に適用後の状態を確認してください。",
+    "failed": {
+      "title": "プレビューに失敗しました",
+      "close": "閉じる"
+    },
+    "missing": {
+      "title": "見つからない MOD が検出されました",
+      "desc": "次の MOD はこのコレクションで参照されていますが、ディスク上に見つかりません。削除または移動された可能性があります。",
+      "anyway_q": "このままコレクションを適用しますか？",
+      "back": "プレビューに戻る",
+      "confirm": "このまま適用（不足分をスキップ）",
+      "applying": "適用中...",
+      "cold_found_title": "コールドストレージに {{count}} 件の不足 MOD が見つかりました",
+      "cold_found_desc": "これらの MOD はディスク容量節約のためアーカイブされています。自動で復元し、コレクションの適用を続行します。",
+      "cold_restore_apply": "{{count}} 件のアーカイブ MOD を復元して適用"
+    },
+    "panels": {
+      "before": "現在のアクティブ（変更前）",
+      "after": "対象コレクション（変更後）",
+      "mod_count": "{{count}} MOD",
+      "empty_before": "現在有効な MOD はありません。",
+      "empty_after": "コレクションは空です。"
+    },
+    "diff": {
+      "view_label": "コレクション比較ビュー",
+      "full_collection": "コレクション全体",
+      "changes_only": "変更のみ",
+      "safe_mode_on": "セーフモード有効",
+      "disable_count": "無効化予定",
+      "enable_count": "有効化予定",
+      "unchanged_count": "維持",
+      "safe_mode_exclusions": "{{count}} 件のアンセーフまたは未分類 MOD はセーフモード中無効のままになります。",
+      "will_enable": "有効化予定",
+      "will_disable": "無効化予定",
+      "excluded_safe_mode": "セーフモードで除外",
+      "empty_disable": "無効化される MOD はありません。",
+      "empty_enable": "有効化される MOD はありません。",
+      "missing": "ディスク上に見つかりません",
+      "object_changes": "オブジェクト: {{enabled}} 件がオン、{{disabled}} 件がオフになります。"
+    },
+    "actions": {
+      "cancel": "キャンセル",
+      "confirm": "適用を確定",
+      "loading": "プレビューを読み込み中..."
+    },
+    "summary": {
+      "mods": "アクティブルート",
+      "objects_on": "オンのオブジェクト",
+      "enabled": "有効化",
+      "disabled": "無効化"
+    },
+    "success": {
+      "title": "コレクションを適用しました",
+      "desc": "コレクションの実行状態が更新されました。",
+      "runtime": "実行時スナップショット"
+    },
+    "partial": {
+      "title": "利用可能なファイルを適用しました",
+      "desc": "一部の保存ファイルが見つかりませんでした。元のコレクションを更新するまで、現在の状態は未保存です。",
+      "keep_unsaved": "未保存のままにする",
+      "update_original": "元のコレクションを更新"
+    }
+  },
+  "save": {
+    "save_active_looks_opt": "現在のゲーム内状態を MOD の INI 初期値へ永続保存する",
+    "title": "新しいコレクションとして保存",
+    "desc": "現在の MOD ロードアウトから新しいコレクションを作成します。",
+    "label": "コレクション名",
+    "placeholder": "例: 螺旋 1周目",
+    "actions": {
+      "cancel": "キャンセル",
+      "save": "コレクションを保存",
+      "saving": "保存中..."
+    },
+    "default_name": "プリセット {{date}}",
+    "snapshot_title": "スナップショットを新しいコレクションとして保存",
+    "snapshot_desc": "選択した保存済みスナップショットから新しい名前付きコレクションを作成します。",
+    "save_active_looks_failed": "コレクションは保存されましたが、現在の見た目を保存できませんでした: {{error}}"
+  },
+  "shortcut": {
+    "title": "コレクションのショートカット",
+    "desc_prefix": "ゲーム中に",
+    "desc_suffix": "を適用するグローバルホットキーを割り当てます。"
+  },
+  "recovery": {
+    "title": "中断されたタスクを検出しました",
+    "desc": "前回の重要なコレクション操作が完了前に中断されたことを EMMM が検出しました。",
+    "close_backdrop": "背景を閉じる",
+    "close_lower": "閉じる",
+    "pending": "保留中のタスク ({{count}})",
+    "important": "重要",
+    "warning": "これらのタスクをクリアするとアプリに再びアクセスできます。ゲームファイルが正しい状態になるよう、中断されたコレクション適用を手動で再試行してください。",
+    "labels": {
+      "id": "ID:",
+      "type": "種類:",
+      "target": "対象:"
+    },
+    "actions": {
+      "ignore": "タスクを無視",
+      "ignoring": "無視中...",
+      "rollback": "ロールバック",
+      "rolling_back": "ロールバック中...",
+      "resume": "タスクを再開",
+      "resuming": "再開中..."
+    },
+    "toast": {
+      "ignored": "中断されたタスクを無視し、失敗としてマークしました。",
+      "ignore_failed": "タスクの無視に失敗しました: {{error}}",
+      "rolled_back": "中断された操作を最後の安定した状態にロールバックしました。",
+      "rollback_failed": "ロールバックに失敗しました: {{error}}",
+      "resumed": "中断された操作を正常に再開し、完了しました。",
+      "resume_failed": "再開に失敗しました: {{error}}"
+    }
+  },
+  "randomizer": {
+    "title": "スマートランダマイザー",
+    "desc": "含めるオブジェクトカテゴリを選択して、おすすめを抽選します。",
+    "no_eligible": "選択した範囲に対象となる MOD が見つかりませんでした（フィルタを確認するか、無効状態の MOD があることを確認してください）。",
+    "apply_no_change": "{{name}} を有効化できませんでした。",
+    "consulting": "RNG の神に祈っています...",
+    "reroll": "すべて再抽選",
+    "roll": "抽選する",
+    "apply": "適用 ({{count}})",
+    "applying": "適用中...",
+    "select_all": "すべて選択",
+    "deselect_all": "すべて選択解除",
+    "selection_status": "{{total}} 件中 {{selected}} 件選択中",
+    "empty_desc": "「抽選する」をクリックしておすすめを生成します。",
+    "scope_title": "抽選範囲",
+    "scope_character": "キャラクター",
+    "scope_weapon": "武器",
+    "scope_ui": "UI",
+    "scope_other": "その他",
+    "scope_unclassified": "未分類",
+    "scope_required": "抽選する前に少なくとも 1 つの範囲を選択してください。",
+    "backup_enabled": "現在有効な MOD を新しいコレクションにバックアップ",
+    "backup_unavailable": "バックアップできる有効な MOD がありません。",
+    "backup_name_placeholder": "バックアップコレクション名",
+    "backup_created": "バックアップコレクションを作成しました: {{name}}",
+    "backup_reused": "既存のバックアップコレクションを使用します: {{name}}",
+    "mode_exclusive": "置換",
+    "mode_additive": "追加",
+    "current_mods": "現在: {{names}}",
+    "keep_current": "現在のまま",
+    "keeping_current": "現在のまま維持",
+    "review_changes": "変更を確認 ({{count}})",
+    "reviewing": "確認中...",
+    "review_title": "適用する変更",
+    "review_totals": "有効化 {{enable}} 件、無効化 {{disable}} 件、維持 {{keep}} 件。",
+    "review_replace": "{{name}} に置換（{{count}} 件を無効化）",
+    "review_add": "{{name}} を追加",
+    "include_vanilla": "バニラ（MOD なし）の確率を含める",
+    "vanilla_name": "バニラ（有効な MOD を無効化）",
+    "review_vanilla": "バニラにリセット（{{count}} 件を無効化）",
+    "warning_unsafe": "アンセーフ MOD: {{names}}",
+    "warning_conflicts": "{{count}} 件の実行時競合の確認が必要です。",
+    "warning_acknowledge": "これらの警告を理解しました。",
+    "confirm_apply": "確定して適用 ({{count}})",
+    "keep_current_object_hint": "スキンスロットを維持すると、再抽選時にそのオブジェクト全体も除外されます。"
+  },
+  "toast": {
+    "created": "コレクションを作成しました: {{name}}",
+    "updated": "コレクションを更新しました: {{name}}",
+    "deleted": "コレクションを削除しました",
+    "applied": "コレクションを適用しました（{{count}} 件の変更）",
+    "applied_with_state": "コレクションを適用しました（{{count}} 件の変更） -> {{name}}",
+    "reload_hint": "適用しました。ゲーム内で {{key}} を押してリロードしてください"
+  },
+  "mod_row": {
+    "unknown": "不明な MOD",
+    "nested": "ネストされた MOD"
+  },
+  "tree": {
+    "disabled": "無効",
+    "disabled_by_container": "コンテナにより無効化",
+    "inactive_section": "非アクティブなコンテナ",
+    "inactive_section_desc": "これらの無効化されたコンテナ配下の有効な子要素は、アクティブなロードアウトに影響しません。",
+    "uncategorized": "未分類",
+    "object_off": "オブジェクトオフ",
+    "types": {
+      "variant_container": "バリエーションコンテナ",
+      "mod_pack_root": "MOD パックルート",
+      "flat_mod_root": "フラット MOD ルート",
+      "container_folder": "コンテナフォルダ"
+    }
+  },
+  "actions": {
+    "save_current": "保存"
+  }
+}

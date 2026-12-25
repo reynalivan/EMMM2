@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::modules::games::domain::models::GameType;
+use crate::modules::games::api::domain::models::GameType;
 use crate::modules::reconciliation::application::disk_reconcile::reconcile::ReconcileOutcome;
 use crate::modules::reconciliation::application::disk_reconcile::reconcile::{
     begin_projection_write_transaction, reconcile_disk_projection, ReconcileDiskProjectionRequest,
@@ -123,7 +123,7 @@ async fn persisted_mod_snapshot(
 }
 
 async fn runtime_signature(pool: &sqlx::SqlitePool, game_id: &str) -> String {
-    crate::modules::collections::application::runtime::get_collection_runtime_state(pool, game_id)
+    crate::modules::collections::api::runtime::get_collection_runtime_state(pool, game_id)
         .await
         .expect("runtime state should load")
         .current_signature
@@ -1073,7 +1073,7 @@ async fn thumbnail_only_watcher_batch_skips_projection_and_unrelated_classificat
     assert_eq!(outcome.status, DiskReconcileStatus::Applied);
     assert_eq!(
         outcome.scan_scope,
-        crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileScanScope::None
+        crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileScanScope::ThumbnailOnly
     );
     assert_eq!(outcome.thumbnail_roots, vec!["Alice"]);
     assert!(!outcome.objects_changed);
@@ -1125,7 +1125,7 @@ async fn watcher_event_for_mods_root_forces_full_source_validation() {
     )
     .expect("invalid ini should be written");
 
-    let error = reconcile_disk_projection(ReconcileDiskProjectionRequest {
+    let outcome = reconcile_disk_projection(ReconcileDiskProjectionRequest {
         pool: &pool,
         game_id: "g_mods_root_event",
         mods_path: &mods_path,
@@ -1140,9 +1140,19 @@ async fn watcher_event_for_mods_root_forces_full_source_validation() {
         precomputed_discovery: None,
     })
     .await
-    .expect_err("a Mods-root watcher event must validate every root");
+    .expect("a Mods-root watcher event must validate every root tolerantly");
 
-    assert!(error.to_string().contains("Unsupported INI encoding"));
+    assert_eq!(outcome.status, DiskReconcileStatus::Applied);
+    assert_eq!(outcome.scan_scope, DiskReconcileScanScope::Full);
+    assert_eq!(outcome.changed_roots, vec!["Bob".to_string()]);
+    assert!(
+        outcome
+            .ini_warnings
+            .iter()
+            .any(|warning| warning.contains("Lossy INI encoding") && warning.contains("Bob")),
+        "expected lossy INI warning for Bob in {:?}",
+        outcome.ini_warnings
+    );
 }
 
 #[tokio::test]
@@ -1517,7 +1527,7 @@ fn trusted_toggle_proof_preserves_verbatim_only_folder_names() {
 #[cfg(windows)]
 #[tokio::test]
 async fn trusted_toggle_reconcile_preserves_verbatim_only_ancestor_name() {
-    use crate::modules::library::application::mods::core_ops::plan_toggle_rename;
+    use crate::modules::library::api::mods::core_ops::plan_toggle_rename;
     use crate::modules::reconciliation::application::toggle_projection::{
         proven_projection_events, validate_projected_toggle_rows,
     };
@@ -1597,7 +1607,7 @@ fn trusted_toggle_proof_preserves_native_backslash_folder_names() {
 }
 
 fn assert_special_folder_projection_proof(name: &str, canonical: bool) {
-    use crate::modules::library::application::mods::core_ops::plan_toggle_rename;
+    use crate::modules::library::api::mods::core_ops::plan_toggle_rename;
     use crate::modules::reconciliation::application::toggle_projection::proven_projection_events;
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("Mods");
@@ -1619,8 +1629,8 @@ fn assert_special_folder_projection_proof(name: &str, canonical: bool) {
 
 #[tokio::test]
 async fn trusted_toggle_reconcile_never_borrows_a_distinct_normalized_sibling_row() {
-    use crate::modules::games::domain::models::ItemStatus;
-    use crate::modules::library::application::mods::core_ops::plan_toggle_rename;
+    use crate::modules::games::api::domain::models::ItemStatus;
+    use crate::modules::library::api::mods::core_ops::plan_toggle_rename;
     use crate::platform::fs::file_utils::FilesystemIdentityProof;
 
     let db = init_test_db().await;
@@ -1713,7 +1723,7 @@ async fn trusted_toggle_reconcile_never_borrows_a_distinct_normalized_sibling_ro
 }
 
 fn projection_fixture_operation(
-    plan: &crate::modules::library::application::mods::core_ops::ToggleRenamePlan,
+    plan: &crate::modules::library::api::mods::core_ops::ToggleRenamePlan,
 ) -> crate::modules::mutation::api::Operation {
     use crate::modules::mutation::journal::{
         DatabaseProjectionStatus, MutationStepKind, Operation, OperationStatus, OperationStep,
@@ -1758,7 +1768,7 @@ async fn trusted_parent_toggle_cannot_acknowledge_a_replaced_descendant() {
 }
 
 async fn assert_parent_toggle_descendants(parent_has_ini: bool, invalidate_child: bool) {
-    use crate::modules::library::application::mods::core_ops::plan_toggle_rename;
+    use crate::modules::library::api::mods::core_ops::plan_toggle_rename;
     use crate::modules::reconciliation::application::toggle_projection::{
         proven_projection_events, validate_projected_toggle_rows,
     };
@@ -1797,7 +1807,7 @@ async fn assert_parent_toggle_descendants(parent_has_ini: bool, invalidate_child
     )
     .await;
     if parent_has_ini {
-        use crate::modules::games::domain::models::ItemStatus;
+        use crate::modules::games::api::domain::models::ItemStatus;
         use crate::test_utils::{insert_test_mod, TestModFixture};
         let object_id: String =
             sqlx::query_scalar("SELECT object_id FROM mods WHERE game_id = ? LIMIT 1")
@@ -1805,11 +1815,10 @@ async fn assert_parent_toggle_descendants(parent_has_ini: bool, invalidate_child
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        let child_id =
-            crate::modules::system::adapters::sqlite::utils::stable_ids::generate_stable_id(
-                game_id,
-                "Alice/DISABLED Pack/Child",
-            );
+        let child_id = crate::modules::system::api::sqlite::utils::stable_ids::generate_stable_id(
+            game_id,
+            "Alice/DISABLED Pack/Child",
+        );
         insert_test_mod(
             &pool,
             &TestModFixture {
@@ -1922,7 +1931,7 @@ async fn assert_parent_toggle_descendants(parent_has_ini: bool, invalidate_child
 
 #[tokio::test]
 async fn repaired_projection_uses_a_completed_same_physical_successor_and_latest_revision() {
-    use crate::modules::library::application::mods::core_ops::plan_toggle_rename;
+    use crate::modules::library::api::mods::core_ops::plan_toggle_rename;
     use crate::modules::mutation::api::MutationCoordinator;
     use crate::modules::mutation::journal::{OperationJournal, OperationPlan, PlannedStep};
     use crate::modules::reconciliation::application::toggle_projection::settle_repaired_projection_operations;
@@ -1967,7 +1976,7 @@ async fn repaired_projection_uses_a_completed_same_physical_successor_and_latest
         OperationJournal::open(temp.path().join("successor-journal.json"), 50).unwrap(),
     );
     let coordinator = MutationCoordinator::with_lock(OperationLock::new(), journal.clone());
-    let record = |plan: &crate::modules::library::application::mods::core_ops::ToggleRenamePlan| {
+    let record = |plan: &crate::modules::library::api::mods::core_ops::ToggleRenamePlan| {
         let id = journal
             .plan_operation(
                 OperationPlan::new(
@@ -2054,8 +2063,8 @@ async fn assert_trusted_toggle_projects_owned_row(
     reoccupy_old_path: bool,
     canonical_journal: bool,
 ) {
-    use crate::modules::games::domain::models::ItemStatus;
-    use crate::modules::library::application::mods::core_ops::plan_toggle_rename;
+    use crate::modules::games::api::domain::models::ItemStatus;
+    use crate::modules::library::api::mods::core_ops::plan_toggle_rename;
     use crate::platform::fs::file_utils::FilesystemIdentityProof;
 
     let db = init_test_db().await;
@@ -2367,7 +2376,7 @@ async fn offline_semantic_rename_without_identity_requires_confirmation_and_keep
     assert!(stored_path.ends_with("Alice\\Old") || stored_path.ends_with("Alice/Old"));
 
     let resolution_event =
-        crate::modules::workspace::application::scanner::watcher::ModWatchEvent::RenameResolution {
+        crate::modules::workspace::api::scanner::watcher::ModWatchEvent::RenameResolution {
             group_id: outcome.rename_confirmations[0].group_id.clone(),
             from: Some(old_path.to_string_lossy().to_string()),
             to: Some(new_path.to_string_lossy().to_string()),
@@ -2537,7 +2546,7 @@ async fn confirmed_separate_change_prunes_old_runtime_row_and_adds_current_folde
     )
     .await;
     let resolution_event =
-        crate::modules::workspace::application::scanner::watcher::ModWatchEvent::RenameResolution {
+        crate::modules::workspace::api::scanner::watcher::ModWatchEvent::RenameResolution {
             group_id: blocked.rename_confirmations[0].group_id.clone(),
             from: None,
             to: None,
@@ -2608,7 +2617,7 @@ async fn watcher_rename_event_is_sufficient_evidence_when_filesystem_identity_is
         .await
         .expect("identity should be cleared");
     fs::rename(&old_path, &new_path).expect("watcher rename");
-    let event = crate::modules::workspace::application::scanner::watcher::ModWatchEvent::Renamed {
+    let event = crate::modules::workspace::api::scanner::watcher::ModWatchEvent::Renamed {
         from: old_path.to_string_lossy().to_string(),
         to: new_path.to_string_lossy().to_string(),
     };
@@ -2643,4 +2652,141 @@ async fn watcher_rename_event_is_sufficient_evidence_when_filesystem_identity_is
         stored_path.ends_with("Alice\\Variants\\New")
             || stored_path.ends_with("Alice/Variants/New")
     );
+}
+
+#[tokio::test]
+async fn startup_boot_skips_full_walk_when_root_fingerprints_are_clean() {
+    let db = init_test_db().await;
+    let pool = db.pool;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mods_path = temp.path().join("Mods");
+    create_terminal_mod(&mods_path.join("Alice").join("Blue"));
+    create_terminal_mod(&mods_path.join("Bob").join("Red"));
+    let mods_path_string = mods_path.to_string_lossy().to_string();
+    insert_test_game(
+        &pool,
+        &TestGameFixture {
+            id: "g_inc_clean",
+            name: "Game",
+            game_type: GameType::Gimi,
+            path: temp.path().to_string_lossy().as_ref(),
+            mods_path: Some(&mods_path_string),
+        },
+    )
+    .await
+    .expect("game should be inserted");
+
+    // First StartupBoot has NULL fingerprints -> runs Full scan and persists fingerprints.
+    let first = run_reconcile(
+        &pool,
+        "g_inc_clean",
+        &mods_path,
+        DiskReconcileReason::StartupBoot,
+        &[],
+        false,
+    )
+    .await;
+    assert_eq!(first.status, DiskReconcileStatus::Applied);
+    assert_eq!(first.scan_scope, DiskReconcileScanScope::Full);
+
+    // Second StartupBoot with 0 disk changes -> skips full walk via incremental clean path.
+    let second = run_reconcile(
+        &pool,
+        "g_inc_clean",
+        &mods_path,
+        DiskReconcileReason::StartupBoot,
+        &[],
+        false,
+    )
+    .await;
+    assert_eq!(second.status, DiskReconcileStatus::Applied);
+    assert_eq!(second.scan_scope, DiskReconcileScanScope::None);
+    assert!(!second.objects_changed);
+    assert!(!second.folders_changed);
+}
+
+#[tokio::test]
+async fn startup_boot_scopes_to_dirty_root_and_falls_back_on_added_top_level_root() {
+    let db = init_test_db().await;
+    let pool = db.pool;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mods_path = temp.path().join("Mods");
+    create_terminal_mod(&mods_path.join("Alice").join("Blue"));
+    create_terminal_mod(&mods_path.join("Bob").join("Red"));
+    let mods_path_string = mods_path.to_string_lossy().to_string();
+    insert_test_game(
+        &pool,
+        &TestGameFixture {
+            id: "g_inc_dirty",
+            name: "Game",
+            game_type: GameType::Gimi,
+            path: temp.path().to_string_lossy().as_ref(),
+            mods_path: Some(&mods_path_string),
+        },
+    )
+    .await
+    .expect("game should be inserted");
+
+    let initial = run_reconcile(
+        &pool,
+        "g_inc_dirty",
+        &mods_path,
+        DiskReconcileReason::StartupBoot,
+        &[],
+        false,
+    )
+    .await;
+    assert_eq!(initial.scan_scope, DiskReconcileScanScope::Full);
+
+    // Add a new mod inside Alice only (Bob stays untouched).
+    create_terminal_mod(&mods_path.join("Alice").join("Green"));
+    let dirty_outcome = run_reconcile(
+        &pool,
+        "g_inc_dirty",
+        &mods_path,
+        DiskReconcileReason::StartupBoot,
+        &[],
+        false,
+    )
+    .await;
+    assert_eq!(dirty_outcome.status, DiskReconcileStatus::Applied);
+    assert_eq!(dirty_outcome.scan_scope, DiskReconcileScanScope::Scoped);
+    let mod_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mods WHERE game_id = ?")
+        .bind("g_inc_dirty")
+        .fetch_one(&pool)
+        .await
+        .expect("mod count");
+    assert_eq!(mod_count, 3);
+
+    // Next StartupBoot should be clean again after Alice's fingerprint updated.
+    let clean_again = run_reconcile(
+        &pool,
+        "g_inc_dirty",
+        &mods_path,
+        DiskReconcileReason::StartupBoot,
+        &[],
+        false,
+    )
+    .await;
+    assert_eq!(clean_again.scan_scope, DiskReconcileScanScope::None);
+
+    // Adding a brand-new top-level object folder falls back to Full scan.
+    create_terminal_mod(&mods_path.join("Charlie").join("Gold"));
+    let added_root = run_reconcile(
+        &pool,
+        "g_inc_dirty",
+        &mods_path,
+        DiskReconcileReason::StartupBoot,
+        &[],
+        false,
+    )
+    .await;
+    assert_eq!(added_root.status, DiskReconcileStatus::Applied);
+    assert_eq!(added_root.scan_scope, DiskReconcileScanScope::Full);
+    let obj_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM objects WHERE game_id = ?")
+        .bind("g_inc_dirty")
+        .fetch_one(&pool)
+        .await
+        .expect("obj count");
+    assert_eq!(obj_count, 3);
 }

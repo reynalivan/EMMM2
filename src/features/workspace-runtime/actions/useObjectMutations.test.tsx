@@ -79,4 +79,20 @@ describe('object deletion lock recovery', () => {
     });
     expect(mocks.openRetry).not.toHaveBeenCalled();
   });
+
+  it('does not invalidate global thumbnail keys after object deletion', async () => {
+    mocks.deleteObject.mockResolvedValueOnce(undefined);
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+    const customWrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useDeleteObject(), { wrapper: customWrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'object', force: true });
+    });
+
+    expect(mocks.publish).toHaveBeenCalledTimes(1);
+    expect(invalidateSpy).not.toHaveBeenCalled();
+  });
 });

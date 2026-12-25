@@ -176,6 +176,13 @@ describe('ObjectClassificationWizardHost', () => {
         ],
       }),
     );
+    expect(mocks.publishQueryScopes).toHaveBeenCalledWith(expect.anything(), [
+      'workspaceViewModel',
+      'objectRows',
+      'objectCounts',
+      'folderMetadata',
+      'dashboard',
+    ]);
   });
 
   it('uses manual classification only after the fallback is chosen', async () => {

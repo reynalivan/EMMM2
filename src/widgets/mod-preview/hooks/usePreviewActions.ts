@@ -1,8 +1,13 @@
 import { formatAppError } from '../../../shared/lib/appError';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { useTranslation } from 'react-i18next';
+import { useQueryClient } from '@tanstack/react-query';
 import { commands } from '../../../shared/api/tauri/bindings';
+import { folderThumbnailInvalidationKeys } from '@/entities/mod';
+import { readClipboardRasterImage, readRasterImageBytes } from '@/shared/lib/imageClipboard';
+import { readClipboardImageUrl } from '@/shared/lib/imageUrlClipboard';
+import { publishQueryInvalidations } from '@/shared/lib/queryRefresh';
 import { toast } from '@/shared/ui/toast';
 import { publishWorkspaceIntent } from '@/features/workspace-runtime';
 import type { WorkspaceExplorerNode } from '@/entities/workspace';
@@ -26,13 +31,16 @@ interface UsePreviewActionsOptions {
     imageData: number[];
   }>;
   removePreviewImage: PreviewMutationLike<{
+    gameId?: string;
     folderPath: string;
     imagePath: string;
   }>;
   clearPreviewImages: PreviewMutationLike<{
+    gameId?: string;
     folderPath: string;
   }>;
   restorePreviewImage: PreviewMutationLike<{
+    gameId?: string;
     folderPath: string;
     imagePath: string;
   }>;
@@ -57,8 +65,15 @@ export function usePreviewActions({
   restorePreviewImage,
 }: UsePreviewActionsOptions) {
   const { t } = useTranslation(['preview', 'common']);
+  const queryClient = useQueryClient();
+  const [isPromotingThumbnail, setIsPromotingThumbnail] = useState(false);
+  const [isImportingUrl, setIsImportingUrl] = useState(false);
   const importInputElementRef = useRef<HTMLInputElement | null>(null);
   const pendingImportTargetRef = useRef<PreviewImageTarget | null>(null);
+  const selectionRef = useRef({ activeGameId, activePath });
+  useEffect(() => {
+    selectionRef.current = { activeGameId, activePath };
+  }, [activeGameId, activePath]);
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
@@ -95,45 +110,128 @@ export function usePreviewActions({
         ...saveTarget,
         imageData: bytes,
       });
-      setCurrentImageIndex(0);
+      if (
+        selectionRef.current.activeGameId === saveTarget.gameId &&
+        selectionRef.current.activePath === saveTarget.folderPath
+      ) {
+        setCurrentImageIndex(0);
+      }
     },
     [activeGameId, activePath, savePreviewImage, selectedFolder, setCurrentImageIndex, t],
   );
 
+  const importImageFromUrl = useCallback(
+    async (imageUrl: string, target?: PreviewImageTarget) => {
+      const saveTarget =
+        target ??
+        (activePath && activeGameId
+          ? {
+              gameId: activeGameId,
+              folderPath: activePath,
+              objectName: selectedFolder?.name ?? 'mod',
+            }
+          : null);
+      if (!saveTarget) {
+        toast.warning(t('preview:empty.no_mod_selected'));
+        return;
+      }
+      setIsImportingUrl(true);
+      try {
+        await commands.importModPreviewFromUrl(
+          saveTarget.gameId,
+          saveTarget.folderPath,
+          saveTarget.objectName,
+          imageUrl,
+        );
+        void publishQueryInvalidations(
+          queryClient,
+          [...folderThumbnailInvalidationKeys(saveTarget.folderPath, saveTarget.gameId)],
+          'active',
+        );
+        if (
+          selectionRef.current.activeGameId === saveTarget.gameId &&
+          selectionRef.current.activePath === saveTarget.folderPath
+        ) {
+          setCurrentImageIndex(0);
+        }
+      } catch (error) {
+        toast.error(t('preview:gallery.import_error', { error: formatAppError(error) }));
+      } finally {
+        setIsImportingUrl(false);
+      }
+    },
+    [activeGameId, activePath, queryClient, selectedFolder, setCurrentImageIndex, t],
+  );
+
+  const handleDropFiles = useCallback(
+    async (files: FileList) => {
+      if (!activePath || !activeGameId) {
+        toast.warning(t('preview:empty.no_mod_selected'));
+        return;
+      }
+      const target: PreviewImageTarget = {
+        gameId: activeGameId,
+        folderPath: activePath,
+        objectName: selectedFolder?.name ?? 'mod',
+      };
+      for (const file of Array.from(files)) {
+        if (!file.type.startsWith('image/')) continue;
+        try {
+          const bytes = await readRasterImageBytes(file);
+          await saveImageBytes(bytes, target);
+        } catch (error) {
+          toast.error(t('preview:gallery.import_error', { error: formatAppError(error) }));
+        }
+      }
+    },
+    [activeGameId, activePath, saveImageBytes, selectedFolder, t],
+  );
+
   const pasteThumbnailFromClipboard = useCallback(async () => {
-    if (!activePath) {
+    if (!activePath || !activeGameId) {
       toast.warning(t('preview:empty.no_mod_selected'));
       return;
     }
-
-    if (!navigator.clipboard?.read) {
-      toast.error(t('common:errors.clipboard_not_supported'));
+    const target: PreviewImageTarget = {
+      gameId: activeGameId,
+      folderPath: activePath,
+      objectName: selectedFolder?.name ?? 'mod',
+    };
+    if (savePreviewImage.isPending || isImportingUrl) {
       return;
     }
 
     try {
-      const items = await navigator.clipboard.read();
-      let imageBlob: Blob | null = null;
-
-      for (const item of items) {
-        const imageType = item.types.find((type) => type.startsWith('image/'));
-        if (imageType) {
-          imageBlob = await item.getType(imageType);
-          break;
+      if (typeof navigator.clipboard?.read === 'function') {
+        const pasted = await readClipboardRasterImage();
+        if (pasted) {
+          await saveImageBytes(pasted.bytes, target);
+          return;
         }
       }
-
-      if (!imageBlob) {
-        toast.warning(t('preview:gallery.no_image_in_clipboard'));
+      const imageUrl = await readClipboardImageUrl();
+      if (imageUrl) {
+        await importImageFromUrl(imageUrl, target);
         return;
       }
-
-      const bytes = Array.from(new Uint8Array(await imageBlob.arrayBuffer()));
-      await saveImageBytes(bytes);
+      if (!navigator.clipboard) {
+        toast.error(t('common:errors.clipboard_not_supported'));
+        return;
+      }
+      toast.warning(t('preview:gallery.no_image_in_clipboard'));
     } catch (error) {
       toast.error(t('preview:gallery.paste_error', { error: formatAppError(error) }));
     }
-  }, [activePath, saveImageBytes, t]);
+  }, [
+    activeGameId,
+    activePath,
+    importImageFromUrl,
+    isImportingUrl,
+    saveImageBytes,
+    savePreviewImage.isPending,
+    selectedFolder,
+    t,
+  ]);
 
   const triggerThumbnailImport = useCallback(() => {
     if (!activePath || !activeGameId) {
@@ -161,7 +259,7 @@ export function usePreviewActions({
       }
 
       try {
-        const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+        const bytes = await readRasterImageBytes(file);
         await saveImageBytes(bytes, target);
       } catch (error) {
         toast.error(t('preview:gallery.import_error', { error: formatAppError(error) }));
@@ -181,21 +279,30 @@ export function usePreviewActions({
 
   const confirmRemoveCurrentImage = useCallback(async () => {
     setConfirmRemoveOpen(false);
-    if (!activePath || !currentImagePath) {
+    const targetGameId = activeGameId;
+    const targetPath = activePath;
+    const targetImagePath = currentImagePath;
+    if (!targetPath || !targetImagePath) {
       return;
     }
 
     try {
       await removePreviewImage.mutateAsync({
-        folderPath: activePath,
-        imagePath: currentImagePath,
+        gameId: targetGameId ?? undefined,
+        folderPath: targetPath,
+        imagePath: targetImagePath,
       });
-      setCurrentImageIndex((current) => Math.max(0, current - 1));
+      if (
+        selectionRef.current.activeGameId === targetGameId &&
+        selectionRef.current.activePath === targetPath
+      ) {
+        setCurrentImageIndex((current) => Math.max(0, current - 1));
+      }
       toast.success(t('preview:gallery.thumbnail_removed'));
     } catch (error) {
       toast.error(t('preview:gallery.remove_error', { error: formatAppError(error) }));
     }
-  }, [activePath, currentImagePath, removePreviewImage, setCurrentImageIndex, t]);
+  }, [activeGameId, activePath, currentImagePath, removePreviewImage, setCurrentImageIndex, t]);
 
   const requestClearAllImages = useCallback(() => {
     if (images.length === 0) {
@@ -208,23 +315,34 @@ export function usePreviewActions({
 
   const confirmClearAllImages = useCallback(async () => {
     setConfirmClearOpen(false);
-    if (!activePath) {
+    const targetGameId = activeGameId;
+    const targetPath = activePath;
+    if (!targetPath) {
       return;
     }
 
     try {
-      await clearPreviewImages.mutateAsync({ folderPath: activePath });
-      setCurrentImageIndex(0);
+      await clearPreviewImages.mutateAsync({
+        gameId: targetGameId ?? undefined,
+        folderPath: targetPath,
+      });
+      if (
+        selectionRef.current.activeGameId === targetGameId &&
+        selectionRef.current.activePath === targetPath
+      ) {
+        setCurrentImageIndex(0);
+      }
       toast.success(t('preview:gallery.all_thumbnails_cleared'));
     } catch (error) {
       toast.error(t('preview:gallery.clear_all_error', { error: formatAppError(error) }));
     }
-  }, [activePath, clearPreviewImages, setCurrentImageIndex, t]);
+  }, [activeGameId, activePath, clearPreviewImages, setCurrentImageIndex, t]);
 
   const restoreCurrentImage = useCallback(async () => {
     if (!activePath || !currentImagePath) return;
     try {
       await restorePreviewImage.mutateAsync({
+        gameId: activeGameId ?? undefined,
         folderPath: activePath,
         imagePath: currentImagePath,
       });
@@ -232,7 +350,41 @@ export function usePreviewActions({
     } catch (error) {
       toast.error(t('preview:gallery.restore_error', { error: formatAppError(error) }));
     }
-  }, [activePath, currentImagePath, restorePreviewImage, t]);
+  }, [activeGameId, activePath, currentImagePath, restorePreviewImage, t]);
+
+  const setCurrentAsPrimaryThumbnail = useCallback(async () => {
+    if (!activeGameId || !activePath || !currentImagePath || isPromotingThumbnail) {
+      return;
+    }
+    setIsPromotingThumbnail(true);
+    try {
+      await commands.updateModThumbnail(activeGameId, activePath, currentImagePath);
+      await publishQueryInvalidations(
+        queryClient,
+        [...folderThumbnailInvalidationKeys(activePath, activeGameId)],
+        'active',
+      );
+      if (
+        selectionRef.current.activeGameId === activeGameId &&
+        selectionRef.current.activePath === activePath
+      ) {
+        setCurrentImageIndex(0);
+      }
+      toast.success(t('preview:gallery.thumbnail_promoted'));
+    } catch (error) {
+      toast.error(t('preview:gallery.promote_error', { error: formatAppError(error) }));
+    } finally {
+      setIsPromotingThumbnail(false);
+    }
+  }, [
+    activeGameId,
+    activePath,
+    currentImagePath,
+    isPromotingThumbnail,
+    queryClient,
+    setCurrentImageIndex,
+    t,
+  ]);
 
   const requestImportArchives = useCallback(async () => {
     const selected = await openDialog({
@@ -286,6 +438,9 @@ export function usePreviewActions({
     setConfirmRemoveOpen,
     setConfirmClearOpen,
     pasteThumbnailFromClipboard,
+    importImageFromUrl,
+    handleDropFiles,
+    isImportingUrl,
     triggerThumbnailImport,
     handleImportInputChange,
     requestRemoveCurrentImage,
@@ -293,6 +448,8 @@ export function usePreviewActions({
     requestClearAllImages,
     confirmClearAllImages,
     restoreCurrentImage,
+    setCurrentAsPrimaryThumbnail,
+    isPromotingThumbnail,
     requestImportArchives,
     requestImportFolders,
     openCurrentLocation,

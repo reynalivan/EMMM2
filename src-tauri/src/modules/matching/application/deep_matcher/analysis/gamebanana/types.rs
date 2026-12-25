@@ -18,9 +18,24 @@ pub enum GameBananaGame {
     WutheringWaves,
     /// EFMI — Arknights: Endfield
     ArknightsEndfield,
+    /// HIMI — Honkai Impact 3rd
+    HonkaiImpact3rd,
 }
 
 impl GameBananaGame {
+    /// Maps an EMMM2 [`GameType`] to its corresponding GameBanana game ID.
+    pub fn from_game_type(game_type: crate::modules::games::api::domain::models::GameType) -> Self {
+        use crate::modules::games::api::domain::models::GameType;
+        match game_type {
+            GameType::Gimi => Self::Genshin,
+            GameType::Srmi => Self::StarRail,
+            GameType::Wwmi => Self::WutheringWaves,
+            GameType::Zzmi => Self::ZenlessZoneZero,
+            GameType::Efmi => Self::ArknightsEndfield,
+            GameType::Himi => Self::HonkaiImpact3rd,
+        }
+    }
+
     /// Returns the numeric GameBanana game ID.
     pub fn game_id(self) -> u64 {
         match self {
@@ -29,6 +44,7 @@ impl GameBananaGame {
             Self::ZenlessZoneZero => 19567,
             Self::WutheringWaves => 20357,
             Self::ArknightsEndfield => 21842,
+            Self::HonkaiImpact3rd => 10349,
         }
     }
 
@@ -40,6 +56,7 @@ impl GameBananaGame {
             Self::ZenlessZoneZero => "zenless-zone-zero",
             Self::WutheringWaves => "wuthering-waves",
             Self::ArknightsEndfield => "arknights-endfield",
+            Self::HonkaiImpact3rd => "honkai-impact-3rd",
         }
     }
 
@@ -51,6 +68,7 @@ impl GameBananaGame {
             Self::ZenlessZoneZero => "Zenless Zone Zero",
             Self::WutheringWaves => "Wuthering Waves",
             Self::ArknightsEndfield => "Arknights: Endfield",
+            Self::HonkaiImpact3rd => "Honkai Impact 3rd",
         }
     }
 }

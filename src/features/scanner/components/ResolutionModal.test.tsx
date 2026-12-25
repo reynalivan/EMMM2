@@ -89,7 +89,7 @@ describe('ResolutionModal', () => {
       render(<ResolutionModal {...defaultProps} isOpen={true} selections={selections} />);
 
       await waitFor(() => {
-        expect(screen.getByText(/Confirm Resolution/)).toBeInTheDocument();
+        expect(screen.getByText(/Confirm cleanup/)).toBeInTheDocument();
       });
     });
   });
@@ -103,7 +103,7 @@ describe('ResolutionModal', () => {
       render(<ResolutionModal {...defaultProps} isOpen={true} selections={selections} />);
 
       await waitFor(() => {
-        expect(screen.getByText(/Confirm Resolution/)).toBeInTheDocument();
+        expect(screen.getByText(/Confirm cleanup/)).toBeInTheDocument();
       });
     });
 
@@ -115,8 +115,7 @@ describe('ResolutionModal', () => {
       render(<ResolutionModal {...defaultProps} isOpen={true} selections={selections} />);
 
       await waitFor(() => {
-        expect(screen.getByText(/resolve 1 duplicate group\(s\)/)).toBeInTheDocument();
-        expect(screen.getByText(/result in 1 file deletion\(s\)/)).toBeInTheDocument();
+        expect(screen.getByText(/1 group\(s\) · 1 to Trash · 0 skipped/)).toBeInTheDocument();
       });
     });
 
@@ -129,7 +128,7 @@ describe('ResolutionModal', () => {
 
       await waitFor(() => {
         // Look for the specific deletion count in the summary
-        expect(screen.getByText(/result in 1 file deletion\(s\)/)).toBeInTheDocument();
+        expect(screen.getByText(/1 to Trash/)).toBeInTheDocument();
       });
     });
 
@@ -139,7 +138,7 @@ describe('ResolutionModal', () => {
       render(<ResolutionModal {...defaultProps} isOpen={true} selections={selections} />);
 
       await waitFor(() => {
-        expect(screen.getByText(/and 1 whitelist addition\(s\)/)).toBeInTheDocument();
+        expect(screen.getByText(/1 skipped/)).toBeInTheDocument();
       });
     });
   });
@@ -153,9 +152,10 @@ describe('ResolutionModal', () => {
       render(<ResolutionModal {...defaultProps} isOpen={true} selections={selections} />);
 
       await waitFor(() => {
-        expect(screen.getByText(/KEEP:/)).toBeInTheDocument();
-        expect(screen.getByText(/Move 1 other candidate item\(s\) to Trash/)).toBeInTheDocument();
+        expect(screen.getByText('Keep')).toBeInTheDocument();
+        expect(screen.getByText(/Move 1 similar mod\(s\) to Trash/)).toBeInTheDocument();
         expect(screen.getByText('Mod A - Keep')).toBeInTheDocument();
+        expect(screen.getByText('Mod B - Delete')).toBeInTheDocument();
       });
     });
 
@@ -167,7 +167,7 @@ describe('ResolutionModal', () => {
       render(<ResolutionModal {...defaultProps} isOpen={true} selections={selections} />);
 
       await waitFor(() => {
-        expect(screen.getByText(/not an exact match/i)).toBeInTheDocument();
+        expect(screen.getByText(/aren't 100% identical/i)).toBeInTheDocument();
       });
     });
 
@@ -189,8 +189,8 @@ describe('ResolutionModal', () => {
       render(<ResolutionModal {...defaultProps} isOpen={true} selections={selections} />);
 
       await waitFor(() => {
-        expect(screen.getByText(/IGNORE:/)).toBeInTheDocument();
-        expect(screen.getByText(/Whitelist all 2 members/)).toBeInTheDocument();
+        expect(screen.getByText('Keep all')).toBeInTheDocument();
+        expect(screen.getByText(/Skip all 2 mods/)).toBeInTheDocument();
       });
     });
 
@@ -282,7 +282,7 @@ describe('ResolutionModal', () => {
         />,
       );
 
-      const confirmButton = await screen.findByRole('button', { name: /Confirm/ });
+      const confirmButton = await screen.findByRole('button', { name: /Apply changes/ });
       fireEvent.click(confirmButton);
 
       expect(onConfirm).toHaveBeenCalledOnce();
@@ -296,8 +296,8 @@ describe('ResolutionModal', () => {
       render(<ResolutionModal {...defaultProps} isOpen={true} selections={selections} />);
 
       await waitFor(() => {
-        const confirmButton = screen.getByRole('button', { name: /Confirm/ });
-        expect(confirmButton).toHaveTextContent(/Confirm/);
+        const confirmButton = screen.getByRole('button', { name: /Apply changes/ });
+        expect(confirmButton).toHaveTextContent(/Apply changes/);
       });
     });
   });
@@ -320,7 +320,7 @@ describe('ResolutionModal', () => {
       await waitFor(() => {
         const buttons = screen.getAllByRole('button');
         buttons.forEach((btn) => {
-          if (btn.textContent?.includes('Cancel') || btn.textContent?.includes('Confirm')) {
+          if (btn.textContent?.includes('Cancel') || btn.textContent?.includes('Apply changes')) {
             expect(btn).toBeDisabled();
           }
         });
@@ -342,7 +342,7 @@ describe('ResolutionModal', () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByText(/Processing/)).toBeInTheDocument();
+        expect(screen.getByText(/Working/)).toBeInTheDocument();
       });
     });
 
@@ -361,7 +361,7 @@ describe('ResolutionModal', () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByText(/Processing/)).toBeInTheDocument();
+        expect(screen.getByText(/Working/)).toBeInTheDocument();
       });
     });
 
@@ -424,7 +424,7 @@ describe('ResolutionModal', () => {
 
       await waitFor(() => {
         const confirmButton = screen.getByRole('button', {
-          name: /Confirm & Resolve/i,
+          name: /Apply changes/i,
         });
         expect(confirmButton).toBeInTheDocument();
       });
@@ -453,7 +453,7 @@ describe('ResolutionModal', () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByText(/result in 2 file deletion\(s\)/)).toBeInTheDocument();
+        expect(screen.getByText(/2 to Trash/)).toBeInTheDocument();
       });
     });
 
@@ -478,9 +478,33 @@ describe('ResolutionModal', () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByText(/resolve 2 duplicate group\(s\)/)).toBeInTheDocument();
-        expect(screen.getByText(/result in 1 file deletion\(s\)/)).toBeInTheDocument();
-        expect(screen.getByText(/and 1 whitelist addition\(s\)/)).toBeInTheDocument();
+        expect(screen.getByText(/2 group\(s\) · 1 to Trash · 1 skipped/)).toBeInTheDocument();
+      });
+    });
+
+    it('renders Hardlink actions and freed space summary cleanly', async () => {
+      const exactGroup: DupScanGroup = {
+        ...mockGroup,
+        groupId: 'group-hl',
+        confidenceScore: 100,
+      };
+      const selections = new Map<string, DuplicateSelection>([
+        ['group-hl', { type: 'Hardlink', targetPath: '/path/mod-a' }],
+      ]);
+
+      render(
+        <ResolutionModal
+          {...defaultProps}
+          isOpen={true}
+          selections={selections}
+          groups={[exactGroup]}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('Share space')).toBeInTheDocument();
+        expect(screen.getByText(/Share files from 1 copy\/copies/)).toBeInTheDocument();
+        expect(screen.getByText('Saves 2 KB')).toBeInTheDocument();
       });
     });
   });

@@ -157,6 +157,15 @@ pub struct KeyViewerRuntimeDiagnostics {
     pub reload: Option<RuntimeReloadStatus>,
     pub reload_binding: Option<String>,
     pub cleanup_automatic_disabled: bool,
+    #[serde(default)]
+    pub diagnostics: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type, PartialEq, Eq)]
+pub struct KeyViewerBindingConflictDto {
+    pub canonical_key: String,
+    pub display_binding: String,
+    pub entries: Vec<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type, PartialEq, Eq)]
@@ -168,6 +177,13 @@ pub struct KeyViewerPreviewPanelDto {
     pub sentinel_count: u32,
     pub source_mods: Vec<String>,
     pub rendered_text: String,
+    pub pages: Vec<String>,
+    pub page_count: u32,
+    #[serde(default)]
+    pub conflicts: Vec<KeyViewerBindingConflictDto>,
+    /// Optional base64 PNG data URLs per page when `render_mode == card_image`.
+    #[serde(default)]
+    pub card_pages: Vec<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type, PartialEq, Eq)]

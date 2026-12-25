@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use super::harvester::HarvestedTarget;
 
-use crate::modules::matching::application::deep_matcher::models::types::{
+use crate::modules::matching::api::deep_matcher::models::types::{
     RuntimeResourceKind, RuntimeTarget, RuntimeTargetProvenance,
 };
 
@@ -240,7 +240,16 @@ pub fn match_objects(
         };
 
         let matched_hashes: Vec<_> = matched_hashes.into_iter().collect();
-        let score = matched_hashes.len() as f32;
+        let score: f32 = matched_targets
+            .iter()
+            .map(|target| match target.resource_kind {
+                RuntimeResourceKind::PositionVb => 4.0,
+                RuntimeResourceKind::DrawVb | RuntimeResourceKind::VertexBuffer => 3.0,
+                RuntimeResourceKind::IndexBuffer => 2.0,
+                RuntimeResourceKind::Texture => 1.0,
+                RuntimeResourceKind::Shader => 0.0,
+            })
+            .sum();
         results.push(MatchResult {
             object_name: entry.name.clone(),
             object_type: entry.object_type.clone(),

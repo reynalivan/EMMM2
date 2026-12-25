@@ -21,7 +21,7 @@ async fn setup_test_db() -> (TempDir, SqlitePool, String) {
         &crate::test_utils::TestGameFixture {
             id: &game_id,
             name: "Test Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some(&mods_path.to_string_lossy()),
         },
@@ -33,13 +33,13 @@ async fn setup_test_db() -> (TempDir, SqlitePool, String) {
 }
 
 async fn reconcile_test_disk(pool: &SqlitePool, game_id: &str, mods_path: &std::path::Path) {
-    crate::modules::reconciliation::application::disk_reconcile::reconcile::reconcile_disk_projection(
-        crate::modules::reconciliation::application::disk_reconcile::reconcile::ReconcileDiskProjectionRequest {
+    crate::modules::reconciliation::api::disk_reconcile::reconcile::reconcile_disk_projection(
+        crate::modules::reconciliation::api::disk_reconcile::reconcile::ReconcileDiskProjectionRequest {
             pool,
             game_id,
             mods_path,
             safe_mode_keywords: &[],
-            reason: &crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason::InternalMutation,
+            reason: &crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileReason::InternalMutation,
             changed_paths: &[],
             force_full: true,
             watcher_events: None,
@@ -322,7 +322,7 @@ async fn test_delete_object_fk_constraints() -> CommandResult<()> {
             object_id: Some(full_obj_id),
             actual_name: "ModName",
             folder_path: "Path",
-            status: crate::modules::games::domain::models::ItemStatus::Disabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Disabled,
             is_safe: true,
             object_type: Some("Weapon"),
             mods_path: Some("C:\\Mods"),
@@ -381,7 +381,9 @@ async fn test_delete_object_fk_constraints() -> CommandResult<()> {
 async fn committed_object_mutation_stages_runtime_effects_when_finalization_fails(
 ) -> CommandResult<()> {
     let (_tmp, pool, game_id) = setup_test_db().await;
-    let state = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState::new();
+    let state =
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState::new(
+        );
     insert_test_object(
         &pool,
         &TestObjectFixture {
@@ -402,20 +404,21 @@ async fn committed_object_mutation_stages_runtime_effects_when_finalization_fail
     )
     .await?;
 
-    let settlement = crate::modules::system::api::app::runtime_effects::settle_committed_runtime_effects_with(
-        &state,
-        &game_id,
-        crate::modules::reconciliation::application::disk_reconcile::types::PendingRuntimeEffects {
-            collections_dirty: true,
-            overlay_refresh: true,
-        },
-        || async {
-            Err(crate::shared::errors::AppError::Io(
-                "injected effect failure".to_string(),
-            ))
-        },
-    )
-    .await;
+    let settlement =
+        crate::modules::system::api::app::runtime_effects::settle_committed_runtime_effects_with(
+            &state,
+            &game_id,
+            crate::modules::reconciliation::api::disk_reconcile::types::PendingRuntimeEffects {
+                collections_dirty: true,
+                overlay_refresh: true,
+            },
+            || async {
+                Err(crate::shared::errors::AppError::Io(
+                    "injected effect failure".to_string(),
+                ))
+            },
+        )
+        .await;
 
     let category: String =
         sqlx::query_scalar("SELECT object_type FROM objects WHERE id = 'object-runtime-effects'")
@@ -424,7 +427,7 @@ async fn committed_object_mutation_stages_runtime_effects_when_finalization_fail
     assert_eq!(category, "Character");
     assert_eq!(
         settlement.pending_runtime_effects,
-        crate::modules::reconciliation::application::disk_reconcile::types::PendingRuntimeEffects {
+        crate::modules::reconciliation::api::disk_reconcile::types::PendingRuntimeEffects {
             collections_dirty: true,
             overlay_refresh: true,
         }
@@ -434,7 +437,7 @@ async fn committed_object_mutation_stages_runtime_effects_when_finalization_fail
     assert_eq!(
         state.stage_runtime_effects(
             &game_id,
-            crate::modules::reconciliation::application::disk_reconcile::types::PendingRuntimeEffects::default(),
+            crate::modules::reconciliation::api::disk_reconcile::types::PendingRuntimeEffects::default(),
         ),
         settlement.pending_runtime_effects,
         "the existing reconcile state retains the failed post-commit intent"
@@ -445,17 +448,18 @@ async fn committed_object_mutation_stages_runtime_effects_when_finalization_fail
 
 #[test]
 fn object_command_results_distinguish_committed_mutation_from_sync_warning() {
-    let warning = crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarning {
-        kind: crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarningKind::ReconcileFailed,
+    let warning = crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarning {
+        kind: crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarningKind::ReconcileFailed,
         message: "projection pending".to_string(),
     };
     let created = CreateObjectResult {
         id: "object-1".to_string(),
         sync_warning: Some(warning.clone()),
     };
-    let deleted = crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationResult {
-        sync_warning: Some(warning),
-    };
+    let deleted =
+        crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationResult {
+            sync_warning: Some(warning),
+        };
 
     assert_eq!(created.id, "object-1");
     assert!(created.sync_warning.is_some());
@@ -536,7 +540,7 @@ async fn test_object_counts_use_terminal_preview_semantics() -> CommandResult<()
             object_id: Some("obj_terminal_counts"),
             actual_name: "FlatSolo",
             folder_path: "Albedo/FlatSolo",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: Some("Character"),
             mods_path: Some(&mods_root),
@@ -547,7 +551,7 @@ async fn test_object_counts_use_terminal_preview_semantics() -> CommandResult<()
             object_id: Some("obj_terminal_counts"),
             actual_name: "BigPack",
             folder_path: "Albedo/BigPack",
-            status: crate::modules::games::domain::models::ItemStatus::Disabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Disabled,
             is_safe: true,
             object_type: Some("Character"),
             mods_path: Some(&mods_root),
@@ -558,7 +562,7 @@ async fn test_object_counts_use_terminal_preview_semantics() -> CommandResult<()
             object_id: Some("obj_terminal_counts"),
             actual_name: "SchoolVest",
             folder_path: "Albedo/SchoolVest",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: Some("Character"),
             mods_path: Some(&mods_root),
@@ -569,7 +573,7 @@ async fn test_object_counts_use_terminal_preview_semantics() -> CommandResult<()
             object_id: Some("obj_terminal_counts"),
             actual_name: "1.school",
             folder_path: "Albedo/SchoolVest/1.school",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: Some("Character"),
             mods_path: Some(&mods_root),
@@ -580,7 +584,7 @@ async fn test_object_counts_use_terminal_preview_semantics() -> CommandResult<()
             object_id: Some("obj_terminal_counts"),
             actual_name: "DISABLED DisabledNest",
             folder_path: "Albedo/DISABLED DisabledNest",
-            status: crate::modules::games::domain::models::ItemStatus::Disabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Disabled,
             is_safe: true,
             object_type: Some("Character"),
             mods_path: Some(&mods_root),
@@ -591,7 +595,7 @@ async fn test_object_counts_use_terminal_preview_semantics() -> CommandResult<()
             object_id: Some("obj_terminal_counts"),
             actual_name: "InnerLeaf",
             folder_path: "Albedo/DISABLED DisabledNest/InnerLeaf",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: Some("Character"),
             mods_path: Some(&mods_root),
@@ -602,7 +606,7 @@ async fn test_object_counts_use_terminal_preview_semantics() -> CommandResult<()
             object_id: Some("obj_terminal_counts"),
             actual_name: "New folder",
             folder_path: "Albedo/New folder",
-            status: crate::modules::games::domain::models::ItemStatus::Disabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Disabled,
             is_safe: true,
             object_type: Some("Character"),
             mods_path: Some(&mods_root),
@@ -629,6 +633,150 @@ async fn test_object_counts_use_terminal_preview_semantics() -> CommandResult<()
         object.enabled_count, 2,
         "Enabled count should exclude disabled-container descendants from active impact"
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn available_update_count_and_has_updates_only_honor_safe_mode() -> Result<(), AppError> {
+    let (_tmp, pool, game_id) = setup_test_db().await;
+    let mods_path_str = crate::modules::games::api::sqlite::game::get_mod_path(&pool, &game_id)
+        .await?
+        .expect("seeded game mods_path");
+    let mods_path = std::path::PathBuf::from(&mods_path_str);
+
+    for (id, name, folder) in [
+        ("obj_safe_upd", "SafeChar", "SafeChar"),
+        ("obj_unsafe_upd", "UnsafeChar", "UnsafeChar"),
+        ("obj_no_upd", "NoUpdateChar", "NoUpdateChar"),
+    ] {
+        fs::create_dir_all(mods_path.join(folder)).unwrap();
+        insert_test_object(
+            &pool,
+            &TestObjectFixture {
+                id,
+                game_id: &game_id,
+                name,
+                folder_path: folder,
+                object_type: "Character",
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    for (mod_id, obj_id, folder, is_safe) in [
+        ("m_safe_avail", "obj_safe_upd", "SafeChar/ModA", true),
+        ("m_unsafe_avail", "obj_unsafe_upd", "UnsafeChar/ModB", false),
+        ("m_dismissed", "obj_no_upd", "NoUpdateChar/ModC", true),
+    ] {
+        fs::create_dir_all(mods_path.join(folder)).unwrap();
+        insert_test_mod(
+            &pool,
+            &TestModFixture {
+                id: mod_id,
+                game_id: &game_id,
+                object_id: Some(obj_id),
+                actual_name: mod_id,
+                folder_path: folder,
+                status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
+                is_safe,
+                object_type: Some("Character"),
+                mods_path: Some(mods_path.to_str().unwrap()),
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    // Mark explicit safety_source so Safe Mode recognizes verified safe mod vs unsafe mod
+    sqlx::query("UPDATE mods SET safety_source = 'manual' WHERE id IN ('m_safe_avail', 'm_unsafe_avail', 'm_dismissed')")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for (mod_id, status) in [
+        ("m_safe_avail", "available"),
+        ("m_unsafe_avail", "available"),
+        ("m_dismissed", "dismissed"),
+    ] {
+        sqlx::query(
+            "INSERT INTO mod_update_checks (mod_id, game_id, gb_item_id, status, last_checked_at) VALUES (?, ?, 100, ?, '2026-12-18T00:00:00Z')",
+        )
+        .bind(mod_id)
+        .bind(&game_id)
+        .bind(status)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    // Unfiltered in normal mode shows update counts on both obj_safe_upd and obj_unsafe_upd.
+    let all_normal = get_objects_cmd_inner_for_mode(
+        ObjectFilter {
+            game_id: game_id.clone(),
+            ..Default::default()
+        },
+        &pool,
+        false,
+    )
+    .await?
+    .objects;
+    assert_eq!(
+        all_normal
+            .iter()
+            .find(|o| o.id == "obj_safe_upd")
+            .unwrap()
+            .available_update_count,
+        1
+    );
+    assert_eq!(
+        all_normal
+            .iter()
+            .find(|o| o.id == "obj_unsafe_upd")
+            .unwrap()
+            .available_update_count,
+        1
+    );
+    assert_eq!(
+        all_normal
+            .iter()
+            .find(|o| o.id == "obj_no_upd")
+            .unwrap()
+            .available_update_count,
+        0
+    );
+
+    // has_updates_only in normal mode keeps both available update objects.
+    let updates_normal = get_objects_cmd_inner_for_mode(
+        ObjectFilter {
+            game_id: game_id.clone(),
+            has_updates_only: Some(true),
+            ..Default::default()
+        },
+        &pool,
+        false,
+    )
+    .await?
+    .objects;
+    let normal_ids: Vec<&str> = updates_normal.iter().map(|o| o.id.as_str()).collect();
+    assert_eq!(normal_ids, vec!["obj_safe_upd", "obj_unsafe_upd"]);
+
+    // has_updates_only in Safe Mode masks unsafe update counts and returns only safe-verified updates.
+    let updates_safe = get_objects_cmd_inner_for_mode(
+        ObjectFilter {
+            game_id,
+            has_updates_only: Some(true),
+            ..Default::default()
+        },
+        &pool,
+        true,
+    )
+    .await?
+    .objects;
+    assert_eq!(updates_safe.len(), 1);
+    assert_eq!(updates_safe[0].id, "obj_safe_upd");
+    assert_eq!(updates_safe[0].available_update_count, 1);
 
     Ok(())
 }

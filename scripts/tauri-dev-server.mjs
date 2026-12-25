@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { open, readFile, unlink } from 'node:fs/promises';
+import { open, readFile, stat, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +12,8 @@ const emmmEntryPoint = '/src/app/entrypoint/main.tsx';
 const probeTimeoutMs = 750;
 const serverStartupTimeoutMs = 10000;
 const serverStartupPollMs = 100;
+const lockWaitMs = 50;
+const lockTimeoutMs = serverStartupTimeoutMs;
 const workspaceId = createHash('sha1').update(projectRoot).digest('hex').slice(0, 12);
 const lockPath = join(tmpdir(), `emmm-tauri-dev-${workspaceId}.lock`);
 
@@ -70,7 +72,9 @@ async function readLockOwnerPid() {
 }
 
 async function acquireStartupLock() {
-  while (true) {
+  const deadline = Date.now() + lockTimeoutMs;
+
+  while (Date.now() < deadline) {
     try {
       const handle = await open(lockPath, 'wx');
       try {
@@ -89,7 +93,7 @@ async function acquireStartupLock() {
       if (ownerPid === null) {
         const lockStat = await stat(lockPath).catch(() => null);
         if (!lockStat || Date.now() - lockStat.mtimeMs < 3000) {
-          await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+          await new Promise((resolveWait) => setTimeout(resolveWait, lockWaitMs));
           continue;
         }
       }
@@ -99,6 +103,10 @@ async function acquireStartupLock() {
       });
     }
   }
+
+  throw new Error(
+    `Timed out waiting for the EMMM Vite startup lock after ${lockTimeoutMs / 1000} seconds.`,
+  );
 }
 
 async function releaseStartupLock(handle) {

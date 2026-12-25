@@ -3,6 +3,34 @@ use crate::platform::fs::file_utils::FilesystemIdentityProof;
 use crate::shared::errors::AppError;
 use std::path::{Component, Path, PathBuf};
 
+pub fn validate_relative_path(path: &str) -> Result<(), AppError> {
+    let path = Path::new(path);
+    if path.as_os_str().is_empty() {
+        return Err(AppError::Internal("Mod folder path is empty".to_string()));
+    }
+
+    if path.is_absolute() {
+        return Err(AppError::Internal(format!(
+            "Absolute mod folder path is not allowed: {}",
+            path.display()
+        )));
+    }
+
+    for component in path.components() {
+        match component {
+            Component::Normal(_) | Component::CurDir => {}
+            Component::ParentDir | Component::Prefix(_) | Component::RootDir => {
+                return Err(AppError::Internal(format!(
+                    "Unsafe mod folder path is not allowed: {}",
+                    path.display()
+                )));
+            }
+        }
+    }
+
+    Ok(())
+}
+
 /// A canonical path proven to live inside a configured mods root.
 ///
 /// Only this module constructs one, so an API that takes `ValidatedPath`

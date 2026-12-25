@@ -14,7 +14,6 @@ const ZIP64_EOCD_LOCATOR_SIZE: usize = 20;
 const ZIP64_EOCD_SIZE: usize = 56;
 const MAX_EOCD_COMMENT: u64 = 65_535;
 const MAX_CD_SIZE: u64 = 16 * 1024 * 1024;
-const FLAG_ENCRYPTED: u16 = 0x0001;
 const FLAG_UTF8: u16 = 0x0800;
 
 #[rustfmt::skip]
@@ -39,7 +38,6 @@ pub(super) struct ZipCdEntry {
 pub(super) struct ZipCentralDirectory {
     pub(super) entries: Vec<ZipCdEntry>,
     pub(super) total_uncompressed_size: u64,
-    pub(super) has_encrypted_entries: bool,
 }
 
 struct CdLocation {
@@ -60,7 +58,12 @@ pub(super) fn read_zip_central_directory(
             "Archive entry-count limit exceeded".to_string(),
         ));
     }
-    if cd.size > MAX_CD_SIZE || cd.offset.checked_add(cd.size).is_none_or(|end| end > total_len) {
+    if cd.size > MAX_CD_SIZE
+        || cd
+            .offset
+            .checked_add(cd.size)
+            .is_none_or(|end| end > total_len)
+    {
         return Err(corrupt_zip());
     }
 
@@ -72,7 +75,6 @@ pub(super) fn read_zip_central_directory(
         .map_err(|_| AppError::Validation("Archive entry-count limit exceeded".to_string()))?;
     let mut entries = Vec::with_capacity(expected_entries.min(1024));
     let mut total_uncompressed_size = 0_u64;
-    let mut has_encrypted_entries = false;
     let mut pos = 0_usize;
 
     for _ in 0..expected_entries {
@@ -103,8 +105,6 @@ pub(super) fn read_zip_central_directory(
             offset_32,
         )?;
 
-        let encrypted = (flags & FLAG_ENCRYPTED) != 0;
-        has_encrypted_entries |= encrypted;
         total_uncompressed_size = total_uncompressed_size
             .checked_add(uncompressed_size)
             .ok_or_else(|| AppError::Validation("Archive size overflow".to_string()))?;
@@ -120,10 +120,17 @@ pub(super) fn read_zip_central_directory(
     }
 
     entries.sort_by_key(|entry| entry.local_header_offset);
+    // Entries are matched to the extraction stream by position. Two entries sharing one local
+    // header can only come from a crafted archive and would desync names from contents.
+    if entries
+        .windows(2)
+        .any(|pair| pair[0].local_header_offset == pair[1].local_header_offset)
+    {
+        return Err(corrupt_zip());
+    }
     Ok(ZipCentralDirectory {
         entries,
         total_uncompressed_size,
-        has_encrypted_entries,
     })
 }
 
@@ -209,8 +216,7 @@ fn resolve_zip64_fields(
         if header_id == 0x0001 {
             let mut cursor = data_start;
             let uncompressed = if need_uncompressed {
-                let value = read_u64_checked(extra, &mut cursor, data_end)?;
-                value
+                read_u64_checked(extra, &mut cursor, data_end)?
             } else {
                 uncompressed_32 as u64
             };
@@ -240,9 +246,9 @@ fn read_u64_checked(buf: &[u8], cursor: &mut usize, end: usize) -> Result<u64, A
 
 fn decode_entry_name(raw: &[u8], is_utf8: bool) -> Result<String, AppError> {
     if is_utf8 {
-        return std::str::from_utf8(raw)
-            .map(str::to_owned)
-            .map_err(|_| AppError::Validation("ZIP archive contains invalid UTF-8 entry name".to_string()));
+        return std::str::from_utf8(raw).map(str::to_owned).map_err(|_| {
+            AppError::Validation("ZIP archive contains invalid UTF-8 entry name".to_string())
+        });
     }
     let mut decoded = String::with_capacity(raw.len());
     for &byte in raw {

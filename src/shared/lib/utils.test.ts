@@ -40,5 +40,12 @@ describe('utils', () => {
       expect(getFileUrl(path)).toBe(`asset://${path}`);
       expect(tauriCore.convertFileSrc).toHaveBeenCalledWith(path);
     });
+
+    it.each(['data:image/svg+xml;base64,PHN2Zz4=', 'data:text/html,<script>alert(1)</script>'])(
+      'rejects active non-raster data URI %s',
+      (path) => {
+        expect(getFileUrl(path)).toBe('');
+      },
+    );
   });
 });

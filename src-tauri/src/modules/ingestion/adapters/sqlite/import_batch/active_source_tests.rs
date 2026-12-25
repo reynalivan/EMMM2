@@ -27,7 +27,7 @@ async fn mod_inbox_batch_inserts_and_checks_more_than_500_sources() {
         &TestGameFixture {
             id: "gimi",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },

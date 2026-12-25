@@ -37,11 +37,11 @@ pub(crate) fn install_scope_matches_selection(
 
 pub(crate) fn initial_reconcile_reason(
     activation: bool,
-) -> crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason {
+) -> crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileReason {
     if activation {
-        crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason::GameSwitched
+        crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileReason::GameSwitched
     } else {
-        crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason::ManualRepair
+        crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileReason::ManualRepair
     }
 }
 
@@ -81,13 +81,13 @@ pub(crate) fn no_pending_disk_commit(
 }
 
 pub(crate) fn activation_result_is_accepted(
-    state: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+    state: &crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     suppressor: &WatcherSuppressor,
     coordinator: &crate::modules::mutation::coordinator::MutationCoordinator,
     game_id: &str,
     mods_root: &std::path::Path,
     session: &WatcherSession,
-    result: &crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
+    result: &crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileResult,
 ) -> bool {
     no_pending_disk_commit(coordinator, game_id)
         && suppressor.pending_repair(session).is_none()
@@ -101,7 +101,7 @@ pub(crate) fn activation_result_is_accepted(
 }
 
 pub(crate) fn activation_publication_allowed(
-    result: &crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
+    result: &crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileResult,
     validate_ready: impl FnOnce() -> bool,
 ) -> bool {
     !result.status.applied() || validate_ready()
@@ -110,20 +110,19 @@ pub(crate) fn activation_publication_allowed(
 pub(crate) fn initial_activation_waits_for_barrier(
     activation: bool,
     authority_pending: bool,
-    result: &crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
+    result: &crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileResult,
 ) -> bool {
     activation && authority_pending && result.status.applied()
 }
 
 pub(crate) fn clean_cached_activation_result(
-    state: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+    state: &crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     suppressor: &WatcherSuppressor,
     coordinator: &crate::modules::mutation::coordinator::MutationCoordinator,
     game_id: &str,
     mods_root: &std::path::Path,
     session: &WatcherSession,
-) -> Option<crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult>
-{
+) -> Option<crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileResult> {
     let _game_guard = state.try_game_guard(game_id)?;
     if !no_pending_disk_commit(coordinator, game_id) || suppressor.pending_repair(session).is_some()
     {
@@ -143,14 +142,14 @@ pub(crate) fn clean_cached_activation_result(
 }
 
 pub(crate) fn try_clean_activation_recovery_result(
-    state: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+    state: &crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     suppressor: &WatcherSuppressor,
     coordinator: &crate::modules::mutation::coordinator::MutationCoordinator,
     game_id: &str,
     mods_root: &std::path::Path,
     session: &WatcherSession,
 ) -> Option<(
-    crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
+    crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileResult,
     crate::platform::fs::operation_lock::OpGuard,
 )> {
     let operation_guard = coordinator.inner_lock().try_acquire_for_reconcile()?;
@@ -250,7 +249,7 @@ pub(crate) fn pending_activation_target<'a>(
 }
 
 pub(crate) fn prepare_activation_recovery(
-    state: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+    state: &crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     suppressor: &WatcherSuppressor,
     coordinator: &crate::modules::mutation::coordinator::MutationCoordinator,
     game_id: &str,
@@ -259,18 +258,18 @@ pub(crate) fn prepare_activation_recovery(
     activation_generation: u64,
 ) -> (
     WatcherActivation,
-    Option<crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult>,
+    Option<crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileResult>,
 ) {
     let cached =
         clean_cached_activation_result(state, suppressor, coordinator, game_id, mods_root, session);
-    if let (Some(result), crate::modules::reconciliation::application::disk_reconcile::orchestrator::InitialRecoveryReadiness::Ready { generation }) =
+    if let (Some(result), crate::modules::reconciliation::api::disk_reconcile::orchestrator::InitialRecoveryReadiness::Ready { generation }) =
         (cached, state.initial_recovery_readiness(game_id))
     {
         return (WatcherActivation { activation_generation, recovery_generation: generation }, Some(result));
     }
     if !matches!(
         state.initial_recovery_readiness(game_id),
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::InitialRecoveryReadiness::Unstarted { .. }
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::InitialRecoveryReadiness::Unstarted { .. }
     ) {
         state.reset_initial_recovery(game_id);
     }
@@ -285,7 +284,7 @@ pub(crate) fn prepare_activation_recovery(
 }
 
 pub(crate) fn prepare_inactive_authority(
-    state: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+    state: &crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     game_id: &str,
     mods_root: &std::path::Path,
     covered_session: Option<u64>,
@@ -306,19 +305,19 @@ pub(crate) fn prepare_inactive_authority(
 }
 
 pub(crate) fn initial_watcher_recovery_plan(
-    state: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+    state: &crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     suppressor: &WatcherSuppressor,
     coordinator: &crate::modules::mutation::coordinator::MutationCoordinator,
     game_id: &str,
     mods_root: &std::path::Path,
     session: &WatcherSession,
 ) -> (
-    Option<crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult>,
+    Option<crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileResult>,
     Vec<String>,
     bool,
     u64,
 ) {
-    use crate::modules::reconciliation::application::disk_reconcile::orchestrator::AuthorityCatchUp;
+    use crate::modules::reconciliation::api::disk_reconcile::orchestrator::AuthorityCatchUp;
 
     let watcher_session = session.generation();
     match state.authority_catch_up(game_id, mods_root, watcher_session) {
@@ -398,12 +397,12 @@ impl WatcherAuthorityContext<'_> {
 /// authority. The plan reads the current authority generation, rather than
 /// replaying stale batch paths, so a slow rename cannot strand disk changes.
 pub(crate) fn pending_watcher_catch_up_plan(
-    state: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+    state: &crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     game_id: &str,
     mods_root: &std::path::Path,
     watcher_session: u64,
 ) -> Option<WatcherCatchUpPlan> {
-    use crate::modules::reconciliation::application::disk_reconcile::orchestrator::AuthorityCatchUp;
+    use crate::modules::reconciliation::api::disk_reconcile::orchestrator::AuthorityCatchUp;
 
     match state.authority_catch_up(game_id, mods_root, watcher_session) {
         AuthorityCatchUp::Clean {
@@ -439,7 +438,7 @@ pub(crate) fn pending_watcher_catch_up_plan(
 }
 
 pub(crate) fn pending_activation_catch_up_plan(
-    state: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+    state: &crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     suppressor: &WatcherSuppressor,
     game_id: &str,
     mods_root: &std::path::Path,
@@ -458,16 +457,16 @@ pub(crate) fn pending_activation_catch_up_plan(
 }
 
 fn watcher_result_is_current_authority(
-    state: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+    state: &crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     game_id: &str,
     mods_root: &std::path::Path,
     watcher_session: u64,
-    result: &crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
+    result: &crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileResult,
 ) -> bool {
     result.status.applied()
         && matches!(
             state.authority_catch_up(game_id, mods_root, watcher_session),
-            crate::modules::reconciliation::application::disk_reconcile::orchestrator::AuthorityCatchUp::Clean {
+            crate::modules::reconciliation::api::disk_reconcile::orchestrator::AuthorityCatchUp::Clean {
                 reconcile_revision,
                 ..
             } if reconcile_revision == result.reconcile_revision
@@ -486,12 +485,12 @@ pub(crate) struct PrewarmAcceptance<'a> {
     pub(crate) watcher_session: u64,
     pub(crate) observed_generation: u64,
     pub(crate) result:
-        &'a crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
+        &'a crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileResult,
     pub(crate) changed_paths: &'a [String],
 }
 
 pub(crate) async fn accept_prewarm_result(
-    state: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+    state: &crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     watcher: &WatcherState,
     coordinator: &crate::modules::mutation::coordinator::MutationCoordinator,
     selected_game_id: impl FnOnce() -> Option<String>,
@@ -579,7 +578,7 @@ mod tests {
             &config.get_settings(),
             "game",
             activation,
-            || terminal_failures += 1
+            || { terminal_failures += 1 }
         )
         .is_some());
         let mut removed = config.get_settings();
@@ -594,7 +593,7 @@ mod tests {
             &config.get_settings(),
             "game",
             activation,
-            || terminal_failures += 1
+            || { terminal_failures += 1 }
         )
         .is_none());
         assert_eq!(
@@ -607,7 +606,7 @@ mod tests {
             &config.get_settings(),
             "game",
             activation,
-            || terminal_failures += 1
+            || { terminal_failures += 1 }
         )
         .is_none());
         assert_eq!(
@@ -618,7 +617,7 @@ mod tests {
 
     #[test]
     fn activation_reuses_a_fresh_authoritative_reconcile() {
-        use crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason;
+        use crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileReason;
 
         assert_eq!(
             initial_reconcile_reason(true),
@@ -656,7 +655,7 @@ mod tests {
 
     #[test]
     fn inactive_handoff_keeps_an_event_seen_by_the_new_watcher() {
-        use crate::modules::reconciliation::application::disk_reconcile::orchestrator::{
+        use crate::modules::reconciliation::api::disk_reconcile::orchestrator::{
             AuthorityCatchUp, DiskReconcileState,
         };
 
@@ -684,7 +683,7 @@ mod tests {
 
     #[test]
     fn rejected_watcher_projection_plans_current_authority_catch_up() {
-        use crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState;
+        use crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState;
 
         let temp = tempfile::tempdir().expect("tempdir");
         let root = temp.path().join("Mods");
@@ -706,7 +705,7 @@ mod tests {
 
     #[test]
     fn initial_dirty_authority_seeds_catch_up_without_notify_event() {
-        use crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState;
+        use crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState;
 
         let temp = tempfile::tempdir().expect("tempdir");
         let root = temp.path().join("Mods");
@@ -723,8 +722,8 @@ mod tests {
 
     #[test]
     fn clean_authority_retries_after_source_becomes_unavailable() {
-        use crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState;
-        use crate::modules::reconciliation::application::disk_reconcile::types::{
+        use crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState;
+        use crate::modules::reconciliation::api::disk_reconcile::types::{
             DiskReconcileReason, DiskReconcileResult, DiskReconcileScanScope, DiskReconcileStatus,
         };
 

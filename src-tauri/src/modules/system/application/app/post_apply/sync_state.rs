@@ -46,7 +46,10 @@ pub(super) fn request_sync_revision_with_request(
                     RuntimeSyncRequest::Scoped { .. }
                 )
             ) {
-                log::debug!("RuntimeScope game_id={game_id} publication_revision={} reason=mixed_mod_and_subtree outcome=full", state.revision);
+                log::debug!(
+                    "RuntimeScope game_id={game_id} publication_revision={} reason=mixed_mod_and_subtree outcome=full",
+                    state.revision
+                );
             }
             pending.merge_pending(request)
         }
@@ -197,7 +200,9 @@ pub(super) fn publication_status(result: &RuntimeSyncResult) -> RuntimeSyncPubli
     }
 }
 
-pub(super) fn reload_status_and_binding(result: &RuntimeSyncResult) -> (RuntimeReloadStatus, Option<String>) {
+pub(super) fn reload_status_and_binding(
+    result: &RuntimeSyncResult,
+) -> (RuntimeReloadStatus, Option<String>) {
     match &result.reload {
         RuntimeReloadOutcome::NotRequired => (RuntimeReloadStatus::NotRequired, None),
         RuntimeReloadOutcome::ReloadSent { binding } => {
@@ -281,7 +286,7 @@ pub(super) fn record_runtime_sync_result_if_current(
 }
 
 pub fn keyviewer_runtime_diagnostics(
-    settings: &crate::modules::settings::application::config::AppSettings,
+    settings: &crate::modules::settings::api::config::AppSettings,
     game_id: &str,
 ) -> Result<KeyViewerRuntimeDiagnostics, AppError> {
     let game = settings
@@ -302,7 +307,7 @@ pub fn keyviewer_runtime_diagnostics(
         .cloned();
     let discovered_reload_binding = (settings.active_game_id.as_deref() == Some(game_id))
         .then(|| {
-            crate::modules::automation::application::hotkeys::reload::configured_reload_config_binding(
+            crate::modules::automation::api::hotkeys::reload::configured_reload_config_binding(
                 settings,
             )
         })
@@ -316,5 +321,10 @@ pub fn keyviewer_runtime_diagnostics(
             .and_then(|entry| entry.reload_binding)
             .or(discovered_reload_binding),
         cleanup_automatic_disabled: game.game_exe.is_none(),
+        diagnostics: cached_preflight_diagnostics(
+            &game.instance_path,
+            &game.mod_path,
+            game.game_type,
+        ),
     })
 }

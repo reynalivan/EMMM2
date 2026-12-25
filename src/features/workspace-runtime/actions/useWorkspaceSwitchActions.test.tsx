@@ -1,5 +1,5 @@
 import React from 'react';
-import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppStore } from '@/app/store';
@@ -141,9 +141,6 @@ describe('useWorkspaceSwitchActions parent confirmation', () => {
       disk_revision: 42,
       projected_revision: 0,
     });
-    vi.mocked(useQueryClient).mockReturnValue(
-      new QueryClient({ defaultOptions: { queries: { retry: false } } }),
-    );
     openParentDialog('confirm-1');
   });
 
@@ -426,7 +423,7 @@ describe('useWorkspaceSwitchActions parent confirmation', () => {
       await result.current.resolveParentEnable();
     });
 
-    await waitFor(() => expect(successToast).toHaveBeenCalledExactlyOnceWith('Enabled: Alice'));
+    await waitFor(() => expect(successToast).toHaveBeenCalledExactlyOnceWith('bulk_toast.success'));
   });
 
   it.each(['resolveDuplicateForceEnable', 'resolveDuplicateEnableOnly'] as const)(
@@ -442,7 +439,9 @@ describe('useWorkspaceSwitchActions parent confirmation', () => {
         await result.current[action]({ path: 'E:/Mods/DISABLED A' });
       });
 
-      await waitFor(() => expect(successToast).toHaveBeenCalledExactlyOnceWith('Enabled: A'));
+      await waitFor(() =>
+        expect(successToast).toHaveBeenCalledExactlyOnceWith('bulk_toast.success'),
+      );
     },
   );
 
@@ -554,7 +553,7 @@ describe('useWorkspaceSwitchActions parent confirmation', () => {
       complete({ ...appliedSwitchResult('E:/Mods/A'), disk_revision: 0 });
       await switching;
     });
-    await waitFor(() => expect(successToast).toHaveBeenCalledExactlyOnceWith('Enabled: A'));
+    await waitFor(() => expect(successToast).toHaveBeenCalledExactlyOnceWith('bulk_toast.success'));
   });
 
   it('does not show folder success for a no-op without a disk rename', async () => {
@@ -642,7 +641,6 @@ describe('useWorkspaceSwitchActions parent confirmation', () => {
     });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     vi.spyOn(queryClient, 'invalidateQueries').mockReturnValue(refreshPending);
-    vi.mocked(useQueryClient).mockReturnValue(queryClient);
     executeWorkspaceSwitch
       .mockResolvedValueOnce(appliedSwitchResult('E:/Mods/A'))
       .mockResolvedValueOnce(appliedSwitchResult('E:/Mods/DISABLED A'));
@@ -686,7 +684,6 @@ describe('useWorkspaceSwitchActions parent confirmation', () => {
     });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries').mockReturnValue(refreshPending);
-    vi.mocked(useQueryClient).mockReturnValue(queryClient);
     executeWorkspaceSwitch.mockResolvedValue({
       ...appliedSwitchResult('E:/Mods/A'),
       disk_revision: 42,
@@ -733,7 +730,6 @@ describe('useWorkspaceSwitchActions parent confirmation', () => {
       });
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
-      vi.mocked(useQueryClient).mockReturnValue(queryClient);
       executeWorkspaceSwitch
         .mockResolvedValueOnce({
           ...appliedSwitchResult('E:/Mods/A'),
@@ -807,7 +803,6 @@ describe('useWorkspaceSwitchActions parent confirmation', () => {
       });
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       const invalidate = vi.spyOn(queryClient, 'invalidateQueries').mockReturnValue(refresh);
-      vi.mocked(useQueryClient).mockReturnValue(queryClient);
       executeWorkspaceSwitch.mockResolvedValue({
         ...appliedSwitchResult('E:/Mods/A'),
         changed_folder_paths: ['E:/Mods/A'],
@@ -862,7 +857,6 @@ describe('useWorkspaceSwitchActions parent confirmation', () => {
       });
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       vi.spyOn(queryClient, 'invalidateQueries').mockReturnValue(refresh);
-      vi.mocked(useQueryClient).mockReturnValue(queryClient);
       executeWorkspaceSwitch
         .mockResolvedValueOnce({
           ...appliedSwitchResult('E:/Mods/A'),
@@ -963,7 +957,6 @@ describe('useWorkspaceSwitchActions parent confirmation', () => {
         const invalidate = vi
           .spyOn(queryClient, 'invalidateQueries')
           .mockReturnValue(inactiveRefresh);
-        vi.mocked(useQueryClient).mockReturnValue(queryClient);
         getWorkspaceSwitchSnapshot.mockResolvedValue({
           game_id: 'game-1',
           source_epoch: 'feedback-revisit-root',
@@ -1194,7 +1187,7 @@ describe('useWorkspaceSwitchActions parent confirmation', () => {
     });
 
     expect(executeWorkspaceSwitch).toHaveBeenCalledTimes(2);
-    await waitFor(() => expect(successToast).toHaveBeenCalledExactlyOnceWith('Enabled: A'));
+    await waitFor(() => expect(successToast).toHaveBeenCalledExactlyOnceWith('bulk_toast.success'));
   });
 
   it('coalesces a thousand alternating clicks into one running and one latest operation', async () => {
@@ -1276,7 +1269,7 @@ describe('useWorkspaceSwitchActions parent confirmation', () => {
       expect.any(Number),
       null,
     );
-    await waitFor(() => expect(successToast).toHaveBeenCalledExactlyOnceWith('Disabled: A'));
+    await waitFor(() => expect(successToast).toHaveBeenCalledExactlyOnceWith('bulk_toast.success'));
   });
 
   it('does not show a duplicate notice for a superseded enable intent', async () => {
@@ -1450,7 +1443,7 @@ describe('useWorkspaceSwitchActions parent confirmation', () => {
       true,
       false,
     ]);
-    await waitFor(() => expect(successToast).toHaveBeenCalledExactlyOnceWith('Disabled: A'));
+    await waitFor(() => expect(successToast).toHaveBeenCalledExactlyOnceWith('bulk_toast.success'));
   });
 
   it('does not dispatch listing-backed path switches whose physical identity could not be read', async () => {
@@ -1478,7 +1471,7 @@ describe('useWorkspaceSwitchActions parent confirmation', () => {
 
     expect(successToast).not.toHaveBeenCalled();
     await waitFor(() => {
-      expect(successToast).toHaveBeenCalledExactlyOnceWith('Updated: A, B');
+      expect(successToast).toHaveBeenCalledExactlyOnceWith('bulk_toast.success');
     });
   });
 

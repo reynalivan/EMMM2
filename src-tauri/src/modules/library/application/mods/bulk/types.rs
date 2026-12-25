@@ -1,7 +1,7 @@
 //! Shared payload and result types for bulk mod operations.
 
-use crate::modules::collections::domain::collection::CollectionReferenceImpact;
-use crate::modules::workspace::domain::workspace::WorkspacePathRewrite;
+use crate::modules::collections::api::domain::collection::CollectionReferenceImpact;
+use crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize, specta::Type)]
@@ -33,7 +33,9 @@ pub struct BulkResult {
     pub unprocessed_count: usize,
     pub collection_impact: CollectionReferenceImpact,
     pub path_rewrites: Vec<WorkspacePathRewrite>,
-    pub sync_warning: Option<crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarning>,
+    pub sync_warning: Option<
+        crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarning,
+    >,
     pub runtime_sync_generation: Option<u64>,
     pub disk_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -42,6 +44,9 @@ pub struct BulkResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub expected_identities: Option<Vec<(String, String)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub history_id: Option<String>,
 }
 
 impl BulkResult {
@@ -60,6 +65,7 @@ impl BulkResult {
             disk_revision: None,
             source_epoch: None,
             expected_identities: None,
+            history_id: None,
         }
     }
 
@@ -83,6 +89,7 @@ impl BulkResult {
             disk_revision: None,
             source_epoch: None,
             expected_identities: None,
+            history_id: None,
         }
     }
 

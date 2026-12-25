@@ -1,43 +1,30 @@
-import { useDialogSync } from '../../shared/lib/hooks/useDialogSync';
-import { AlertTriangle, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Eye, EyeOff, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ConflictInfo } from '@/entities/workspace';
-import {
-  useBulkToggle,
-  useSetActiveModConflictGroupsIgnored,
-} from '@/features/mod-runtime/@x/conflict-report';
-import { commands } from '../../shared/api/tauri/bindings';
+import { useDialogSync } from '../../shared/lib/hooks/useDialogSync';
 import { formatAppError } from '../../shared/lib/appError';
+import {
+  DIAGNOSTICS_IGNORED_EVENT,
+  readIgnoredCategories,
+  toggleIgnoredCategory,
+} from '@/shared/lib/diagnosticsIgnore';
 import ConflictGroupCard from './ConflictGroupCard';
 import ConflictGroupListSidebar from './ConflictGroupListSidebar';
-import { confirmedDisabledPaths, isConflictGroupResolved } from './conflictApplyResult';
 import {
-  chooseConflictModSetWinner,
-  groupConflictsByModSet,
-  setModDecision,
-  summarizeConflictResolution,
-  type ConflictDecisions,
-  type ConflictModSet,
-} from './conflictResolution';
-
-type ConflictFilter = 'unresolved' | 'resolved' | 'ignored';
+  getConflictGroupName,
+  getConflictModName,
+  useConflictModalState,
+} from './useConflictModalState';
 
 const EMPTY_IGNORED_GROUP_KEYS: ReadonlySet<string> = new Set();
-
-function getModName(path: string): string {
-  return path.split(/[\\/]/).pop() || path;
-}
-
-function getConflictGroupName(group: ConflictModSet): string {
-  return group.modPaths.map(getModName).join(' / ');
-}
 
 interface ConflictModalProps {
   open: boolean;
   onClose: () => void;
   conflicts: ConflictInfo[];
   gameId: string;
+  focusModPath?: string | null;
   refreshConflicts?: () => Promise<ConflictInfo[]>;
   ignoredGroupKeys?: ReadonlySet<string>;
   isIgnoredGroupsLoading?: boolean;
@@ -50,336 +37,56 @@ export default function ConflictModal({
   onClose,
   conflicts,
   gameId,
+  focusModPath = null,
   refreshConflicts,
   ignoredGroupKeys = EMPTY_IGNORED_GROUP_KEYS,
   isIgnoredGroupsLoading = false,
   ignoredGroupsError,
   onRetryIgnoredGroups,
 }: ConflictModalProps) {
-  const { t } = useTranslation(['scanner', 'common']);
+  const { t } = useTranslation(['scanner', 'common', 'settings']);
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const bulkToggle = useBulkToggle();
-  const ignoredGroupsMutation = useSetActiveModConflictGroupsIgnored();
-  const [decisions, setDecisions] = useState<ConflictDecisions>(new Map());
-  const [activeKey, setActiveKey] = useState<string | null>(null);
-  const [appliedKeys, setAppliedKeys] = useState<ReadonlySet<string>>(new Set());
-  const [appliedGroups, setAppliedGroups] = useState<ConflictModSet[]>([]);
-  const [appliedPaths, setAppliedPaths] = useState<ReadonlySet<string>>(new Set());
-  const [refreshRequired, setRefreshRequired] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [pathErrors, setPathErrors] = useState<ReadonlyMap<string, string>>(new Map());
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<ConflictFilter>('unresolved');
-  const [selectedGroupKeys, setSelectedGroupKeys] = useState<ReadonlySet<string>>(new Set());
-  const [groupSearch, setGroupSearch] = useState('');
-  const sessionRef = useRef(0);
-
+  const [categoryIgnored, setCategoryIgnored] = useState(() =>
+    readIgnoredCategories(gameId).has('hash_conflicts'),
+  );
   useEffect(() => {
-    sessionRef.current += 1;
-  }, [gameId, open]);
+    setCategoryIgnored(readIgnoredCategories(gameId).has('hash_conflicts'));
+  }, [gameId]);
+  useEffect(() => {
+    if (!gameId || typeof window === 'undefined') return;
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ gameId?: string }>).detail;
+      if (!detail?.gameId || detail.gameId === gameId) {
+        setCategoryIgnored(readIgnoredCategories(gameId).has('hash_conflicts'));
+      }
+    };
+    window.addEventListener(DIAGNOSTICS_IGNORED_EVENT, onChanged);
+    return () => window.removeEventListener(DIAGNOSTICS_IGNORED_EVENT, onChanged);
+  }, [gameId]);
 
   useDialogSync(dialogRef, open);
 
-  useEffect(() => {
-    if (!open) return;
-    const currentKeys = new Set(groupConflictsByModSet(conflicts).map((group) => group.key));
-    setAppliedKeys((current) => new Set([...current].filter((key) => !currentKeys.has(key))));
-    setAppliedGroups((current) => current.filter((group) => !currentKeys.has(group.key)));
-  }, [conflicts, open]);
-
-  useEffect(() => {
-    if (open) return;
-    setDecisions(new Map());
-    setActiveKey(null);
-    setAppliedKeys(new Set());
-    setAppliedGroups([]);
-    setAppliedPaths(new Set());
-    setRefreshRequired(false);
-    setPathErrors(new Map());
-    setActionError(null);
-    setFilter('unresolved');
-    setSelectedGroupKeys(new Set());
-    setGroupSearch('');
-  }, [open]);
-
-  const conflictSets = useMemo(() => groupConflictsByModSet(conflicts), [conflicts]);
-  const unresolvedConflictSets = useMemo(
-    () =>
-      conflictSets.filter(
-        (conflictSet) =>
-          !ignoredGroupKeys.has(conflictSet.key) && !appliedKeys.has(conflictSet.key),
-      ),
-    [conflictSets, ignoredGroupKeys, appliedKeys],
-  );
-  const ignoredConflictSets = useMemo(
-    () => conflictSets.filter((conflictSet) => ignoredGroupKeys.has(conflictSet.key)),
-    [conflictSets, ignoredGroupKeys],
-  );
-  const resolvedConflictSets = useMemo(() => appliedGroups, [appliedGroups]);
-  const displayedConflictSets =
-    filter === 'unresolved'
-      ? unresolvedConflictSets
-      : filter === 'resolved'
-        ? resolvedConflictSets
-        : ignoredConflictSets;
-  const normalizedSearch = groupSearch.trim().toLocaleLowerCase();
-  const visibleConflictSets = normalizedSearch
-    ? displayedConflictSets.filter((group) =>
-        getConflictGroupName(group).toLocaleLowerCase().includes(normalizedSearch),
-      )
-    : displayedConflictSets;
-  const activeConflictSet =
-    visibleConflictSets.find((group) => group.key === activeKey) ?? visibleConflictSets[0];
-  const summary = useMemo(
-    () => summarizeConflictResolution(activeConflictSet?.conflicts ?? [], decisions),
-    [decisions, activeConflictSet],
-  );
-  const isBusy = isSubmitting || bulkToggle.isPending || ignoredGroupsMutation.isPending;
-  const isInteractionDisabled = isBusy || refreshRequired;
-  const hasPendingChoices = [...decisions].some(
-    ([path, decision]) => decision === 'disable' && !appliedPaths.has(path),
-  );
-  const pendingDisableCount = summary.disablePaths.filter((path) => !appliedPaths.has(path)).length;
-  const allDisplayedSelected =
-    visibleConflictSets.length > 0 &&
-    visibleConflictSets.every((conflictSet) => selectedGroupKeys.has(conflictSet.key));
-
-  const handleClose = () => {
-    if (isBusy) return;
-    if (hasPendingChoices && !window.confirm(t('scanner:conflict_modal.discard_choices_confirm')))
-      return;
-    setDecisions(new Map());
-    setActiveKey(null);
-    setAppliedKeys(new Set());
-    setAppliedGroups([]);
-    setAppliedPaths(new Set());
-    setRefreshRequired(false);
-    setPathErrors(new Map());
-    setActionError(null);
-    setFilter('unresolved');
-    setSelectedGroupKeys(new Set());
-    setGroupSearch('');
-    onClose();
-  };
-
-  const handleOpenFolder = async (path: string) => {
-    setActionError(null);
-    try {
-      await commands.openInExplorer(gameId, path);
-    } catch (error) {
-      setActionError(
-        t('scanner:conflict_modal.open_failed', {
-          error: formatAppError(error),
-        }),
-      );
-    }
-  };
-
-  const handleIgnoreGroups = async (groups: ConflictModSet[], ignored: boolean) => {
-    if (isInteractionDisabled || groups.length === 0) return;
-
-    const session = sessionRef.current;
-    setActionError(null);
-    try {
-      await ignoredGroupsMutation.mutateAsync({
-        gameId,
-        modPathGroups: groups.map((group) => group.modPaths),
-        ignored,
-      });
-      if (sessionRef.current !== session) return;
-      const groupPaths = new Set(groups.flatMap((group) => group.modPaths));
-      const affectedKeys = new Set(groups.map((group) => group.key));
-      const otherPaths = new Set(
-        unresolvedConflictSets
-          .filter((group) => !affectedKeys.has(group.key))
-          .flatMap((group) => group.modPaths),
-      );
-      setDecisions(
-        (current) =>
-          new Map([...current].filter(([path]) => !groupPaths.has(path) || otherPaths.has(path))),
-      );
-      setPathErrors((current) => new Map([...current].filter(([path]) => !groupPaths.has(path))));
-      setSelectedGroupKeys((current) => {
-        const next = new Set(current);
-        for (const group of groups) {
-          next.delete(group.key);
-        }
-        return next;
-      });
-    } catch (error) {
-      if (sessionRef.current !== session) return;
-      setActionError(
-        t('scanner:conflict_modal.ignore_failed', {
-          error: formatAppError(error),
-        }),
-      );
-    }
-  };
-
-  const synchronizeConflicts = async () => {
-    const session = sessionRef.current;
-    const latest = await (refreshConflicts
-      ? refreshConflicts()
-      : commands.getActiveModConflicts(gameId));
-    const remaining = groupConflictsByModSet(latest);
-    if (sessionRef.current !== session) return remaining;
-    const remainingPaths = new Set(remaining.flatMap((group) => group.modPaths));
-    setDecisions((current) => new Map([...current].filter(([path]) => remainingPaths.has(path))));
-    const completed = unresolvedConflictSets.filter((group) =>
-      isConflictGroupResolved(group.modPaths, remaining),
-    );
-    setAppliedKeys((current) => new Set([...current, ...completed.map((group) => group.key)]));
-    setAppliedGroups((current) => [
-      ...current.filter((group) => !completed.some((item) => item.key === group.key)),
-      ...completed,
-    ]);
-    setRefreshRequired(false);
-    return remaining;
-  };
-
-  const advanceFromConflictSet = (conflictSet: ConflictModSet) => {
-    const currentIndex = visibleConflictSets.findIndex((group) => group.key === conflictSet.key);
-    const nextGroup =
-      visibleConflictSets[currentIndex + 1] ??
-      visibleConflictSets.find((group) => group.key !== conflictSet.key);
-    setActiveKey(nextGroup?.key ?? null);
-  };
-
-  const markConflictSetApplied = (conflictSet: ConflictModSet) => {
-    setAppliedKeys((current) => new Set([...current, conflictSet.key]));
-    setAppliedGroups((current) => [
-      ...current.filter((group) => group.key !== conflictSet.key),
-      conflictSet,
-    ]);
-  };
-
-  const retryRefresh = async () => {
-    setIsSubmitting(true);
-    setActionError(null);
-    try {
-      const remaining = await synchronizeConflicts();
-      if (
-        activeConflictSet &&
-        summary.disablePaths.every((path) => appliedPaths.has(path)) &&
-        !isConflictGroupResolved(activeConflictSet.modPaths, remaining)
-      ) {
-        setRefreshRequired(true);
-        setActionError(t('scanner:conflict_modal.refresh_pending'));
-      }
-    } catch (error) {
-      setActionError(t('scanner:conflict_modal.refresh_failed', { error: formatAppError(error) }));
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const applyDisabledPaths = async (conflictSet: ConflictModSet, paths: readonly string[]) => {
-    const pendingPaths = paths.filter((path) => !appliedPaths.has(path));
-    if (isBusy) return;
-    if (pendingPaths.length === 0) {
-      if (paths.length > 0 && paths.every((path) => appliedPaths.has(path))) {
-        markConflictSetApplied(conflictSet);
-        advanceFromConflictSet(conflictSet);
-      }
-      return;
-    }
-
-    const session = sessionRef.current;
-    setIsSubmitting(true);
-    setActionError(null);
-    setPathErrors(new Map());
-    try {
-      const result = await bulkToggle.mutateAsync({
-        gameId,
-        paths: pendingPaths,
-        enable: false,
-      });
-      if (sessionRef.current !== session) return;
-      const failures = new Map(
-        result.failures.map((failure) => [failure.path, formatAppError(failure.error)]),
-      );
-      const confirmed = confirmedDisabledPaths(pendingPaths, result);
-      setPathErrors(failures);
-      setAppliedPaths((current) => new Set([...current, ...confirmed]));
-      const complete = confirmed.length === pendingPaths.length && failures.size === 0;
-      setRefreshRequired(true);
-      if (complete) {
-        markConflictSetApplied(conflictSet);
-        advanceFromConflictSet(conflictSet);
-      }
-      let remaining: ConflictModSet[];
-      try {
-        remaining = await synchronizeConflicts();
-        if (sessionRef.current !== session) return;
-      } catch (error) {
-        if (sessionRef.current !== session) return;
-        setActionError(
-          t('scanner:conflict_modal.refresh_failed', { error: formatAppError(error) }),
-        );
-        return;
-      }
-      const groupResolved = isConflictGroupResolved(conflictSet.modPaths, remaining);
-      if (!complete && groupResolved) {
-        markConflictSetApplied(conflictSet);
-        advanceFromConflictSet(conflictSet);
-      }
-      if (!complete && failures.size === 0 && !groupResolved) {
-        setActionError(t('scanner:conflict_modal.apply_incomplete'));
-      }
-    } catch (error) {
-      if (sessionRef.current !== session) return;
-      setActionError(
-        t('scanner:conflict_modal.submit_failed', {
-          error: formatAppError(error),
-        }),
-      );
-    } finally {
-      if (sessionRef.current === session) setIsSubmitting(false);
-    }
-  };
-
-  const handleKeep = (conflictSet: ConflictModSet, keepPath: string) => {
-    if (isInteractionDisabled) return;
-    const nextDecisions = chooseConflictModSetWinner(decisions, conflictSet, keepPath);
-    const nextSummary = summarizeConflictResolution(conflictSet.conflicts, nextDecisions);
-    setDecisions(nextDecisions);
-    void applyDisabledPaths(conflictSet, nextSummary.disablePaths);
-  };
-
-  const handleDisable = () => {
-    if (isInteractionDisabled || !activeConflictSet || summary.unresolvedCount > 0) return;
-    void applyDisabledPaths(activeConflictSet, summary.disablePaths);
-  };
-
-  const selectGroups = (groups: ConflictModSet[], selected: boolean) => {
-    setSelectedGroupKeys((current) => {
-      const next = new Set(current);
-      for (const group of groups) {
-        if (selected) {
-          next.add(group.key);
-        } else {
-          next.delete(group.key);
-        }
-      }
-      return next;
-    });
-  };
-
-  const selectedConflictSets = displayedConflictSets.filter((conflictSet) =>
-    selectedGroupKeys.has(conflictSet.key),
-  );
+  const state = useConflictModalState({
+    open,
+    onClose,
+    conflicts,
+    gameId,
+    focusModPath,
+    refreshConflicts,
+    ignoredGroupKeys,
+  });
 
   return (
     <dialog
       ref={dialogRef}
       className="modal bg-overlay-mask"
       onCancel={(event) => {
-        if (isBusy || hasPendingChoices) {
+        if (state.isBusy || state.hasPendingChoices) {
           event.preventDefault();
-          if (!isBusy) handleClose();
+          if (!state.isBusy) state.handleClose();
         }
       }}
-      onClose={handleClose}
+      onClose={state.handleClose}
     >
       <div className="modal-box flex h-[min(82dvh,52rem)] max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-6xl flex-col rounded-lg border border-base-content/10 bg-base-100 p-0 shadow-none">
         <header className="flex shrink-0 items-start gap-3 border-b border-base-content/10 px-4 py-4 sm:px-6">
@@ -388,12 +95,19 @@ export default function ConflictModal({
             <h3 className="text-base font-medium text-base-content">
               {t('scanner:conflict_modal.title')}
             </h3>
+            {focusModPath && (
+              <p className="mt-0.5 truncate text-xs text-warning">
+                {t('scanner:conflict_modal.inspecting_mod', {
+                  name: getConflictModName(focusModPath),
+                })}
+              </p>
+            )}
           </div>
           <button
             type="button"
             className="btn btn-sm btn-square min-h-11 min-w-11 btn-ghost focus-visible:outline focus-visible:outline-2 focus-visible:outline-warning focus-visible:outline-offset-2"
-            onClick={handleClose}
-            disabled={isBusy}
+            onClick={state.handleClose}
+            disabled={state.isBusy}
             aria-label={t('common:actions.close')}
           >
             <X size={18} />
@@ -401,15 +115,15 @@ export default function ConflictModal({
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 py-3 sm:px-6">
-          {actionError && (
+          {state.actionError && (
             <div className="alert alert-error mb-3 shrink-0 text-sm" role="alert">
-              <span>{actionError}</span>
-              {refreshRequired && (
+              <span>{state.actionError}</span>
+              {state.refreshRequired && (
                 <button
                   type="button"
                   className="btn btn-sm btn-ghost"
-                  disabled={isBusy}
-                  onClick={() => void retryRefresh()}
+                  disabled={state.isBusy}
+                  onClick={() => void state.retryRefresh()}
                 >
                   {t('scanner:conflict_modal.retry_ignored')}
                 </button>
@@ -431,7 +145,7 @@ export default function ConflictModal({
                   type="button"
                   className="btn btn-sm min-h-11 btn-ghost"
                   onClick={onRetryIgnoredGroups}
-                  disabled={isBusy}
+                  disabled={state.isBusy}
                 >
                   {t('scanner:conflict_modal.retry_ignored')}
                 </button>
@@ -439,7 +153,7 @@ export default function ConflictModal({
             </div>
           )}
 
-          {conflicts.length === 0 && resolvedConflictSets.length === 0 ? (
+          {conflicts.length === 0 && state.resolvedConflictSets.length === 0 ? (
             <p className="m-auto py-8 text-center text-success" role="status">
               {t('scanner:conflict_modal.empty')}
             </p>
@@ -456,26 +170,22 @@ export default function ConflictModal({
                       key={filterValue}
                       type="button"
                       role="tab"
-                      aria-selected={filter === filterValue}
+                      aria-selected={state.filter === filterValue}
                       className={`min-h-11 border-b-2 px-1 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-warning ${
-                        filter === filterValue
+                        state.filter === filterValue
                           ? 'border-warning font-semibold text-base-content'
                           : 'border-transparent text-base-content/65 hover:text-base-content'
                       }`}
-                      onClick={() => {
-                        setFilter(filterValue);
-                        setSelectedGroupKeys(new Set());
-                        setGroupSearch('');
-                      }}
-                      disabled={isInteractionDisabled}
+                      onClick={() => state.handleSelectFilter(filterValue)}
+                      disabled={state.isInteractionDisabled}
                     >
                       {t(`scanner:conflict_modal.filter_${filterValue}`, {
                         count:
                           filterValue === 'unresolved'
-                            ? unresolvedConflictSets.length
+                            ? state.unresolvedConflictSets.length
                             : filterValue === 'resolved'
-                              ? resolvedConflictSets.length
-                              : ignoredConflictSets.length,
+                              ? state.resolvedConflictSets.length
+                              : state.ignoredConflictSets.length,
                       })}
                     </button>
                   ))}
@@ -491,50 +201,58 @@ export default function ConflictModal({
                 )}
               </div>
 
-              {displayedConflictSets.length === 0 ? (
+              {state.displayedConflictSets.length === 0 ? (
                 <p className="m-auto py-8 text-center text-sm text-base-content/65" role="status">
-                  {t(`scanner:conflict_modal.empty_${filter}`)}
+                  {t(`scanner:conflict_modal.empty_${state.filter}`)}
                 </p>
               ) : (
                 <div className="grid min-h-0 flex-1 grid-rows-[minmax(10rem,0.38fr)_minmax(0,1fr)] lg:grid-cols-[18rem_minmax(0,1fr)] lg:grid-rows-1">
                   <ConflictGroupListSidebar
-                    filter={filter}
-                    groupSearch={groupSearch}
-                    onGroupSearchChange={setGroupSearch}
-                    displayedConflictSets={displayedConflictSets}
-                    visibleConflictSets={visibleConflictSets}
-                    selectedConflictSets={selectedConflictSets}
-                    unresolvedConflictSets={unresolvedConflictSets}
-                    activeConflictSet={activeConflictSet}
-                    selectedGroupKeys={selectedGroupKeys}
-                    allDisplayedSelected={allDisplayedSelected}
-                    isBusy={isBusy}
-                    isInteractionDisabled={isInteractionDisabled}
+                    filter={state.filter}
+                    groupSearch={state.groupSearch}
+                    onGroupSearchChange={state.setGroupSearch}
+                    displayedConflictSets={state.displayedConflictSets}
+                    visibleConflictSets={state.visibleConflictSets}
+                    selectedConflictSets={state.selectedConflictSets}
+                    unresolvedConflictSets={state.unresolvedConflictSets}
+                    activeConflictSet={state.activeConflictSet}
+                    selectedGroupKeys={state.selectedGroupKeys}
+                    allDisplayedSelected={state.allDisplayedSelected}
+                    isBusy={state.isBusy}
+                    isInteractionDisabled={state.isInteractionDisabled}
                     getGroupName={getConflictGroupName}
-                    onSelectGroups={selectGroups}
-                    onClearSelection={() => setSelectedGroupKeys(new Set())}
-                    onIgnoreGroups={handleIgnoreGroups}
-                    onSelectActiveKey={setActiveKey}
+                    onSelectGroups={state.selectGroups}
+                    onClearSelection={() => state.setSelectedGroupKeys(new Set())}
+                    onIgnoreGroups={state.handleIgnoreGroups}
+                    onSelectActiveKey={state.setActiveKey}
                   />
 
                   <section className="min-h-0 overflow-y-auto py-4 lg:pl-5" aria-live="polite">
-                    {activeConflictSet && (
+                    {state.activeConflictSet && (
                       <ConflictGroupCard
-                        key={activeConflictSet.key}
-                        conflictSet={activeConflictSet}
-                        decisions={decisions}
-                        pathErrors={pathErrors}
-                        disabled={isInteractionDisabled}
-                        ignored={ignoredGroupKeys.has(activeConflictSet.key)}
-                        applied={filter === 'resolved'}
-                        onKeep={(path) => handleKeep(activeConflictSet, path)}
-                        onDisable={(path) => {
-                          setPathErrors(new Map());
-                          setDecisions((current) => setModDecision(current, path, 'disable'));
+                        key={state.activeConflictSet.key}
+                        gameId={gameId}
+                        conflictSet={state.activeConflictSet}
+                        decisions={state.decisions}
+                        appliedPaths={state.appliedPaths}
+                        pathErrors={state.pathErrors}
+                        disabled={state.isInteractionDisabled}
+                        ignored={ignoredGroupKeys.has(state.activeConflictSet.key)}
+                        applied={state.filter === 'resolved'}
+                        onKeep={(path) => state.handleKeep(state.activeConflictSet!, path)}
+                        onDisable={state.handleSelectDisable}
+                        onToggleMod={(path, enable) => {
+                          if (!enable) {
+                            void state.applyDisabledPaths(state.activeConflictSet!, [path]);
+                          }
                         }}
-                        onOpenFolder={(path) => void handleOpenFolder(path)}
-                        onIgnoreGroup={() => void handleIgnoreGroups([activeConflictSet], true)}
-                        onRestoreGroup={() => void handleIgnoreGroups([activeConflictSet], false)}
+                        onOpenFolder={(path) => void state.handleOpenFolder(path)}
+                        onIgnoreGroup={() =>
+                          void state.handleIgnoreGroups([state.activeConflictSet!], true)
+                        }
+                        onRestoreGroup={() =>
+                          void state.handleIgnoreGroups([state.activeConflictSet!], false)
+                        }
                       />
                     )}
                   </section>
@@ -546,30 +264,49 @@ export default function ConflictModal({
 
         {conflicts.length > 0 && (
           <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-base-content/10 px-4 py-4 sm:px-6">
-            <div className="mr-auto text-xs text-base-content/65">
-              {hasPendingChoices && (
-                <>
+            <div className="mr-auto flex flex-wrap items-center gap-3 text-xs text-base-content/65">
+              {gameId && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs gap-1 text-base-content/65"
+                  onClick={() => {
+                    const next = toggleIgnoredCategory(gameId, 'hash_conflicts');
+                    setCategoryIgnored(next);
+                  }}
+                >
+                  {categoryIgnored ? (
+                    <>
+                      <Eye size={12} aria-hidden="true" />
+                      {t('settings:diagnostics.actions.unignore')}
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff size={12} aria-hidden="true" />
+                      {t('settings:diagnostics.actions.ignore')}
+                    </>
+                  )}
+                </button>
+              )}
+              {state.hasPendingChoices && (
+                <span className="inline-flex flex-wrap items-center">
                   <span>{t('scanner:conflict_modal.unsaved_choices')}</span>
                   <span className="mx-2 text-base-content/35" aria-hidden="true">
                     ·
                   </span>
                   <span>
                     {t('scanner:conflict_modal.disable_count_summary', {
-                      count: pendingDisableCount,
+                      count: state.pendingDisableCount,
                     })}
                   </span>
-                </>
+                </span>
               )}
             </div>
-            {filter === 'unresolved' && summary.disablePaths.length > 0 && (
+            {state.filter === 'unresolved' && state.summary.disablePaths.length > 0 && (
               <button
                 type="button"
                 className="btn btn-sm min-h-11 btn-ghost"
-                onClick={() => {
-                  setDecisions(new Map());
-                  setPathErrors(new Map());
-                }}
-                disabled={isInteractionDisabled}
+                onClick={state.handleClearChoices}
+                disabled={state.isInteractionDisabled}
               >
                 {t('scanner:conflict_modal.clear_choices')}
               </button>
@@ -577,22 +314,22 @@ export default function ConflictModal({
             <button
               type="button"
               className="btn btn-sm min-h-11 btn-ghost"
-              onClick={handleClose}
-              disabled={isBusy}
+              onClick={state.handleClose}
+              disabled={state.isBusy}
             >
               {t('common:actions.close')}
             </button>
-            {filter === 'unresolved' && (
+            {state.filter === 'unresolved' && (
               <button
                 type="button"
-                className="btn btn-sm min-h-11 btn-warning"
-                onClick={() => void handleDisable()}
+                className="btn btn-sm min-h-11 btn-primary"
+                onClick={() => void state.handleDisable()}
                 disabled={
-                  isBusy ||
-                  refreshRequired ||
-                  filter !== 'unresolved' ||
-                  summary.disablePaths.every((path) => appliedPaths.has(path)) ||
-                  summary.unresolvedCount > 0
+                  state.isBusy ||
+                  state.refreshRequired ||
+                  state.filter !== 'unresolved' ||
+                  state.summary.disablePaths.every((path) => state.appliedPaths.has(path)) ||
+                  state.summary.unresolvedCount > 0
                 }
               >
                 {t('scanner:conflict_modal.apply_next')}
@@ -604,8 +341,8 @@ export default function ConflictModal({
       <div className="modal-backdrop">
         <button
           type="button"
-          onClick={handleClose}
-          disabled={isBusy}
+          onClick={state.handleClose}
+          disabled={state.isBusy}
           aria-label={t('common:actions.close')}
         />
       </div>

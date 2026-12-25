@@ -225,6 +225,114 @@ pub fn descendant_path_key_bounds(key: &str) -> (String, String) {
     (format!("{key}/"), format!("{key}0"))
 }
 
+/// A normalized folder key followed by each ancestor key, deepest first.
+pub fn key_and_ancestors(key: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors((!key.is_empty()).then_some(key), |current| {
+        current
+            .rsplit_once('/')
+            .map(|(parent, _)| parent)
+            .filter(|parent| !parent.is_empty())
+    })
+}
+
+fn is_non_symlink_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| {
+        !crate::platform::fs::file_utils::is_reparse_or_symlink(&meta) && meta.is_dir()
+    })
+}
+
+fn is_contained_in_base(base: &Path, candidate: &Path) -> bool {
+    let (Ok(canonical_base), Ok(canonical_candidate)) =
+        (base.canonicalize(), candidate.canonicalize())
+    else {
+        return false;
+    };
+    canonical_candidate.starts_with(&canonical_base)
+}
+
+/// Resolves a relative directory path beneath `base` segment-by-segment, falling
+/// back at any segment to a case/DISABLED-prefix equivalent directory on disk.
+pub fn resolve_relative_dir_with_disabled_fallback(base: &Path, sub_path: &str) -> Option<PathBuf> {
+    let trimmed = sub_path.trim();
+    if trimmed.is_empty() {
+        return is_non_symlink_dir(base).then(|| base.to_path_buf());
+    }
+    if trimmed.starts_with('/') || trimmed.starts_with('\\') {
+        return None;
+    }
+    if Path::new(trimmed).components().any(|component| {
+        matches!(
+            component,
+            std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_)
+        )
+    }) {
+        return None;
+    }
+
+    let mut current = base.to_path_buf();
+    let mut direct_ok = true;
+    for segment in trimmed.split(['/', '\\']) {
+        let segment = segment.trim();
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." {
+            return None;
+        }
+        let next = current.join(segment);
+        if !is_non_symlink_dir(&next) {
+            direct_ok = false;
+            break;
+        }
+        current = next;
+    }
+    if direct_ok {
+        return is_contained_in_base(base, &current).then_some(current);
+    }
+
+    let mut current = base.to_path_buf();
+    for segment in trimmed.split(['/', '\\']) {
+        let segment = segment.trim();
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." {
+            return None;
+        }
+        let exact = current.join(segment);
+        if is_non_symlink_dir(&exact) {
+            current = exact;
+            continue;
+        }
+
+        let disabled_needle = format!("{}{}", crate::DISABLED_PREFIX, segment);
+        let segment_key = canonical_name_key(segment);
+        let mut fallback_match: Option<PathBuf> = None;
+        let mut exact_ci_or_disabled: Option<PathBuf> = None;
+        for entry in std::fs::read_dir(&current).ok()?.flatten() {
+            let entry_path = entry.path();
+            if !is_non_symlink_dir(&entry_path) {
+                continue;
+            }
+            let entry_name = entry.file_name().to_string_lossy().into_owned();
+            if entry_name.eq_ignore_ascii_case(segment)
+                || entry_name.eq_ignore_ascii_case(&disabled_needle)
+            {
+                exact_ci_or_disabled = Some(entry_path);
+                break;
+            }
+            if fallback_match.is_none() && canonical_name_key(&entry_name) == segment_key {
+                fallback_match = Some(entry_path);
+            }
+        }
+        current = exact_ci_or_disabled.or(fallback_match)?;
+    }
+
+    is_contained_in_base(base, &current).then_some(current)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -346,5 +454,65 @@ mod tests {
         .expect("unicode suffix");
 
         assert_eq!(suffix, "VariantA");
+    }
+
+    #[test]
+    fn resolve_relative_dir_rejects_parent_and_absolute_paths() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let base = temp.path().join("Mods");
+        let outside = temp.path().join("Outside");
+        std::fs::create_dir_all(base.join("Alice")).expect("create Alice");
+        std::fs::create_dir_all(&outside).expect("create Outside");
+
+        assert!(super::resolve_relative_dir_with_disabled_fallback(&base, "../Outside").is_none());
+        assert!(super::resolve_relative_dir_with_disabled_fallback(&base, "..\\Outside").is_none());
+        assert!(
+            super::resolve_relative_dir_with_disabled_fallback(&base, "Alice/../../Outside")
+                .is_none()
+        );
+        assert!(super::resolve_relative_dir_with_disabled_fallback(
+            &base,
+            &outside.to_string_lossy(),
+        )
+        .is_none());
+        assert!(super::resolve_relative_dir_with_disabled_fallback(&base, "/etc").is_none());
+        assert!(super::resolve_relative_dir_with_disabled_fallback(&base, r"\Windows").is_none());
+        assert!(super::resolve_relative_dir_with_disabled_fallback(&base, "Alice").is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_relative_dir_rejects_symlinks() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let base = temp.path().join("Mods");
+        let outside = temp.path().join("Outside");
+        std::fs::create_dir_all(&base).expect("create base");
+        std::fs::create_dir_all(outside.join("Nested")).expect("create outside nested");
+        std::os::unix::fs::symlink(&outside, base.join("Link")).expect("create symlink");
+
+        assert!(super::resolve_relative_dir_with_disabled_fallback(&base, "Link").is_none());
+        assert!(super::resolve_relative_dir_with_disabled_fallback(&base, "Link/Nested").is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolve_relative_dir_rejects_directory_junctions() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let base = temp.path().join("Mods");
+        let outside = temp.path().join("Outside");
+        let link = base.join("Link");
+        std::fs::create_dir_all(&base).expect("create base");
+        std::fs::create_dir_all(outside.join("Nested")).expect("create outside nested");
+
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside)
+            .status()
+            .expect("run mklink /J");
+        assert!(status.success(), "mklink /J failed");
+
+        assert!(super::resolve_relative_dir_with_disabled_fallback(&base, "Link").is_none());
+        assert!(super::resolve_relative_dir_with_disabled_fallback(&base, "Link/Nested").is_none());
     }
 }

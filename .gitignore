@@ -105,3 +105,12 @@ src-tauri/gen/schemasmsedgedriver.exe
 /docs/task/
 /docs/tasks/
 /docs/history/
+/openspec/
+/plans/
+/anti-slop/
+/release/
+/AUDIT_COVERAGE.md
+/landing-desktop-hero.png
+/.claude/
+/.cursor/
+/opencode.json

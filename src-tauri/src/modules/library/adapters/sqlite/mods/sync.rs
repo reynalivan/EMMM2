@@ -1,6 +1,6 @@
 //! Writes driven by scanner sync, runtime toggles, and object (re)linking.
 
-use crate::modules::games::domain::models::ItemStatus;
+use crate::modules::games::api::domain::models::ItemStatus;
 use crate::shared::path_key::folder_path_key;
 
 #[allow(clippy::too_many_arguments)] // Transactional identity update mirrors the mod row fields being rewritten.
@@ -15,18 +15,28 @@ pub async fn update_mod_identity_tx(
     old_id: &str,
     mods_path: Option<&str>,
 ) -> Result<(), sqlx::Error> {
+    let status_int = new_status as i64;
     sqlx::query(
         "UPDATE mods
-         SET id = ?, folder_path = ?, folder_path_key = ?, actual_name = ?, status = ?, is_safe = ?, safety_source = ?
+         SET id = ?, folder_path = ?, folder_path_key = ?, actual_name = ?, status = ?, is_safe = ?, safety_source = ?,
+             disabled_at = CASE
+                 WHEN ? = 1 THEN NULL
+                 WHEN status = 1 AND ? = 0 THEN CURRENT_TIMESTAMP
+                 WHEN disabled_at IS NULL AND ? = 0 THEN CURRENT_TIMESTAMP
+                 ELSE disabled_at
+             END
          WHERE id = ?",
     )
     .bind(new_id)
     .bind(new_folder_path)
     .bind(folder_path_key(new_folder_path, mods_path))
     .bind(new_actual_name)
-    .bind(new_status as i64)
+    .bind(status_int)
     .bind(new_is_safe)
     .bind(safety_source)
+    .bind(status_int)
+    .bind(status_int)
+    .bind(status_int)
     .bind(old_id)
     .execute(conn)
     .await?;
@@ -73,6 +83,30 @@ pub async fn rewrite_dependent_mod_ids_tx(
             .execute(&mut *conn)
             .await?;
     }
+    sqlx::query(
+        "DELETE FROM mod_update_checks WHERE mod_id = ? AND EXISTS (SELECT 1 FROM mod_update_checks WHERE mod_id = ?)",
+    )
+    .bind(new_id)
+    .bind(old_id)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("UPDATE mod_update_checks SET mod_id = ? WHERE mod_id = ?")
+        .bind(new_id)
+        .bind(old_id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "DELETE FROM mod_shaderfixes_files WHERE mod_id = ? AND EXISTS (SELECT 1 FROM mod_shaderfixes_files msf2 WHERE msf2.mod_id = ? AND msf2.game_id = mod_shaderfixes_files.game_id AND msf2.rel_path = mod_shaderfixes_files.rel_path)",
+    )
+    .bind(new_id)
+    .bind(old_id)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("UPDATE mod_shaderfixes_files SET mod_id = ? WHERE mod_id = ?")
+        .bind(new_id)
+        .bind(old_id)
+        .execute(&mut *conn)
+        .await?;
     Ok(())
 }
 
@@ -106,5 +140,34 @@ pub async fn update_mod_object_id_and_type_tx(
         .bind(id)
         .execute(conn)
         .await?;
+    Ok(())
+}
+
+pub async fn set_filesystem_identities_batch_tx(
+    conn: &mut sqlx::SqliteConnection,
+    updates: &[(String, Option<&str>)],
+) -> Result<(), sqlx::Error> {
+    const CHUNK_SIZE: usize = 100;
+    for chunk in updates.chunks(CHUNK_SIZE) {
+        if chunk.is_empty() {
+            continue;
+        }
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "UPDATE mods SET filesystem_identity = CASE id ",
+        );
+        for (id, identity) in chunk {
+            qb.push("WHEN ")
+                .push_bind(id)
+                .push(" THEN ")
+                .push_bind(*identity);
+        }
+        qb.push(" ELSE filesystem_identity END WHERE id IN (");
+        let mut separated = qb.separated(", ");
+        for (id, _) in chunk {
+            separated.push_bind(id);
+        }
+        separated.push_unseparated(")");
+        qb.build().execute(&mut *conn).await?;
+    }
     Ok(())
 }

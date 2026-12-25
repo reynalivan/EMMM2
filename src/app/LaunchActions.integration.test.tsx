@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, within } from '@testing-library/react';
 import type { HTMLAttributes } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -49,6 +50,11 @@ const unresolvedConflict: ConflictInfo = {
 vi.mock('@/entities/game', () => ({
   GAME_OPTIONS: [{ value: '0', label: 'GIMI' }],
   useActiveGame: () => ({ activeGame: game, games: [game], isLoading: false }),
+  useRunningGameIds: () => ({
+    runningGameIds: new Set<string>(),
+    isGameRunning: () => false,
+    isLoading: false,
+  }),
   launchConfiguredGame: vi.fn(),
 }));
 vi.mock('@/features/mod-runtime', () => ({
@@ -71,10 +77,17 @@ vi.mock('@tanstack/react-query', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-query')>()),
   useQueryClient: vi.fn(),
 }));
+vi.mock('@/entities/settings', () => ({
+  useSettings: () => ({ settings: undefined }),
+  useSettingsValue: () => ({ settings: undefined }),
+}));
 vi.mock('@/features/file-watcher', () => ({ applyDiskReconcileResult: vi.fn() }));
 vi.mock('@/shared/ui/toast', () => ({
-  toast: { error: vi.fn() },
-  useToastStore: { getState: vi.fn() },
+  toast: { error: vi.fn(), success: vi.fn() },
+  useToastStore: Object.assign(
+    vi.fn(() => ({ addToast: vi.fn() })),
+    { getState: vi.fn() },
+  ),
 }));
 vi.mock('@/shared/ui/liquid', () => ({
   LiquidSurface: ({
@@ -92,7 +105,14 @@ vi.mock('@/features/conflict-report', () => ({
   buildConflictModSetKey: (paths: string[]) => JSON.stringify([...paths].sort()),
 }));
 
-const shell = () => <TopBar launchBar={<LaunchBar />} />;
+const shell = () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return (
+    <QueryClientProvider client={client}>
+      <TopBar launchBar={<LaunchBar />} />
+    </QueryClientProvider>
+  );
+};
 
 describe('compact launch actions in the app shell', () => {
   beforeEach(() => {
@@ -114,7 +134,10 @@ describe('compact launch actions in the app shell', () => {
     fixture.state.workspaceView = 'dashboard';
     fixture.conflicts = [unresolvedConflict];
     const view = render(shell());
-    expect(document.getElementById('topbar-more-launch-portal')).toBeNull();
+    const dashboardMenu = within(document.getElementById('topbar-more-launch-portal')!);
+    expect(dashboardMenu.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+    expect(dashboardMenu.queryByRole('button', { name: /Randomizer/ })).toBeNull();
+    expect(dashboardMenu.queryByRole('button', { name: /Enabled Conflicts/ })).toBeNull();
 
     fixture.state.workspaceView = 'mods';
     view.rerender(shell());
@@ -125,20 +148,22 @@ describe('compact launch actions in the app shell', () => {
     expect(menu.getByRole('button', { name: /Enabled Conflicts/ })).toHaveTextContent('1');
   });
 
-  it('releases the detached menu and rebinds actions after Mods → Dashboard → Mods', () => {
+  it('keeps the launch menu reachable on Dashboard and rebinds Mods actions after Mods → Dashboard → Mods', () => {
     const view = render(shell());
     const previousTarget = document.getElementById('topbar-more-launch-portal')!;
     expect(within(previousTarget).getByRole('button', { name: 'Play' })).toBeInTheDocument();
+    expect(within(previousTarget).getByRole('button', { name: /Randomizer/ })).toBeInTheDocument();
 
     fixture.state.workspaceView = 'dashboard';
     view.rerender(shell());
-    expect(previousTarget.isConnected).toBe(false);
-    expect(within(previousTarget).queryByRole('button', { name: 'Play' })).toBeNull();
+    expect(previousTarget.isConnected).toBe(true);
+    expect(within(previousTarget).getByRole('button', { name: 'Play' })).toBeInTheDocument();
+    expect(within(previousTarget).queryByRole('button', { name: /Randomizer/ })).toBeNull();
 
     fixture.state.workspaceView = 'mods';
     view.rerender(shell());
     const currentTarget = document.getElementById('topbar-more-launch-portal')!;
-    expect(currentTarget).not.toBe(previousTarget);
+    expect(currentTarget).toBe(previousTarget);
     expect(within(currentTarget).getByRole('button', { name: 'Play' })).toBeInTheDocument();
     expect(within(currentTarget).getByRole('button', { name: /Randomizer/ })).toBeInTheDocument();
   });

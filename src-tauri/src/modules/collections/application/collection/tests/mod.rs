@@ -11,10 +11,10 @@ use crate::modules::collections::domain::collection::{
     CollectionMod, CollectionObject, CreateCollectionInput, CreateCollectionMode, MemberKind,
     ProjectedCollectionState, ProjectedStateSummary, UpdateCollectionInput,
 };
-use crate::modules::games::domain::models::{GameType, ItemStatus};
-use crate::modules::settings::application::config::AppSettings;
-use crate::modules::workspace::application::projected_state;
-use crate::modules::workspace::application::scanner::watcher::WatcherSuppressor;
+use crate::modules::games::api::domain::models::{GameType, ItemStatus};
+use crate::modules::settings::api::config::AppSettings;
+use crate::modules::workspace::api::projected_state;
+use crate::modules::workspace::api::scanner::watcher::WatcherSuppressor;
 use crate::shared::errors::CollectionError;
 use crate::test_utils::{
     init_test_db, insert_test_game, insert_test_mod, insert_test_object, TestGameFixture,
@@ -103,6 +103,7 @@ mod apply_tests;
 mod characterization_tests;
 mod create_tests;
 mod delete_tests;
+mod guardrails_tests;
 mod lifecycle_tests;
 mod parent_activation_tests;
 mod preview_tests;

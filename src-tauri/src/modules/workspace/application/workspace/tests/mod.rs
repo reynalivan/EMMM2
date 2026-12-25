@@ -2,8 +2,8 @@ use super::{
     get_workspace_preview, get_workspace_structure, get_workspace_view_model,
     get_workspace_view_model_with_listing_mode,
 };
-use crate::modules::catalog::domain::objects::ObjectFilter;
-use crate::modules::games::domain::models::{GameType, ItemStatus};
+use crate::modules::catalog::api::domain::objects::ObjectFilter;
+use crate::modules::games::api::domain::models::{GameType, ItemStatus};
 use crate::modules::workspace::domain::workspace::{
     WorkspaceDisplayMode, WorkspaceExplorerPageInput, WorkspaceExplorerQuery,
     WorkspaceExplorerSafetyFilter, WorkspaceExplorerSortField, WorkspaceExplorerSortOrder,

@@ -1,7 +1,6 @@
-export const MIN_LIVE_BROWSER_WIDTH_PX = 560;
-export const DOWNLOAD_PANEL_WIDTH_PX = 400;
-export const LIBRARY_PANEL_WIDTH_PX = 512;
-export const APP_MENU_BROWSER_LEFT_INSET_PX = 240;
+const MIN_LIVE_BROWSER_WIDTH_PX = 560;
+const DOWNLOAD_PANEL_WIDTH_PX = 400;
+const LIBRARY_PANEL_WIDTH_PX = 512;
 
 export type BrowserSidePanel = 'downloads' | 'library' | null;
 export type BrowserSidePanelLayout = 'none' | 'docked' | 'full';
@@ -9,16 +8,24 @@ export type BrowserSidePanelLayout = 'none' | 'docked' | 'full';
 export interface BrowserSurfacePresentation {
   visibility: 'visible' | 'hidden';
   focus: 'browser' | 'dom';
-  leftInsetPx: number;
+  /**
+   * When true and `visibility === 'hidden'`, capture a freeze-frame snapshot of
+   * the active WebView2 tab before hiding the native child HWND so overlays,
+   * dialogs, and floating menus render cleanly over the visible webpage instead
+   * of a blank void.
+   */
+  freezeSurface: boolean;
 }
 
 interface BrowserSurfacePresentationInput {
   activeSidePanel: BrowserSidePanel;
   availableWidth: number;
   hasBlockingOverlay: boolean;
-  hasHotkeyNotice?: boolean;
+  hasGlobalOverlay?: boolean;
+  hasNavigationError?: boolean;
   isAppMenuOpen: boolean;
-  isChromeTrayOpen: boolean;
+  isFindBarOpen?: boolean;
+  isFloatingChromeOpen?: boolean;
 }
 
 function getSidePanelWidth(panel: Exclude<BrowserSidePanel, null>): number {
@@ -40,23 +47,27 @@ export function getBrowserSurfacePresentation({
   activeSidePanel,
   availableWidth,
   hasBlockingOverlay,
-  hasHotkeyNotice = false,
+  hasGlobalOverlay = false,
+  hasNavigationError = false,
   isAppMenuOpen,
-  isChromeTrayOpen,
+  isFindBarOpen = false,
+  isFloatingChromeOpen = false,
 }: BrowserSurfacePresentationInput): BrowserSurfacePresentation {
-  if (
-    hasBlockingOverlay ||
-    hasHotkeyNotice ||
-    getBrowserSidePanelLayout(activeSidePanel, availableWidth) === 'full'
-  ) {
-    return { visibility: 'hidden', focus: 'dom', leftInsetPx: 0 };
+  const isFullSidePanel = getBrowserSidePanelLayout(activeSidePanel, availableWidth) === 'full';
+
+  if (isFullSidePanel || hasNavigationError) {
+    return { visibility: 'hidden', focus: 'dom', freezeSurface: false };
   }
 
-  const hasDomControl = Boolean(activeSidePanel) || isAppMenuOpen || isChromeTrayOpen;
+  if (hasBlockingOverlay || hasGlobalOverlay || isAppMenuOpen || isFloatingChromeOpen) {
+    return { visibility: 'hidden', focus: 'dom', freezeSurface: true };
+  }
+
+  const hasDomControl = Boolean(activeSidePanel) || isFindBarOpen;
 
   return {
     visibility: 'visible',
     focus: hasDomControl ? 'dom' : 'browser',
-    leftInsetPx: isAppMenuOpen ? APP_MENU_BROWSER_LEFT_INSET_PX : 0,
+    freezeSurface: false,
   };
 }

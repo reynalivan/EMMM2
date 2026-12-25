@@ -118,4 +118,20 @@ describe('FolderCardContextMenu', () => {
     expect(typeof menuMocks.lastItemsArg?.onPasteThumbnail).toBe('function');
     expect(typeof menuMocks.lastItemsArg?.onImportThumbnail).toBe('function');
   });
+
+  it('passes onInspectConflicts through to context menu items', () => {
+    const onInspectConflicts = vi.fn();
+    render(
+      <FolderCardContextMenu
+        folder={folderNode}
+        onRename={vi.fn()}
+        onDelete={vi.fn()}
+        onToggle={vi.fn()}
+        onToggleFavorite={vi.fn()}
+        onInspectConflicts={onInspectConflicts}
+      />,
+    );
+
+    expect(menuMocks.lastItemsArg?.onInspectConflicts).toBe(onInspectConflicts);
+  });
 });

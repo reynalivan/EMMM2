@@ -95,11 +95,7 @@ describe('applyRuntimeEffects', () => {
 
     applyRuntimeEffects(
       queryClient,
-      buildPathRewriteDescriptor(
-        'E:/Mods/ALBEDO/DISABLED Variant',
-        'E:/Mods/ALBEDO/Variant',
-        [],
-      ),
+      buildPathRewriteDescriptor('E:/Mods/ALBEDO/DISABLED Variant', 'E:/Mods/ALBEDO/Variant', []),
     );
 
     expect(queryClient.getQueryData(newKey)).toBe('asset://localhost/thumb.webp');
@@ -110,11 +106,7 @@ describe('applyRuntimeEffects', () => {
     queryClient.setQueryData(oldKey, 'asset://localhost/other.webp');
     applyRuntimeEffects(
       queryClient,
-      buildPathRewriteDescriptor(
-        'E:/Mods/ALBEDO/DISABLED Variant',
-        'E:/Mods/ALBEDO/Variant',
-        [],
-      ),
+      buildPathRewriteDescriptor('E:/Mods/ALBEDO/DISABLED Variant', 'E:/Mods/ALBEDO/Variant', []),
     );
     expect(queryClient.getQueryData(newKey)).toBe('asset://localhost/existing.webp');
     expect(queryClient.getQueryData(oldKey)).toBeUndefined();

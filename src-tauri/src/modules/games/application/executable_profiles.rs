@@ -13,6 +13,7 @@ pub fn executable_names(game_type: GameType) -> &'static [&'static str] {
         GameType::Zzmi => &["ZenlessZoneZero.exe", "ZenlessZoneZeroBeta.exe"],
         GameType::Wwmi => &[WWMI_WRAPPER],
         GameType::Efmi => &["Endfield.exe"],
+        GameType::Himi => &["BH3.exe"],
     }
 }
 
@@ -149,6 +150,7 @@ pub(crate) fn inspect_game_executable(
         GameType::Zzmi => &["ZenlessZoneZero_Data"],
         GameType::Wwmi => &["Client", "Engine"],
         GameType::Efmi => &["Endfield_Data"],
+        GameType::Himi => &["BH3_Data"],
     };
     for marker in markers {
         let marker = root.join(marker);
@@ -182,6 +184,9 @@ pub(crate) fn inspect_game_executable(
         channel: name
             .eq_ignore_ascii_case("ZenlessZoneZeroBeta.exe")
             .then(|| "beta".into()),
+        xxmi_importer_folder: None,
+        suggested_mods_path: None,
+        xxmi_launcher_exe: None,
     })
 }
 

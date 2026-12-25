@@ -3,12 +3,11 @@
 use crate::modules::matching::application::deep_matcher::analysis::content::FolderSignals;
 use crate::modules::matching::application::deep_matcher::state::master_db::MasterDb;
 use crate::modules::matching::application::deep_matcher::{Candidate, Reason};
-use crate::modules::workspace::domain::normalizer;
+use crate::modules::workspace::api::domain::normalizer;
 
 use super::config::MechanicalRerankConfig;
-use super::penalties::{
-    count_foreign_strong_hits, has_type_mismatch, is_multi_entity, is_rescue_only,
-};
+use super::penalties::{count_foreign_strong_hits, is_rescue_only};
+use crate::modules::matching::application::deep_matcher::pipeline::name_rescue::substring_overlaps;
 
 // ── Point Constants ──────────────────────────────────────────────────
 
@@ -28,6 +27,9 @@ const PT_GB_SUBSTR_ALIAS: f32 = 5.0;
 const PT_GB_SUBSTR_TAG: f32 = 2.0;
 const GB_CAP: f32 = 8.0;
 const PT_GB_EXACT_MOD_NAME: f32 = 25.0; // Huge bonus for exact mod name match
+const PT_GB_SUBSTR_MOD_NAME: f32 = 16.0;
+const PT_GB_WORD_MOD_NAME: f32 = 6.0;
+const MAX_GB_WORD_HITS: usize = 2;
 const PT_GB_DESC_KEYWORD: f32 = 2.0;
 const GB_DESC_CAP: f32 = 6.0;
 
@@ -38,8 +40,6 @@ const PT_INI_HITS_2: f32 = 6.0;
 const PT_INI_HITS_1: f32 = 3.0;
 const PENALTY_FOREIGN: f32 = -3.0;
 const PENALTY_FOREIGN_CAP: f32 = -12.0;
-const PENALTY_MULTI_ENTITY: f32 = -4.0;
-const PENALTY_TYPE_MISMATCH: f32 = -2.0;
 const PENALTY_RESCUE_ONLY: f32 = -8.0;
 const PENALTY_GB_CATEGORY_MISMATCH: f32 = -15.0; // Heavy penalty for wrong object category
 
@@ -101,13 +101,13 @@ pub(super) fn compute_points(
     if !has_exact_name && !name_norm.is_empty() {
         let has_spaced = all_strings
             .iter()
-            .any(|s| s.contains(&name_norm) || name_norm.contains(s.as_str()));
+            .any(|s| substring_overlaps(&name_norm, &name_norm, s));
         if has_spaced {
             pts += PT_NAME_SUBSTR_SPACED;
         } else {
             let has_compact = all_strings.iter().any(|s| {
                 let sc = s.replace(' ', "");
-                sc.contains(&name_condensed) || name_condensed.contains(sc.as_str())
+                substring_overlaps(&name_norm, &name_condensed, &sc)
             });
             if has_compact {
                 pts += PT_NAME_SUBSTR_COMPACT;
@@ -120,12 +120,9 @@ pub(super) fn compute_points(
         let alias_sub = entry.custom_skins.iter().any(|skin| {
             skin.aliases.iter().any(|alias| {
                 let a_norm = normalizer::normalize_for_matching_default(alias);
-                if a_norm.is_empty() {
-                    return false;
-                }
                 all_strings
                     .iter()
-                    .any(|s| s.contains(&a_norm) || a_norm.contains(s.as_str()))
+                    .any(|s| substring_overlaps(&a_norm, &a_norm, s))
             })
         });
         if alias_sub {
@@ -133,13 +130,11 @@ pub(super) fn compute_points(
         } else {
             let alias_compact = entry.custom_skins.iter().any(|skin| {
                 skin.aliases.iter().any(|alias| {
-                    let a_c = normalizer::normalize_for_matching_default(alias).replace(' ', "");
-                    if a_c.is_empty() {
-                        return false;
-                    }
+                    let a_norm = normalizer::normalize_for_matching_default(alias);
+                    let a_c = a_norm.replace(' ', "");
                     all_strings.iter().any(|s| {
                         let sc = s.replace(' ', "");
-                        sc.contains(&a_c) || a_c.contains(sc.as_str())
+                        substring_overlaps(&a_norm, &a_c, &sc)
                     })
                 })
             });
@@ -174,13 +169,12 @@ pub(super) fn compute_points(
         .aliases
         .iter()
         .filter(|tag| {
-            let t_c = normalizer::normalize_for_matching_default(tag).replace(' ', "");
-            !t_c.is_empty()
-                && t_c.len() >= 3
-                && all_strings.iter().any(|s| {
-                    let sc = s.replace(' ', "");
-                    sc.contains(&t_c) || t_c.contains(sc.as_str())
-                })
+            let t_norm = normalizer::normalize_for_matching_default(tag);
+            let t_c = t_norm.replace(' ', "");
+            all_strings.iter().any(|s| {
+                let sc = s.replace(' ', "");
+                substring_overlaps(&t_norm, &t_c, &sc)
+            })
         })
         .take(MAX_TAG_HITS)
         .count();
@@ -189,17 +183,22 @@ pub(super) fn compute_points(
     // ── GameBanana evidence ──────────────────────────────────────
     let mut gb_pts = 0.0_f32;
     for stem in &config.gb_file_stems {
-        if stem == &name_norm {
-            gb_pts += PT_GB_EXACT_NAME;
-        } else if stem.contains(&name_norm) || name_norm.contains(stem.as_str()) {
-            gb_pts += PT_GB_SUBSTR_NAME;
+        let stem_norm = normalizer::normalize_for_matching_default(stem);
+        let stem_c = stem_norm.replace(' ', "");
+        if !name_norm.is_empty() && name_norm.len() >= 3 && !stem_c.is_empty() {
+            if stem_norm == name_norm {
+                gb_pts += PT_GB_EXACT_NAME;
+            } else if substring_overlaps(&name_norm, &name_condensed, &stem_c) {
+                gb_pts += PT_GB_SUBSTR_NAME;
+            }
         }
 
         // alias check
         let alias_hit = entry.custom_skins.iter().any(|skin| {
             skin.aliases.iter().any(|alias| {
                 let a = normalizer::normalize_for_matching_default(alias);
-                !a.is_empty() && (stem.contains(&a) || a.contains(stem.as_str()))
+                let a_c = a.replace(' ', "");
+                substring_overlaps(&a, &a_c, &stem_c)
             })
         });
         if alias_hit {
@@ -209,7 +208,8 @@ pub(super) fn compute_points(
         // tag check
         let tag_hit = entry.aliases.iter().any(|tag| {
             let t = normalizer::normalize_for_matching_default(tag);
-            !t.is_empty() && t.len() >= 3 && (stem.contains(&t) || t.contains(stem.as_str()))
+            let t_c = t.replace(' ', "");
+            substring_overlaps(&t, &t_c, &stem_c)
         });
         if tag_hit {
             gb_pts += PT_GB_SUBSTR_TAG;
@@ -219,22 +219,41 @@ pub(super) fn compute_points(
 
     // ── GameBanana Supplemental Enrichment ───────────────────────
 
-    // 1. Exact Mod Name Overlap (First-Class Signal simulation)
+    // 1. Mod Name Overlap (Exact > Substring > Word Tokens)
     if let Some(ref gb_name) = config.gb_mod_name {
         let gb_name_norm = normalizer::normalize_for_matching_default(gb_name);
+        let gb_name_c = gb_name_norm.replace(' ', "");
         if !gb_name_norm.is_empty() {
-            let mut name_match = gb_name_norm == name_norm;
-            if !name_match {
-                // Check aliases
-                name_match = entry.custom_skins.iter().any(|skin| {
+            let exact_name = gb_name_norm == name_norm
+                || entry.custom_skins.iter().any(|skin| {
                     skin.aliases.iter().any(|alias| {
                         let a_norm = normalizer::normalize_for_matching_default(alias);
                         !a_norm.is_empty() && a_norm == gb_name_norm
                     })
                 });
-            }
-            if name_match {
+            if exact_name {
                 pts += PT_GB_EXACT_MOD_NAME;
+            } else {
+                let substr_match = (!name_norm.is_empty()
+                    && substring_overlaps(&name_norm, &name_condensed, &gb_name_c))
+                    || entry.custom_skins.iter().any(|skin| {
+                        skin.aliases.iter().any(|alias| {
+                            let a_norm = normalizer::normalize_for_matching_default(alias);
+                            let a_c = a_norm.replace(' ', "");
+                            substring_overlaps(&a_norm, &a_c, &gb_name_c)
+                        })
+                    });
+                if substr_match {
+                    pts += PT_GB_SUBSTR_MOD_NAME;
+                } else {
+                    let gb_words = normalizer::preprocess_text(gb_name);
+                    let word_hits = name_words
+                        .iter()
+                        .filter(|word| word.len() >= 3 && gb_words.contains(*word))
+                        .take(MAX_GB_WORD_HITS)
+                        .count();
+                    pts += PT_GB_WORD_MOD_NAME * word_hits as f32;
+                }
             }
         }
     }
@@ -286,35 +305,29 @@ pub(super) fn compute_points(
     let foreign_strong = count_foreign_strong_hits(candidate, signals, db);
     pts += (PENALTY_FOREIGN * foreign_strong as f32).max(PENALTY_FOREIGN_CAP);
 
-    if is_multi_entity(candidate) {
-        pts += PENALTY_MULTI_ENTITY;
-    }
-
-    if has_type_mismatch(candidate) {
-        pts += PENALTY_TYPE_MISMATCH;
-    }
-
     if is_rescue_only(candidate) {
         pts += PENALTY_RESCUE_ONLY;
     }
 
     // 3. Category Mismatch Penalty
     if let Some(ref gb_cat) = config.gb_root_category {
-        let cat_lower = gb_cat.to_lowercase();
-        let obj_type_lower = entry.object_type.to_lowercase();
+        let cat_lower = gb_cat.trim().to_ascii_lowercase();
+        let obj_type_lower = entry.object_type.to_ascii_lowercase();
 
-        if cat_lower == "skins" {
-            // "Skins" should generally only map to Character/Avatar/NPC
-            let is_character_type = obj_type_lower.contains("character")
-                || obj_type_lower.contains("avatar")
-                || obj_type_lower.contains("npc")
-                || obj_type_lower.contains("monster");
-
-            if !is_character_type {
-                pts += PENALTY_GB_CATEGORY_MISMATCH;
+        let mismatch = match cat_lower.as_str() {
+            "skins" => {
+                !obj_type_lower.contains("character")
+                    && !obj_type_lower.contains("avatar")
+                    && !obj_type_lower.contains("npc")
+                    && !obj_type_lower.contains("monster")
             }
+            "weapons" | "weapon" => !obj_type_lower.contains("weapon"),
+            "ui" | "guis" | "gui" | "user interface" => !obj_type_lower.contains("ui"),
+            _ => false,
+        };
+        if mismatch {
+            pts += PENALTY_GB_CATEGORY_MISMATCH;
         }
-        // Could expand to "Weapons" -> contains("weapon"), etc.
     }
 
     pts

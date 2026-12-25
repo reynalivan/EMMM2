@@ -28,6 +28,7 @@ export const runtimeQueryKeys = {
   catalogPack: ['catalog-pack'] as const,
   dedupAll: ['dedup'] as const,
   dedupReport: ['dedup', 'report'] as const,
+  modInbox: ['mod-inbox'] as const,
 };
 
 export type RuntimeRefreshScope = keyof typeof runtimeQueryKeys;
@@ -36,12 +37,14 @@ interface RefreshRuntimeQueriesOptions {
   refetchType?: QueryRefetchType;
   scopes: RuntimeRefreshScope[];
   skipExplorerPages?: boolean;
+  gameId?: string;
 }
 
 interface PublishRuntimeEventsOptions {
   refetchType?: QueryRefetchType;
   events: RuntimeRefreshEvent[];
   skipExplorerPages?: boolean;
+  gameId?: string;
 }
 
 interface PendingRuntimeRefresh {
@@ -51,6 +54,7 @@ interface PendingRuntimeRefresh {
   refetchType: QueryRefetchType;
   scopes: Set<RuntimeRefreshScope>;
   skipExplorerPages: boolean;
+  gameId?: string;
 }
 
 const runtimeEventScopes: Record<RuntimeRefreshEvent, RuntimeRefreshScope[]> = {
@@ -78,6 +82,7 @@ const runtimeEventScopes: Record<RuntimeRefreshEvent, RuntimeRefreshScope[]> = {
   dedupChanged: ['dedupAll'],
   dedupReportChanged: ['dedupReport'],
   scannerChanged: ['folderStructure', 'trash', 'conflicts', 'dedupAll', 'dedupReport'],
+  modInboxChanged: ['modInbox'],
 };
 
 const pendingRuntimeRefreshes = new WeakMap<QueryClient, PendingRuntimeRefresh>();
@@ -94,7 +99,8 @@ export async function refreshStartupReadModels(
       domain === 'dashboard-stats' ||
       domain === 'active-keybindings' ||
       domain === 'conflicts' ||
-      domain === 'object-identity-suggestions'
+      domain === 'object-identity-suggestions' ||
+      domain === 'mod-inbox'
     )
       return kind === gameId;
     if (domain === 'v2-collection-runtime') return queryGameId === gameId;
@@ -134,6 +140,48 @@ function isNonExplorerPageWorkspaceQuery(query: Query): boolean {
   return query.queryKey[2] !== 'explorer-page';
 }
 
+function queryMatchesGameScope(query: Query, gameId: string): boolean {
+  const [domain, kind, third, fourth] = query.queryKey as readonly unknown[];
+  if (
+    domain === 'dashboard-stats' ||
+    domain === 'active-keybindings' ||
+    domain === 'conflicts' ||
+    domain === 'mod-inbox' ||
+    domain === 'object-identity-suggestions' ||
+    domain === 'trash'
+  ) {
+    return kind === gameId;
+  }
+  if (domain === 'v2-collection-runtime') {
+    return third === gameId;
+  }
+  if (domain === 'v2-collections') {
+    return kind === 'list' ? third === gameId : true;
+  }
+  if (domain === 'objects') {
+    if (kind === 'counts') return third === gameId;
+    if (kind === 'list' && typeof third === 'object' && third !== null && 'game_id' in third) {
+      return (third as { game_id?: unknown }).game_id === gameId;
+    }
+    return true;
+  }
+  if (domain === 'details') {
+    return typeof fourth === 'string' ? fourth === gameId : true;
+  }
+  if (domain === 'workspace' && kind === 'mods') {
+    if (third === 'preview') return fourth === gameId;
+    if (
+      (third === 'structure' || third === 'explorer-page') &&
+      typeof fourth === 'object' &&
+      fourth !== null &&
+      'game_id' in fourth
+    ) {
+      return (fourth as { game_id?: unknown }).game_id === gameId;
+    }
+  }
+  return true;
+}
+
 async function refreshRuntimeQueriesNow(
   queryClient: QueryClient,
   options: RefreshRuntimeQueriesOptions,
@@ -142,15 +190,22 @@ async function refreshRuntimeQueriesNow(
   // Logical scopes may intentionally share one physical query key (for
   // example folder structure and metadata). Deduplicate after resolving the
   // key so a bulk mutation never refetches the same cache entry twice.
-  const tasks = queryKeysForScopes(options.scopes).map((queryKey) =>
-    queryClient.invalidateQueries({
+  const tasks = queryKeysForScopes(options.scopes).map((queryKey) => {
+    const skipExplorerPages =
+      Boolean(options.skipExplorerPages) && queryKey === runtimeQueryKeys.workspaceViewModel;
+    const gameId = options.gameId;
+    return queryClient.invalidateQueries({
       queryKey,
       refetchType,
-      ...(options.skipExplorerPages && queryKey === runtimeQueryKeys.workspaceViewModel
-        ? { predicate: isNonExplorerPageWorkspaceQuery }
+      ...(skipExplorerPages || gameId
+        ? {
+            predicate: (query: Query) =>
+              (!skipExplorerPages || isNonExplorerPageWorkspaceQuery(query)) &&
+              (!gameId || queryMatchesGameScope(query, gameId)),
+          }
         : {}),
-    }),
-  );
+    });
+  });
 
   await Promise.all(tasks);
 }
@@ -164,6 +219,9 @@ function scheduleRuntimeRefresh(
   if (current) {
     current.refetchType = mergeRefetchType(current.refetchType, nextRefetchType);
     current.skipExplorerPages = current.skipExplorerPages && Boolean(options.skipExplorerPages);
+    if (current.gameId !== options.gameId) {
+      current.gameId = undefined;
+    }
     for (const scope of options.scopes) {
       current.scopes.add(scope);
     }
@@ -185,6 +243,7 @@ function scheduleRuntimeRefresh(
     refetchType: nextRefetchType,
     scopes: new Set(options.scopes),
     skipExplorerPages: Boolean(options.skipExplorerPages),
+    gameId: options.gameId,
   };
 
   pendingRuntimeRefreshes.set(queryClient, pending);
@@ -200,6 +259,7 @@ function scheduleRuntimeRefresh(
       scopes: [...latest.scopes],
       refetchType: latest.refetchType,
       skipExplorerPages: latest.skipExplorerPages,
+      gameId: latest.gameId,
     })
       .then(() => {
         latest.resolve();
@@ -212,7 +272,7 @@ function scheduleRuntimeRefresh(
   return pending.promise;
 }
 
-async function publishRuntimeEvents(
+export async function publishRuntimeEvents(
   queryClient: QueryClient,
   options: PublishRuntimeEventsOptions,
 ): Promise<void> {
@@ -221,6 +281,7 @@ async function publishRuntimeEvents(
     scopes,
     refetchType: options.refetchType,
     skipExplorerPages: options.skipExplorerPages,
+    gameId: options.gameId,
   });
 }
 
@@ -286,7 +347,7 @@ export async function publishRuntimeDescriptor(
   queryClient: QueryClient,
   descriptor: RuntimeEffectDescriptor,
   refetchType: QueryRefetchType = 'active',
-  options?: { skipExplorerPages?: boolean },
+  options?: { skipExplorerPages?: boolean; gameId?: string },
 ): Promise<void> {
   if (descriptor.refreshEvents.length === 0) {
     return;
@@ -296,5 +357,6 @@ export async function publishRuntimeDescriptor(
     events: descriptor.refreshEvents,
     refetchType,
     skipExplorerPages: options?.skipExplorerPages,
+    gameId: options?.gameId,
   });
 }

@@ -53,6 +53,10 @@ export function useObjectListLogic() {
     setObjectSortBy,
     objectStatusFilter,
     setObjectStatusFilter,
+    objectHasUpdatesOnly,
+    setObjectHasUpdatesOnly,
+    objectNoPreviewsOnly,
+    setObjectNoPreviewsOnly,
   } = useAppStore(
     useShallow((state) => ({
       selectedObjectFolderPath: state.selectedObjectFolderPath,
@@ -66,6 +70,10 @@ export function useObjectListLogic() {
       setObjectSortBy: state.setObjectSortBy,
       objectStatusFilter: state.objectStatusFilter,
       setObjectStatusFilter: state.setObjectStatusFilter,
+      objectHasUpdatesOnly: state.objectHasUpdatesOnly,
+      setObjectHasUpdatesOnly: state.setObjectHasUpdatesOnly,
+      objectNoPreviewsOnly: state.objectNoPreviewsOnly,
+      setObjectNoPreviewsOnly: state.setObjectNoPreviewsOnly,
     })),
   );
   const activeFiltersState = objectMetaFilters ?? EMPTY_OBJECT_META_FILTERS;
@@ -158,8 +166,21 @@ export function useObjectListLogic() {
       if (query && !object.name.toLowerCase().includes(query)) {
         return false;
       }
+      if (objectNoPreviewsOnly && Boolean(object.thumbnail_path?.trim())) {
+        return false;
+      }
       return true;
     });
+  }, [allObjects, debouncedSearchQuery, objectNoPreviewsOnly]);
+
+  const noPreviewsCount = useMemo(() => {
+    const query = debouncedSearchQuery.trim().toLowerCase();
+    let count = 0;
+    for (const object of allObjects) {
+      if (query && !object.name.toLowerCase().includes(query)) continue;
+      if (!object.thumbnail_path?.trim()) count++;
+    }
+    return count;
   }, [allObjects, debouncedSearchQuery]);
 
   const isLoading = objectsLoading;
@@ -215,12 +236,9 @@ export function useObjectListLogic() {
     setObjectMetaFilters({});
   }, [activeFiltersState, setObjectMetaFilters]);
 
-  const handleSelectObject = useCallback(
-    (folderPath: string) => {
-      focusWorkspaceObject(folderPath);
-    },
-    [],
-  );
+  const handleSelectObject = useCallback((folderPath: string) => {
+    focusWorkspaceObject(folderPath);
+  }, []);
 
   // ── Namespaced Return Value ─────────────────────────────────────────
   // Fix 4: Group into semantic namespaces instead of a flat 40+ property object.
@@ -260,6 +278,12 @@ export function useObjectListLogic() {
       setSortBy: setObjectSortBy,
       statusFilter: activeStatusFilter,
       setStatusFilter: setObjectStatusFilter,
+      hasUpdatesOnly: objectHasUpdatesOnly,
+      setHasUpdatesOnly: setObjectHasUpdatesOnly,
+      noPreviewsOnly: objectNoPreviewsOnly,
+      setNoPreviewsOnly: setObjectNoPreviewsOnly,
+      noPreviewsCount,
+      displayedCount: objects.length,
       handleFilterChange,
       handleClearFilters,
     }),
@@ -271,6 +295,12 @@ export function useObjectListLogic() {
       setObjectSortBy,
       activeStatusFilter,
       setObjectStatusFilter,
+      objectHasUpdatesOnly,
+      setObjectHasUpdatesOnly,
+      objectNoPreviewsOnly,
+      setObjectNoPreviewsOnly,
+      noPreviewsCount,
+      objects.length,
       handleFilterChange,
       handleClearFilters,
     ],
@@ -330,6 +360,7 @@ export function useObjectListLogic() {
     handleRevealInExplorer: handlers.handleRevealInExplorer,
     handleEnableObject: handlers.handleEnableObject,
     handleDisableObject: handlers.handleDisableObject,
+    handleDisableObjectMods: handlers.handleDisableObjectMods,
     isSwitchPending: handlers.isSwitchPending,
     isObjectSwitchPending: handlers.isObjectSwitchPending,
     getObjectPendingDesiredEnabled: handlers.getObjectPendingDesiredEnabled,

@@ -1,5 +1,5 @@
 use super::*;
-use crate::modules::collections::domain::collection::MemberKind;
+use crate::modules::collections::api::domain::collection::MemberKind;
 
 fn make_object(object_id: &str, is_enabled: bool) -> CollectionObject {
     CollectionObject {

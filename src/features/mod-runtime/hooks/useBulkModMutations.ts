@@ -14,6 +14,8 @@ import { applyRuntimeEffects } from '@/features/workspace-runtime/@x/mod-runtime
 import {
   buildRuntimeMutationDescriptor,
   buildWorkspacePathRewritesDescriptor,
+  markPatchedToggleRewritesHandled,
+  patchExplorerPagesForToggleRewrites,
 } from '@/features/workspace-runtime/@x/mod-runtime';
 import { formatAppError } from '../../../shared/lib/appError';
 import {
@@ -53,6 +55,7 @@ interface BulkFavoriteContext {
 let nextFavoriteMutationRevision = 0;
 const latestFavoriteMutationByPath = new Map<string, number>();
 const favoriteToastByPath = new Map<string, string>();
+const inFlightBulkToggleKeys = new Set<string>();
 
 function favoritePathKey(path: string): string {
   return normalizeWorkspacePath(path).toLowerCase();
@@ -107,16 +110,29 @@ export function useBulkToggle() {
       enable: boolean;
       recoveryIds?: string[];
     }) => {
-      await ensureWorkspaceProjectionListener();
-      return commands.bulkToggleMods(
-        params.gameId,
-        params.paths,
-        params.enable,
-        `toggle-${crypto.randomUUID()}`,
-        nextWorkspaceIntentRevision(),
-        null,
-        params.recoveryIds ?? null,
-      );
+      const keys = params.paths.map((path) => favoriteIntentPathKey(params.gameId, path));
+      if (keys.some((key) => inFlightBulkToggleKeys.has(key))) {
+        throw new Error('A toggle operation for one or more selected mods is already in progress.');
+      }
+      for (const key of keys) {
+        inFlightBulkToggleKeys.add(key);
+      }
+      try {
+        await ensureWorkspaceProjectionListener();
+        return await commands.bulkToggleMods(
+          params.gameId,
+          params.paths,
+          params.enable,
+          `toggle-${crypto.randomUUID()}`,
+          nextWorkspaceIntentRevision(),
+          null,
+          params.recoveryIds ?? null,
+        );
+      } finally {
+        for (const key of keys) {
+          inFlightBulkToggleKeys.delete(key);
+        }
+      }
     },
 
     onSuccess: (result, variables) => {
@@ -132,6 +148,13 @@ export function useBulkToggle() {
           queryClient,
           buildWorkspacePathRewritesDescriptor(result.path_rewrites, []),
         );
+        const patchedExplorerPages =
+          result.path_rewrites.length > 0
+            ? patchExplorerPagesForToggleRewrites(queryClient, result.path_rewrites)
+            : false;
+        if (patchedExplorerPages) {
+          markPatchedToggleRewritesHandled(variables.gameId, result.path_rewrites);
+        }
         void scheduleWorkspaceSwitchRefresh(queryClient, {
           gameId: variables.gameId,
           sourceEpoch:
@@ -141,6 +164,7 @@ export function useBulkToggle() {
           diskRevision: typeof result.disk_revision === 'number' ? result.disk_revision : null,
           affectedPaths: result.success,
           descriptor,
+          skipExplorerPages: patchedExplorerPages,
         }).catch((error: unknown) => {
           console.error('[BulkToggle] Background cache refresh failed:', error);
         });
@@ -277,6 +301,7 @@ export function useBulkFavorite() {
         queryClient,
         buildRuntimeMutationDescriptor('folderMetadataPreview'),
         'active',
+        { skipExplorerPages: true },
       );
     },
     onSuccess: async (result, variables, context) => {
@@ -329,6 +354,7 @@ export function useBulkFavorite() {
         queryClient,
         buildRuntimeMutationDescriptor('folderMetadataPreview'),
         'active',
+        { skipExplorerPages: true },
       );
     },
     onSettled: (_result, _error, _variables, context) => {

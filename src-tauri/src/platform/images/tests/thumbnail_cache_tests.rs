@@ -621,7 +621,10 @@ fn in_place_source_edit_busts_l2_filename_and_cleans_old_webp() {
 
     let second = ThumbnailCache::generate(&cache, &src).unwrap();
     assert!(second.exists());
-    assert_ne!(first, second, "in-place edit must produce a new cache-busted path");
+    assert_ne!(
+        first, second,
+        "in-place edit must produce a new cache-busted path"
+    );
     assert!(!first.exists(), "previous L2 .webp must be cleaned up");
 }
 
@@ -655,7 +658,63 @@ async fn concurrent_resolve_coalesces_singleflight_and_prune_enforces_limits() {
 
     let deleted = ThumbnailCache::prune_to_limits(&prune_dir, 250, 2).unwrap();
     assert_eq!(deleted, 1);
-    assert!(!prune_dir.join("a.webp").exists(), "oldest file must be evicted first");
+    assert!(
+        !prune_dir.join("a.webp").exists(),
+        "oldest file must be evicted first"
+    );
     assert!(prune_dir.join("b.webp").exists());
     assert!(prune_dir.join("c.webp").exists());
+}
+
+#[tokio::test]
+async fn sharded_age_prune_evicted_l2_cleanup_and_negative_cache_work() {
+    let temp = TempDir::new().unwrap();
+    let app_data = temp.path().join("app_data");
+    let cache = isolated_cache(&app_data);
+
+    // 1. Age-based pruning removes expired sharded `.webp` while keeping fresh ones.
+    let cache_dir = thumbnail_cache_dir(&app_data);
+    let shard = cache_dir.join("ab");
+    fs::create_dir_all(&shard).unwrap();
+    let expired_webp = shard.join("ab_expired.webp");
+    let fresh_webp = shard.join("ab_fresh.webp");
+    fs::write(&expired_webp, b"old").unwrap();
+    fs::write(&fresh_webp, b"new").unwrap();
+    let old_time = filetime::FileTime::from_unix_time(1_600_000_000, 0);
+    filetime::set_file_mtime(&expired_webp, old_time).unwrap();
+    let pruned = ThumbnailCache::clear_old_cache_for_app_data(&app_data, 30).unwrap();
+    assert_eq!(pruned, 1);
+    assert!(!expired_webp.exists());
+    assert!(fresh_webp.exists());
+
+    // 2. Evicting an L1 folder cleans up its unreferenced L2 .webp on disk.
+    let mod_dir = temp.path().join("OrphanMod");
+    fs::create_dir(&mod_dir).unwrap();
+    create_dummy_image(&mod_dir.join("preview.png"));
+    let generated_path = PathBuf::from(
+        ThumbnailCache::resolve_with_cache(cache.clone(), &mod_dir.to_string_lossy())
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+    assert!(generated_path.exists());
+    ThumbnailCache::invalidate_folder_with(&cache, &mod_dir.to_string_lossy());
+    assert!(!generated_path.exists());
+
+    // 3. Negative cache stores missing thumbnails briefly and invalidates cleanly.
+    let empty_dir = temp.path().join("EmptyMod");
+    fs::create_dir(&empty_dir).unwrap();
+    let empty_key = ThumbnailCache::identity_key(&empty_dir);
+    assert_eq!(
+        ThumbnailCache::resolve_with_cache(cache.clone(), &empty_dir.to_string_lossy())
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        ThumbnailCache::folder_l1_lookup(&cache, &empty_key),
+        Some(None)
+    );
+    ThumbnailCache::invalidate_folder_with(&cache, &empty_dir.to_string_lossy());
+    assert_eq!(ThumbnailCache::folder_l1_lookup(&cache, &empty_key), None);
 }

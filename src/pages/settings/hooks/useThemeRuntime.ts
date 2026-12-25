@@ -1,10 +1,12 @@
 import { useEffect } from 'react';
-import { useResolvedTheme } from '@/entities/settings';
+import { useResolvedTheme, useSettings } from '@/entities/settings';
+import { applyDisplayComfortToRoot } from '@/shared/lib/displayComfort';
 import { BUILTIN_THEMES } from '../../../shared/lib/themeOptions';
 
-/** Applies the resolved theme to the document. Mounted once, at the app shell. */
+/** Applies the resolved theme and display comfort preferences to the document. */
 export function useThemeRuntime() {
   const activeTheme = useResolvedTheme();
+  const { settings } = useSettings();
 
   useEffect(() => {
     // DaisyUI 5 Mechanism: Set data-theme attribute
@@ -19,4 +21,8 @@ export function useThemeRuntime() {
     // Add current theme class (Tailwind 4 uses this to activate @theme blocks)
     document.documentElement.classList.add(activeTheme);
   }, [activeTheme]);
+
+  useEffect(() => {
+    applyDisplayComfortToRoot(settings?.display_comfort);
+  }, [settings?.display_comfort]);
 }

@@ -3,15 +3,31 @@ import { render, screen, waitFor, fireEvent } from '../../../tests/testing/test-
 import MetadataSection from './MetadataSection';
 import { useState } from 'react';
 
+const getObjectMock = vi.fn().mockResolvedValue(null);
+const setModTargetSkinMock = vi.fn().mockResolvedValue(null);
+const getModQuickMetaCmdMock = vi.fn().mockResolvedValue({
+  personal_note: null,
+  nsfw_override: null,
+  is_safe: true,
+});
+const readModReadmeSnippetMock = vi.fn().mockResolvedValue(null);
+
+vi.mock('@/shared/api/tauri/bindings', () => ({
+  commands: {
+    getObject: (...args: unknown[]) => getObjectMock(...args),
+    setModTargetSkin: (...args: unknown[]) => setModTargetSkinMock(...args),
+    getModQuickMetaCmd: (...args: unknown[]) => getModQuickMetaCmdMock(...args),
+    readModReadmeSnippet: (...args: unknown[]) => readModReadmeSnippetMock(...args),
+  },
+}));
+
 describe('MetadataSection', () => {
   const defaultProps = {
     activePath: 'E:/Mods/TestMod',
     authorDraft: 'Author Name',
-    versionDraft: '1.0.0',
     descriptionDraft: 'Original Description',
     metadataDirty: false,
     onAuthorChange: vi.fn(),
-    onVersionChange: vi.fn(),
     onDescriptionChange: vi.fn(),
     onDiscard: vi.fn(),
   };
@@ -35,7 +51,7 @@ describe('MetadataSection', () => {
     await waitFor(() => {
       expect(screen.getByText('Original Description')).toBeInTheDocument();
       expect(screen.getByText('Author Name')).toBeInTheDocument();
-      expect(screen.getByText('v1.0.0')).toBeInTheDocument();
+      expect(screen.queryByText('v1.0.0')).not.toBeInTheDocument();
     });
   });
 
@@ -44,7 +60,7 @@ describe('MetadataSection', () => {
     const props = { ...defaultProps, metadataDirty: true };
     renderSection(props);
 
-    const editBtn = screen.getByTitle('Edit Metadata');
+    const editBtn = screen.getByTitle('Edit Info');
     fireEvent.click(editBtn);
 
     await waitFor(() => {
@@ -59,7 +75,7 @@ describe('MetadataSection', () => {
     const props = { ...defaultProps, onAuthorChange: onAuthorChangeMock };
     renderSection(props);
 
-    const editBtn = screen.getByTitle('Edit Metadata');
+    const editBtn = screen.getByTitle('Edit Info');
     fireEvent.click(editBtn);
 
     const authorInput = screen.getByDisplayValue('Author Name');
@@ -76,12 +92,91 @@ describe('MetadataSection', () => {
     fireEvent.doubleClick(screen.getByText('Original Description'));
 
     expect(screen.queryByLabelText('Author')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTitle('Edit Metadata'));
+    fireEvent.click(screen.getByTitle('Edit Info'));
     expect(screen.getByLabelText('Author')).toBeInTheDocument();
   });
 
   it('restores editing from the owner state when the section remounts', () => {
     renderSection(defaultProps, true);
     expect(screen.getByLabelText('Description')).toHaveValue('Original Description');
+  });
+
+  it('renders Default target skin option, auto badge, and edit-mode selector', async () => {
+    getObjectMock.mockResolvedValueOnce({
+      id: 'obj-amber',
+      custom_skins: JSON.stringify([{ name: '100% Outrider', aliases: ['Amber2'] }]),
+    });
+
+    renderSection(
+      {
+        ...defaultProps,
+        gameId: 'gimi',
+        modId: 'mod-1',
+        ownerObjectId: 'obj-amber',
+        targetSkin: '100% Outrider',
+        targetSkinSource: 'auto',
+      } as typeof defaultProps,
+      false,
+    );
+
+    expect(screen.queryByLabelText(/Target skin/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTitle('Edit Info'));
+    await waitFor(() => {
+      const editSelect = screen.getByRole('combobox', {
+        name: /Target skin/i,
+      }) as HTMLSelectElement;
+      expect(editSelect.value).toBe('100% Outrider');
+      expect(screen.getByRole('option', { name: 'Default' })).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: '100% Outrider' })).toBeInTheDocument();
+    });
+    expect(screen.getByText('Auto', { selector: '.badge' })).toBeInTheDocument();
+  });
+
+  it('renders a single Edit button and omits inline Translate button', () => {
+    render(
+      <MetadataSection
+        {...defaultProps}
+        modId="mod-1"
+        descriptionDraft="First desc"
+        isEditing={false}
+        onEditingChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByRole('button', { name: /Edit/i })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /Translate/i })).not.toBeInTheDocument();
+  });
+
+  it('hydrates nsfw override overlay dropdown from getModQuickMetaCmd without duplicate Note button', async () => {
+    getModQuickMetaCmdMock.mockResolvedValueOnce({
+      personal_note: 'Keep shader tweak',
+      nsfw_override: 'nsfw',
+      is_safe: false,
+    });
+    renderSection({ ...defaultProps, gameId: 'gimi' } as typeof defaultProps);
+
+    await waitFor(() => {
+      const safetySelect = screen.getByLabelText(/Safety/i) as HTMLSelectElement;
+      expect(safetySelect.value).toBe('nsfw');
+    });
+    expect(screen.queryByRole('button', { name: /^Note$/i })).not.toBeInTheDocument();
+  });
+
+  it('shows collapsible offline README fallback when description is empty', async () => {
+    readModReadmeSnippetMock.mockResolvedValueOnce('Toggle keys: F7 / F8');
+    renderSection({
+      ...defaultProps,
+      gameId: 'gimi',
+      descriptionDraft: '',
+    } as typeof defaultProps);
+
+    const toggleBtn = await screen.findByRole('button', { name: /README/i });
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Toggle keys: F7 / F8')).not.toBeInTheDocument();
+
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Toggle keys: F7 / F8')).toBeInTheDocument();
   });
 });

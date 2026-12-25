@@ -6,8 +6,8 @@
 //! silently, because "no conflicts" is a perfectly ordinary answer.
 
 use super::conflicts_for_enabled_paths;
-use crate::modules::games::domain::models::ItemStatus;
-use crate::modules::system::domain::mod_path::ModFolderPath;
+use crate::modules::games::api::domain::models::ItemStatus;
+use crate::modules::system::api::domain::mod_path::ModFolderPath;
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
@@ -266,7 +266,7 @@ fn shaderfixes_only_mods_are_included() {
     assert_eq!(conflicts.len(), 1);
     assert_eq!(
         conflicts[0].kind,
-        crate::modules::workspace::application::scanner::conflict::ConflictKind::ShaderReplacement
+        crate::modules::workspace::api::scanner::conflict::ConflictKind::ShaderReplacement
     );
 }
 
@@ -300,7 +300,7 @@ fn shader_replacement_inside_a_nested_disabled_folder_does_not_conflict() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn update_thumbnail_rejects_non_image_source_without_creating_a_file() {
-    use crate::modules::settings::application::config::{ConfigService, GameConfig};
+    use crate::modules::settings::api::config::{ConfigService, GameConfig};
     use crate::platform::fs::guard::validate_path;
 
     let temp = TempDir::new().unwrap();
@@ -316,16 +316,17 @@ async fn update_thumbnail_rejects_non_image_source_without_creating_a_file() {
     settings.games.push(GameConfig {
         id: "game-1".to_string(),
         name: "Test Game".to_string(),
-        game_type: crate::modules::games::domain::models::GameType::Gimi,
+        game_type: crate::modules::games::api::domain::models::GameType::Gimi,
         instance_path: temp.path().to_path_buf(),
         mod_path: mods_root,
         ready_to_move_path: None,
-        launch_mode: crate::modules::games::domain::models::LaunchMode::Standalone,
+        launch_mode: crate::modules::games::api::domain::models::LaunchMode::Standalone,
         game_exe: Some(temp.path().join("game.exe")),
         loader_exe: None,
         xxmi_launcher_exe: None,
         launch_args: None,
         warnings: Vec::new(),
+        pre_launch: None,
     });
     config.save_settings(settings).unwrap();
     let validated = validate_path(&config, "game-1", &mod_dir.to_string_lossy()).unwrap();
@@ -336,7 +337,7 @@ async fn update_thumbnail_rejects_non_image_source_without_creating_a_file() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn update_thumbnail_preserves_existing_mod_assets_and_uses_the_reserved_preview_name() {
-    use crate::modules::settings::application::config::{ConfigService, GameConfig};
+    use crate::modules::settings::api::config::{ConfigService, GameConfig};
     use crate::platform::fs::guard::validate_path;
 
     let temp = TempDir::new().unwrap();
@@ -356,16 +357,17 @@ async fn update_thumbnail_preserves_existing_mod_assets_and_uses_the_reserved_pr
     settings.games.push(GameConfig {
         id: "game-1".to_string(),
         name: "Test Game".to_string(),
-        game_type: crate::modules::games::domain::models::GameType::Gimi,
+        game_type: crate::modules::games::api::domain::models::GameType::Gimi,
         instance_path: temp.path().to_path_buf(),
         mod_path: mods_root,
         ready_to_move_path: None,
-        launch_mode: crate::modules::games::domain::models::LaunchMode::Standalone,
+        launch_mode: crate::modules::games::api::domain::models::LaunchMode::Standalone,
         game_exe: Some(temp.path().join("game.exe")),
         loader_exe: None,
         xxmi_launcher_exe: None,
         launch_args: None,
         warnings: Vec::new(),
+        pre_launch: None,
     });
     config.save_settings(settings).unwrap();
     let target = validate_path(&config, "game-1", &mod_dir.to_string_lossy()).unwrap();
@@ -386,12 +388,12 @@ async fn update_thumbnail_preserves_existing_mod_assets_and_uses_the_reserved_pr
     )
     .unwrap();
     assert!(
-        crate::modules::workspace::application::scanner::core::thumbnail::find_thumbnail(&mod_dir)
+        crate::modules::workspace::api::scanner::core::thumbnail::find_thumbnail(&mod_dir)
             .is_none()
     );
     super::update_mod_thumbnail(&target, &source.to_string_lossy()).unwrap();
     assert_eq!(
-        crate::modules::workspace::application::scanner::core::thumbnail::find_thumbnail(&mod_dir),
+        crate::modules::workspace::api::scanner::core::thumbnail::find_thumbnail(&mod_dir),
         Some(mod_dir.join("preview_custom.png"))
     );
     assert_eq!(fs::read(&existing_asset).unwrap(), b"original mod asset");
@@ -399,7 +401,7 @@ async fn update_thumbnail_preserves_existing_mod_assets_and_uses_the_reserved_pr
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn update_thumbnail_rejects_an_oversized_source_before_decode() {
-    use crate::modules::settings::application::config::{ConfigService, GameConfig};
+    use crate::modules::settings::api::config::{ConfigService, GameConfig};
     use crate::platform::fs::guard::validate_path;
 
     let temp = TempDir::new().unwrap();
@@ -415,16 +417,17 @@ async fn update_thumbnail_rejects_an_oversized_source_before_decode() {
     settings.games.push(GameConfig {
         id: "game-1".to_string(),
         name: "Test Game".to_string(),
-        game_type: crate::modules::games::domain::models::GameType::Gimi,
+        game_type: crate::modules::games::api::domain::models::GameType::Gimi,
         instance_path: temp.path().to_path_buf(),
         mod_path: mods_root,
         ready_to_move_path: None,
-        launch_mode: crate::modules::games::domain::models::LaunchMode::Standalone,
+        launch_mode: crate::modules::games::api::domain::models::LaunchMode::Standalone,
         game_exe: Some(temp.path().join("game.exe")),
         loader_exe: None,
         xxmi_launcher_exe: None,
         launch_args: None,
         warnings: Vec::new(),
+        pre_launch: None,
     });
     config.save_settings(settings).unwrap();
     let target = validate_path(&config, "game-1", &mod_dir.to_string_lossy()).unwrap();

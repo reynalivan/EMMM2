@@ -1,5 +1,5 @@
 use super::*;
-use crate::modules::games::adapters::sqlite::game::{upsert_game, GameRow};
+use crate::modules::games::api::sqlite::game::{upsert_game, GameRow};
 use sqlx::SqlitePool;
 
 async fn setup_pool() -> SqlitePool {
@@ -15,7 +15,7 @@ async fn test_whitelist_pairs() {
     let game = GameRow {
         id: "g1".into(),
         name: "Game 1".into(),
-        game_type: crate::modules::games::domain::models::GameType::Gimi,
+        game_type: crate::modules::games::api::domain::models::GameType::Gimi,
         path: "C:\\Game1".into(),
         mods_path: Some("C:\\Mods".into()),
         ready_to_move_path: None,
@@ -25,6 +25,7 @@ async fn test_whitelist_pairs() {
         launch_mode: "standalone".into(),
         xxmi_launcher_exe: None,
         launch_args: None,
+        pre_launch_json: None,
     };
     upsert_game(&pool, &game).await.unwrap();
 
@@ -37,7 +38,7 @@ async fn test_whitelist_pairs() {
             object_id: None,
             actual_name: "A",
             folder_path: "/A",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: None,
             mods_path: Some("C:\\Mods"),
@@ -54,7 +55,7 @@ async fn test_whitelist_pairs() {
             object_id: None,
             actual_name: "B",
             folder_path: "/B",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: None,
             mods_path: Some("C:\\Mods"),
@@ -89,7 +90,7 @@ async fn test_update_group_status() {
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/",
             mods_path: Some("/Mods"),
         },
@@ -113,7 +114,7 @@ async fn test_update_group_status() {
             object_id: None,
             actual_name: "R1",
             folder_path: "/root1",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: None,
             mods_path: Some("/Mods"),
@@ -156,7 +157,7 @@ async fn completed_report_round_trips_per_game() {
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/game",
             mods_path: Some("/game/Mods"),
         },
@@ -173,7 +174,7 @@ async fn completed_report_round_trips_per_game() {
                 object_id: None,
                 actual_name: name,
                 folder_path: path,
-                status: crate::modules::games::domain::models::ItemStatus::Enabled,
+                status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
                 is_safe: true,
                 object_type: None,
                 mods_path: Some("/game/Mods"),

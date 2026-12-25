@@ -8,6 +8,15 @@ const UNICODE_KEY_VERSION_KEY: &str = "unicode_key_version";
 const UNICODE_KEY_VERSION: &str = "1";
 
 pub async fn ensure_unicode_keys(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    // Fast read-only check avoids taking a write lock (BEGIN IMMEDIATE) on every boot.
+    if settings::get_setting(pool, UNICODE_KEY_VERSION_KEY)
+        .await?
+        .as_deref()
+        == Some(UNICODE_KEY_VERSION)
+    {
+        return Ok(());
+    }
+
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let current = settings::get_setting(&mut *tx, UNICODE_KEY_VERSION_KEY).await?;
     if current.as_deref() == Some(UNICODE_KEY_VERSION) {
@@ -129,7 +138,7 @@ mod tests {
             .await
             .expect("migrated schema");
         sqlx::query("INSERT INTO games (id, name, game_type, path, mods_path) VALUES ('game', 'Game', ?, 'C:/Game', 'C:/Game/Mods')")
-            .bind(crate::modules::games::domain::models::GameType::Gimi as i64)
+            .bind(crate::modules::games::api::domain::models::GameType::Gimi as i64)
             .execute(&pool).await.expect("game fixture");
         sqlx::query("INSERT INTO objects (id, game_id, name, folder_path, object_type, name_key, folder_path_key) VALUES ('object', 'game', 'Object', 'Object', 'Character', 'legacy-name', 'legacy-object')")
             .execute(&pool).await.expect("object fixture");
@@ -247,6 +256,8 @@ mod tests {
                 .expect("write count");
             assert_eq!(after_skip, after, "reopened startup must not rewrite rows");
         }
-        println!("5,000-mod startup backfill: missing_marker_us={missing_marker_us:?} durable_marker_us={durable_marker_us:?}");
+        println!(
+            "5,000-mod startup backfill: missing_marker_us={missing_marker_us:?} durable_marker_us={durable_marker_us:?}"
+        );
     }
 }

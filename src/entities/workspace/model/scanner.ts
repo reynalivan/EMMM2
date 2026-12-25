@@ -3,6 +3,12 @@ export type {
   BulkResult,
   ConflictInfo,
   DeleteModResult,
+  DupFileDiffStatus,
+  DupGroupInspection,
+  DupInspectedFileDiff,
+  DupInspectedMember,
+  DupInternalAssetGroup,
+  DupMemberContext,
   DupScanEvent,
   DupScanGroup,
   DupScanMember,
@@ -32,4 +38,8 @@ export type DuplicateInfo = {
  * UI-only vocabulary for the duplicate report: the user picks per GROUP, while
  * the Rust wire contract is per PAIR. `buildResolutionRequests` translates.
  */
-export type DuplicateSelection = { type: 'Keep'; targetPath: string } | { type: 'Ignore' } | null;
+export type DuplicateSelection =
+  | { type: 'Keep'; targetPath: string }
+  | { type: 'Hardlink'; targetPath: string }
+  | { type: 'Ignore' }
+  | null;

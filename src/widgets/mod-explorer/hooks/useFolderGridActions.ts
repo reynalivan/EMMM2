@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { join } from '@tauri-apps/api/path';
 import { useQueryClient } from '@tanstack/react-query';
 import { commands } from '../../../shared/api/tauri/bindings';
+import { useAppStore } from '@/app/store';
 import { useActiveGame } from '@/entities/game';
 import { toast } from '@/shared/ui/toast';
 import { useSharedModActions } from '@/features/mod-runtime';
@@ -116,17 +117,24 @@ export function useFolderGridActions({
       }
 
       setIsCreatingFolder(true);
+      const targetGameId = createFolderTarget.gameId;
+      const startedActiveGameId = useAppStore.getState().activeGameId;
+      const gameUnchanged = () => {
+        const current = useAppStore.getState().activeGameId;
+        return current === targetGameId || (current === null && startedActiveGameId === null);
+      };
       try {
-        await commands.createModFolder(
-          createFolderTarget.parentPath,
-          folderName,
-          createFolderTarget.gameId,
-        );
+        await commands.createModFolder(createFolderTarget.parentPath, folderName, targetGameId);
+        if (!gameUnchanged()) {
+          return;
+        }
         clearGridSelection();
         await applyRuntimeMutationResult(queryClient, 'workspaceStructure');
         toast.success(`Created folder "${folderName}"`);
       } catch (error) {
-        toast.error(`Could not create folder: ${formatAppError(error)}`);
+        if (gameUnchanged()) {
+          toast.error(`Could not create folder: ${formatAppError(error)}`);
+        }
         throw error;
       } finally {
         setIsCreatingFolder(false);

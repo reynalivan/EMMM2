@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use crate::modules::catalog::adapters::sqlite::object::ReconcileObjectRow;
-use crate::modules::library::adapters::sqlite::mods::ReconcileModRow;
-use crate::modules::system::adapters::sqlite::utils::stable_ids::generate_stable_id_from_key;
-use crate::modules::workspace::application::scanner::watcher::ModWatchEvent;
+use crate::modules::catalog::api::sqlite::object::ReconcileObjectRow;
+use crate::modules::library::api::sqlite::mods::ReconcileModRow;
+use crate::modules::system::api::sqlite::utils::stable_ids::generate_stable_id_from_key;
+use crate::modules::workspace::api::scanner::watcher::ModWatchEvent;
 
 use super::disk_snapshot::DiskProjection;
 use super::types::{RenameConfirmationGroup, RenameConfirmationKind, RenameConfirmationReason};
@@ -546,24 +546,33 @@ fn validate_explicit_resolutions(
                 "Confirmed rename requires both the previous and current path".to_string(),
             ));
         };
-        let from = std::path::Path::new(from)
-            .strip_prefix(mods_path)
-            .unwrap_or_else(|_| std::path::Path::new(from))
+        let norm_mods_root = crate::shared::path_key::physical_namespace_path(mods_path)
+            .unwrap_or_else(|_| mods_path.to_path_buf());
+        let norm_from =
+            crate::shared::path_key::physical_namespace_path(std::path::Path::new(from))
+                .unwrap_or_else(|_| std::path::PathBuf::from(from));
+        let norm_to = crate::shared::path_key::physical_namespace_path(std::path::Path::new(to))
+            .unwrap_or_else(|_| std::path::PathBuf::from(to));
+        let from = norm_from
+            .strip_prefix(&norm_mods_root)
+            .or_else(|_| std::path::Path::new(from).strip_prefix(mods_path))
+            .unwrap_or(norm_from.as_path())
             .to_string_lossy()
-            .to_string();
-        let to = std::path::Path::new(to)
-            .strip_prefix(mods_path)
-            .unwrap_or_else(|_| std::path::Path::new(to))
+            .replace('\\', "/");
+        let to = norm_to
+            .strip_prefix(&norm_mods_root)
+            .or_else(|_| std::path::Path::new(to).strip_prefix(mods_path))
+            .unwrap_or(norm_to.as_path())
             .to_string_lossy()
-            .to_string();
+            .replace('\\', "/");
         if !group
             .previous_paths
             .iter()
-            .any(|path| path.eq_ignore_ascii_case(&from))
+            .any(|path| path.replace('\\', "/").eq_ignore_ascii_case(&from))
             || !group
                 .current_paths
                 .iter()
-                .any(|path| path.eq_ignore_ascii_case(&to))
+                .any(|path| path.replace('\\', "/").eq_ignore_ascii_case(&to))
         {
             return Err(crate::shared::errors::AppError::Validation(
                 "Confirmed rename paths are not part of the current report".to_string(),
@@ -604,15 +613,14 @@ pub(crate) async fn detect_rename_confirmations(
             .iter()
             .map(|root| crate::shared::path_key::folder_path_key(root, Some(&mods_root)))
             .collect::<Vec<_>>();
-        let objects =
-            crate::modules::catalog::adapters::sqlite::object::get_rows_for_reconcile_scope(
-                &mut conn,
-                game_id,
-                root_keys,
-                &object_identities,
-            )
-            .await?;
-        let mods = crate::modules::library::adapters::sqlite::mods::get_rows_for_reconcile_scope(
+        let objects = crate::modules::catalog::api::sqlite::object::get_rows_for_reconcile_scope(
+            &mut conn,
+            game_id,
+            root_keys,
+            &object_identities,
+        )
+        .await?;
+        let mods = crate::modules::library::api::sqlite::mods::get_rows_for_reconcile_scope(
             &mut conn,
             game_id,
             &mod_root_path_keys,
@@ -621,14 +629,13 @@ pub(crate) async fn detect_rename_confirmations(
         .await?;
         (objects, mods)
     } else {
-        let objects = crate::modules::catalog::adapters::sqlite::object::get_rows_for_reconcile(
+        let objects = crate::modules::catalog::api::sqlite::object::get_rows_for_reconcile(
             &mut conn, game_id,
         )
         .await?;
-        let mods = crate::modules::library::adapters::sqlite::mods::get_rows_for_reconcile(
-            &mut conn, game_id,
-        )
-        .await?;
+        let mods =
+            crate::modules::library::api::sqlite::mods::get_rows_for_reconcile(&mut conn, game_id)
+                .await?;
         (objects, mods)
     };
     drop(conn);
@@ -645,12 +652,7 @@ pub(crate) async fn detect_rename_confirmations(
             &filtered_mods,
         )
     } else {
-        detect_rename_confirmations_with_protection_from_rows(
-            game_id,
-            projection,
-            &objects,
-            &mods,
-        )
+        detect_rename_confirmations_with_protection_from_rows(game_id, projection, &objects, &mods)
     };
     if validate_explicit_resolutions(&detection.groups, mods_path, watcher_events)? {
         detection.groups.clear();
@@ -664,7 +666,7 @@ pub(crate) async fn detect_rename_confirmations(
 mod tests {
     use std::path::PathBuf;
 
-    use crate::modules::games::domain::models::ItemStatus;
+    use crate::modules::games::api::domain::models::ItemStatus;
     use crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::{
         DiskModEntry, DiskObjectEntry,
     };

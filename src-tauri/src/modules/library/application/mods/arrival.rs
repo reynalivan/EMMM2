@@ -40,7 +40,39 @@ pub fn land_disabled(extracted: &Path, target_root: &Path) -> Result<PathBuf, Ap
     Ok(dest)
 }
 
+/// Split a trailing numeric collision suffix like `" (2)"` or `"（3）"` (1..=3 digits)
+/// so repeated collisions increment instead of nesting `"Name (2) (2)"`.
+fn split_numeric_suffix(name: &str) -> (&str, Option<u32>) {
+    let trimmed = name.trim_end();
+    let Some((without_close, close_len)) = trimmed
+        .strip_suffix(')')
+        .map(|s| (s, 1))
+        .or_else(|| trimmed.strip_suffix('）').map(|s| (s, '）'.len_utf8())))
+    else {
+        return (name, None);
+    };
+    let _ = close_len;
+    let open_pos = without_close.rfind(['(', '（']).filter(|&idx| idx > 0);
+    let Some(idx) = open_pos else {
+        return (name, None);
+    };
+    let open_char = without_close[idx..].chars().next().unwrap_or('(');
+    let digits = &without_close[idx + open_char.len_utf8()..];
+    if digits.is_empty() || digits.len() > 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return (name, None);
+    }
+    let Ok(num) = digits.parse::<u32>() else {
+        return (name, None);
+    };
+    let stem = without_close[..idx].trim_end();
+    if stem.is_empty() {
+        return (name, None);
+    }
+    (stem, Some(num))
+}
+
 /// The first free name at `dest`, suffixing " (2)", " (3)" … as needed.
+/// If `dest` already ends with `(n)` or `（n）`, continues from `n + 1` instead of nesting.
 pub fn unique_destination(dest: PathBuf) -> PathBuf {
     if !dest.exists() {
         return dest;
@@ -50,9 +82,11 @@ pub fn unique_destination(dest: PathBuf) -> PathBuf {
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "mod".to_string());
     let parent = dest.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let (stem, existing_num) = split_numeric_suffix(&base);
+    let start = existing_num.map_or(2, |n| n.saturating_add(1));
 
-    for n in 2u32.. {
-        let candidate = parent.join(format!("{base} ({n})"));
+    for n in start.. {
+        let candidate = parent.join(format!("{stem} ({n})"));
         if !candidate.exists() {
             return candidate;
         }
@@ -101,6 +135,32 @@ mod tests {
         assert_eq!(
             landed.file_name().unwrap().to_string_lossy(),
             format!("{}Boots (2)", crate::DISABLED_PREFIX)
+        );
+    }
+
+    #[test]
+    fn existing_numeric_suffix_increments_without_nesting() {
+        let tmp = TempDir::new().expect("tempdir");
+        let root = tmp.path();
+
+        let existing_ascii = root.join("Dress (2)");
+        std::fs::create_dir(&existing_ascii).expect("create");
+        assert_eq!(
+            unique_destination(existing_ascii)
+                .file_name()
+                .unwrap()
+                .to_string_lossy(),
+            "Dress (3)"
+        );
+
+        let existing_fullwidth = root.join("Dress （2）");
+        std::fs::create_dir(&existing_fullwidth).expect("create");
+        assert_eq!(
+            unique_destination(existing_fullwidth)
+                .file_name()
+                .unwrap()
+                .to_string_lossy(),
+            "Dress (3)"
         );
     }
 }

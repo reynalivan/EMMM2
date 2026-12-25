@@ -525,24 +525,24 @@ async fn open_in_explorer_rejects_file_targets_inside_mods_root() {
 
     let pool = crate::test_utils::init_test_db().await.pool;
     let config =
-        crate::modules::settings::application::config::ConfigService::new_for_test_async(pool)
-            .await;
+        crate::modules::settings::api::config::ConfigService::new_for_test_async(pool).await;
     let mut settings = config.get_settings();
     settings
         .games
-        .push(crate::modules::settings::application::config::GameConfig {
+        .push(crate::modules::settings::api::config::GameConfig {
             id: "game-1".to_string(),
             name: "Test Game".to_string(),
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             instance_path: tmp.path().to_path_buf(),
             mod_path: mods_root,
             ready_to_move_path: None,
-            launch_mode: crate::modules::games::domain::models::LaunchMode::Standalone,
+            launch_mode: crate::modules::games::api::domain::models::LaunchMode::Standalone,
             game_exe: Some(tmp.path().join("game.exe")),
             loader_exe: None,
             xxmi_launcher_exe: None,
             launch_args: None,
             warnings: Vec::new(),
+            pre_launch: None,
         });
     config.save_settings(settings).unwrap();
 

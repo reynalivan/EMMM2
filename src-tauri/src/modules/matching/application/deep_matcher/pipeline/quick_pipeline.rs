@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::modules::workspace::application::scanner::core::walker::{FolderContent, ModCandidate};
+use crate::modules::workspace::api::scanner::core::walker::{FolderContent, ModCandidate};
 
 use crate::modules::matching::application::deep_matcher::analysis::ai_rerank::maybe_apply_ai_rerank;
 use crate::modules::matching::application::deep_matcher::analysis::content::PreparedTokenFilters;
@@ -98,6 +98,13 @@ pub fn match_folder_quick_cached(
         return accepted;
     }
 
+    crate::modules::matching::application::deep_matcher::pipeline::full_pipeline::scoring_stages::apply_learned_hash_stage(
+        db,
+        &signals.ini_hashes,
+        cache.learned_hashes(),
+        &mut states,
+    );
+
     crate::modules::matching::application::deep_matcher::pipeline::stages::apply_alias_stage(
         db,
         &observed_buckets.folder_tokens,
@@ -125,6 +132,15 @@ pub fn match_folder_quick_cached(
     // ★ F3B: SubstringName Pass B — INI-derived strings
     name_rescue::apply_substring_name_pass_b(db, &signals, &mut states);
     if let Some(accepted) = stage.accept(&states, T_DEEP_QUICK, M_DEEP_QUICK, Confidence::High) {
+        return accepted;
+    }
+
+    crate::modules::matching::application::deep_matcher::pipeline::stages::apply_entry_alias_stage(
+        db,
+        &observed_buckets.folder_tokens,
+        &mut states,
+    );
+    if let Some(accepted) = stage.accept(&states, T_ALIAS_QUICK, M_ALIAS_QUICK, Confidence::High) {
         return accepted;
     }
 

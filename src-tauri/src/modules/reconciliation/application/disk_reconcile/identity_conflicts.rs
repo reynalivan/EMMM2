@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::modules::system::adapters::sqlite::utils::stable_ids::generate_stable_id_from_key;
-use crate::modules::workspace::domain::normalizer::{is_disabled_folder, normalize_display_name};
+use crate::modules::system::api::sqlite::utils::stable_ids::generate_stable_id_from_key;
+use crate::modules::workspace::api::domain::normalizer::{
+    is_disabled_folder, normalize_display_name,
+};
 
-use super::disk_snapshot::{DiskIdentityCensus, DiskProjection};
+use super::disk_snapshot::DiskIdentityCensus;
 use super::types::{FolderNameConflictCandidate, FolderNameConflictGroup};
 
 /// A name conflict is actionable only when both folders are siblings. The
@@ -42,63 +44,6 @@ fn path_is_enabled(path: &Path) -> bool {
             .to_str()
             .is_some_and(is_disabled_folder)
     })
-}
-
-pub fn detect_folder_name_conflicts(
-    game_id: &str,
-    projection: &DiskProjection,
-) -> Vec<FolderNameConflictGroup> {
-    let mut by_identity = BTreeMap::<String, Vec<FolderNameConflictCandidate>>::new();
-
-    for disk_object in &projection.objects {
-        let Some(identity) = folder_conflict_identity(&disk_object.folder_path) else {
-            continue;
-        };
-        by_identity
-            .entry(identity)
-            .or_default()
-            .push(FolderNameConflictCandidate {
-                path: disk_object.absolute_path.to_string_lossy().to_string(),
-                folder_name: disk_object.folder_path.clone(),
-                base_name: disk_object.name.clone(),
-                is_enabled: !disk_object.is_disabled,
-            });
-    }
-
-    for disk_mod in &projection.mods {
-        let Some(identity) = folder_conflict_identity(&disk_mod.folder_path) else {
-            continue;
-        };
-        by_identity
-            .entry(identity)
-            .or_default()
-            .push(FolderNameConflictCandidate {
-                path: disk_mod.absolute_path.to_string_lossy().to_string(),
-                folder_name: disk_mod.raw_name.clone(),
-                base_name: normalize_display_name(&disk_mod.raw_name).into_owned(),
-                is_enabled: path_is_enabled(&disk_mod.absolute_path),
-            });
-    }
-
-    by_identity
-        .into_iter()
-        .filter_map(|(identity, mut candidates)| {
-            if candidates.len() < 2 {
-                return None;
-            }
-            candidates.sort_by_key(|candidate| candidate.path.to_ascii_lowercase());
-            let display_name = candidates
-                .first()
-                .map(|candidate| candidate.base_name.clone())
-                .unwrap_or_default();
-            Some(FolderNameConflictGroup {
-                group_id: generate_stable_id_from_key(game_id, &identity),
-                identity,
-                display_name,
-                candidates,
-            })
-        })
-        .collect()
 }
 
 /// The census is intentionally metadata-free. Its normalized path identities

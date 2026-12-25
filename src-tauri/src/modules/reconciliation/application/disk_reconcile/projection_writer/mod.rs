@@ -13,7 +13,9 @@ mod prune;
 mod state;
 mod write;
 
-pub(crate) use mods::observe_metadata_batch;
+pub(crate) use mods::{
+    apply_pending_skin_inference_after_commit, observe_metadata_batch_cancellable_cached,
+};
 pub(crate) use write::*;
 
 #[cfg(test)]

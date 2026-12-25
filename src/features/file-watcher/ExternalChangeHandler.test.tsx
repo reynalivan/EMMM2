@@ -1,6 +1,6 @@
 import { act, render, waitFor } from '@testing-library/react';
 import { listen } from '@tauri-apps/api/event';
-import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { commands, type DiskReconcileResult } from '../../shared/api/tauri/bindings';
 import { useAppStore } from '@/app/store';
@@ -129,7 +129,6 @@ describe('ExternalChangeHandler integration', () => {
   it('refreshes left object list, right folder grid, and preview from a watcher reconcile event', async () => {
     const queryClient = createQueryClient();
     const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries');
-    (useQueryClient as unknown as ReturnType<typeof vi.fn>).mockReturnValue(queryClient);
 
     render(
       <QueryClientProvider client={queryClient}>

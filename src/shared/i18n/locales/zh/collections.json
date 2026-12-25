@@ -25,21 +25,32 @@
       "actions": "操作"
     },
     "item": {
-      "current_runtime": "Current changes",
-      "unsaved": "Unsaved changes",
-      "modified": "Modified",
-      "matches_runtime": "Matches current runtime",
-      "save_changes": "Save changes",
       "active": "活动",
       "undo": "撤销",
       "rename": "重命名",
       "apply": "应用",
       "delete": "删除收藏集",
-      "mod_count": "{{count}} 个 Mod"
+      "mod_count": "{{count}} 个 Mod",
+      "current_runtime": "当前更改",
+      "unsaved": "未保存的更改",
+      "modified": "Modified",
+      "modified_from": "已偏离 {{name}}",
+      "matches_runtime": "与当前状态一致",
+      "save_changes": "保存更改",
+      "shortcut_hint": "预设快捷键：{{key}}",
+      "set_shortcut": "设置快捷键",
+      "reset_modified": "重置",
+      "reset_modified_hint": "将当前启用的模组恢复到此已保存的合集"
     },
     "load_failed": "加载合集失败",
     "active_filtered": "当前加载项不在此安全筛选范围内。",
-    "show_active": "显示活动项"
+    "show_active": "显示活动项",
+    "modal": {
+      "delete_title": "删除合集",
+      "delete_confirm": "确定要删除“{{name}}”吗？此操作无法撤销。"
+    },
+    "empty_all": "未找到合集",
+    "empty_all_desc": "点击右上角的“保存当前状态”创建您的第一个合集。"
   },
   "last_changes": {
     "title": "最近更改",
@@ -51,7 +62,18 @@
     "cleared": "已清除最近更改",
     "remove_missing_confirm": "从此合集中移除 {{count}} 个缺失的模组吗？"
   },
+  "compare": {
+    "title": "与合集对比",
+    "short": "对比",
+    "no_peers": "请先创建另一个合集以进行对比。",
+    "select_label": "目标合集",
+    "run": "对比",
+    "identical": "两个合集包含完全相同的模组。",
+    "added": "+{{count}} 仅在目标中",
+    "removed": "-{{count}} 仅在当前中"
+  },
   "preview": {
+    "locked_update_hint": "保存更改前请先解锁此合集。",
     "title": "收藏集预览",
     "no_selection": "选择一个收藏集以查看其内容。",
     "empty": "此收藏集为空。",
@@ -59,9 +81,81 @@
       "mods": "Mod",
       "objects": "角色",
       "variants": "变体"
-    }
+    },
+    "sync_ini_preferences": "记住变体选择",
+    "lock_collection": "锁定",
+    "export_modpack": "导出模组包",
+    "export_short": "导出",
+    "unlock_collection": "解锁",
+    "locked_badge": "已锁定",
+    "locked_hint": "只读收藏集：编辑、替换或删除前请先解锁",
+    "replace_missing": "替换",
+    "replace_missing_title": "替换缺失模组",
+    "replace_missing_desc": "选择一个已安装的模组来替换此收藏集中的“{{name}}”。",
+    "replace_missing_select": "替换模组",
+    "replace_missing_submit": "替换成员",
+    "replace_missing_empty": "没有可用于替换的已安装模组。",
+    "toast_locked": "收藏集已锁定（只读）",
+    "toast_unlocked": "收藏集已解锁",
+    "toast_replaced_member": "已替换收藏集中的缺失模组",
+    "sync_ini_preferences_hint": "随此预设一同保存和恢复各模组的 d3dx_user.ini 变体设置",
+    "ini_keys_menu": "变体与按键",
+    "swaplock_policy_label": "应用时自动 SwapLock",
+    "swaplock_modes": {
+      "inherit": "保持当前状态",
+      "lock_gameplay": "锁定游戏按键",
+      "lock_all": "锁定全部模组按键",
+      "unlocked": "解锁预设按键"
+    },
+    "save_active_looks": "保存激活外观 (收藏集)",
+    "swaplock_guard": "SwapLock 按键锁 (收藏集)"
+  },
+  "export_modal": {
+    "title": "导出模组包 ({{count}})",
+    "pack_name": "模组包名称",
+    "format": "格式",
+    "format_zip": "ZIP 压缩包",
+    "format_folder": "纯净文件夹",
+    "destination": "目标文件夹",
+    "destination_placeholder": "选择 Mods 目录外的导出文件夹…",
+    "browse": "浏览…",
+    "organize_by_object": "按对象分类",
+    "strip_internal": "移除内部文件",
+    "force_enabled_names": "以启用名称导出",
+    "include_unsafe": "包含不安全模组",
+    "ready_summary": "就绪：{{count}} 个模组 · {{size}}",
+    "skipped_summary": "已跳过：{{missing}} 个缺失 · {{unsafe}} 个不安全",
+    "exported_summary": "已导出 {{count}} 个模组（{{size}}）",
+    "open_output": "打开输出位置",
+    "copy_share_code": "复制分享码",
+    "share_code_copied": "已复制分享码",
+    "share_code_failed": "复制分享码失败",
+    "preview": "预览",
+    "cancel_export": "取消导出",
+    "exporting": "正在导出…",
+    "export": "导出",
+    "exported_toast": "已导出 {{count}} 个模组"
+  },
+  "share_import": {
+    "import_btn": "导入分享码",
+    "title": "导入模组列表",
+    "desc": "粘贴来自集合页面的分享码以预览并打开其中的模组。",
+    "placeholder": "在此粘贴分享码...",
+    "paste": "粘贴",
+    "reset": "清除",
+    "decoded_summary": "{{game}} 的 {{count}} 个模组",
+    "load_remaining": "加载信息 ({{count}})",
+    "loading_info": "正在加载模组信息...",
+    "installed": "已安装",
+    "unavailable": "不可用",
+    "open_in_discover": "查看",
+    "install_missing": "安装缺失项 ({{count}})",
+    "decoding": "加载中…",
+    "decode": "预览模组",
+    "game_mismatch": "此分享码适用于 “{{codeGame}}”，与当前游戏（{{activeGame}}）不匹配。"
   },
   "apply": {
+    "swaplock_policy_notice": "应用时 SwapLock 自动策略：{{mode}}",
     "title_loading": "应用收藏集: ...",
     "title": "应用收藏集: {{name}}",
     "desc": "您即将切换活动的加载项。在继续之前，请查看目标状态。",
@@ -75,7 +169,10 @@
       "anyway_q": "您是否仍要应用此收藏集？",
       "back": "返回预览",
       "confirm": "仍然应用（跳过缺失项）",
-      "applying": "正在应用..."
+      "applying": "正在应用...",
+      "cold_found_title": "在冷存储在库中找到 {{count}} 个缺失 Mod",
+      "cold_found_desc": "这些 Mod 已被压缩归档以节省磁盘空间。可自动恢复并继续应用此收藏集。",
+      "cold_restore_apply": "恢复 {{count}} 个归档 Mod 并应用"
     },
     "panels": {
       "before": "当前活动（之前）",
@@ -105,30 +202,59 @@
       "cancel": "取消",
       "confirm": "确认应用",
       "loading": "正在加载预览..."
+    },
+    "summary": {
+      "mods": "活跃根目录",
+      "objects_on": "已启用对象",
+      "enabled": "已启用",
+      "disabled": "已禁用"
+    },
+    "success": {
+      "title": "合集已应用",
+      "desc": "合集运行时已刷新。",
+      "runtime": "运行时快照"
+    },
+    "partial": {
+      "title": "已应用可用文件",
+      "desc": "部分保存的文件已缺失。在您更新原合集之前，当前状态为未保存。",
+      "keep_unsaved": "保持未保存",
+      "update_original": "更新原合集"
     }
   },
   "save": {
+    "save_active_looks_opt": "将当前游戏内外观永久保存到模组 INI 默认值",
     "title": "保存为新收藏集",
     "desc": "由于当前 Mod 加载项创建一个新的收藏集。",
     "label": "收藏集名称",
     "placeholder": "例如：深渊挑战 1",
-    "error": {
-      "empty": "请输入收藏集名称。",
-      "failed": "保存收藏集失败：{{error}}"
-    },
     "actions": {
       "cancel": "取消",
       "save": "保存收藏集",
       "saving": "正在保存..."
     },
-    "default_name": "预设 {{date}}"
+    "default_name": "预设 {{date}}",
+    "snapshot_title": "将快照保存为新合集",
+    "snapshot_desc": "从所选的已保存快照创建一个新的命名合集。",
+    "save_active_looks_failed": "合集已保存，但当前外观保存失败：{{error}}"
+  },
+  "shortcut": {
+    "title": "合集快捷键",
+    "desc_prefix": "分配一个全局热键，以便在游戏中应用",
+    "desc_suffix": "。"
   },
   "recovery": {
     "title": "检测到中断的任务",
     "desc": "EMMM 检测到之前的关键操作（例如应用收藏集或切换安全模式）在完成前被中断。",
+    "close_backdrop": "关闭背景遮罩",
+    "close_lower": "关闭",
     "pending": "待处理任务 ({{count}})",
     "important": "重要",
     "warning": "清除这些任务将允许您再次访问应用。您应该手动重试中断的收藏集应用或模式切换，以确保您的游戏文件处于正确状态。",
+    "labels": {
+      "id": "ID：",
+      "type": "类型：",
+      "target": "目标："
+    },
     "actions": {
       "ignore": "忽略任务",
       "ignoring": "正在忽略...",
@@ -144,11 +270,6 @@
       "rollback_failed": "回滚失败：{{error}}",
       "resumed": "中断的操作已成功恢复并完成。",
       "resume_failed": "恢复失败：{{error}}"
-    },
-    "labels": {
-      "id": "ID：",
-      "type": "类型：",
-      "target": "目标："
     }
   },
   "randomizer": {
@@ -188,10 +309,14 @@
     "review_totals": "启用 {{enable}}，禁用 {{disable}}，保留 {{keep}} 项不变。",
     "review_replace": "替换为 {{name}}（禁用 {{count}}）",
     "review_add": "添加 {{name}}",
+    "include_vanilla": "允许随机到原版（无 Mod）",
+    "vanilla_name": "原版（禁用活动 Mod）",
+    "review_vanilla": "重置为原版（禁用 {{count}}）",
     "warning_unsafe": "不安全 Mod：{{names}}",
     "warning_conflicts": "有 {{count}} 个运行时冲突需要检查。",
     "warning_acknowledge": "我了解这些警告。",
-    "confirm_apply": "确认并应用 ({{count}})"
+    "confirm_apply": "确认并应用 ({{count}})",
+    "keep_current_object_hint": "保留皮肤槽位时，重新抽取也会排除该对象的全部槽位。"
   },
   "toast": {
     "created": "已创建收藏集：{{name}}",
@@ -218,5 +343,8 @@
       "flat_mod_root": "平铺模组根目录",
       "container_folder": "容器文件夹"
     }
+  },
+  "actions": {
+    "save_current": "保存"
   }
 }

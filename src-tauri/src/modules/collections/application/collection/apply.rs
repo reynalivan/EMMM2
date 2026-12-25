@@ -1,31 +1,55 @@
 //! Entry point that hands an apply request to the apply pipeline.
 
 use crate::modules::collections::domain::collection::ApplyResult;
-use crate::modules::workspace::domain::task::{TaskStatus, TASK_TYPE_APPLY_COLLECTION};
+use crate::modules::workspace::api::domain::task::{TaskStatus, TASK_TYPE_APPLY_COLLECTION};
 use crate::shared::errors::{AppError, CollectionError};
 use sqlx::SqlitePool;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// Conservative paths that collection apply may mutate: target members can be
-/// enabled, while currently enabled mods can be disabled.
+/// enabled, currently enabled mods can be disabled, and objects whose enabled
+/// state changes can be renamed. Unchanged objects are excluded so an unrelated
+/// duplicate folder inside an unchanged object does not block collection apply.
 pub(crate) async fn collection_preflight_scope_paths(
     pool: &SqlitePool,
     game_id: &str,
     collection_id: &str,
     mods_path: &Path,
 ) -> Result<Vec<String>, AppError> {
-    let mods = crate::modules::collections::adapters::sqlite::get_mods(pool, collection_id).await?;
-    let objects =
-        crate::modules::collections::adapters::sqlite::get_objects(pool, collection_id).await?;
-    let enabled_mod_paths =
-        crate::modules::library::adapters::sqlite::mods::get_enabled_mods_paths(pool, game_id)
-            .await?;
+    let (mods, objects, live_objects, enabled_mod_paths) = tokio::try_join!(
+        crate::modules::collections::adapters::sqlite::get_mods(pool, collection_id),
+        crate::modules::collections::adapters::sqlite::get_objects(pool, collection_id),
+        crate::modules::collections::adapters::sqlite::get_live_objects(pool, game_id),
+        async {
+            crate::modules::library::api::sqlite::mods::get_enabled_mods_paths(pool, game_id)
+                .await
+                .map_err(CollectionError::from)
+        },
+    )?;
+    let live_object_states: std::collections::HashMap<String, bool> = live_objects
+        .into_iter()
+        .map(|object| {
+            let is_enabled = object
+                .path_key
+                .as_deref()
+                .is_none_or(super::is_mod_effectively_active);
+            (object.object_id, is_enabled)
+        })
+        .collect();
+    let changing_object_paths = objects
+        .into_iter()
+        .filter(|member| {
+            live_object_states
+                .get(&member.object_id)
+                .is_none_or(|&current_enabled| current_enabled != member.is_enabled)
+        })
+        .filter_map(|member| member.path_key);
     let mut paths = BTreeSet::new();
     for relative_path in mods
         .into_iter()
         .map(|member| member.mod_path)
-        .chain(objects.into_iter().filter_map(|member| member.path_key))
+        .chain(changing_object_paths)
         .chain(enabled_mod_paths.into_iter().map(|path| path.into_stored()))
     {
         let path = PathBuf::from(relative_path);
@@ -49,9 +73,9 @@ pub struct ApplyCollectionRequest<'a> {
     pub capture_last_changes: bool,
     pub mods_path: std::path::PathBuf,
     pub suppressor:
-        std::sync::Arc<crate::modules::workspace::application::scanner::watcher::WatcherSuppressor>,
+        std::sync::Arc<crate::modules::workspace::api::scanner::watcher::WatcherSuppressor>,
     pub ignore_missing: bool,
-    pub settings: crate::modules::settings::application::config::AppSettings,
+    pub settings: crate::modules::settings::api::config::AppSettings,
 }
 
 #[cfg(test)]
@@ -139,7 +163,7 @@ pub async fn restore_collection_with_baseline(
 ) -> Result<ApplyResult, CollectionError> {
     apply_collection_with_finalization(
         request,
-        ActiveCollectionFinalization::Explicit(active_baseline_id),
+        ActiveCollectionFinalization::RestoreDraft(active_baseline_id),
         None,
         None,
     )
@@ -153,7 +177,7 @@ pub async fn restore_collection_with_baseline_durable(
 ) -> Result<ApplyResult, CollectionError> {
     apply_collection_with_finalization(
         request,
-        ActiveCollectionFinalization::Explicit(active_baseline_id),
+        ActiveCollectionFinalization::RestoreDraft(active_baseline_id),
         Some(coordinator),
         None,
     )
@@ -162,7 +186,7 @@ pub async fn restore_collection_with_baseline_durable(
 
 enum ActiveCollectionFinalization {
     RequestDefault,
-    Explicit(Option<String>),
+    RestoreDraft(Option<String>),
 }
 
 async fn apply_collection_with_finalization(
@@ -172,22 +196,21 @@ async fn apply_collection_with_finalization(
     recovery_id: Option<String>,
 ) -> Result<ApplyResult, CollectionError> {
     let pool = request.pool;
+    let consume_draft_id = matches!(&finalization, ActiveCollectionFinalization::RestoreDraft(_))
+        .then(|| request.collection_id.to_string());
+    let initial_active_collection_id =
+        crate::modules::collections::adapters::sqlite::runtime::get(request.pool, request.game_id)
+            .await?
+            .and_then(|runtime| runtime.active_collection_id);
     let final_active_collection_id = match finalization {
-        ActiveCollectionFinalization::Explicit(active_baseline_id) => active_baseline_id,
+        ActiveCollectionFinalization::RestoreDraft(active_baseline_id) => active_baseline_id,
         ActiveCollectionFinalization::RequestDefault if request.capture_last_changes => {
             Some(request.collection_id.to_string())
         }
-        ActiveCollectionFinalization::RequestDefault => {
-            crate::modules::collections::adapters::sqlite::runtime::get(
-                request.pool,
-                request.game_id,
-            )
-            .await?
-            .and_then(|runtime| runtime.active_collection_id)
-        }
+        ActiveCollectionFinalization::RequestDefault => initial_active_collection_id.clone(),
     };
     let task_id = uuid::Uuid::new_v4().to_string();
-    crate::modules::workspace::adapters::sqlite::task::create_claimed_task_with_final_active(
+    crate::modules::workspace::api::sqlite::task::create_claimed_task_with_final_active(
         request.pool,
         &task_id,
         request.game_id,
@@ -198,21 +221,29 @@ async fn apply_collection_with_finalization(
     .await
     .map_err(task_error)?;
 
-    let mut ctx = match prepare_apply_context(request, &task_id).await {
+    let mut ctx = match prepare_apply_context(request, &task_id, initial_active_collection_id).await
+    {
         Ok(ctx) => ctx,
         Err(error) => {
-            let _ = crate::modules::workspace::adapters::sqlite::task::compare_and_set_status(
-                pool,
-                &task_id,
-                TaskStatus::Running,
-                TaskStatus::Failed,
-            )
-            .await;
+            if let Err(cas_err) =
+                crate::modules::workspace::api::sqlite::task::compare_and_set_status(
+                    pool,
+                    &task_id,
+                    TaskStatus::Running,
+                    TaskStatus::Failed,
+                )
+                .await
+            {
+                log::error!(
+                    "Failed to mark collection apply task '{task_id}' as Failed: {cas_err}"
+                );
+            }
             return Err(error);
         }
     };
     ctx.finalize_active_collection = true;
     ctx.final_active_collection_id = final_active_collection_id;
+    ctx.consume_draft_id = consume_draft_id;
     ctx.lock_recovery_id = recovery_id;
     #[cfg(test)]
     wait_for_apply_execution_barrier(&ctx.game_id).await;
@@ -229,32 +260,25 @@ async fn apply_collection_with_finalization(
 async fn prepare_apply_context(
     request: ApplyCollectionRequest<'_>,
     task_id: &str,
+    rollback_active_collection_id: Option<String>,
 ) -> Result<
     crate::modules::collections::application::apply::apply_pipeline::ApplyContext,
     CollectionError,
 > {
-    let capture_last_changes = request.capture_last_changes;
-    let rollback_active_collection_id =
-        crate::modules::collections::adapters::sqlite::runtime::get(request.pool, request.game_id)
-            .await?
-            .and_then(|runtime| runtime.active_collection_id);
-    let captured_draft_id = if capture_last_changes {
-        super::runtime::capture_last_changes_if_needed(request.pool, request.game_id).await?
-    } else {
-        None
-    };
-    let rollback_collection_id =
-        captured_draft_id.or_else(|| rollback_active_collection_id.clone());
-    crate::modules::workspace::adapters::sqlite::task::update_rollback_intent(
+    crate::modules::workspace::api::sqlite::task::update_rollback_intent(
         request.pool,
         task_id,
-        rollback_collection_id.as_deref(),
+        rollback_active_collection_id.as_deref(),
         rollback_active_collection_id.as_deref(),
         TaskStatus::Running,
     )
     .await
     .map_err(task_error)?;
-    Ok(crate::modules::collections::application::apply::apply_pipeline::ApplyContext::new(request))
+    let mut ctx =
+        crate::modules::collections::application::apply::apply_pipeline::ApplyContext::new(request);
+    ctx.task_id = Some(task_id.to_string());
+    ctx.rollback_active_collection_id = rollback_active_collection_id;
+    Ok(ctx)
 }
 
 pub(crate) async fn apply_collection_with_existing_task(

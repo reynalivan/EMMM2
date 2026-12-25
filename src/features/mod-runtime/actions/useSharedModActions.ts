@@ -4,6 +4,7 @@ import { useCallback, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { commands } from '../../../shared/api/tauri/bindings';
+import { useAppStore } from '@/app/store';
 import { toast } from '@/shared/ui/toast';
 import { useActiveGame } from '@/entities/game';
 import { useBulkFavorite } from '../hooks/useBulkModMutations';
@@ -48,12 +49,8 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
   const toggleModSafe = useToggleModSafe();
   const { onRenameSuccess, onDeleteSuccess, onMoveSuccess, switchSurface } = options;
   const switchActions = useWorkspaceSwitchActions();
-  const {
-    toggleNode,
-    setNodeEnabled,
-    resolveDuplicateForceEnable,
-    resolveDuplicateEnableOnly,
-  } = switchActions;
+  const { toggleNode, setNodeEnabled, resolveDuplicateForceEnable, resolveDuplicateEnableOnly } =
+    switchActions;
   const dialogState = useWorkspaceRuntimeSelector((state) => state.dialogState);
 
   const state = useMemo(() => selectSharedModDialogState(dialogState), [dialogState]);
@@ -71,17 +68,23 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
       void (async () => {
         const { folder, duplicates, enableDisabledAncestors, parentEnableConfirmation } =
           state.duplicateWarning;
+        const gameId = activeGame?.id;
+        const startedActiveGameId = useAppStore.getState().activeGameId;
+        const isSameGame = () => {
+          const current = useAppStore.getState().activeGameId;
+          return current === gameId || (current === null && startedActiveGameId === null);
+        };
 
         const nextPath = await resolveDuplicateForceEnable(
           folder,
           enableDisabledAncestors,
           parentEnableConfirmation,
         );
-        if (!nextPath) {
+        if (!nextPath || !gameId || !isSameGame()) {
           return;
         }
 
-        if (ignoreFuture && activeGame?.id && folder && duplicates.length > 0) {
+        if (ignoreFuture && folder && duplicates.length > 0) {
           // Backend matches the ignore against the exact sorted set of
           // duplicate mod ids plus the target mod id — keep this in sync
           // with find duplicates in services/scanner/conflict.
@@ -93,8 +96,11 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
           try {
             // No cache invalidation needed: the ignored-conflicts query is
             // gated on the management modal being open and refetches on open.
-            await commands.ignoreObjectConflict(activeGame.id, duplicates[0].object_id, modIds);
+            await commands.ignoreObjectConflict(gameId, duplicates[0].object_id, modIds);
           } catch (error) {
+            if (!isSameGame()) {
+              return;
+            }
             toast.error(
               t('folder_grid:duplicate_warning.ignore_failed', { error: formatAppError(error) }),
             );
@@ -102,12 +108,7 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
         }
       })();
     },
-    [
-      state.duplicateWarning,
-      activeGame,
-      resolveDuplicateForceEnable,
-      t,
-    ],
+    [state.duplicateWarning, activeGame, resolveDuplicateForceEnable, t],
   );
 
   const handleDuplicateEnableOnly = useCallback(() => {
@@ -157,15 +158,23 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
         return;
       }
 
+      const gameId = activeGame.id;
+      const startedActiveGameId = useAppStore.getState().activeGameId;
+      const isSameGame = () => {
+        const current = useAppStore.getState().activeGameId;
+        return current === gameId || (current === null && startedActiveGameId === null);
+      };
       await moveModsToObjectAndRefresh({
         queryClient,
-        gameId: activeGame.id,
+        gameId,
         folderPaths: targetModPaths && targetModPaths.length > 0 ? targetModPaths : [folder.path],
         targetObjectId,
         targetSubpath: targetSubpath ?? null,
         status,
       });
-      onMoveSuccess?.();
+      if (isSameGame()) {
+        onMoveSuccess?.();
+      }
     },
     [activeGame, onMoveSuccess, queryClient],
   );
@@ -182,15 +191,24 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
         return false;
       }
 
+      const gameId = activeGame.id;
+      const startedActiveGameId = useAppStore.getState().activeGameId;
+      const isSameGame = () => {
+        const current = useAppStore.getState().activeGameId;
+        return current === gameId || (current === null && startedActiveGameId === null);
+      };
       try {
         await renameMod.mutateAsync({
           folderPath: folder.path,
           newName,
-          gameId: activeGame.id,
+          gameId,
         });
       } catch {
         // The mutation reports failures and recovery; consume its rejection at the UI boundary.
         return false;
+      }
+      if (!isSameGame()) {
+        return true;
       }
       closeWorkspaceDialog('modRename');
       onRenameSuccess?.();
@@ -209,12 +227,23 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
       return;
     }
 
+    const gameId = activeGame.id;
+    const startedActiveGameId = useAppStore.getState().activeGameId;
+    const isSameGame = () => {
+      const current = useAppStore.getState().activeGameId;
+      return current === gameId || (current === null && startedActiveGameId === null);
+    };
     try {
-      await deleteMod.mutateAsync({ path: folder.path, gameId: activeGame.id });
+      await deleteMod.mutateAsync({ path: folder.path, gameId });
+      if (!isSameGame()) {
+        return;
+      }
       closeWorkspaceDialog('modDelete');
       onDeleteSuccess?.();
     } catch {
-      closeWorkspaceDialog('modDelete');
+      if (isSameGame()) {
+        closeWorkspaceDialog('modDelete');
+      }
     }
   }, [activeGame, deleteMod, onDeleteSuccess, state.deleteConfirm.folder]);
 
@@ -267,10 +296,17 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
       return;
     }
 
+    const gameId = activeGame.id;
+    const startedActiveGameId = useAppStore.getState().activeGameId;
+    const isSameGame = () => {
+      const current = useAppStore.getState().activeGameId;
+      return current === gameId || (current === null && startedActiveGameId === null);
+    };
+
     try {
       updateModDialog('modActiveContext', { folder, isProcessing: true });
       const outcome = await runSharedModActiveContextToggle({
-        activeGameId: activeGame.id,
+        activeGameId: gameId,
         folder,
         queryClient,
         switchSurface: resolvedSwitchSurface,
@@ -280,9 +316,14 @@ export function useSharedModActions(options: SharedModActionsOptions = {}) {
         translate: t,
       });
 
-      closeWorkspaceDialog('modActiveContext');
+      if (isSameGame()) {
+        closeWorkspaceDialog('modActiveContext');
+      }
       void outcome;
     } catch (error) {
+      if (!isSameGame()) {
+        return;
+      }
       closeWorkspaceDialog('modActiveContext');
       toast.error(t('objects:create_modal.error_message', { error: formatAppError(error) }));
     }

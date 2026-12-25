@@ -227,6 +227,33 @@ fn expiry_and_capacity_loss_request_repair_instead_of_silent_drop() {
 }
 
 #[test]
+fn committed_scoped_echoes_swallow_events_across_debounce_tail_while_sync_guard_drops() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let file_path = temp.path().join("Alice/Skin/preview_custom.png");
+    let suppressor = Arc::new(WatcherSuppressor::new(false));
+    let session = WatcherSession::new_with_runtime_config(1, temp.path(), None);
+    let other_session = WatcherSession::new_with_runtime_config(2, temp.path(), None);
+
+    let guard = suppressor.suppress_paths([&file_path]);
+    assert!(suppressor.is_path_suppressed(&file_path));
+    assert!(suppressor.is_scoped_echo_suppressed(&session, &file_path));
+    drop(guard);
+
+    assert!(!suppressor.is_path_suppressed(&file_path));
+    assert!(
+        !suppressor.are_all_paths_committed_scoped_echo(&session, std::slice::from_ref(&file_path))
+    );
+
+    suppressor.commit_scoped_echoes(&session, std::slice::from_ref(&file_path));
+    assert!(!suppressor.is_path_suppressed(&file_path));
+    assert!(suppressor.is_scoped_echo_suppressed(&session, &file_path));
+    assert!(
+        suppressor.are_all_paths_committed_scoped_echo(&session, std::slice::from_ref(&file_path))
+    );
+    assert!(!suppressor.is_scoped_echo_suppressed(&other_session, &file_path));
+}
+
+#[test]
 fn stitched_echo_after_observed_half_finishes_evidence_before_expiry() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("Alice");
@@ -699,8 +726,11 @@ fn delayed_reverse_rename_echo_uses_latest_identity_endpoint() {
     let enabled = temp.path().join("Alice");
     let disabled = temp.path().join("DISABLED Alice");
     std::fs::create_dir(&enabled).expect("source");
-    let identity = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&enabled)
-            .expect("identity");
+    let identity =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &enabled,
+        )
+        .expect("identity");
     let suppressor = WatcherSuppressor::new(false);
     let session = WatcherSession::new_with_runtime_config(1, temp.path(), None);
     let first = suppressor.expect_rename_echoes(
@@ -750,10 +780,16 @@ fn partial_batch_keeps_echo_evidence_only_for_applied_renames() {
     let second_new = temp.path().join("Bob");
     std::fs::create_dir(&first_old).expect("first source");
     std::fs::create_dir(&second_old).expect("second source");
-    let first_identity = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&first_old)
-            .expect("first identity");
-    let second_identity = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&second_old)
-            .expect("second identity");
+    let first_identity =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &first_old,
+        )
+        .expect("first identity");
+    let second_identity =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &second_old,
+        )
+        .expect("second identity");
     let suppressor = WatcherSuppressor::new(false);
     let session = WatcherSession::new_with_runtime_config(1, temp.path(), None);
     let evidence = suppressor.expect_rename_echoes(

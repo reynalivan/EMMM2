@@ -1,4 +1,6 @@
+pub(crate) use super::adapters::sqlite;
 pub use super::application::*;
+pub(crate) use super::domain;
 
 #[cfg(any(debug_assertions, test))]
 pub mod testing {

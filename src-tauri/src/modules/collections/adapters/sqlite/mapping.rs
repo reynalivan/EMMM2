@@ -1,6 +1,8 @@
 //! Row -> domain mapping helpers shared by the other submodules.
 
-use crate::modules::collections::domain::collection::{Collection, CollectionSummary};
+use crate::modules::collections::domain::collection::{
+    Collection, CollectionSummary, CollectionSwapLockMode,
+};
 
 pub(super) fn row_to_collection(r: &sqlx::sqlite::SqliteRow) -> Collection {
     use sqlx::Row;
@@ -15,6 +17,24 @@ pub(super) fn row_to_collection(r: &sqlx::sqlite::SqliteRow) -> Collection {
         snapshot_json: r.try_get("snapshot_json").ok().flatten(),
         signature: r.get("signature"),
         display_mod_count: r.get("display_mod_count"),
+        sync_ini_preferences: r
+            .try_get::<Option<i64>, _>("sync_ini_preferences")
+            .ok()
+            .flatten()
+            .unwrap_or(1)
+            != 0,
+        swaplock_mode: CollectionSwapLockMode::from_db(
+            r.try_get::<Option<String>, _>("swaplock_mode")
+                .ok()
+                .flatten()
+                .as_deref(),
+        ),
+        is_locked: r
+            .try_get::<Option<i64>, _>("is_locked")
+            .ok()
+            .flatten()
+            .unwrap_or(0)
+            != 0,
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
     }
@@ -48,5 +68,8 @@ pub fn to_summary(c: &Collection, active_collection_id: Option<&str>) -> Collect
         is_active: active_collection_id == Some(c.id.as_str()),
         updated_at: c.updated_at.clone(),
         mod_count: c.display_mod_count,
+        sync_ini_preferences: c.sync_ini_preferences,
+        swaplock_mode: c.swaplock_mode,
+        is_locked: c.is_locked,
     }
 }

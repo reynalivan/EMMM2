@@ -162,7 +162,7 @@ pub fn start_cleanup(app: &tauri::AppHandle) {
         loop {
             interval.tick().await;
             let update_state = app.state::<CatalogUpdateState>();
-            let _operation = update_state.0.lock().await;
+            let _operation = update_state.0.write().await;
             if let Err(error) =
                 prune(app.state::<CatalogImportState>().inner(), &app_data_dir).await
             {

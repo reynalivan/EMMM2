@@ -77,7 +77,7 @@ mod native_windows {
         ClearBrowsingDataCompletedHandler, ContextMenuRequestedEventHandler,
         CustomItemSelectedEventHandler, FaviconChangedEventHandler, GetFaviconCompletedHandler,
         NavigationCompletedEventHandler, PermissionRequestedEventHandler,
-        WebResourceRequestedEventHandler,
+        SourceChangedEventHandler, WebResourceRequestedEventHandler,
     };
     use windows::core::{w, Interface, BOOL, PWSTR};
     use windows::Win32::System::Com::CoTaskMemFree;
@@ -92,10 +92,12 @@ mod native_windows {
         let app_for_requests = app.clone();
         let app_for_favicon = app.clone();
         let app_for_navigation = app.clone();
+        let app_for_source_changed = app.clone();
         let app_for_image_preview = app.clone();
         let app_for_base64_decode = app.clone();
         let label_for_favicon = label.to_string();
         let label_for_navigation = label.to_string();
+        let label_for_source_changed = label.to_string();
         let label_for_image_preview = label.to_string();
         let label_for_base64_decode = label.to_string();
         webview
@@ -202,6 +204,36 @@ mod native_windows {
                     log::warn!("Could not attach Discover navigation completion handler: {error}");
                 }
 
+                let source_changed_handler =
+                    SourceChangedEventHandler::create(Box::new(move |sender, _args| {
+                        let Some(sender) = sender else {
+                            return Ok(());
+                        };
+                        let url = read_uri(|value| sender.Source(value)).unwrap_or_default();
+                        if url.is_empty() || url.eq_ignore_ascii_case("about:blank") {
+                            return Ok(());
+                        }
+                        if crate::modules::browser::application::browser::download_handler::is_gamebanana_download_url(&url)
+                            || crate::modules::browser::application::browser::download_handler::has_native_download_for_label(&label_for_source_changed)
+                        {
+                            return Ok(());
+                        }
+                        let _ = app_for_source_changed.emit(
+                            "browser:url-changed",
+                            serde_json::json!({
+                                "label": label_for_source_changed,
+                                "url": url,
+                            }),
+                        );
+                        Ok(())
+                    }));
+                let mut source_changed_token = 0;
+                if let Err(error) =
+                    core.add_SourceChanged(&source_changed_handler, &mut source_changed_token)
+                {
+                    log::warn!("Could not attach Discover source change handler: {error}");
+                }
+
                 if let (Ok(context_menu_core), Ok(context_menu_environment)) = (
                     core.cast::<ICoreWebView2_11>(),
                     native.environment().cast::<ICoreWebView2Environment9>(),
@@ -219,6 +251,9 @@ mod native_windows {
                                 return Ok(());
                             }
                             if target_kind != COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_IMAGE {
+                                if label_for_base64_decode.starts_with("gb-auth-") {
+                                    return Ok(());
+                                }
                                 let mut has_selection = BOOL(0);
                                 if target.HasSelection(&mut has_selection).is_err()
                                     || !has_selection.as_bool()
@@ -520,38 +555,21 @@ mod native_windows {
             }
             bytes.extend_from_slice(&buffer[..read]);
         }
-        (!bytes.is_empty()).then(|| format!("data:image/png;base64,{}", base64_encode(&bytes)))
-    }
-
-    fn base64_encode(bytes: &[u8]) -> String {
-        const ALPHABET: &[u8; 64] =
-            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
-        for chunk in bytes.chunks(3) {
-            let first = chunk[0];
-            let second = *chunk.get(1).unwrap_or(&0);
-            let third = *chunk.get(2).unwrap_or(&0);
-            encoded.push(ALPHABET[(first >> 2) as usize] as char);
-            encoded.push(ALPHABET[(((first & 0b0000_0011) << 4) | (second >> 4)) as usize] as char);
-            encoded.push(if chunk.len() > 1 {
-                ALPHABET[(((second & 0b0000_1111) << 2) | (third >> 6)) as usize] as char
-            } else {
-                '='
-            });
-            encoded.push(if chunk.len() > 2 {
-                ALPHABET[(third & 0b0011_1111) as usize] as char
-            } else {
-                '='
-            });
-        }
-        encoded
+        (!bytes.is_empty()).then(|| {
+            format!(
+                "data:image/png;base64,{}",
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes)
+            )
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modules::browser::adapters::sqlite::browser;
     use adblock::request::Request;
+    use lists::{update_is_due, SETTING_LAST_SUCCESS, UPDATE_INTERVAL_SECONDS};
 
     #[test]
     fn source_validation_requires_the_fixed_https_host() {
@@ -590,11 +608,32 @@ mod tests {
         assert!(engine.check_network_request(&page).filter.is_none());
     }
 
-    #[test]
-    fn update_due_after_one_week_only() {
+    #[tokio::test]
+    async fn update_is_due_checks_last_success_setting() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE browser_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(update_is_due(&pool).await);
+
         let now = chrono::Utc::now().timestamp();
-        assert!(now.saturating_sub(now - UPDATE_INTERVAL_SECONDS) >= UPDATE_INTERVAL_SECONDS);
-        assert!(now.saturating_sub(now - UPDATE_INTERVAL_SECONDS + 1) < UPDATE_INTERVAL_SECONDS);
+        browser::set_setting(&pool, SETTING_LAST_SUCCESS, &(now - 60).to_string())
+            .await
+            .unwrap();
+        assert!(!update_is_due(&pool).await);
+
+        browser::set_setting(
+            &pool,
+            SETTING_LAST_SUCCESS,
+            &(now - UPDATE_INTERVAL_SECONDS - 1).to_string(),
+        )
+        .await
+        .unwrap();
+        assert!(update_is_due(&pool).await);
     }
 
     #[test]

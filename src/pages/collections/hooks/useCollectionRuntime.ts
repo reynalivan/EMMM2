@@ -13,11 +13,15 @@ export function useCollectionRuntime(gameId: string | null) {
 }
 
 /** Compact runtime status for global surfaces; full snapshots remain Collections page-only. */
-export function useCollectionRuntimeDescriptor(gameId: string | null) {
+export function useCollectionRuntimeDescriptor(
+  gameId: string | null,
+  options?: { enabled?: boolean },
+) {
+  const enabled = options?.enabled ?? true;
   return useQuery<CollectionRuntimeDescriptor>({
     queryKey: collectionRuntimeKeys.descriptor(gameId ?? ''),
     queryFn: () => commands.getCollectionRuntimeDescriptor(gameId ?? ''),
-    enabled: !!gameId,
+    enabled: Boolean(gameId) && enabled,
     staleTime: 5_000,
   });
 }

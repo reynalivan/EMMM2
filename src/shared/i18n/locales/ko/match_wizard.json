@@ -1,0 +1,294 @@
+{
+  "title": "매치 마법사",
+  "review_title": "매칭 결과 검토",
+  "importing": "모드 가져오는 중…",
+  "result": {
+    "success": "가져오기 완료",
+    "partial": "가져오기 확인 필요",
+    "review_remaining": "남은 항목 검토",
+    "imported_one": "모드 {{count}}개 가져옴",
+    "imported_other": "모드 {{count}}개 가져옴",
+    "skipped": "{{count}}개 건너뜀",
+    "collisions": "이름 충돌 {{count}}개",
+    "pending": "{{count}}개 마무리 중",
+    "failed": "{{count}}개 실패"
+  },
+  "search_placeholder": "원본 모드 검색…",
+  "no_filtered_items": "이 필터와 일치하는 가져오기 항목이 없습니다.",
+  "resume_import_one": "가져오기 재개 (모드 {{count}}개)",
+  "resume_import_other": "가져오기 재개 (모드 {{count}}개)",
+  "classification_title": "기존 모드 오브젝트 설정",
+  "classification_no_move": "카탈로그에서 오브젝트를 찾거나 유형을 직접 설정하세요. 모드 폴더 위치는 그대로 유지됩니다.",
+  "classification_disable_after_apply": "적용 후 폴더 비활성화",
+  "classification_disable_help": "설정 후 해당 모드를 비활성화하려는 경우에만 켜세요.",
+  "classification_apply": "변경 사항 적용",
+  "classification_apply_selected": "변경 사항 적용 ({{count}})",
+  "classification_confidence_tier": "{{score}}% 일치 · {{tier}}",
+  "classification_no_catalog_match": "일치하는 오브젝트를 찾지 못했습니다. 다른 이름으로 검색하거나 유형을 직접 설정하세요.",
+  "classification_applied": "분류 {{count}}건을 적용하고 하위 모드 {{mods}}개를 업데이트했습니다.",
+  "classification_select": "선택",
+  "classification_select_row": "변경 사항을 적용할 {{name}} 선택",
+  "classification_select_high_confidence": "높은 신뢰도 항목 모두 선택",
+  "classification_ignore_suggestion": "이 제안 무시",
+  "classification_manual": "유형 직접 설정",
+  "classification_use_catalog": "카탈로그 검색으로 돌아가기",
+  "classification_subcategory": "추가 세부 정보",
+  "classification_why_suggested": "이 제안이 표시된 이유",
+  "classification_object_type": "오브젝트 유형",
+  "classification_catalog_search_label": "카탈로그 검색",
+  "classification_catalog_search_placeholder": "캐릭터, 무기 또는 별칭 검색",
+  "classification_catalog_manual_hint": "카탈로그에 없나요?",
+  "classification_footer_pending": "계속하려면 오브젝트를 선택하거나 유형을 설정하세요.",
+  "classification_footer_ready_one": "오브젝트 1개를 적용할 준비가 되었습니다.",
+  "classification_footer_ready_other": "오브젝트 {{count}}개를 적용할 준비가 되었습니다.",
+  "library_preflight": {
+    "title": "식별 결과 {{count}}건 발견",
+    "summary": "높은 신뢰도 {{high}} · 중간 신뢰도 {{medium}}",
+    "later": "24시간 후 다시 알림",
+    "review": "{{count}}건 검토",
+    "refresh_failed": "오브젝트 라이브러리는 업데이트되었지만 가져오기 매칭을 새로 고치지 못했습니다: {{error}}"
+  },
+  "analyzing": "소스를 분석하고 카테고리 근거를 구성하는 중…",
+  "checking_library": "오브젝트 라이브러리 준비 상태 확인 중…",
+  "refreshing_matches": "가져오기 매칭 새로 고치는 중…",
+  "extraction": {
+    "progress": "{{total}} 중 {{current}} 압축 해제 중"
+  },
+  "archive_password": {
+    "title": "압축 파일 비밀번호 필요",
+    "description": "압축 해제를 다시 시도하려면 비밀번호를 입력하세요. 비밀번호는 이번 시도에만 사용됩니다.",
+    "label": "압축 파일 비밀번호",
+    "cancel": "가져오기 취소",
+    "retry": "압축 해제 다시 시도"
+  },
+  "summary": {
+    "label": "일괄 상태",
+    "single_needs_review": "모드 1개 확인 필요",
+    "items_one": "모드 {{count}}개",
+    "items_other": "모드 {{count}}개",
+    "needs_review_one": "검토 필요 {{count}}개",
+    "needs_review_other": "검토 필요 {{count}}개",
+    "ready": "준비됨 {{count}}",
+    "skipped": "건너뜀 {{count}}",
+    "errors_one": "문제 {{count}}개",
+    "errors_other": "문제 {{count}}개",
+    "completed": "완료 {{count}}"
+  },
+  "bulk": {
+    "title": "빠른 검토",
+    "description": "높은 신뢰도 {{high}} · 검토 필요 {{other}}"
+  },
+  "filters": {
+    "all": "전체",
+    "high": "높음",
+    "medium": "중간",
+    "low": "낮음",
+    "no_match": "일치 없음",
+    "errors": "오류"
+  },
+  "sort": {
+    "label": "가져오기 매칭 정렬",
+    "review": "검토 필요 항목 우선",
+    "confidence_desc": "신뢰도 높은 순",
+    "name": "원본 이름순"
+  },
+  "selection": {
+    "all": "모두 선택",
+    "none": "선택 해제",
+    "count": "{{count}}개 선택됨",
+    "item": "{{name}} 선택"
+  },
+  "destination": {
+    "search_hint": "대상 검색",
+    "search_placeholder": "이름, 별칭, 유형 또는 태그 검색…",
+    "potential": "후보 매칭",
+    "all": "모든 대상",
+    "no_results": "대상을 찾을 수 없습니다."
+  },
+  "source_preview": {
+    "summary": "폴더 {{folders}}개 · 파일 {{files}}개 · {{size}}",
+    "unavailable": "원본 미리 보기를 사용할 수 없습니다.",
+    "more": "추가 파일…"
+  },
+  "sections": {
+    "match": "분류 및 매칭",
+    "destination": "대상",
+    "details": "세부 정보"
+  },
+  "fields": {
+    "planned_name": "예정된 이름",
+    "category": "카테고리",
+    "subcategory": "하위 카테고리",
+    "optional": "선택 사항",
+    "canonical": "카탈로그 일치",
+    "manual_target": "직접 선택",
+    "selected_target": "선택된 대상",
+    "decision": "결정",
+    "result": "결과"
+  },
+  "categories": {
+    "Character": "캐릭터",
+    "Weapon": "무기",
+    "UI": "UI",
+    "Other": "기타",
+    "unknown": "미분류"
+  },
+  "confidence": {
+    "high": "높음",
+    "medium": "중간",
+    "low": "낮음",
+    "no_match": "일치 없음"
+  },
+  "confidence_value": "{{value}}% · {{label}}",
+  "decisions": {
+    "pending": "대기 중",
+    "confirm": "확정됨",
+    "keep_specific_target": "대상 유지",
+    "reallocate": "재할당",
+    "create_canonical": "새 항목 만들기",
+    "keep_separate": "별도 유지",
+    "skip": "건너뜀"
+  },
+  "columns": {
+    "source": "원본 모드",
+    "category": "카테고리",
+    "canonical": "카탈로그 일치",
+    "destination": "대상",
+    "confidence": "신뢰도 / 근거",
+    "decision": "결정",
+    "actions": "작업"
+  },
+  "actions": {
+    "confirm_high": "높은 신뢰도 {{count}}건 승인",
+    "skip_medium_low": "낮은 신뢰도 {{count}}건 건너뛰기",
+    "confirm": "카테고리 확인",
+    "rename": "이름 편집",
+    "save_name": "이름 저장",
+    "use_target": "이 대상 사용",
+    "skip": "건너뛰기",
+    "proceed": "진행",
+    "keep_separate": "{{name}}(으)로 별도 유지",
+    "set_proceed": "진행으로 설정",
+    "set_skip": "건너뛰기로 설정",
+    "skip_failed": "실패 {{count}}건 건너뛰기",
+    "view_destination": "대상 보기",
+    "retry": "제안 다시 시도",
+    "resume": "가져오기 재개",
+    "open": "탐색기에서 열기",
+    "more": "추가 작업",
+    "import_none": "가져오기",
+    "import_one": "모드 {{count}}개 가져오기",
+    "import_other": "모드 {{count}}개 가져오기"
+  },
+  "footer": {
+    "finished": "이 일괄 작업이 완료되었습니다.",
+    "resolve_first_one": "모드 {{count}}개의 가져오기 또는 건너뛰기를 선택하세요",
+    "resolve_first_other": "모드 {{count}}개의 가져오기 또는 건너뛰기를 선택하세요",
+    "ready_one": "모드 {{count}}개 가져오기 준비됨",
+    "ready_other": "모드 {{count}}개 가져오기 준비됨",
+    "recovery_one": "모드 {{count}}개 복구 필요",
+    "recovery_other": "모드 {{count}}개 복구 필요",
+    "no_items": "가져올 항목 없음",
+    "relink_collections": "컬렉션 참조 업데이트",
+    "relink_collections_hint": "교체된 모드를 참조하는 잠금 해제된 컬렉션을 가져온 업데이트로 다시 연결합니다"
+  },
+  "no_match": "일치하는 항목 없음",
+  "no_destination": "선택된 대상 없음",
+  "target_comparison": {
+    "already_installed": "이미 설치됨: 모든 원본 파일의 내용이 동일합니다.",
+    "target_has_additional_files": "대상에 추가 파일 {{additional}}개가 있습니다. 가져오기 전에 검토하세요.",
+    "same_name_different_content": "같은 이름의 대상 내용이 다릅니다 (변경 {{changed}}, 누락 {{missing}}). 가져오기 전에 검토하세요.",
+    "incomplete": "기존 대상을 완전히 검증할 수 없습니다. 병합되지 않으므로 다른 대상을 선택하거나 별도로 유지하세요."
+  },
+  "review_reasons": {
+    "identity_needs_confirmation": "캐릭터 식별에 명시적인 결정이 필요합니다.",
+    "identity_no_match": "신뢰할 수 있는 캐릭터 식별 결과를 찾지 못했습니다. 계속하려면 대상을 직접 선택하세요.",
+    "package_bundle": "패키지 루트가 서로 의존할 수 있으므로 함께 유지됩니다.",
+    "incomplete_inspection": "패키지 검사가 완료되지 않았습니다. 원본 근거를 검토하세요.",
+    "utility_requires_destination": "유틸리티 패키지에는 명시적인 대상이 필요합니다.",
+    "patch_requires_review": "패치가 감지되었지만 모드 수신함에서는 설치할 수 없습니다.",
+    "foreign_game_package": "이 패키지는 다른 게임용인 것으로 보입니다.",
+    "target_has_additional_files": "일치하는 대상에 추가 파일이 있습니다.",
+    "target_name_conflict": "같은 이름의 대상 내용이 다릅니다.",
+    "target_comparison_incomplete": "기존 대상을 안전하게 비교할 수 없습니다. 다른 대상을 선택하거나 별도로 유지하세요."
+  },
+  "content_kind": {
+    "skin": "스킨 모드",
+    "patch": "패치",
+    "utility": "유틸리티",
+    "foreign_game": "다른 게임",
+    "unknown": "알 수 없는 콘텐츠"
+  },
+  "package_shape": {
+    "single": "단일 패키지",
+    "composite": "복합 패키지",
+    "bundle": "번들"
+  },
+  "framework": {
+    "shared": "공유 프레임워크",
+    "shared_hint": "설치된 모드에서 참조됨 — 공유 라이브러리로 활성화 유지",
+    "candidate": "프레임워크 후보",
+    "candidate_hint": "독립 에셋 없이 공유 .ini 네임스페이스/전역 변수 포함"
+  },
+  "diagnostics": {
+    "root_too_deep": "모드 루트가 지원되는 검색 깊이보다 깊습니다. 감싸고 있는 폴더를 풀고 다시 시도하세요.",
+    "root_scan_limit": "루트 스캔이 항목 제한에 도달했습니다. 원본을 직접 확인하세요.",
+    "archive_multipart": "이 압축 파일은 같은 폴더에 모든 분할 압축 볼륨이 있어야 합니다.",
+    "nested_archive_unresolved": "중첩된 압축 파일을 안전하게 열 수 없습니다. 직접 압축을 풀고 다시 시도하세요.",
+    "archive_password": "이 압축 파일에는 비밀번호가 필요합니다.",
+    "archive_compression_unsupported": "지원되지 않는 압축 방식을 사용합니다. 다시 압축하거나 직접 압축을 해제하세요.",
+    "archive_no_mod_root": "이 압축 파일에서 실행 가능한 모드 루트를 찾지 못했습니다.",
+    "source_changed": "분석 후 원본이 변경되었습니다. 가져오기 전에 항목을 새로 고치세요.",
+    "staging_failed": "스테이징이 완료되지 않았습니다. 원본 문제를 해결하고 다시 시도하세요.",
+    "package_grouping_review": "패키지 루트가 서로 의존할 수 있으므로 검토를 위해 함께 유지됩니다.",
+    "ini_decode_incomplete": "일부 .ini 파일을 완전히 디코딩할 수 없습니다. 패키지를 직접 확인하세요."
+  },
+  "evidence": "근거",
+  "import_as_column": "원본",
+  "review": {
+    "required": "검토",
+    "fix_source": "원본 수정",
+    "details": "세부 정보 ({{count}})",
+    "duplicate": "중복",
+    "more": "+{{count}}개 더 보기",
+    "less": "접기"
+  },
+  "source": {
+    "identified": "{{name}}(으)로 식별됨 · {{score}}%",
+    "matching_by_name": "이름으로 매칭 중",
+    "identity_review_required": "가져오기 전에 식별 결과 확인이 필요합니다",
+    "duplicate_of": "{{name}}의 중복 항목이므로 건너뜁니다",
+    "edit_name": "가져올 폴더 이름 편집",
+    "destination_preview": "배치 위치: {{destination}}/{{name}}",
+    "source_unchanged": "원본 압축 파일 또는 폴더는 변경되지 않습니다",
+    "open_folder": "폴더 열기"
+  },
+  "match_methods": {
+    "canonical_identity": "정확히 일치",
+    "exact_name": "이름 일치",
+    "exact_alias": "별칭 일치",
+    "name_substring": "이름 기반",
+    "alias_substring": "별칭 기반",
+    "token_substring": "이름 기반",
+    "fuzzy_name": "유사한 이름",
+    "no_name_match": "일치 없음"
+  },
+  "match_tooltip": {
+    "manual": "직접 선택됨",
+    "category_warning": "대상 유형이 감지된 원본 유형과 다릅니다",
+    "score": "매칭 점수"
+  },
+  "result_summary": "이동 {{moved}}, 재할당 {{reallocated}}, 생성 {{created}}, 건너뜀 {{skipped}}, 충돌 {{collisions}}, 메타데이터 대기 {{pending}}, 실패 {{failed}}.",
+  "errors": {
+    "archive": {
+      "dictionary_too_large": "이 압축 파일은 안전하게 해제하기에는 너무 큰 압축 사전을 사용합니다. 표준 설정으로 다시 압축하거나 직접 압축을 해제해 폴더로 가져오세요.",
+      "unsupported_compression": "지원되지 않는 압축 설정을 사용합니다. 표준 ZIP, 7Z 또는 RAR 설정으로 다시 압축하거나 직접 압축을 해제해 폴더로 가져오세요.",
+      "password_required": "이 압축 파일에는 비밀번호가 필요합니다.",
+      "password_incorrect": "압축 파일 비밀번호가 올바르지 않습니다."
+    },
+    "launch": "매치 마법사를 열 수 없습니다: {{error}}",
+    "update": "항목을 업데이트할 수 없습니다: {{error}}",
+    "commit": "일괄 작업을 커밋할 수 없습니다: {{error}}",
+    "metadata_pending": "파일이 배치되었습니다. 메타데이터를 완료하려면 가져오기를 재개하세요."
+  }
+}

@@ -8,6 +8,7 @@ import {
   ConflictGroupCard,
   ConflictModal,
   groupConflictsByModSet,
+  type ConflictDecisions,
 } from '@/features/conflict-report';
 import { useAppStore } from '@/app/store';
 import { openFolderConflictManagerDialog } from '@/features/workspace-runtime';
@@ -17,22 +18,26 @@ import {
   WorkspacePageContent,
   WorkspacePageFrame,
 } from '@/shared/ui/components/layout/WorkspacePageFrame';
+import WorkspacePanelSkeleton from '@/shared/ui/components/ui/WorkspacePanelSkeleton';
 import VirtualList from '@/shared/ui/components/ui/VirtualList';
 import type { FolderNameConflictGroup } from '@/shared/api/tauri/bindings';
 
 const EMPTY_GROUPS: FolderNameConflictGroup[] = [];
-const EMPTY_DECISIONS = new Map();
+const EMPTY_DECISIONS: ConflictDecisions = new Map();
 const EMPTY_PATH_ERRORS = new Map<string, string>();
 const NOOP = () => undefined;
 const NOOP_ASYNC = async () => undefined;
+const getModGroupKey = (group: { key: string }) => group.key;
+const getFolderGroupKey = (group: FolderNameConflictGroup) => group.group_id;
 
 export default function ConflictReportPage() {
-  const { t } = useTranslation(['dashboard', 'scanner', 'folder_grid', 'layout']);
+  const { t } = useTranslation(['dashboard', 'scanner', 'folder_grid', 'layout', 'settings']);
   const workspaceView = useAppStore((state) => state.workspaceView);
   const setWorkspaceView = useAppStore((state) => state.setWorkspaceView);
   const { activeGame } = useActiveGame();
   const isFolderView = workspaceView === 'folder-conflicts';
   const [dialogOpen, setDialogOpen] = useState(false);
+
   const activeConflicts = useActiveConflicts();
   const ignoredGroupsQuery = useIgnoredActiveModConflictGroupKeys();
   const folderGroups = useAppStore((state) =>
@@ -50,7 +55,6 @@ export default function ConflictReportPage() {
     () => groupConflictsByModSet(activeConflicts.data ?? []),
     [activeConflicts.data],
   );
-  const visibleModGroups = modGroups;
 
   const count = isFolderView ? folderGroups.length : (activeConflicts.data?.length ?? 0);
   const description = t(
@@ -69,17 +73,17 @@ export default function ConflictReportPage() {
             <button
               type="button"
               className="btn btn-ghost btn-sm min-h-9 gap-2"
-              onClick={() => setWorkspaceView('dashboard')}
+              onClick={() => setWorkspaceView('diagnostics')}
             >
               <ArrowLeft size={15} aria-hidden="true" />
-              {t('layout:nav.dashboard')}
+              {t('layout:nav.diagnostics')}
             </button>
           }
         />
       }
     >
-      <WorkspacePageContent className="space-y-5">
-        <header className="flex flex-wrap items-start justify-between gap-3">
+      <WorkspacePageContent className="space-y-4">
+        <header className="flex flex-wrap items-center justify-between gap-3">
           <p className="min-w-0 text-sm text-base-content/60">
             {t('conflict_pages.read_only_notice')}
           </p>
@@ -94,7 +98,7 @@ export default function ConflictReportPage() {
               {t('folder_grid:conflict_manager.resolve_selected')}
             </button>
           ) : (
-            <div className="flex gap-2">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 className="btn btn-ghost btn-sm min-h-9 gap-2"
@@ -114,7 +118,7 @@ export default function ConflictReportPage() {
                 type="button"
                 className="btn btn-primary btn-sm min-h-9 gap-2"
                 onClick={() => setDialogOpen(true)}
-                disabled={visibleModGroups.length === 0}
+                disabled={modGroups.length === 0}
               >
                 <AlertTriangle size={15} aria-hidden="true" />
                 {t('conflict_pages.open_dialog')}
@@ -123,11 +127,29 @@ export default function ConflictReportPage() {
           )}
         </header>
 
+        {!isFolderView && ignoredGroupsQuery.isError && (
+          <div className="workspace-surface flex items-center justify-between gap-3 border border-warning/30 px-4 py-2.5 text-xs">
+            <span className="text-warning">
+              {t('conflict_pages.ignored_load_failed', {
+                defaultValue: 'Could not load ignored conflict groups.',
+              })}
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => void ignoredGroupsQuery.refetch()}
+            >
+              {t('conflict_pages.retry')}
+            </button>
+          </div>
+        )}
+
         {isFolderView ? (
           <FolderConflictList groups={folderGroups} onResolve={openFolderConflictManagerDialog} />
         ) : activeConflicts.isLoading ? (
-          <div className="workspace-surface p-6 text-sm text-base-content/60" role="status">
-            {t('conflict_pages.loading')}
+          <div role="status" aria-busy="true">
+            <WorkspacePanelSkeleton variant="inbox" />
+            <span className="sr-only">{t('conflict_pages.loading')}</span>
           </div>
         ) : activeConflicts.isError ? (
           <div className="workspace-surface flex items-center justify-between gap-3 p-5">
@@ -140,21 +162,23 @@ export default function ConflictReportPage() {
               {t('conflict_pages.retry')}
             </button>
           </div>
-        ) : visibleModGroups.length === 0 ? (
+        ) : modGroups.length === 0 ? (
           <div className="workspace-surface p-8 text-center text-sm text-base-content/60">
             {t('scanner:conflict_modal.empty')}
           </div>
         ) : (
           <VirtualList
-            items={visibleModGroups}
-            getItemKey={(group) => group.key}
-            estimateSize={(group) => 120 + group.conflicts.length * 72}
+            items={modGroups}
+            getItemKey={getModGroupKey}
+            estimateSize={(group) => 120 + group.conflicts.length * 64}
             ariaLabel={t('conflict_pages.active_title')}
             className="max-h-[calc(100vh-14rem)] pr-1"
             contentClassName="space-y-3"
             renderItem={(group) => (
-              <article className="workspace-surface mb-3 p-4 sm:p-5">
+              <article className="workspace-surface mb-3 p-4">
                 <ConflictGroupCard
+                  gameId={activeGame?.id ?? ''}
+                  modsRoot={activeGame?.mod_path ?? null}
                   conflictSet={group}
                   decisions={EMPTY_DECISIONS}
                   pathErrors={EMPTY_PATH_ERRORS}
@@ -217,62 +241,37 @@ function FolderConflictList({
   return (
     <VirtualList
       items={groups}
-      getItemKey={(group) => group.group_id}
-      estimateSize={(group) => 110 + group.candidates.length * 64}
+      getItemKey={getFolderGroupKey}
+      estimateSize={(group) => 116 + group.candidates.length * 40}
       ariaLabel={t('conflict_pages.folder_title')}
       className="max-h-[calc(100vh-14rem)] pr-1"
+      contentClassName="space-y-3"
       renderItem={(group) => (
-        <article className="workspace-surface mb-3 p-4 sm:p-5">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="truncate font-medium">{group.display_name}</h2>
-              <p className="mt-1 text-xs text-base-content/55">
-                {t('folder_grid:conflict_manager.base_name')}: {group.identity}
-                <span className="mx-1.5" aria-hidden="true">
-                  ·
-                </span>
-                {t('conflict_pages.folder_candidate_count', {
-                  count: group.candidates.length,
-                })}
-              </p>
-            </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm min-h-9"
-              onClick={() => onResolve(group.group_id)}
-            >
-              {t('folder_grid:conflict_manager.resolve')}
-            </button>
-          </div>
-          <div className="divide-y divide-base-content/10 rounded-lg border border-base-content/10">
-            {group.candidates.map((candidate) => (
-              <div
-                key={candidate.path}
-                className="flex min-w-0 items-start justify-between gap-4 p-3"
-              >
-                <div className="min-w-0">
-                  <h3 className="truncate text-sm font-medium" title={candidate.folder_name}>
-                    {candidate.folder_name}
-                  </h3>
-                  <p
-                    className="mt-1 truncate text-xs text-base-content/50"
-                    title={formatWindowsPath(candidate.path)}
-                  >
-                    {formatWindowsPath(candidate.path)}
-                  </p>
-                </div>
-                <span
-                  className={`badge badge-sm shrink-0 ${candidate.is_enabled ? 'badge-success' : 'badge-neutral'}`}
+        <article className="workspace-surface mb-3 flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 space-y-2">
+            <h2 className="truncate font-semibold">{group.display_name}</h2>
+            <p className="text-xs text-base-content/55">
+              {t('conflict_pages.folder_candidate_count', { count: group.candidates.length })}
+            </p>
+            <ul className="space-y-1 text-xs text-base-content/65">
+              {group.candidates.slice(0, 4).map((candidate) => (
+                <li
+                  key={candidate.path}
+                  className="truncate font-mono"
+                  title={formatWindowsPath(candidate.path)}
                 >
-                  {t(
-                    candidate.is_enabled
-                      ? 'folder_grid:conflict_manager.enabled'
-                      : 'folder_grid:conflict_manager.disabled',
-                  )}
-                </span>
-              </div>
-            ))}
+                  {formatWindowsPath(candidate.path)}
+                </li>
+              ))}
+            </ul>
           </div>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm shrink-0"
+            onClick={() => onResolve(group.group_id)}
+          >
+            {t('folder_grid:conflict_manager.resolve_selected')}
+          </button>
         </article>
       )}
     />

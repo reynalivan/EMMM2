@@ -16,7 +16,7 @@ async fn task_log_retention_preserves_old_open_tasks_and_new_settled_tasks() {
         )
         .bind(id)
         .bind(id)
-        .bind(crate::modules::games::domain::models::GameType::Gimi as i64)
+        .bind(crate::modules::games::api::domain::models::GameType::Gimi as i64)
         .bind(format!("C:/Game/{id}"))
         .bind(format!("C:/Game/{id}/Mods"))
         .execute(pool)

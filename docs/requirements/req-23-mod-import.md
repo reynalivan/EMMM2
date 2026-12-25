@@ -93,6 +93,10 @@ import_mod_batch(input):
 - **Blocked by**: Epic 09 (Object Schema + Master DB — Deep Match Scanner uses aliases), Epic 26 (Deep Match Scanner — auto-categorization logic), Epic 24 (Conflict Resolution — per-archive conflict dialog).
 - **Blocks**: Nothing — import is an entry point into the mod lifecycle, not a prerequisite.
 
+## 5. Current Implementation Notes (Reconciled)
+
+- Superseded legacy command/flow names (`import_mod_batch`, automatic `"Uncategorized"` placement, `ConflictResolveDialog.tsx`) with transactional `import_batch` commands (`create_import_batch`, `analyze_import_batch_with_options`, `commit_import_batch`, `get_latest_resumable_import_batch`), reviewed destination placement via Match Wizard (`ImportBatchWizardHost` + `ImportBatchWizard`), and atomic filesystem publication (`import_commit`).
+
 ```
 
 ```

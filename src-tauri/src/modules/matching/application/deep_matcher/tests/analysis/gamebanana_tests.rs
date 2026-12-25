@@ -117,3 +117,30 @@ fn test_live_api_fetch_and_validate() {
     );
     println!("Validation correctly rejected wrong game!");
 }
+
+#[test]
+fn test_collect_deep_signals_preserves_gamebanana_url_for_detection() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let mod_dir = temp.path().join("Raiden_Mod");
+    std::fs::create_dir_all(&mod_dir).expect("create mod dir");
+    std::fs::write(
+        mod_dir.join("mod.ini"),
+        "; Source: https://gamebanana.com/mods/528562\n[TextureOverrideBody]\nhash = aabbccdd\n",
+    )
+    .expect("write ini");
+
+    let content =
+        crate::modules::workspace::api::scanner::core::walker::scan_folder_content(&mod_dir, 3);
+    let signals = crate::modules::matching::application::deep_matcher::analysis::content::collect_deep_signals(
+        &mod_dir,
+        &content,
+        crate::modules::matching::application::deep_matcher::MatchMode::Quick,
+        &Default::default(),
+    );
+
+    let refs = detect_gamebanana_ids(&signals);
+    assert!(refs.contains(&GameBananaRef {
+        item_type: "Mod".to_string(),
+        item_id: 528562,
+    }));
+}

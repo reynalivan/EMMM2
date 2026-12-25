@@ -1,4 +1,15 @@
-import { ArrowRightLeft, Edit, Pin, PinOff, Star, StarOff, Trash2 } from 'lucide-react';
+import {
+  ArrowRightLeft,
+  Crop,
+  Edit,
+  Layers,
+  PackageCheck,
+  Pin,
+  PinOff,
+  Star,
+  StarOff,
+  Trash2,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import SharedBulkActionBar from '../../../shared/ui/components/ui/BulkActionBar';
 
@@ -12,6 +23,9 @@ interface BulkActionBarProps {
   onMarkSafe: (safe: boolean) => void;
   onUpdateInfo: () => void;
   onMoveToObject: () => void;
+  onExportSelected?: () => void;
+  onMergeSelected?: () => void;
+  onBatchCropSelected?: () => void;
   mutationsDisabled?: boolean;
   toggleDisabled?: boolean;
 }
@@ -26,6 +40,9 @@ export default function BulkActionBar({
   onMarkSafe,
   onUpdateInfo,
   onMoveToObject,
+  onExportSelected,
+  onMergeSelected,
+  onBatchCropSelected,
   mutationsDisabled = false,
   toggleDisabled = mutationsDisabled,
 }: BulkActionBarProps) {
@@ -59,6 +76,33 @@ export default function BulkActionBar({
       ]}
       dropdownActions={[
         { icon: ArrowRightLeft, label: t('bulk.move_object'), onClick: onMoveToObject },
+        ...(onExportSelected
+          ? [
+              {
+                icon: PackageCheck,
+                label: t('bulk.export_pack', 'Export Modpack…'),
+                onClick: onExportSelected,
+              },
+            ]
+          : []),
+        ...(onMergeSelected && count >= 2
+          ? [
+              {
+                icon: Layers,
+                label: t('bulk.merge_mods', 'Merge Selected Mods…'),
+                onClick: onMergeSelected,
+              },
+            ]
+          : []),
+        ...(onBatchCropSelected
+          ? [
+              {
+                icon: Crop,
+                label: t('bulk.batch_crop', 'Batch Crop Thumbnails…'),
+                onClick: onBatchCropSelected,
+              },
+            ]
+          : []),
         { icon: Edit, label: t('bulk.edit_metadata'), onClick: onUpdateInfo },
         { icon: PinOff, label: t('bulk.unpin_title'), onClick: () => onPin(false) },
         { icon: StarOff, label: t('bulk.unfav_title'), onClick: () => onFavorite(false) },

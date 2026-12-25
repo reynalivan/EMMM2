@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '../../tests/testing/test-utils';
 import { listen } from '@tauri-apps/api/event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+vi.unmock('@tanstack/react-query');
 import { commands } from '../../shared/api/tauri/bindings';
 import {
   openImportBatchWizard,
@@ -8,11 +9,10 @@ import {
   type ImportBatchLaunchRequest,
 } from '@/features/import-batches';
 import { toast } from '@/shared/ui/toast';
-import { modInboxCommands } from './api';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import ModInboxPage from './ModInboxPage';
 import { StrictMode, type ReactNode } from 'react';
-import type { AppSettings, ImportBatch } from '../../shared/api/tauri/bindings.gen';
+import type { ImportBatch } from '../../shared/api/tauri/bindings.gen';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
 import type { ModInboxSnapshot } from './types';
@@ -55,6 +55,7 @@ vi.mock('../../shared/api/tauri/bindings', () => ({
     openInExplorer: vi.fn(),
     getSettings: vi.fn(),
     saveSettings: vi.fn(),
+    setModInboxPath: vi.fn(),
 
     startModInboxWatcher: vi.fn(),
     stopModInboxWatcher: vi.fn(),
@@ -169,11 +170,11 @@ describe('ModInboxPage', () => {
     portalTarget.id = 'topbar-actions-portal';
     document.body.appendChild(portalTarget);
     mockStoreState.activeGameId = 'game-1';
-    vi.mocked(modInboxCommands.getModInbox).mockResolvedValue(readySnapshot);
-    vi.mocked(modInboxCommands.startModInboxWatcher).mockResolvedValue(undefined);
-    vi.mocked(modInboxCommands.stopModInboxWatcher).mockResolvedValue(undefined);
+    vi.mocked(commands.getModInbox).mockResolvedValue(readySnapshot);
+    vi.mocked(commands.startModInboxWatcher).mockResolvedValue(undefined);
+    vi.mocked(commands.stopModInboxWatcher).mockResolvedValue(undefined);
 
-    vi.mocked(modInboxCommands.openModInboxFolder).mockResolvedValue(undefined);
+    vi.mocked(commands.openModInboxFolder).mockResolvedValue(undefined);
     vi.mocked(commands.openInExplorer).mockResolvedValue(undefined as never);
     vi.mocked(listen).mockResolvedValue(vi.fn());
   });
@@ -187,16 +188,16 @@ describe('ModInboxPage', () => {
     async (retirement) => {
       const pendingBatch = deferred<ImportBatch>();
       const gameTwo = { ...readySnapshot, gameId: 'game-2', rootPath: 'D:/Inbox/Game Two' };
-      vi.mocked(modInboxCommands.getModInbox)
+      vi.mocked(commands.getModInbox)
         .mockReset()
         .mockImplementation(async (gameId) => (gameId === 'game-1' ? readySnapshot : gameTwo));
-      vi.mocked(modInboxCommands.createModInboxBatch).mockReturnValueOnce(pendingBatch.promise);
+      vi.mocked(commands.createModInboxBatch).mockReturnValueOnce(pendingBatch.promise);
       const received: ImportBatchLaunchRequest[] = [];
       const unsubscribe = subscribeImportBatchWizard((request) => received.push(request));
       try {
         const view = render(<ModInboxPage />);
         fireEvent.click(await screen.findByRole('button', { name: 'Review selected (2)' }));
-        expect(modInboxCommands.createModInboxBatch).toHaveBeenCalledWith({
+        expect(commands.createModInboxBatch).toHaveBeenCalledWith({
           gameId: 'game-1',
           entryKeys: ['entry-a', 'entry-b'],
         });
@@ -211,12 +212,12 @@ describe('ModInboxPage', () => {
           await screen.findByText(formatWindowsPath(readySnapshot.rootPath));
           expect(screen.getByRole('button', { name: 'Review selected (2)' })).toBeEnabled();
         }
-        const scanCount = vi.mocked(modInboxCommands.getModInbox).mock.calls.length;
+        const scanCount = vi.mocked(commands.getModInbox).mock.calls.length;
         await act(async () => {
           pendingBatch.resolve(createdBatch);
           await pendingBatch.promise;
         });
-        expect(modInboxCommands.getModInbox).toHaveBeenCalledTimes(scanCount);
+        expect(commands.getModInbox).toHaveBeenCalledTimes(scanCount);
         expect(received).toEqual([]);
         expect(screen.getByRole('checkbox', { name: 'Select Raiden Pack' })).toBeChecked();
       } finally {
@@ -228,14 +229,14 @@ describe('ModInboxPage', () => {
 
   it('does not launch a batch when the page retires during its refresh', async () => {
     const pendingRefresh = deferred<ModInboxSnapshot>();
-    vi.mocked(modInboxCommands.getModInbox)
+    vi.mocked(commands.getModInbox)
       .mockReset()
       .mockResolvedValueOnce(readySnapshot)
       .mockReturnValueOnce(pendingRefresh.promise);
-    vi.mocked(modInboxCommands.createModInboxBatch).mockResolvedValueOnce(createdBatch);
+    vi.mocked(commands.createModInboxBatch).mockResolvedValueOnce(createdBatch);
     const view = render(<ModInboxPage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Review selected (2)' }));
-    await waitFor(() => expect(modInboxCommands.getModInbox).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(commands.getModInbox).toHaveBeenCalledTimes(2));
     view.unmount();
     await act(async () => {
       pendingRefresh.resolve(readySnapshot);
@@ -246,7 +247,7 @@ describe('ModInboxPage', () => {
 
   it('does not report an old batch error after unmount', async () => {
     const pendingBatch = deferred<ImportBatch>();
-    vi.mocked(modInboxCommands.createModInboxBatch).mockReturnValueOnce(pendingBatch.promise);
+    vi.mocked(commands.createModInboxBatch).mockReturnValueOnce(pendingBatch.promise);
     const reportError = vi.spyOn(toast, 'error');
     try {
       const view = render(<ModInboxPage />);
@@ -267,42 +268,37 @@ describe('ModInboxPage', () => {
     const oldStart = deferred<void>();
     const oldStop = deferred<void>();
     const backend: { active: { gameId: string; rootPath: string } | null } = { active: null };
-    vi.mocked(modInboxCommands.getModInbox)
+    vi.mocked(commands.getModInbox)
       .mockReset()
       .mockImplementation(async (gameId) => (gameId === 'game-1' ? readySnapshot : gameTwo));
-    vi.mocked(modInboxCommands.startModInboxWatcher).mockImplementation(async (gameId) => {
+    vi.mocked(commands.startModInboxWatcher).mockImplementation(async (gameId) => {
       if (gameId === 'game-1') await oldStart.promise;
       backend.active = {
         gameId,
         rootPath: gameId === 'game-1' ? readySnapshot.rootPath : gameTwo.rootPath,
       };
     });
-    vi.mocked(modInboxCommands.stopModInboxWatcher).mockImplementation(async (gameId, rootPath) => {
+    vi.mocked(commands.stopModInboxWatcher).mockImplementation(async (gameId, rootPath) => {
       if (gameId === 'game-1') await oldStop.promise;
       if (backend.active?.gameId === gameId && backend.active.rootPath === rootPath)
         backend.active = null;
     });
     try {
       const oldView = render(<ModInboxPage />);
-      await waitFor(() =>
-        expect(modInboxCommands.startModInboxWatcher).toHaveBeenCalledWith('game-1'),
-      );
+      await waitFor(() => expect(commands.startModInboxWatcher).toHaveBeenCalledWith('game-1'));
       oldView.unmount();
       mockStoreState.activeGameId = 'game-2';
       render(<ModInboxPage />);
       await screen.findByText(formatWindowsPath(gameTwo.rootPath));
-      expect(modInboxCommands.startModInboxWatcher).not.toHaveBeenCalledWith('game-2');
+      expect(commands.startModInboxWatcher).not.toHaveBeenCalledWith('game-2');
       await act(async () => {
         oldStart.resolve();
         await oldStart.promise;
       });
       await waitFor(() =>
-        expect(modInboxCommands.stopModInboxWatcher).toHaveBeenCalledWith(
-          'game-1',
-          readySnapshot.rootPath,
-        ),
+        expect(commands.stopModInboxWatcher).toHaveBeenCalledWith('game-1', readySnapshot.rootPath),
       );
-      expect(modInboxCommands.startModInboxWatcher).not.toHaveBeenCalledWith('game-2');
+      expect(commands.startModInboxWatcher).not.toHaveBeenCalledWith('game-2');
       await act(async () => {
         oldStop.resolve();
         await oldStop.promise;
@@ -325,33 +321,22 @@ describe('ModInboxPage', () => {
       const gameTwo = { ...readySnapshot, gameId: 'game-2', rootPath: 'D:/Inbox/Game Two' };
       const warning = vi.spyOn(toast, 'warning');
       const cleanupWarning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      vi.mocked(modInboxCommands.getModInbox)
+      vi.mocked(commands.getModInbox)
         .mockReset()
         .mockImplementation(async (gameId) => (gameId === 'game-1' ? readySnapshot : gameTwo));
       if (failure === 'startup') {
-        vi.mocked(modInboxCommands.startModInboxWatcher).mockRejectedValueOnce(
-          new Error('Startup failed'),
-        );
+        vi.mocked(commands.startModInboxWatcher).mockRejectedValueOnce(new Error('Startup failed'));
       } else {
-        vi.mocked(modInboxCommands.stopModInboxWatcher).mockRejectedValueOnce(
-          new Error('Cleanup failed'),
-        );
+        vi.mocked(commands.stopModInboxWatcher).mockRejectedValueOnce(new Error('Cleanup failed'));
       }
       try {
         const oldView = render(<ModInboxPage />);
-        await waitFor(() =>
-          expect(modInboxCommands.startModInboxWatcher).toHaveBeenCalledWith('game-1'),
-        );
+        await waitFor(() => expect(commands.startModInboxWatcher).toHaveBeenCalledWith('game-1'));
         oldView.unmount();
         mockStoreState.activeGameId = 'game-2';
         const newView = render(<ModInboxPage />);
-        await waitFor(() =>
-          expect(modInboxCommands.startModInboxWatcher).toHaveBeenCalledWith('game-2'),
-        );
-        expect(modInboxCommands.stopModInboxWatcher).toHaveBeenCalledWith(
-          'game-1',
-          readySnapshot.rootPath,
-        );
+        await waitFor(() => expect(commands.startModInboxWatcher).toHaveBeenCalledWith('game-2'));
+        expect(commands.stopModInboxWatcher).toHaveBeenCalledWith('game-1', readySnapshot.rootPath);
         if (failure === 'startup')
           expect(warning).toHaveBeenCalledWith(expect.stringContaining('Startup failed'));
         else
@@ -361,10 +346,7 @@ describe('ModInboxPage', () => {
           );
         newView.unmount();
         await waitFor(() =>
-          expect(modInboxCommands.stopModInboxWatcher).toHaveBeenCalledWith(
-            'game-2',
-            gameTwo.rootPath,
-          ),
+          expect(commands.stopModInboxWatcher).toHaveBeenCalledWith('game-2', gameTwo.rootPath),
         );
       } finally {
         warning.mockRestore();
@@ -385,30 +367,27 @@ describe('ModInboxPage', () => {
       const { unmount } = render(<ModInboxPage />);
 
       await waitFor(() => {
-        expect(modInboxCommands.startModInboxWatcher).toHaveBeenCalledWith('game-1');
-        expect(modInboxCommands.getModInbox).toHaveBeenCalledTimes(1);
+        expect(commands.startModInboxWatcher).toHaveBeenCalledWith('game-1');
+        expect(commands.getModInbox).toHaveBeenCalledTimes(1);
       });
       expect(listen).toHaveBeenCalledWith('mod-inbox://changed', expect.any(Function));
 
       vi.useFakeTimers();
       changeHandler?.();
       changeHandler?.();
-      expect(modInboxCommands.getModInbox).toHaveBeenCalledTimes(1);
+      expect(commands.getModInbox).toHaveBeenCalledTimes(1);
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(600);
       });
-      expect(modInboxCommands.getModInbox).toHaveBeenCalledTimes(2);
+      expect(commands.getModInbox).toHaveBeenCalledTimes(2);
 
       unmount();
       await act(async () => {
         await Promise.resolve();
       });
       expect(unlisten).toHaveBeenCalledTimes(1);
-      expect(modInboxCommands.stopModInboxWatcher).toHaveBeenCalledWith(
-        'game-1',
-        readySnapshot.rootPath,
-      );
+      expect(commands.stopModInboxWatcher).toHaveBeenCalledWith('game-1', readySnapshot.rootPath);
     } finally {
       vi.useRealTimers();
     }
@@ -420,7 +399,7 @@ describe('ModInboxPage', () => {
       ...readySnapshot,
       rootPath: 'D:/New Inbox',
     };
-    vi.mocked(modInboxCommands.getModInbox)
+    vi.mocked(commands.getModInbox)
       .mockResolvedValueOnce(readySnapshot)
       .mockResolvedValueOnce(movedSnapshot);
     vi.mocked(listen).mockImplementation(async (_event, handler) => {
@@ -430,18 +409,13 @@ describe('ModInboxPage', () => {
 
     render(<ModInboxPage />);
 
-    await waitFor(() =>
-      expect(modInboxCommands.startModInboxWatcher).toHaveBeenCalledWith('game-1'),
-    );
+    await waitFor(() => expect(commands.startModInboxWatcher).toHaveBeenCalledWith('game-1'));
 
     changeHandler?.();
 
     await waitFor(() => {
-      expect(modInboxCommands.stopModInboxWatcher).toHaveBeenCalledWith(
-        'game-1',
-        readySnapshot.rootPath,
-      );
-      expect(modInboxCommands.startModInboxWatcher).toHaveBeenCalledTimes(2);
+      expect(commands.stopModInboxWatcher).toHaveBeenCalledWith('game-1', readySnapshot.rootPath);
+      expect(commands.startModInboxWatcher).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -453,10 +427,10 @@ describe('ModInboxPage', () => {
         pendingBatchId: 'batch-1',
       })),
     };
-    vi.mocked(modInboxCommands.getModInbox)
+    vi.mocked(commands.getModInbox)
       .mockResolvedValueOnce(readySnapshot)
       .mockResolvedValueOnce(reservedSnapshot);
-    vi.mocked(modInboxCommands.createModInboxBatch).mockResolvedValue({ id: 'batch-1' } as never);
+    vi.mocked(commands.createModInboxBatch).mockResolvedValue({ id: 'batch-1' } as never);
     render(
       <StrictMode>
         <ModInboxPage />
@@ -472,7 +446,7 @@ describe('ModInboxPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Review selected (2)' }));
 
     await waitFor(() => {
-      expect(modInboxCommands.createModInboxBatch).toHaveBeenCalledWith({
+      expect(commands.createModInboxBatch).toHaveBeenCalledWith({
         gameId: 'game-1',
         entryKeys: ['entry-a', 'entry-b'],
       });
@@ -480,7 +454,7 @@ describe('ModInboxPage', () => {
         kind: 'existing',
         batchId: 'batch-1',
       });
-      expect(modInboxCommands.getModInbox).toHaveBeenCalledTimes(2);
+      expect(commands.getModInbox).toHaveBeenCalledTimes(2);
     });
     expect(screen.getByRole('checkbox', { name: 'Select Raiden Pack' })).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: 'Select Nahida.zip' })).toBeDisabled();
@@ -496,7 +470,7 @@ describe('ModInboxPage', () => {
         path: `C:/Downloads/Mods/Genshin/Large Entry ${index}`,
       })),
     } satisfies ModInboxSnapshot;
-    vi.mocked(modInboxCommands.getModInbox).mockResolvedValue(largeReadySnapshot);
+    vi.mocked(commands.getModInbox).mockResolvedValue(largeReadySnapshot);
     const offsetHeight = vi
       .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
       .mockReturnValue(1_000);
@@ -521,7 +495,7 @@ describe('ModInboxPage', () => {
     const initialRequest = new Promise<ModInboxSnapshot>((resolve) => {
       resolveInitialSnapshot = resolve;
     });
-    vi.mocked(modInboxCommands.getModInbox)
+    vi.mocked(commands.getModInbox)
       .mockReset()
       .mockReturnValueOnce(initialRequest)
       .mockResolvedValueOnce(readySnapshot);
@@ -536,19 +510,19 @@ describe('ModInboxPage', () => {
       await act(async () => {
         await Promise.resolve();
       });
-      expect(modInboxCommands.getModInbox).toHaveBeenCalledTimes(1);
+      expect(commands.getModInbox).toHaveBeenCalledTimes(1);
 
       changeHandler?.();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(600);
       });
-      expect(modInboxCommands.getModInbox).toHaveBeenCalledTimes(1);
+      expect(commands.getModInbox).toHaveBeenCalledTimes(1);
 
       await act(async () => {
         resolveInitialSnapshot(readySnapshot);
         await initialRequest;
       });
-      expect(modInboxCommands.getModInbox).toHaveBeenCalledTimes(2);
+      expect(commands.getModInbox).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }
@@ -563,7 +537,7 @@ describe('ModInboxPage', () => {
         readySnapshot.readyEntries[1],
       ],
     };
-    vi.mocked(modInboxCommands.getModInbox)
+    vi.mocked(commands.getModInbox)
       .mockResolvedValueOnce(readySnapshot)
       .mockResolvedValueOnce(refreshedSnapshot);
     vi.mocked(listen).mockImplementation(async (_event, handler) => {
@@ -592,44 +566,17 @@ describe('ModInboxPage', () => {
       rootState: 'missing' as const,
       readyEntries: [],
     };
-    vi.mocked(modInboxCommands.getModInbox).mockResolvedValue(missingSnapshot);
-    vi.mocked(modInboxCommands.createModInboxFolder).mockResolvedValue(readySnapshot);
+    vi.mocked(commands.getModInbox).mockResolvedValue(missingSnapshot);
+    vi.mocked(commands.createModInboxFolder).mockResolvedValue(readySnapshot);
 
     render(<ModInboxPage />);
 
-    expect(
-      await screen.findByText('Your Mod Inbox folder does not exist yet.'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Mod Inbox folder does not exist yet')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open Inbox' })).toBeDisabled();
-    expect(modInboxCommands.startModInboxWatcher).not.toHaveBeenCalled();
+    expect(commands.startModInboxWatcher).not.toHaveBeenCalled();
 
     vi.mocked(openDialog).mockResolvedValueOnce('D:/New/Inbox/Path');
-    const settings: AppSettings = {
-      revision: 1,
-      language: 'en',
-      theme: 'dark',
-      active_game_id: 'game-1',
-      safety: { keywords: [] },
-      ai: { enabled: false, has_api_key: false, base_url: null },
-      auto_close_launcher: false,
-      games: [
-        {
-          id: 'game-1',
-          name: 'Game 1',
-          game_type: 0,
-          mod_path: 'mods',
-          ready_to_move_path: null,
-          game_exe: 'game.exe',
-          loader_exe: null,
-          launch_args: null,
-        },
-      ],
-    };
-    vi.mocked(modInboxCommands.getSettings).mockResolvedValueOnce(settings);
-    vi.mocked(modInboxCommands.saveSettings).mockResolvedValueOnce({
-      settings,
-      sync_warning: null,
-    });
+    vi.mocked(commands.setModInboxPath).mockResolvedValueOnce({} as never);
 
     fireEvent.click(
       within(document.getElementById('topbar-actions-portal')!).getByRole('button', {
@@ -645,24 +592,16 @@ describe('ModInboxPage', () => {
       }),
     );
     await waitFor(() =>
-      expect(modInboxCommands.saveSettings).toHaveBeenCalledWith(
-        expect.objectContaining({
-          games: expect.arrayContaining([
-            expect.objectContaining({ ready_to_move_path: 'D:/New/Inbox/Path' }),
-          ]),
-        }),
-      ),
+      expect(commands.setModInboxPath).toHaveBeenCalledWith('game-1', 'D:/New/Inbox/Path'),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Folder' }));
-    await waitFor(() =>
-      expect(modInboxCommands.createModInboxFolder).toHaveBeenCalledWith('game-1'),
-    );
+    await waitFor(() => expect(commands.createModInboxFolder).toHaveBeenCalledWith('game-1'));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Open Inbox' })).toBeEnabled());
-    await waitFor(() => expect(modInboxCommands.startModInboxWatcher).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(commands.startModInboxWatcher).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole('button', { name: 'Open Inbox' }));
 
-    expect(modInboxCommands.openModInboxFolder).toHaveBeenCalledWith('game-1');
+    expect(commands.openModInboxFolder).toHaveBeenCalledWith('game-1');
   });
 
   it('ignores a stale refresh response after the active game changes', async () => {
@@ -674,17 +613,17 @@ describe('ModInboxPage', () => {
     const gameTwoRequest = new Promise<typeof readySnapshot>((resolve) => {
       resolveGameTwo = resolve;
     });
-    vi.mocked(modInboxCommands.getModInbox)
+    vi.mocked(commands.getModInbox)
       .mockReset()
       .mockReturnValueOnce(gameOneRequest)
       .mockReturnValueOnce(gameTwoRequest);
 
     const { rerender } = render(<ModInboxPage />);
-    await waitFor(() => expect(modInboxCommands.getModInbox).toHaveBeenCalledWith('game-1'));
+    await waitFor(() => expect(commands.getModInbox).toHaveBeenCalledWith('game-1'));
 
     mockStoreState.activeGameId = 'game-2';
     rerender(<ModInboxPage />);
-    await waitFor(() => expect(modInboxCommands.getModInbox).toHaveBeenCalledWith('game-2'));
+    await waitFor(() => expect(commands.getModInbox).toHaveBeenCalledWith('game-2'));
 
     resolveGameTwo({
       ...readySnapshot,
@@ -702,8 +641,8 @@ describe('ModInboxPage', () => {
   });
 
   it('selects only retained processed sources and confirms that delete preserves destinations and history', async () => {
-    vi.mocked(modInboxCommands.getModInbox).mockResolvedValue(processedSnapshot);
-    vi.mocked(modInboxCommands.deleteProcessedModInboxSources).mockResolvedValue(processedSnapshot);
+    vi.mocked(commands.getModInbox).mockResolvedValue(processedSnapshot);
+    vi.mocked(commands.deleteProcessedModInboxSources).mockResolvedValue(processedSnapshot);
     render(<ModInboxPage />);
 
     fireEvent.click(await screen.findByRole('tab', { name: 'Processed' }));
@@ -722,7 +661,7 @@ describe('ModInboxPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete Source' }));
 
     await waitFor(() => {
-      expect(modInboxCommands.deleteProcessedModInboxSources).toHaveBeenCalledWith({
+      expect(commands.deleteProcessedModInboxSources).toHaveBeenCalledWith({
         gameId: 'game-1',
         sourceIds: ['source-a'],
       });
@@ -730,7 +669,7 @@ describe('ModInboxPage', () => {
   });
 
   it('opens processed destinations in Explorer or resolves the stable object ID for in-app navigation', async () => {
-    vi.mocked(modInboxCommands.getModInbox).mockResolvedValue(processedSnapshot);
+    vi.mocked(commands.getModInbox).mockResolvedValue(processedSnapshot);
     vi.mocked(commands.getObject).mockResolvedValue({
       id: 'object-1',
       folder_path: 'Characters/Raiden',
@@ -772,9 +711,7 @@ describe('ModInboxPage', () => {
         },
       ],
     };
-    vi.mocked(modInboxCommands.getModInbox).mockResolvedValue(
-      unavailableDestinationSnapshot as never,
-    );
+    vi.mocked(commands.getModInbox).mockResolvedValue(unavailableDestinationSnapshot as never);
     render(<ModInboxPage />);
 
     fireEvent.click(await screen.findByRole('tab', { name: 'Processed' }));
@@ -792,7 +729,7 @@ describe('ModInboxPage', () => {
       placedPath: `Characters/Target ${index}`,
       plannedName: `Target ${index}`,
     }));
-    vi.mocked(modInboxCommands.getModInbox).mockResolvedValue({
+    vi.mocked(commands.getModInbox).mockResolvedValue({
       ...processedSnapshot,
       processedSources: [{ ...processedSnapshot.processedSources[0], destinations }],
     });
@@ -804,5 +741,62 @@ describe('ModInboxPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Show all 21 destinations' }));
     expect(screen.getByText('Destination 20')).toBeInTheDocument();
+  });
+
+  it('prunes stale delete confirmation on refresh and reports open folder failures', async () => {
+    const reportError = vi.spyOn(toast, 'error').mockImplementation(() => '');
+    try {
+      vi.mocked(commands.getModInbox)
+        .mockResolvedValueOnce(processedSnapshot)
+        .mockResolvedValueOnce(readySnapshot);
+      vi.mocked(commands.openModInboxFolder).mockRejectedValueOnce(new Error('Open failed'));
+
+      render(<ModInboxPage />);
+      fireEvent.click(await screen.findByRole('tab', { name: 'Processed' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select Raiden Pack' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Delete selected (1)' }));
+      expect(screen.getByRole('button', { name: 'Delete Source' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: 'Delete Source' })).not.toBeInTheDocument();
+      });
+
+      fireEvent.click(
+        within(document.getElementById('topbar-actions-portal')!).getByRole('button', {
+          name: 'Open Inbox',
+        }),
+      );
+      await waitFor(() => expect(reportError).toHaveBeenCalled());
+    } finally {
+      reportError.mockRestore();
+    }
+  });
+
+  it('does not re-select remaining unchecked entries on refresh after creating a batch', async () => {
+    const postBatchSnapshot = {
+      ...readySnapshot,
+      readyEntries: [
+        { ...readySnapshot.readyEntries[0], pendingBatchId: 'batch-1' },
+        readySnapshot.readyEntries[1],
+      ],
+    };
+    vi.mocked(commands.getModInbox)
+      .mockResolvedValueOnce(readySnapshot)
+      .mockResolvedValueOnce(postBatchSnapshot)
+      .mockResolvedValueOnce(postBatchSnapshot);
+    vi.mocked(commands.createModInboxBatch).mockResolvedValueOnce({ id: 'batch-1' } as never);
+
+    render(<ModInboxPage />);
+    const nahidaCheckbox = await screen.findByRole('checkbox', { name: 'Select Nahida.zip' });
+    fireEvent.click(nahidaCheckbox);
+    expect(nahidaCheckbox).not.toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Review selected (1)' }));
+    await waitFor(() => expect(commands.createModInboxBatch).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(commands.getModInbox).toHaveBeenCalledTimes(3));
+    expect(screen.getByRole('checkbox', { name: 'Select Nahida.zip' })).not.toBeChecked();
   });
 });

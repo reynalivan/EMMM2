@@ -2,6 +2,7 @@
 //! the rest of the crate used to import from `repo::mods` is re-exported here.
 
 mod batch;
+mod conflict_cache;
 mod listing;
 mod lookup;
 mod mutate;
@@ -12,6 +13,7 @@ mod types;
 mod update;
 
 pub use batch::*;
+pub use conflict_cache::*;
 pub use listing::*;
 pub use lookup::*;
 pub use mutate::*;

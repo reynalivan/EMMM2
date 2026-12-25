@@ -68,7 +68,11 @@ describe('publishDiskReconcileRefresh', () => {
     );
 
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(queryClient.getQueryState(['thumbnails', 'e:/mods/alice/mod1', 'game-1'])?.isInvalidated).toBe(false);
-    expect(queryClient.getQueryState(['thumbnails', 'e:/mods/bob/mod2', 'game-1'])?.isInvalidated).toBe(false);
+    expect(
+      queryClient.getQueryState(['thumbnails', 'e:/mods/alice/mod1', 'game-1'])?.isInvalidated,
+    ).toBe(false);
+    expect(
+      queryClient.getQueryState(['thumbnails', 'e:/mods/bob/mod2', 'game-1'])?.isInvalidated,
+    ).toBe(false);
   });
 });

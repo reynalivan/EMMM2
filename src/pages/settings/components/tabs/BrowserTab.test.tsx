@@ -12,6 +12,9 @@ const mocks = vi.hoisted(() => ({
   browserSetHomepage: vi.fn(),
   browserGetRetentionDays: vi.fn(),
   browserSetRetentionDays: vi.fn(),
+  browserGetMaxCacheSizeGb: vi.fn(),
+  browserSetMaxCacheSizeGb: vi.fn(),
+  browserPruneDownloadCache: vi.fn(),
   browserClearOldDownloads: vi.fn(),
 }));
 
@@ -54,6 +57,14 @@ beforeEach(() => {
   );
   mocks.browserSetHomepage.mockResolvedValue(undefined);
   mocks.browserGetRetentionDays.mockResolvedValue(30);
+  mocks.browserSetRetentionDays.mockResolvedValue(undefined);
+  mocks.browserGetMaxCacheSizeGb.mockResolvedValue(0);
+  mocks.browserSetMaxCacheSizeGb.mockResolvedValue(10);
+  mocks.browserPruneDownloadCache.mockResolvedValue({
+    deleted_count: 2,
+    reclaimed_bytes: 1024,
+    total_bytes_remaining: 0,
+  });
 });
 
 afterEach(() => {
@@ -204,7 +215,26 @@ describe('BrowserTab retention migration', () => {
     await waitFor(() => expect(mocks.browserGetRetentionDays).toHaveBeenCalledWith(14));
     expect(localStorage.getItem('emmm-browser-store')).not.toBeNull();
     await act(async () => retention.resolve(14));
-    await waitFor(() => expect(screen.getByRole('spinbutton')).toHaveValue(14));
-    expect(localStorage.getItem('emmm-browser-store')).toBeNull();
+    await waitFor(() => expect(localStorage.getItem('emmm-browser-store')).toBeNull());
+    expect(screen.getByRole('spinbutton', { name: /Keep archives/i })).toHaveValue(14);
+  });
+
+  it('saves retention days, max cache size GiB, and prunes download cache', async () => {
+    renderBrowser();
+    const retentionInput = await screen.findByRole('spinbutton', { name: /Keep archives/i });
+    const cacheCapInput = await screen.findByRole('spinbutton', { name: /Download cache limit/i });
+    await waitFor(() => expect(retentionInput).toHaveValue(30));
+    await waitFor(() => expect(cacheCapInput).toHaveValue(0));
+
+    fireEvent.change(retentionInput, { target: { value: '45' } });
+    fireEvent.blur(retentionInput);
+    await waitFor(() => expect(mocks.browserSetRetentionDays).toHaveBeenCalledWith(45));
+
+    fireEvent.change(cacheCapInput, { target: { value: '10' } });
+    fireEvent.blur(cacheCapInput);
+    await waitFor(() => expect(mocks.browserSetMaxCacheSizeGb).toHaveBeenCalledWith(10));
+
+    fireEvent.click(screen.getByRole('button', { name: /Prune cache now/i }));
+    await waitFor(() => expect(mocks.browserPruneDownloadCache).toHaveBeenCalledOnce());
   });
 });

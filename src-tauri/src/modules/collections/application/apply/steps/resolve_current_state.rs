@@ -11,15 +11,13 @@ pub async fn resolve(ctx: &mut ApplyContext) -> Result<(), CollectionError> {
         )
         .await?;
     ctx.currently_enabled_path_keys =
-        crate::modules::workspace::application::projected_state::active_root_keys(
-            &mods, &objects, None,
-        )
-        .into_iter()
-        .filter(|path_key| {
-            !ctx.restrict_current_state_to_target_scope
-                || ctx.safe_mode_scope_path_keys.contains(path_key)
-        })
-        .collect();
+        crate::modules::workspace::api::projected_state::active_root_keys(&mods, &objects, None)
+            .into_iter()
+            .filter(|path_key| {
+                !ctx.restrict_current_state_to_target_scope
+                    || ctx.safe_mode_scope_path_keys.contains(path_key)
+            })
+            .collect();
 
     log::info!(
         "apply_pipeline[resolve_current]: {} mods currently enabled in runtime",
@@ -30,15 +28,16 @@ pub async fn resolve(ctx: &mut ApplyContext) -> Result<(), CollectionError> {
 }
 
 pub fn compute_diff(ctx: &mut ApplyContext) {
-    let target_keys: std::collections::HashSet<String> =
-        ctx.target_mods
-            .iter()
-            .map(|member| {
-                member.mod_path_key.clone().unwrap_or_else(|| {
-                    crate::shared::path_key::folder_path_key(&member.mod_path, None)
-                })
+    let root_str = ctx.mods_path.to_str();
+    let target_keys: std::collections::HashSet<String> = ctx
+        .target_mods
+        .iter()
+        .map(|member| {
+            member.mod_path_key.clone().unwrap_or_else(|| {
+                crate::shared::path_key::folder_path_key(&member.mod_path, root_str)
             })
-            .collect();
+        })
+        .collect();
 
     ctx.to_enable = target_keys
         .difference(&ctx.currently_enabled_path_keys)

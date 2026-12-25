@@ -8,25 +8,64 @@ import { queryClient } from '@/shared/lib/queryClient';
 import App from './App.tsx';
 import { getRootComponent } from '@/demo/bootstrap';
 import './App.css';
+import { isEditableKeyboardTarget } from '@/shared/lib/isEditableTarget';
 import { reportFrontendError } from '@/shared/lib/telemetry';
+import { bindSplashWindowControls } from '@/shared/lib/bindSplashWindowControls';
 
-const RootComponent = getRootComponent(App);
+if (typeof performance !== 'undefined') {
+  performance.mark('emmm:boot_start');
+}
+
+bindSplashWindowControls();
+
+// eslint-disable-next-line react-refresh/only-export-components
+const IngameOverlayPage = React.lazy(() =>
+  import('@/pages/ingame-overlay').then((m) => ({ default: m.IngameOverlayPage })),
+);
+
+const isIngameOverlayWindow =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('window') === 'ingame-overlay';
+
+const RootComponent = isIngameOverlayWindow ? IngameOverlayPage : getRootComponent(App);
+
+// Handlers are registered once per page lifetime; Vite HMR re-evaluates this module and would
+// otherwise stack duplicates (one error => several crash prompts).
+type GlobalHandlerWindow = Window & { __emmmGlobalHandlers?: AbortController };
+const handlerWindow = window as GlobalHandlerWindow;
+handlerWindow.__emmmGlobalHandlers?.abort();
+const globalHandlers = new AbortController();
+handlerWindow.__emmmGlobalHandlers = globalHandlers;
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => globalHandlers.abort());
+}
 
 // Disable native browser context menu so Radix context menus work in Tauri WebView
-document.addEventListener('contextmenu', (e) => {
-  // Allow native context menu only on text inputs/textareas for copy-paste
-  const target = e.target as HTMLElement;
-  if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
-  e.preventDefault();
-});
+document.addEventListener(
+  'contextmenu',
+  (e) => {
+    // Keep the native menu wherever text can be typed so copy/paste works.
+    if (isEditableKeyboardTarget(e.target)) return;
+    e.preventDefault();
+  },
+  { signal: globalHandlers.signal },
+);
 
-window.addEventListener('error', (event) => {
-  reportFrontendError(event.error ?? event.message, 'window_error', { promptUser: true });
-});
+window.addEventListener(
+  'error',
+  (event) => {
+    reportFrontendError(event.error ?? event.message, 'window_error', { promptUser: true });
+  },
+  { signal: globalHandlers.signal },
+);
 
-window.addEventListener('unhandledrejection', (event) => {
-  reportFrontendError(event.reason, 'unhandled_rejection', { promptUser: true });
-});
+window.addEventListener(
+  'unhandledrejection',
+  (event) => {
+    reportFrontendError(event.reason, 'unhandled_rejection', { promptUser: true });
+  },
+  { signal: globalHandlers.signal },
+);
 
 type RootWindow = Window & { __emmmReactRoot?: Root };
 
@@ -44,7 +83,9 @@ root.render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <RootComponent />
+        <React.Suspense fallback={null}>
+          <RootComponent />
+        </React.Suspense>
       </BrowserRouter>
     </QueryClientProvider>
   </React.StrictMode>,

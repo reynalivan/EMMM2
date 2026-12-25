@@ -5,7 +5,7 @@ use crate::modules::matching::application::deep_matcher::CustomSkin;
 use super::*;
 use crate::modules::matching::application::deep_matcher::analysis::indexes::MatcherIndexes;
 use crate::modules::matching::application::deep_matcher::models::types::DbEntry;
-use crate::modules::workspace::domain::normalizer;
+use crate::modules::workspace::api::domain::normalizer;
 
 fn sample_indexes() -> MatcherIndexes {
     let entries = vec![

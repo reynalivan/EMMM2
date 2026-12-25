@@ -4,7 +4,7 @@ import type { EditObjectFormData } from '../hooks/useEditObjectForm';
 import type { GameSchema, FilterDef } from '@/entities/game-object';
 import type { DbEntryFull } from '../hooks/useMasterDbSync';
 import { Search, ChevronDown, Sparkles, Image as ImageIcon } from 'lucide-react';
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { ModThumbnail } from '@/entities/mod';
 import { useTranslation } from 'react-i18next';
 import { LiquidSurface } from '@/shared/ui/liquid';
 
@@ -101,17 +101,12 @@ export function EditObjectTabAuto({
                               onClick={() => handleDbSelect(opt)}
                               className="flex items-center gap-3 py-2 w-full"
                             >
-                              {opt.thumbnail_path ? (
-                                <img
-                                  src={convertFileSrc(opt.thumbnail_path)}
-                                  className="w-8 h-8 rounded-md object-cover bg-base-300 shrink-0"
-                                  alt=""
-                                />
-                              ) : (
-                                <div className="w-8 h-8 rounded-md bg-base-300 flex items-center justify-center shrink-0">
-                                  <ImageIcon size={14} className="opacity-30" />
-                                </div>
-                              )}
+                              <ModThumbnail
+                                gameId=""
+                                thumbnailSrc={opt.thumbnail_path ?? null}
+                                sizeClassName="w-8 h-8"
+                                fallbackIcon={<ImageIcon size={14} className="opacity-30" />}
+                              />
                               <div className="flex flex-col items-start overflow-hidden flex-1">
                                 <span className="font-bold truncate w-full text-left">
                                   {opt.name}
@@ -162,17 +157,12 @@ export function EditObjectTabAuto({
                       }
                     }}
                   >
-                    {sugg.thumbnail_path ? (
-                      <img
-                        src={convertFileSrc(sugg.thumbnail_path)}
-                        className="w-8 h-8 rounded-md object-cover bg-base-300"
-                        alt=""
-                      />
-                    ) : (
-                      <div className="w-8 h-8 rounded-md bg-base-300 flex items-center justify-center">
-                        <ImageIcon size={14} className="opacity-30" />
-                      </div>
-                    )}
+                    <ModThumbnail
+                      gameId=""
+                      thumbnailSrc={sugg.thumbnail_path ?? null}
+                      sizeClassName="w-8 h-8"
+                      fallbackIcon={<ImageIcon size={14} className="opacity-30" />}
+                    />
                     <div className="flex flex-col overflow-hidden">
                       <span className="text-xs font-bold truncate">{sugg.name}</span>
                       <span className="truncate text-xs text-base-content/65">
@@ -283,17 +273,12 @@ export function EditObjectTabAuto({
                 {/* Selected Skin Preview */}
                 {watch('has_custom_skin') && watch('custom_skin.name') && (
                   <div className="flex items-center gap-3 text-sm p-3 border border-base-200 rounded-lg bg-base-100/50 mt-1">
-                    {watch('custom_skin.thumbnail_skin_path') ? (
-                      <img
-                        src={convertFileSrc(watch('custom_skin.thumbnail_skin_path')!)}
-                        className="w-10 h-10 object-cover rounded shadow-sm bg-base-300"
-                        alt={watch('custom_skin.name')}
-                      />
-                    ) : (
-                      <div className="w-10 h-10 rounded bg-base-300 flex items-center justify-center shadow-sm">
-                        <ImageIcon size={16} className="opacity-30" />
-                      </div>
-                    )}
+                    <ModThumbnail
+                      gameId=""
+                      thumbnailSrc={watch('custom_skin.thumbnail_skin_path') ?? null}
+                      sizeClassName="w-10 h-10 rounded shadow-sm"
+                      fallbackIcon={<ImageIcon size={16} className="opacity-30" />}
+                    />
                     <div className="flex flex-col">
                       <span className="font-semibold">{watch('custom_skin.name')}</span>
                       {watch('custom_skin.aliases') && watch('custom_skin.aliases')!.length > 0 && (

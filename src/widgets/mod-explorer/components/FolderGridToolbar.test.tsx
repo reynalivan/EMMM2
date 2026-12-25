@@ -92,6 +92,9 @@ describe('FolderGridToolbar', () => {
     expect(
       screen.getByTestId('folder-grid-toolbar-controls').closest('.folder-grid-action-bar'),
     ).toHaveClass('z-30');
+    const viewSwitcher = screen.getByTestId('folder-view-switcher');
+    expect(viewSwitcher).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(viewSwitcher);
     expect(screen.getByTestId('view-grid')).toBeInTheDocument();
     expect(screen.getByTestId('view-list')).toBeInTheDocument();
   });

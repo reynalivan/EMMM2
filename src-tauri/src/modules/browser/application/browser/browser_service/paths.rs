@@ -7,13 +7,34 @@ use tauri::{AppHandle, Manager};
 
 /// Illegal Windows filename characters to strip.
 const ILLEGAL_CHARS: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
-/// Windows reserved device stems (case-insensitive).
-const WINDOWS_RESERVED_STEMS: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
 /// Maximum safe filename length (chars, excluding extension).
 const MAX_FILENAME_LEN: usize = 120;
+
+/// Returns true when `name` ends with `.`/space or uses a Windows reserved device stem.
+pub fn is_reserved_windows_filename(name: &str) -> bool {
+    if name.ends_with('.') || name.ends_with(' ') {
+        return true;
+    }
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    let upper = stem.to_ascii_uppercase();
+    if matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    for prefix in ["COM", "LPT"] {
+        if let Some(suffix) = upper.strip_prefix(prefix) {
+            if matches!(
+                suffix,
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            ) {
+                return true;
+            }
+        }
+    }
+    false
+}
 
 /// Sanitize a raw filename from a download URL so it is safe to store on Windows.
 ///
@@ -34,10 +55,7 @@ pub fn sanitize_filename(raw: &str) -> String {
     }
 
     let stem_before_dot = cleaned.split('.').next().unwrap_or(&cleaned);
-    if WINDOWS_RESERVED_STEMS
-        .iter()
-        .any(|reserved| reserved.eq_ignore_ascii_case(stem_before_dot))
-    {
+    if is_reserved_windows_filename(stem_before_dot) {
         cleaned = format!("_{cleaned}");
     }
 
@@ -54,10 +72,10 @@ pub fn sanitize_filename(raw: &str) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or(&cleaned);
 
-    if ext.is_empty() {
-        stem.chars().take(MAX_FILENAME_LEN).collect()
+    if ext.is_empty() || ext.chars().count() + 1 >= MAX_FILENAME_LEN {
+        cleaned.chars().take(MAX_FILENAME_LEN).collect()
     } else {
-        let max_stem = MAX_FILENAME_LEN.saturating_sub(ext.chars().count() + 1);
+        let max_stem = MAX_FILENAME_LEN - (ext.chars().count() + 1);
         let truncated: String = stem.chars().take(max_stem).collect();
         format!("{truncated}.{ext}")
     }
@@ -113,15 +131,16 @@ pub fn compute_download_path_with(
 pub async fn get_downloads_root(app: &AppHandle, db: &SqlitePool) -> PathBuf {
     // If there is an active game, route downloads directly to its Mod Inbox.
     if let Ok(Some(active_game)) =
-        crate::modules::system::adapters::sqlite::settings::get_setting(db, "active_game_id").await
+        crate::modules::system::api::sqlite::settings::get_setting(db, "active_game_id").await
     {
-        if let Ok(inbox) = crate::modules::ingestion::application::import_batch::ready_to_move::resolve_mod_inbox_root(
-            app,
-            db,
-            &active_game,
-            None,
-        )
-        .await
+        if let Ok(inbox) =
+            crate::modules::ingestion::api::import_batch::ready_to_move::resolve_mod_inbox_root(
+                app,
+                db,
+                &active_game,
+                None,
+            )
+            .await
         {
             return inbox;
         }
@@ -143,7 +162,7 @@ pub async fn get_downloads_root_for_game(
     game_id: &str,
 ) -> PathBuf {
     if let Ok(inbox) =
-        crate::modules::ingestion::application::import_batch::ready_to_move::resolve_mod_inbox_root(
+        crate::modules::ingestion::api::import_batch::ready_to_move::resolve_mod_inbox_root(
             app, db, game_id, None,
         )
         .await
@@ -174,6 +193,27 @@ mod tests {
 
         let raw3 = "C:\\Windows\\System32\\cmd.exe";
         assert_eq!(sanitize_filename(raw3), "CWindowsSystem32cmd.exe");
+    }
+
+    #[test]
+    fn test_is_reserved_windows_filename_covers_extended_devices() {
+        for reserved in [
+            "CON",
+            "con.zip",
+            "CONIN$.zip",
+            "CONOUT$.7z",
+            "COM0.rar",
+            "LPT¹.zip",
+            "mod.zip ",
+            "mod.zip.",
+        ] {
+            assert!(
+                is_reserved_windows_filename(reserved),
+                "expected {reserved}"
+            );
+        }
+        assert!(!is_reserved_windows_filename("console_mod.zip"));
+        assert!(sanitize_filename("CONIN$.zip").starts_with('_'));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@/tests/testing/test-utils';
 import { listen } from '@tauri-apps/api/event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -16,6 +16,15 @@ type AppStoreSlice = { setWorkspaceView: (view: string) => void };
 const mocks = vi.hoisted(() => ({
   setWorkspaceView: vi.fn(),
   setDownloadConfirmationOpen: vi.fn(),
+  browserConfirmDownload: vi.fn(),
+  browserRejectDownload: vi.fn(),
+}));
+
+vi.mock('@/shared/api/tauri/bindings', () => ({
+  commands: {
+    browserConfirmDownload: (...args: unknown[]) => mocks.browserConfirmDownload(...args),
+    browserRejectDownload: (...args: unknown[]) => mocks.browserRejectDownload(...args),
+  },
 }));
 
 vi.mock('@/app/store', () => ({
@@ -150,5 +159,30 @@ describe('DownloadConfirmationHost', () => {
 
     expect(screen.getByText("Couldn't prepare the download")).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+  });
+
+  it('preserves pending dialog when confirm or reject fails', async () => {
+    mocks.browserConfirmDownload.mockRejectedValueOnce(new Error('IPC error'));
+    mocks.browserRejectDownload.mockRejectedValueOnce(new Error('IPC error'));
+
+    render(<DownloadConfirmationHost />);
+    await waitFor(() => expect(listen).toHaveBeenCalledTimes(3));
+    const listener = vi
+      .mocked(listen)
+      .mock.calls.find(
+        ([eventName]) => eventName === 'browser:download-confirmation-requested',
+      )?.[1] as unknown as ConfirmationListener;
+
+    act(() => {
+      listener({ payload: confirmation('req-err', 'retry-me.zip') });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(mocks.browserConfirmDownload).toHaveBeenCalledWith('req-err'));
+    expect(screen.getByText('retry-me.zip')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(mocks.browserRejectDownload).toHaveBeenCalledWith('req-err'));
+    expect(screen.getByText('retry-me.zip')).toBeInTheDocument();
   });
 });

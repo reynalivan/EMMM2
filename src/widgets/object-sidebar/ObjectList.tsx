@@ -1,4 +1,7 @@
 import { useState, useRef, useMemo } from 'react';
+import { useActiveConflicts, useIgnoredActiveModConflictGroupKeys } from '@/features/mod-runtime';
+import { buildConflictModSetKey } from '@/features/conflict-report';
+import { normalizeWorkspacePath } from '@/features/workspace-runtime';
 import { useObjectListLogic } from './hooks/useObjectListLogic';
 import { useFileDrop } from '../../shared/lib/hooks/useFileDrop';
 import { useDragAutoScroll } from '../../shared/lib/hooks/useDragAutoScroll';
@@ -6,6 +9,7 @@ import ObjectListToolbar from './components/ObjectListToolbar';
 import ObjectListContent, { type ContextMenuHandlerProps } from './components/ObjectListContent';
 import { useObjectListDropZones } from './hooks/useObjectListDropZones';
 import { useAppStore } from '@/app/store';
+import { useSettings } from '@/entities/settings';
 import { cn } from '../../shared/lib/utils';
 import { useObjectListEffects } from './hooks/useObjectListEffects';
 import ObjectListConflictBanner from './components/ObjectListConflictBanner';
@@ -45,6 +49,12 @@ export default function ObjectList() {
     setSortBy,
     statusFilter,
     setStatusFilter,
+    hasUpdatesOnly,
+    setHasUpdatesOnly,
+    noPreviewsOnly,
+    setNoPreviewsOnly,
+    noPreviewsCount,
+    displayedCount,
     handleFilterChange,
     handleClearFilters,
   } = filters;
@@ -76,6 +86,7 @@ export default function ObjectList() {
     handleRevealInExplorer,
     handleEnableObject,
     handleDisableObject,
+    handleDisableObjectMods,
     categoryNames,
     handleSync,
     handleBackgroundSync,
@@ -94,6 +105,11 @@ export default function ObjectList() {
   } = handlers;
 
   const activeGameId = activeGame?.id ?? null;
+  const { settings } = useSettings();
+  const objectTools = useMemo(
+    () => (settings?.external_tools?.custom_tools ?? []).filter((tool) => tool.scope === 'object'),
+    [settings?.external_tools?.custom_tools],
+  );
 
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [autoSetupOpen, setAutoSetupOpen] = useState(false);
@@ -148,10 +164,45 @@ export default function ObjectList() {
   const showContent = !isLoading && !isError && !isEmpty && !hasNoGame;
   const showFilterPanel = !!activeGame;
   const conflictObjects = useMemo(() => objects.filter((o) => o.has_naming_conflict), [objects]);
+  const activeConflictsQuery = useActiveConflicts();
+  const ignoredGroupsQuery = useIgnoredActiveModConflictGroupKeys();
+  const activeGameModPath = activeGame?.mod_path;
+  const activeConflicts = activeConflictsQuery.data;
+  const ignoredGroupKeys = ignoredGroupsQuery.data;
+  const conflictingObjectPaths = useMemo(() => {
+    const prefixes = new Set<string>();
+    const conflicts = activeConflicts ?? [];
+    if (conflicts.length === 0 || !activeGameModPath) {
+      return prefixes;
+    }
+    const ignoredKeys = new Set(ignoredGroupKeys ?? []);
+    const rootPrefix = `${normalizeWorkspacePath(activeGameModPath).toLocaleLowerCase()}/`;
+
+    for (const conflict of conflicts) {
+      if (conflict.mod_paths.length <= 1) continue;
+      if (ignoredKeys.has(buildConflictModSetKey(conflict.mod_paths))) continue;
+
+      for (const modPath of conflict.mod_paths) {
+        const normalized = normalizeWorkspacePath(modPath).toLocaleLowerCase();
+        const relative = normalized.startsWith(rootPrefix)
+          ? normalized.slice(rootPrefix.length)
+          : normalized;
+        const parts = relative.split('/').filter(Boolean);
+        let current = '';
+        for (const part of parts) {
+          current = current ? `${current}/${part}` : part;
+          prefixes.add(current);
+        }
+      }
+    }
+    return prefixes;
+  }, [activeConflicts, activeGameModPath, ignoredGroupKeys]);
 
   // ponytail: plain object, no memo. It is consumed by a component that already
   // re-renders with this one, so a stable identity bought nothing.
   const contextMenuProps: ContextMenuHandlerProps = {
+    activeGameId,
+    objectTools,
     isSyncing,
     categoryNames,
     handleEdit,
@@ -162,6 +213,7 @@ export default function ObjectList() {
     handleRevealInExplorer,
     handleEnableObject,
     handleDisableObject,
+    handleDisableObjectMods,
   };
 
   const activePane = useAppStore((state) => state.activePane);
@@ -221,6 +273,12 @@ export default function ObjectList() {
           onClearFilters={handleClearFilters}
           statusFilter={statusFilter}
           onStatusFilterChange={setStatusFilter}
+          hasUpdatesOnly={hasUpdatesOnly}
+          onHasUpdatesOnlyChange={setHasUpdatesOnly}
+          noPreviewsOnly={noPreviewsOnly}
+          onNoPreviewsOnlyChange={setNoPreviewsOnly}
+          noPreviewsCount={noPreviewsCount}
+          displayedCount={displayedCount}
           isDragging={isDragging}
           isActiveZone={activeDropZone === 'auto-organize'}
           mutationsDisabled={mutationsDisabled}
@@ -238,13 +296,22 @@ export default function ObjectList() {
         isEmpty={isEmpty}
         sidebarSearchQuery={sidebarSearchQuery}
         activeFilters={activeFilters}
-        onClearFilters={handleClearFilters}
+        hasExtraFilters={Boolean(
+          selectedObjectType || statusFilter !== 'all' || hasUpdatesOnly || noPreviewsOnly,
+        )}
+        onClearFilters={() => {
+          handleClearFilters();
+          setSelectedObjectType(null);
+          setStatusFilter('all');
+          setHasUpdatesOnly(false);
+          setNoPreviewsOnly(false);
+        }}
         onClearSearch={() => setSidebarSearch('')}
         onCreateNew={() => setCreateModalOpen(true)}
         onAutoSetup={() => setAutoSetupOpen(true)}
       />
 
-      <div ref={contentRef} className="flex-1 min-h-0 flex flex-col">
+      <div ref={contentRef} className={showContent ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
         {showContent && (
           <ObjectListContent
             parentRef={parentRef}
@@ -267,6 +334,7 @@ export default function ObjectList() {
             switchDisabled={switchDisabled}
             isObjectSwitchPending={handlers.isObjectSwitchPending}
             getObjectPendingDesiredEnabled={handlers.getObjectPendingDesiredEnabled}
+            conflictingObjectPaths={conflictingObjectPaths}
           />
         )}
       </div>

@@ -1,5 +1,6 @@
 use super::is_cancelled;
 use super::types::ArchiveFormat;
+use crate::platform::fs::file_utils::is_reserved_windows_name;
 use crate::shared::errors::{AppError, ArchiveErrorKind};
 use std::collections::HashSet;
 use std::fs;
@@ -104,13 +105,16 @@ pub(super) fn validate_entry_path(
     kind: EntryKind,
 ) -> Result<PathBuf, AppError> {
     if kind == EntryKind::File {
-        if let Some(extension) =
-            crate::shared::payload_security::blocked_mod_payload_extension(Path::new(entry_name))
-        {
-            return Err(AppError::Security(format!(
-                "Mod archives cannot contain executable or script files (.{}): {entry_name}",
-                extension
-            )));
+        let entry_path = Path::new(entry_name);
+        if !crate::shared::payload_security::is_ignorable_mod_helper_script(entry_path) {
+            if let Some(extension) =
+                crate::shared::payload_security::blocked_mod_payload_extension(entry_path)
+            {
+                return Err(AppError::Security(format!(
+                    "Mod archives cannot contain executable or script files (.{}): {entry_name}",
+                    extension
+                )));
+            }
         }
     }
     if entry_name.is_empty()
@@ -138,9 +142,9 @@ pub(super) fn validate_entry_path(
             || component == "."
             || component == ".."
             || component.contains(':')
-            || component
-                .chars()
-                .any(|character| matches!(character, '<' | '>' | '"' | '|' | '?' | '*'))
+            || component.chars().any(|character| {
+                character.is_control() || matches!(character, '<' | '>' | '"' | '|' | '?' | '*')
+            })
             || component.ends_with('.')
             || component.ends_with(' ')
             || is_reserved_windows_name(component)
@@ -154,21 +158,6 @@ pub(super) fn validate_entry_path(
         return Err(unsafe_path(entry_name));
     }
     Ok(output)
-}
-
-fn is_reserved_windows_name(component: &str) -> bool {
-    let stem = component
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_uppercase();
-    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || stem.strip_prefix("COM").is_some_and(|suffix| {
-            matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
-        })
-        || stem.strip_prefix("LPT").is_some_and(|suffix| {
-            matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
-        })
 }
 
 fn unsafe_path(entry_name: &str) -> AppError {
@@ -189,12 +178,25 @@ pub(super) fn reject_multi_volume_archive(path: &Path) -> Result<(), AppError> {
             || ((extension.starts_with('z') || extension.starts_with('r'))
                 && extension[1..].chars().all(|value| value.is_ascii_digit())));
 
-    if file_name.contains(".part") || numbered_volume {
+    if (extension == "rar" && has_part_number_segment(&file_name)) || numbered_volume {
         return Err(AppError::Validation(
             "Multi-volume archives not supported".to_string(),
         ));
     }
     Ok(())
+}
+
+/// True for `name.part1.rar` / `name.part01.rar` style segments (the RAR multi-volume scheme).
+/// A `Mod.Part2.zip` or `Body.Parts.7z` is a normal single-file archive, so callers must
+/// only apply this to `.rar` names.
+fn has_part_number_segment(lowercase_name: &str) -> bool {
+    lowercase_name
+        .match_indices(".part")
+        .any(|(index, marker)| {
+            let rest = &lowercase_name[index + marker.len()..];
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            digits > 0 && rest[digits..].starts_with('.')
+        })
 }
 
 pub(super) fn validate_archive_signature(
@@ -285,6 +287,10 @@ pub(super) struct ExtractionBudget {
 }
 
 impl ExtractionBudget {
+    pub(super) fn max_entries(&self) -> usize {
+        self.limits.max_entries
+    }
+
     pub(super) fn new(limits: ArchiveLimits, archive_size: u64) -> Self {
         Self {
             limits,
@@ -434,10 +440,22 @@ mod tests {
     #[test]
     fn validate_entry_path_accepts_directory_without_trailing_slash() {
         let root = Path::new("staging");
-        let parsed = super::validate_entry_path(root, "Mod/Textures", EntryKind::Directory).unwrap();
+        let parsed =
+            super::validate_entry_path(root, "Mod/Textures", EntryKind::Directory).unwrap();
         assert_eq!(parsed, root.join("Mod").join("Textures"));
 
         assert!(super::validate_entry_path(root, "/", EntryKind::Directory).is_err());
         assert!(super::validate_entry_path(root, "Mod/../Escape", EntryKind::Directory).is_err());
+    }
+
+    #[test]
+    fn multi_volume_rule_only_rejects_real_volume_names() {
+        use super::reject_multi_volume_archive;
+        assert!(reject_multi_volume_archive(Path::new("Mod.Part2.zip")).is_ok());
+        assert!(reject_multi_volume_archive(Path::new("Body.Parts.7z")).is_ok());
+        assert!(reject_multi_volume_archive(Path::new("Pack.part1.rar")).is_err());
+        assert!(reject_multi_volume_archive(Path::new("Pack.part01.rar")).is_err());
+        assert!(reject_multi_volume_archive(Path::new("Pack.z01")).is_err());
+        assert!(reject_multi_volume_archive(Path::new("Pack.7z.001")).is_err());
     }
 }

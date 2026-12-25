@@ -133,3 +133,133 @@ fn test_gb_description_keywords_bonus() {
     assert!(score_desc > score_no_desc);
     assert_eq!(score_desc, 6.0); // 3 keywords * 2 points each = 6 points
 }
+
+#[test]
+fn test_mechanical_rerank_promotion_emits_mechanical_rerank_reason() {
+    use crate::modules::matching::application::deep_matcher::{
+        Evidence, MatchStatus, Reason, StagedMatchResult,
+    };
+
+    let entry = DbEntry {
+        name: "Zibai Lunar Qilin".to_string(),
+        aliases: vec![],
+        object_type: "Character".to_string(),
+        entry_kind: Default::default(),
+        custom_skins: vec![],
+        thumbnail_path: None,
+        metadata: None,
+        hash_db: HashMap::new(),
+        runtime_targets: vec![],
+    };
+    let db = mock_db_with_entry(0, entry);
+    let signals = FolderSignals {
+        ini_section_tokens: vec!["zibai".to_string()],
+        ..FolderSignals::default()
+    };
+    let winner = Candidate {
+        entry_id: 0,
+        name: "Zibai Lunar Qilin".to_string(),
+        object_type: "Character".to_string(),
+        score: 14.0,
+        confidence: Confidence::Medium,
+        reasons: vec![Reason::IniSectionToken {
+            token: "zibai".to_string(),
+        }],
+    };
+    let result = StagedMatchResult {
+        status: MatchStatus::NeedsReview,
+        best: Some(winner.clone()),
+        candidates_topk: vec![winner],
+        candidates_all: vec![],
+        evidence: Evidence::new(),
+    };
+    let config = MechanicalRerankConfig {
+        enabled: true,
+        gb_mod_name: Some("Zibai Lunar Qilin".to_string()),
+        ..Default::default()
+    };
+
+    let reranked =
+        crate::modules::matching::application::deep_matcher::analysis::mechanical_rerank::mechanical_rerank(
+            result,
+            &signals,
+            &db,
+            &config,
+        );
+    assert_eq!(reranked.status, MatchStatus::AutoMatched);
+    let best = reranked.best.expect("promoted best");
+    assert!(best
+        .reasons
+        .iter()
+        .any(|r| matches!(r, Reason::MechanicalRerank { .. })));
+    assert!(!best
+        .reasons
+        .iter()
+        .any(|r| matches!(r, Reason::AiRerank { .. })));
+}
+
+#[test]
+fn test_gb_stems_ignore_empty_or_too_short_entry_names() {
+    for short_name in ["", "???", "Ai"] {
+        let entry = DbEntry {
+            name: short_name.to_string(),
+            aliases: vec![],
+            object_type: "Character".to_string(),
+            entry_kind: Default::default(),
+            custom_skins: vec![],
+            thumbnail_path: None,
+            metadata: None,
+            hash_db: HashMap::new(),
+            runtime_targets: vec![],
+        };
+        let db = mock_db_with_entry(0, entry);
+        let candidate = base_candidate(0);
+        let signals = FolderSignals::default();
+        let config = MechanicalRerankConfig {
+            gb_file_stems: vec!["aiko skin".to_string()],
+            ..Default::default()
+        };
+        assert_eq!(compute_points(&candidate, &signals, &db, &config), 0.0);
+    }
+}
+
+#[test]
+fn gb_mod_name_partial_match_and_weapon_ui_category_penalties() {
+    let hu_tao = DbEntry {
+        name: "Hu Tao".to_string(),
+        aliases: vec![],
+        object_type: "Character".to_string(),
+        entry_kind: Default::default(),
+        custom_skins: vec![],
+        thumbnail_path: None,
+        metadata: None,
+        hash_db: HashMap::new(),
+        runtime_targets: vec![],
+    };
+    let db = mock_db_with_entry(0, hu_tao);
+    let candidate = base_candidate(0);
+    let signals = FolderSignals::default();
+    let config = MechanicalRerankConfig {
+        gb_mod_name: Some("Summer Hu Tao Outfit [NSFW]".to_string()),
+        ..Default::default()
+    };
+    assert!(compute_points(&candidate, &signals, &db, &config) >= 16.0);
+
+    let weapon_mismatch = MechanicalRerankConfig {
+        gb_root_category: Some("Weapons".to_string()),
+        ..Default::default()
+    };
+    assert_eq!(
+        compute_points(&candidate, &signals, &db, &weapon_mismatch),
+        -15.0
+    );
+
+    let ui_mismatch = MechanicalRerankConfig {
+        gb_root_category: Some("GUIs".to_string()),
+        ..Default::default()
+    };
+    assert_eq!(
+        compute_points(&candidate, &signals, &db, &ui_mismatch),
+        -15.0
+    );
+}

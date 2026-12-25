@@ -40,7 +40,18 @@ impl NodeType {
 const MOD_ASSET_EXTENSIONS: &[&str] = &["buf", "ib", "dds", "hlsl", "vb"];
 
 /// Section prefixes that indicate a valid 3DMigoto mod ini.
-const MOD_SECTION_PREFIXES: &[&str] = &["textureoverride", "shaderoverride", "resource"];
+const MOD_SECTION_PREFIXES: &[&str] = &[
+    "textureoverride",
+    "shaderoverride",
+    "resource",
+    "shaderregex",
+    "commandlist",
+];
+
+fn is_mod_section_name(section: &str) -> bool {
+    let lower = canonical_name_key(section);
+    lower == "include" || MOD_SECTION_PREFIXES.iter().any(|p| lower.starts_with(p))
+}
 
 /// A folder with a root mod ini becomes a `VariantContainer` at this many
 /// ini-bearing children — or at the lower bar when its ini names subfolders.
@@ -109,7 +120,7 @@ impl fmt::Display for ClassificationError {
             }
             Self::InvalidIniEncoding { path } => write!(
                 formatter,
-                "Unsupported INI encoding in '{}'; use UTF-8, Shift-JIS, GBK, or UTF-16LE",
+                "Unsupported INI encoding in '{}'; use UTF-8, Shift-JIS, GBK, UTF-16LE, or Windows-1252",
                 path.display()
             ),
         }
@@ -117,6 +128,30 @@ impl fmt::Display for ClassificationError {
 }
 
 impl std::error::Error for ClassificationError {}
+
+fn is_ignored_os_ini(fname: &str) -> bool {
+    names_equal_by_key(fname, "desktop.ini")
+        || names_equal_by_key(fname, "disabled_desktop.ini")
+        || names_equal_by_key(fname, "disabled desktop.ini")
+}
+
+/// True when an `.ini` filename is disabled using the 3DMigoto `DISABLED` prefix convention.
+fn is_disabled_ini_filename(fname: &str) -> bool {
+    fname
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("disabled"))
+}
+
+/// True when any segment of a mod-relative path carries the authoritative `DISABLED ` prefix.
+pub fn is_disabled_relative_path(rel_path: &str) -> bool {
+    rel_path.split(['/', '\\']).any(|segment| {
+        let trimmed = segment.trim();
+        trimmed.eq_ignore_ascii_case("disabled")
+            || trimmed
+                .get(..9)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("disabled "))
+    })
+}
 
 fn scan_folder(path: &Path) -> Option<FolderScan> {
     let entries = fs::read_dir(path).ok()?;
@@ -148,7 +183,7 @@ fn scan_folder(path: &Path) -> Option<FolderScan> {
 
             if ext == "ini" {
                 let fname = path_file_name_lossy(&p).unwrap_or_default();
-                if !names_equal_by_key(&fname, "desktop.ini") {
+                if !is_ignored_os_ini(&fname) {
                     scan.ini_files.push(p);
                 }
             } else if !scan.has_assets && MOD_ASSET_EXTENSIONS.contains(&ext.as_str()) {
@@ -197,7 +232,7 @@ pub(crate) fn scan_folder_strict(path: &Path) -> Result<FolderScan, Classificati
                 .to_ascii_lowercase();
             if ext == "ini" {
                 let fname = path_file_name_lossy(&entry_path).unwrap_or_default();
-                if !names_equal_by_key(&fname, "desktop.ini") {
+                if !is_ignored_os_ini(&fname) {
                     scan.ini_files.push(entry_path);
                 }
             } else if !scan.has_assets && MOD_ASSET_EXTENSIONS.contains(&ext.as_str()) {
@@ -209,11 +244,20 @@ pub(crate) fn scan_folder_strict(path: &Path) -> Result<FolderScan, Classificati
     Ok(scan)
 }
 
+#[derive(Clone, Copy)]
+enum StrictMode {
+    BestEffort,
+    #[cfg(test)]
+    StrictAll,
+    StrictDirsTolerantIni,
+}
+
 /// What a single `.ini` file inside a mod folder contributes to classification.
 struct IniScan {
     is_mod: bool,
     /// A 0 KB ini counts as a mod ini, but is reported as corrupt.
     is_corrupt: bool,
+    has_encoding_warning: bool,
     referenced_subs: Vec<String>,
 }
 
@@ -221,20 +265,26 @@ fn scan_ini_file(path: &Path) -> IniScan {
     let mut scan = IniScan {
         is_mod: false,
         is_corrupt: false,
+        has_encoding_warning: false,
         referenced_subs: Vec::new(),
     };
 
-    if fs::metadata(path).map(|m| m.len() == 0).unwrap_or(false) {
+    let Ok(meta) = fs::metadata(path) else {
+        return scan;
+    };
+    if meta.len() == 0 {
         scan.is_mod = true;
         scan.is_corrupt = true;
+        return scan;
+    }
+    if meta.len() > crate::modules::library::api::ini::document::MAX_INI_BYTES {
         return scan;
     }
 
     let Ok(bytes) = fs::read(path) else {
         return scan;
     };
-    let (content, _, _) =
-        crate::modules::library::application::ini::document::decode_ini_bytes(&bytes);
+    let (content, _, _) = crate::modules::library::api::ini::document::decode_ini_bytes(&bytes);
 
     let (is_mod, referenced_subs) = scan_ini_content(&content);
     scan.is_mod = is_mod;
@@ -242,18 +292,29 @@ fn scan_ini_file(path: &Path) -> IniScan {
     scan
 }
 
-fn scan_ini_file_strict(path: &Path) -> Result<IniScan, ClassificationError> {
-    if fs::metadata(path)
+fn scan_ini_file_strict(
+    path: &Path,
+    fail_on_encoding: bool,
+) -> Result<IniScan, ClassificationError> {
+    let len = fs::metadata(path)
         .map_err(|source| ClassificationError::ReadIni {
             path: path.to_path_buf(),
             source,
         })?
-        .len()
-        == 0
-    {
+        .len();
+    if len == 0 {
         return Ok(IniScan {
             is_mod: true,
             is_corrupt: true,
+            has_encoding_warning: false,
+            referenced_subs: Vec::new(),
+        });
+    }
+    if len > crate::modules::library::api::ini::document::MAX_INI_BYTES {
+        return Ok(IniScan {
+            is_mod: false,
+            is_corrupt: false,
+            has_encoding_warning: false,
             referenced_subs: Vec::new(),
         });
     }
@@ -262,58 +323,66 @@ fn scan_ini_file_strict(path: &Path) -> Result<IniScan, ClassificationError> {
         path: path.to_path_buf(),
         source,
     })?;
-    let (content, _, clean) =
-        crate::modules::library::application::ini::document::decode_ini_bytes(&bytes);
-    if !clean {
+    let (content, _, clean) = crate::modules::library::api::ini::document::decode_ini_bytes(&bytes);
+    if !clean && fail_on_encoding {
         return Err(ClassificationError::InvalidIniEncoding {
             path: path.to_path_buf(),
         });
+    }
+    if !clean {
+        log::warn!(
+            "Unsupported INI encoding in '{}'; continuing onboarding classification with lossy UTF-8 fallback",
+            path.display()
+        );
     }
     let (is_mod, referenced_subs) = scan_ini_content(&content);
     Ok(IniScan {
         is_mod,
         is_corrupt: false,
+        has_encoding_warning: !clean,
         referenced_subs,
     })
 }
 
 fn scan_folder_for_mode(
     path: &Path,
-    strict: bool,
+    mode: StrictMode,
 ) -> Result<Option<FolderScan>, ClassificationError> {
-    if strict {
-        scan_folder_strict(path).map(Some)
-    } else {
-        Ok(scan_folder(path))
+    match mode {
+        StrictMode::BestEffort => Ok(scan_folder(path)),
+        #[cfg(test)]
+        StrictMode::StrictAll => scan_folder_strict(path).map(Some),
+        StrictMode::StrictDirsTolerantIni => scan_folder_strict(path).map(Some),
     }
 }
 
-fn scan_ini_file_for_mode(path: &Path, strict: bool) -> Result<IniScan, ClassificationError> {
-    if strict {
-        scan_ini_file_strict(path)
-    } else {
-        Ok(scan_ini_file(path))
+fn scan_ini_file_for_mode(path: &Path, mode: StrictMode) -> Result<IniScan, ClassificationError> {
+    match mode {
+        StrictMode::BestEffort => Ok(scan_ini_file(path)),
+        #[cfg(test)]
+        StrictMode::StrictAll => scan_ini_file_strict(path, true),
+        StrictMode::StrictDirsTolerantIni => scan_ini_file_strict(path, false),
     }
 }
 
 /// Returns the node type, a list of diagnostic reasons, and a list of warnings.
 fn classify_folder_with_mode(
     path: &Path,
-    strict: bool,
+    mode: StrictMode,
 ) -> Result<(NodeType, Vec<String>, Vec<String>), ClassificationError> {
     if !path.is_dir() {
         return Ok((NodeType::ContainerFolder, vec![], vec![]));
     }
 
-    let Some(scan) = scan_folder_for_mode(path, strict)? else {
+    let Some(scan) = scan_folder_for_mode(path, mode)? else {
         return Ok((NodeType::ContainerFolder, vec![], vec![]));
     };
-    classify_folder_from_scan(&scan, strict)
+    classify_folder_from_scan(&scan, mode)
 }
 
 fn classify_folder_from_scan(
     scan: &FolderScan,
-    strict: bool,
+    mode: StrictMode,
 ) -> Result<(NodeType, Vec<String>, Vec<String>), ClassificationError> {
     let ini_files = &scan.ini_files;
     let child_dirs = &scan.child_dirs;
@@ -327,13 +396,21 @@ fn classify_folder_from_scan(
 
     for ini_path in ini_files {
         let fname = path_file_name_lossy(ini_path).unwrap_or_default();
-        let scan = scan_ini_file_for_mode(ini_path, strict)?;
+        let scan = scan_ini_file_for_mode(ini_path, mode)?;
+
+        let is_disabled_ini = is_disabled_ini_filename(&fname);
 
         if scan.is_corrupt {
             has_mod_ini = true;
-            warnings.push(format!("[WARNING] Corrupt INI file: {} (0 KB)", fname));
+            if !is_disabled_ini {
+                warnings.push(format!("[WARNING] Corrupt INI file: {} (0 KB)", fname));
+            }
             reasons.push(format!("Corrupt Mod ini: {fname}"));
             continue;
+        }
+
+        if scan.has_encoding_warning && !is_disabled_ini {
+            warnings.push(format!("[WARNING] Lossy INI encoding: {}", fname));
         }
 
         if scan.is_mod {
@@ -356,7 +433,7 @@ fn classify_folder_from_scan(
     let child_dirs_with_ini = if has_mod_ini {
         let mut count = 0;
         for dir in child_dirs {
-            if has_any_mod_ini_for_mode(dir, strict)? {
+            if has_any_mod_ini_for_mode(dir, mode)? {
                 count += 1;
                 if count == VARIANT_CONTAINER_MIN_CHILDREN {
                     break;
@@ -413,26 +490,60 @@ fn classify_folder_from_scan(
     Ok((NodeType::ModPackRoot, reasons, warnings))
 }
 
+/// Returns best-effort subfolder names referenced by `filename=` directives in
+/// this directory's `.ini` files (used to mark child asset folders as `InternalAssets`).
+pub(crate) fn collect_referenced_subfolders(path: &Path) -> Vec<String> {
+    let Some(scan) = scan_folder(path) else {
+        return Vec::new();
+    };
+    let mut referenced_subs = Vec::new();
+    for ini_path in &scan.ini_files {
+        let ini_scan = scan_ini_file(ini_path);
+        for sub in ini_scan.referenced_subs {
+            if !referenced_subs
+                .iter()
+                .any(|existing: &String| names_equal_by_key(existing, &sub))
+            {
+                referenced_subs.push(sub);
+            }
+        }
+    }
+    referenced_subs
+}
+
 /// Returns a best-effort folder classification for non-authoritative UI discovery.
 /// Read and decode failures intentionally remain non-fatal here.
 pub fn classify_folder(path: &Path) -> (NodeType, Vec<String>, Vec<String>) {
-    classify_folder_with_mode(path, false).unwrap_or((NodeType::ContainerFolder, vec![], vec![]))
+    classify_folder_with_mode(path, StrictMode::BestEffort).unwrap_or((
+        NodeType::ContainerFolder,
+        vec![],
+        vec![],
+    ))
 }
 
 /// Reuses a strict directory pass when a caller also needs the child folders
 /// for a separate operation, such as building a filesystem census.
+#[cfg(test)]
 pub(crate) fn classify_folder_strict_from_scan(
     scan: &FolderScan,
 ) -> Result<(NodeType, Vec<String>, Vec<String>), ClassificationError> {
-    classify_folder_from_scan(scan, true)
+    classify_folder_from_scan(scan, StrictMode::StrictAll)
 }
 
-fn has_any_mod_ini_for_mode(path: &Path, strict: bool) -> Result<bool, ClassificationError> {
-    let Some(scan) = scan_folder_for_mode(path, strict)? else {
+/// Onboarding discovery fails on unreadable directories, but falls back cleanly
+/// to lossy UTF-8 when an individual INI file uses an exotic/mixed encoding.
+pub(crate) fn classify_folder_onboarding_from_scan(
+    scan: &FolderScan,
+) -> Result<(NodeType, Vec<String>, Vec<String>), ClassificationError> {
+    classify_folder_from_scan(scan, StrictMode::StrictDirsTolerantIni)
+}
+
+fn has_any_mod_ini_for_mode(path: &Path, mode: StrictMode) -> Result<bool, ClassificationError> {
+    let Some(scan) = scan_folder_for_mode(path, mode)? else {
         return Ok(false);
     };
     for ini_path in &scan.ini_files {
-        if scan_ini_file_for_mode(ini_path, strict)?.is_mod {
+        if scan_ini_file_for_mode(ini_path, mode)?.is_mod {
             return Ok(true);
         }
     }
@@ -449,11 +560,11 @@ fn scan_ini_content(content: &str) -> (bool, Vec<String>) {
     for line in content.lines() {
         let trimmed = line.trim();
 
-        // Check section headers
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            let section = &trimmed[1..trimmed.len() - 1];
-            let lower = canonical_name_key(section);
-            if MOD_SECTION_PREFIXES.iter().any(|p| lower.starts_with(p)) {
+        // Check section headers (allows trailing `;` comments)
+        if let Some(section) =
+            crate::modules::library::api::ini::document::parse_ini_section_name(trimmed)
+        {
+            if is_mod_section_name(section) {
                 has_mod_section = true;
             }
             continue;
@@ -465,12 +576,18 @@ fn scan_ini_content(content: &str) -> (bool, Vec<String>) {
                 continue;
             }
 
-            let val = value.trim();
-            // Extract first path component (subfolder name)
-            if let Some(sub) = val.split(['/', '\\']).next() {
+            let mut val = value.trim();
+            while let Some(stripped) = val.strip_prefix("./").or_else(|| val.strip_prefix(".\\")) {
+                val = stripped.trim_start();
+            }
+            // Extract first path component (subfolder name). Any path containing a
+            // separator names a subfolder even when that subfolder contains a dot (e.g. `v1.0/a.buf`).
+            let mut parts = val.split(['/', '\\']);
+            if let Some(sub) = parts.next() {
                 let sub = sub.trim();
+                let has_subpath = parts.next().is_some();
                 if !sub.is_empty()
-                    && !sub.contains('.')
+                    && (has_subpath || !sub.contains('.'))
                     && !sub.starts_with('$')
                     && !referenced_subs
                         .iter()

@@ -300,3 +300,55 @@ pub(super) fn validate_import_root(
     proof.validate(captured_root)?;
     proof.validate(configured_root)
 }
+
+/// Compute a deterministic BLAKE3 manifest digest across all regular files inside `dir`
+/// (sorted relative path + byte length + content) to detect tampering between staging and commit.
+pub fn compute_dir_manifest_hash(dir: &Path) -> Result<String, AppError> {
+    use std::io::Read;
+    let mut rel_paths: Vec<(String, PathBuf)> = Vec::new();
+    for entry in walkdir::WalkDir::new(dir).follow_links(false) {
+        let entry = entry.map_err(|e| AppError::Io(e.to_string()))?;
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let rel = entry
+            .path()
+            .strip_prefix(dir)
+            .map_err(|e| AppError::Io(e.to_string()))?
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase();
+        rel_paths.push((rel, entry.into_path()));
+    }
+    rel_paths.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut hasher = blake3::Hasher::new();
+    let mut buf = [0u8; 64 * 1024];
+    for (rel, full_path) in rel_paths {
+        let mut file = std::fs::File::open(&full_path)?;
+        let len = file.metadata()?.len();
+        hasher.update(rel.as_bytes());
+        hasher.update(&[0]);
+        hasher.update(&len.to_le_bytes());
+        loop {
+            let n = file.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        hasher.update(&[1]);
+    }
+    Ok(hasher.finalize().to_hex().to_string())
+}
+
+/// Verify that a staged directory still matches its previously captured BLAKE3 manifest digest.
+pub fn verify_dir_manifest_hash(dir: &Path, expected_hex: &str) -> Result<(), AppError> {
+    let actual = compute_dir_manifest_hash(dir)?;
+    if !actual.eq_ignore_ascii_case(expected_hex.trim()) {
+        return Err(AppError::Security(
+            "Staged mod directory changed between staging and commit; aborting import.".to_string(),
+        ));
+    }
+    Ok(())
+}

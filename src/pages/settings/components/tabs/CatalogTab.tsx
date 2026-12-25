@@ -6,6 +6,7 @@ import { useActiveGame } from '@/entities/game';
 import { useAppStore } from '@/app/store';
 import { commands } from '@/shared/api/tauri/bindings';
 import { formatAppError } from '@/shared/lib/appError';
+import { publishQueryInvalidations } from '@/shared/lib/queryRefresh';
 import { refreshCatalogQueries } from '../../lib/catalogQueries';
 import type {
   CatalogImportPreview,
@@ -27,6 +28,7 @@ export default function CatalogTab() {
   const queryClient = useQueryClient();
   const [catalogUpdate, setCatalogUpdate] = useState<CatalogUpdateCheck | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [catalogNotice, setCatalogNotice] = useState<string | null>(null);
   const [githubUrl, setGithubUrl] = useState('');
   const [catalogPreview, setCatalogPreview] = useState<CatalogImportPreview | null>(null);
   const githubUrlInput = useRef<HTMLInputElement>(null);
@@ -142,6 +144,23 @@ export default function CatalogTab() {
   const resetIdentityDismissalsMutation = useMutation<void, unknown>({
     mutationFn: () => commands.resetObjectIdentitySuggestionDismissals(activeGameId ?? ''),
     networkMode: 'always',
+    onMutate: () => {
+      setCatalogError(null);
+      setCatalogNotice(null);
+    },
+    onSuccess: async () => {
+      setCatalogNotice(
+        t(
+          'general.catalog_assets.reset_suggestions_success',
+          'Ignored identity suggestions were reset.',
+        ),
+      );
+      await publishQueryInvalidations(queryClient, [['object-identity-suggestions']], 'active');
+    },
+    onError: (error) => {
+      setCatalogNotice(null);
+      setCatalogError(formatAppError(error));
+    },
   });
 
   const gameCatalogCode = activeGame
@@ -339,6 +358,7 @@ export default function CatalogTab() {
         </div>
         <p className="mt-3 text-xs text-base-content/60" aria-live="polite">
           {(!catalogPreview && catalogError) ||
+            catalogNotice ||
             (catalogUpdate?.state === 'update_available'
               ? t('general.catalog_assets.update_available', {
                   version: catalogUpdate.available_version,

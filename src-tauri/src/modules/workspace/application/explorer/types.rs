@@ -10,6 +10,9 @@ pub struct InfoAnalysis {
     pub is_safe: bool,
     pub metadata: Option<HashMap<String, String>>,
     pub category: Option<String>,
+    pub thumbnail_crop: Option<crate::modules::library::api::mods::info_json::ThumbnailCrop>,
+    pub target_skin: Option<String>,
+    pub target_skin_source: Option<String>,
 }
 
 impl Default for InfoAnalysis {
@@ -21,6 +24,9 @@ impl Default for InfoAnalysis {
             is_safe: true,
             metadata: None,
             category: None,
+            thumbnail_crop: None,
+            target_skin: None,
+            target_skin_source: None,
         }
     }
 }
@@ -78,6 +84,17 @@ pub struct ModFolder {
     pub metadata: Option<HashMap<String, String>>,
     /// Category from info.json metadata
     pub category: Option<String>,
+    /// Non-destructive thumbnail crop/pan coordinates from info.json
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub thumbnail_crop: Option<crate::modules::library::api::mods::info_json::ThumbnailCrop>,
+    /// Inferred or manually overridden sub-skin target for sibling isolation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub target_skin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub target_skin_source: Option<String>,
     /// Conflict group ID (stable hash of parent + base_name), if in conflict
     pub conflict_group_id: Option<String>,
     /// Conflict state: "EnabledDisabledBothPresent" when both X and DISABLED X exist

@@ -24,6 +24,14 @@ vi.mock('./hooks/useActiveKeybindings', () => ({
 
 vi.mock('@/features/mod-runtime', () => ({
   useActiveConflicts: () => ({ data: [], isLoading: false }),
+  useIgnoredActiveModConflictGroupKeys: () => ({ data: [] }),
+}));
+vi.mock('@/features/conflict-report', () => ({
+  buildConflictModSetKey: (paths: string[]) => JSON.stringify([...paths].sort()),
+  useDiagnosticsSummary: () => ({
+    activeConflicts: { data: [], isLoading: false },
+    totalAttention: 0,
+  }),
 }));
 
 vi.mock('@/entities/game', async () => {
@@ -105,7 +113,10 @@ describe('Dashboard - TC-33', () => {
 
       render(<Dashboard />);
 
-      expect(document.querySelector('.loading-spinner')).toBeInTheDocument();
+      const status = screen.getByRole('status', { name: 'Loading dashboard' });
+      expect(status).toHaveAttribute('aria-busy', 'true');
+      expect(status.querySelectorAll('.skeleton').length).toBeGreaterThanOrEqual(8);
+      expect(document.querySelector('.loading-spinner')).not.toBeInTheDocument();
     });
   });
 
@@ -191,7 +202,7 @@ describe('Dashboard - TC-33', () => {
     it('renders Mod Library and Mod Status statistics correctly', () => {
       render(<Dashboard />);
 
-      expect(screen.getByText('Mod Library')).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Mod Library' })).toBeInTheDocument();
       expect(screen.getByText('Mod status')).toBeInTheDocument();
       expect(screen.getByText('Enabled')).toBeInTheDocument();
       expect(screen.getByText('30')).toBeInTheDocument();
@@ -274,8 +285,8 @@ describe('Dashboard - TC-33', () => {
       expect(skeleton).toHaveAttribute('aria-busy', 'true');
       expect(skeleton.querySelectorAll('.skeleton')).toHaveLength(6);
       expect(screen.getByText('Hu Tao Quantum Mod')).toBeInTheDocument();
-      expect(screen.getByText('Mod Library')).toBeInTheDocument();
-      expect(screen.getByText('Play games')).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Mod Library' })).toBeInTheDocument();
+      expect(screen.queryByText('Play games')).not.toBeInTheDocument();
     });
 
     it('shows keybinding failure without hiding other Home cards', () => {
@@ -330,13 +341,20 @@ describe('Dashboard - TC-33', () => {
 
       render(<Dashboard />);
 
+      const mobileCards = screen.getByTestId('active-keybindings-mobile-cards');
+      const table = screen.getByRole('table');
       expect(screen.getByText('Key Mappings')).toBeInTheDocument();
       expect(screen.getAllByText('Hu Tao Mod')).toHaveLength(2);
+      expect(screen.getAllByText('Hu Tao')).toHaveLength(2);
+      expect(table).toHaveTextContent('Character');
+      expect(mobileCards).toHaveTextContent('Character');
       expect(screen.getAllByText('F1')).toHaveLength(2);
-      expect(screen.getAllByText('Key toggle')).toHaveLength(2);
-      expect(screen.getAllByText('0, 1')).toHaveLength(2);
-      expect(screen.getByTestId('active-keybindings-mobile-cards')).toHaveClass('sm:hidden');
-      expect(screen.getByRole('table').parentElement).toHaveClass('hidden', 'sm:block');
+      expect(screen.getAllByText('F2')).toHaveLength(2);
+      expect(screen.queryByText('Key toggle')).not.toBeInTheDocument();
+      expect(screen.queryByText('0, 1')).not.toBeInTheDocument();
+      expect(table.querySelectorAll('thead th')).toHaveLength(2);
+      expect(mobileCards).toHaveClass('sm:hidden');
+      expect(table.parentElement).toHaveClass('hidden', 'sm:block');
     });
 
     it('shows empty keybinding message when no keybindings found', () => {

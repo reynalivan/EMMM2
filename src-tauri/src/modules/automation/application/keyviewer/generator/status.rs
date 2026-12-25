@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use crate::shared::errors::AppError;
 
 use super::atomic::atomic_write;
+use super::keybind_text::sanitize_overlay_ascii;
 
 const MAX_STATUS_BYTES: usize = 4096;
 const MAX_STATUS_LINES: usize = 10;
@@ -18,19 +19,18 @@ pub struct StatusFields {
 }
 
 fn bounded_value(value: &str) -> String {
-    let mut bounded = value
+    let ascii = sanitize_overlay_ascii(value);
+    let source = if ascii.is_empty() && !value.trim().is_empty() {
+        "Preset"
+    } else {
+        ascii.as_str()
+    };
+    let mut bounded = source
         .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
         .take(MAX_STATUS_VALUE_CHARS)
         .collect::<String>();
-    if value.chars().count() > MAX_STATUS_VALUE_CHARS {
-        bounded.push('…');
+    if source.chars().count() > MAX_STATUS_VALUE_CHARS {
+        bounded.push_str("...");
     }
     bounded
 }

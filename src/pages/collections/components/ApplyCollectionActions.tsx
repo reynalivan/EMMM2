@@ -8,8 +8,11 @@ interface ApplyCollectionActionsProps {
   isApplying: boolean;
   isReplacing: boolean;
   isPreviewLoading: boolean;
+  restoreColdCount?: number;
+  isRestoringCold?: boolean;
   onClose: () => void;
   onDismissMissing: () => void;
+  onRestoreCold?: () => void;
   onConfirm: () => void;
   onUpdateOriginal: () => void;
 }
@@ -22,8 +25,11 @@ export function ApplyCollectionActions({
   isApplying,
   isReplacing,
   isPreviewLoading,
+  restoreColdCount = 0,
+  isRestoringCold = false,
   onClose,
   onDismissMissing,
+  onRestoreCold,
   onConfirm,
   onUpdateOriginal,
 }: ApplyCollectionActionsProps) {
@@ -37,22 +43,48 @@ export function ApplyCollectionActions({
 
   return (
     <div className="p-4 border-t border-base-content/5 bg-base-300 shrink-0 flex justify-end gap-2">
-      <button className="btn btn-ghost" onClick={onClose} disabled={isApplying || isReplacing}>
+      <button
+        className="btn btn-ghost"
+        onClick={onClose}
+        disabled={isApplying || isReplacing || isRestoringCold}
+      >
         {closeLabel}
       </button>
 
       {missingPaths && !result && (
-        <button className="btn btn-ghost" onClick={onDismissMissing} disabled={isApplying}>
+        <button
+          className="btn btn-ghost"
+          onClick={onDismissMissing}
+          disabled={isApplying || isRestoringCold}
+        >
           {t('collections:apply.missing.back', 'Back')}
+        </button>
+      )}
+
+      {missingPaths && !result && onRestoreCold && restoreColdCount > 0 && (
+        <button
+          className="btn btn-primary"
+          onClick={onRestoreCold}
+          disabled={isApplying || isRestoringCold}
+        >
+          {isRestoringCold ? (
+            <Loader2 size={16} className="animate-spin" />
+          ) : (
+            t('collections:apply.missing.cold_restore_apply', { count: restoreColdCount })
+          )}
         </button>
       )}
 
       {!result && (
         <button
           data-testid="modal-apply-btn"
-          className="btn btn-primary min-w-30"
+          className={
+            missingPaths && onRestoreCold && restoreColdCount > 0
+              ? 'btn btn-outline min-w-30'
+              : 'btn btn-primary min-w-30'
+          }
           onClick={onConfirm}
-          disabled={isApplying || isPreviewLoading}
+          disabled={isApplying || isPreviewLoading || isRestoringCold}
         >
           {isApplying ? (
             <Loader2 size={16} className="animate-spin" />

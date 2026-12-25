@@ -54,6 +54,7 @@ export function useObjectListHandlers({ objects, schema }: HandlerDeps) {
     handleRevealInExplorer: crud.handleRevealInExplorer,
     handleEnableObject: crud.handleEnableObject,
     handleDisableObject: crud.handleDisableObject,
+    handleDisableObjectMods: crud.handleDisableObjectMods,
     isSwitchPending: crud.isSwitchPending,
     isObjectSwitchPending: crud.isObjectSwitchPending,
     getObjectPendingDesiredEnabled: crud.getObjectPendingDesiredEnabled,

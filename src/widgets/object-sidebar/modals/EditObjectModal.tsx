@@ -61,7 +61,7 @@ export default function EditObjectModal({ open, object, onClose }: EditObjectMod
     >
       <div className="modal-box relative flex h-[90vh] max-h-[90vh] w-11/12 max-w-2xl flex-col overflow-hidden border border-base-content/10 bg-base-100 shadow-none">
         <button
-          className="btn btn-sm btn-circle absolute right-2 top-2 z-60"
+          className="btn btn-sm btn-circle btn-ghost absolute right-2 top-2 z-60"
           onClick={onClose}
           aria-label={t('common:actions.close')}
         >
@@ -73,7 +73,8 @@ export default function EditObjectModal({ open, object, onClose }: EditObjectMod
           {t('edit_modal.title')}
         </h3>
         <p className="text-sm text-muted mb-4 truncate">
-          {t('edit_modal.original')}: <span className="font-mono">{originalName}</span>
+          {t('edit_modal.original')}:{' '}
+          <span className="font-medium text-base-content">{originalName}</span>
         </p>
 
         {isLoadingDetails ? (

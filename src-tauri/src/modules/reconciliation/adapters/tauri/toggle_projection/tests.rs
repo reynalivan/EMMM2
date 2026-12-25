@@ -107,7 +107,7 @@ async fn capture_without_pending_revision_still_rejects_replaced_root() {
         &crate::test_utils::TestGameFixture {
             id: "capture-root",
             name: "Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: temp.path().to_str().unwrap(),
             mods_path: Some(root.to_str().unwrap()),
         },
@@ -204,7 +204,7 @@ fn trusted_projection_scope_rejects_unverified_or_missing_rename_steps() {
 
 #[test]
 fn proven_projection_events_follow_child_reverse_after_parent_move_and_keep_bulk_sibling() {
-    use crate::modules::library::application::mods::core_ops::plan_toggle_rename;
+    use crate::modules::library::api::mods::core_ops::plan_toggle_rename;
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("Mods");
     let child = root.join("Alice/Blue");
@@ -232,8 +232,8 @@ fn proven_projection_events_follow_child_reverse_after_parent_move_and_keep_bulk
     let physical_root = std::fs::canonicalize(&root).unwrap();
     let expected_child = physical_root.join(child.strip_prefix(&root).unwrap());
     let expected_sibling = physical_root.join(sibling.strip_prefix(&root).unwrap());
-    assert!(events.iter().any(|event| matches!(event, crate::modules::workspace::application::scanner::watcher::ModWatchEvent::Renamed { from, to } if Path::new(from) == expected_child && Path::new(to) == physical_root.join("DISABLED Alice/Blue"))));
-    assert!(events.iter().any(|event| matches!(event, crate::modules::workspace::application::scanner::watcher::ModWatchEvent::Renamed { from, to } if Path::new(from) == expected_sibling && Path::new(to) == physical_root.join("Bob/DISABLED Red"))));
+    assert!(events.iter().any(|event| matches!(event, crate::modules::workspace::api::scanner::watcher::ModWatchEvent::Renamed { from, to } if Path::new(from) == expected_child && Path::new(to) == physical_root.join("DISABLED Alice/Blue"))));
+    assert!(events.iter().any(|event| matches!(event, crate::modules::workspace::api::scanner::watcher::ModWatchEvent::Renamed { from, to } if Path::new(from) == expected_sibling && Path::new(to) == physical_root.join("Bob/DISABLED Red"))));
 }
 
 #[tokio::test]
@@ -330,7 +330,7 @@ async fn commit_fixture_toggle(
 
 #[tokio::test]
 async fn rename_confirmation_preserves_unrelated_pending_projection_and_repair_clamp() {
-    use crate::modules::games::domain::models::GameType;
+    use crate::modules::games::api::domain::models::GameType;
     use crate::modules::mutation::journal::OperationJournal;
     use crate::modules::reconciliation::application::disk_reconcile::reconcile::{
         reconcile_disk_projection, ReconcileDiskProjectionRequest,

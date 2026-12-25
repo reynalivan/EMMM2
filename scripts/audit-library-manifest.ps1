@@ -133,7 +133,7 @@ public static class ReadOnlyLibraryManifest {
                     System.Diagnostics.Process.GetProcessesByName("emmm").Length != 0)
                     throw new InvalidOperationException("An EMMM process reopened during checksumming; audit aborted");
                 var fullPath = System.IO.Path.Combine(root, entry.Path.Replace('/', System.IO.Path.DirectorySeparatorChar));
-                using (var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read,
+                using (var stream = new FileStream(ExtendedPath(fullPath), FileMode.Open, FileAccess.Read,
                     FileShare.Read, readBufferBytes, FileOptions.SequentialScan)) {
                     ReadInformation(entry, stream.SafeFileHandle);
                     entry.Sha256 = Convert.ToHexString(SHA256.HashData(stream));

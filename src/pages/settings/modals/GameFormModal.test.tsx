@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@/tests/testing/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GameType } from '@/entities/game';
 import type { GameConfig } from '@/entities/game';
@@ -10,7 +10,11 @@ import { commands } from '@/shared/api/tauri/bindings';
 vi.mock('../../../shared/lib/hooks/useDialogSync', () => ({ useDialogSync: vi.fn() }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
 vi.mock('@/shared/api/tauri/bindings', () => ({
-  commands: { discoverGameExecutables: vi.fn(), validateGameExecutable: vi.fn() },
+  commands: {
+    discoverGameExecutables: vi.fn(),
+    validateGameExecutable: vi.fn(),
+    getDefaultXxmiInstallDir: vi.fn().mockResolvedValue({ path: null }),
+  },
 }));
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
@@ -140,6 +144,34 @@ describe('GameFormModal', () => {
     fireEvent.click(screen.getByTestId('game-form-submit'));
     await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ game_exe: gameA.game_exe }));
+  });
+
+  it('validates manually edited game_exe before saving and blocks invalid paths', async () => {
+    vi.mocked(commands.validateGameExecutable).mockRejectedValueOnce(
+      new Error('Wrong executable for selected game'),
+    );
+    const onSave = vi.fn().mockResolvedValue(true);
+    render(<GameFormModal isOpen onClose={vi.fn()} onSave={onSave} existingModPaths={[]} />);
+
+    fireEvent.change(screen.getByPlaceholderText('games.form.name_placeholder'), {
+      target: { value: 'GIMI' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('games.form.path_placeholder'), {
+      target: { value: 'E:/GIMI/Mods' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('games.form.exe_placeholder'), {
+      target: { value: 'E:/Other/Wrong.exe' },
+    });
+    const submit = screen.getByTestId('game-form-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+
+    expect(await screen.findByText('Wrong executable for selected game')).toBeInTheDocument();
+    expect(commands.validateGameExecutable).toHaveBeenCalledWith({
+      game_type: GameType.GIMI,
+      executable_path: 'E:/Other/Wrong.exe',
+    });
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it.each(['E:/GIMI/Mods', 'e:/gimi/mods', 'E:\\GIMI\\Mods\\'])(
@@ -464,4 +496,41 @@ describe('GameFormModal', () => {
       expect(screen.getByPlaceholderText(placeholder)).toHaveValue(formatWindowsPath(expected));
     },
   );
+
+  it('auto-splits pasted XXMI shortcut commands into path and launch args', async () => {
+    const onSave = vi.fn().mockResolvedValue(true);
+    render(<GameFormModal isOpen onClose={vi.fn()} onSave={onSave} existingModPaths={[]} />);
+
+    const launchMode = document.querySelector<HTMLSelectElement>('select[name="launch_mode"]');
+    fireEvent.change(launchMode!, {
+      target: { value: 'xxmi_managed' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('games.form.path_placeholder'), {
+      target: { value: 'E:/XXMI/GIMI/Mods' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('games.form.xxmi_placeholder'), {
+      target: {
+        value: '"C:\\Games\\XXMI\\XXMI Launcher.exe" --nogui --xxmi GIMI',
+      },
+    });
+    fireEvent.change(screen.getByPlaceholderText('games.form.name_placeholder'), {
+      target: { value: 'Genshin' },
+    });
+
+    const argsInput = screen.getByPlaceholderText('games.form.xxmi_args_placeholder');
+    expect(argsInput).toHaveValue('--nogui --xxmi GIMI');
+
+    const submit = screen.getByTestId('game-form-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        launch_mode: 'xxmi_managed',
+        xxmi_launcher_exe: 'C:\\Games\\XXMI\\XXMI Launcher.exe',
+        launch_args: '--nogui --xxmi GIMI',
+      }),
+    );
+  });
 });

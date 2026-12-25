@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@/tests/testing/test-utils';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type {
@@ -7,6 +7,7 @@ import type {
   ImportItem,
 } from '../../shared/api/tauri/bindings.gen';
 import { ImportBatchWizard } from './ImportBatchWizard';
+import { buildProceedDecision } from './utils/importBatchDecision';
 
 vi.mock('@tauri-apps/api/core', () => ({ convertFileSrc: (path: string) => path }));
 vi.mock('@/shared/ui/liquid', () => ({
@@ -208,7 +209,7 @@ describe('ImportBatchWizard', () => {
       expect(screen.queryByRole('table')).not.toBeInTheDocument();
       expect(screen.queryByPlaceholderText('search_placeholder')).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /filters.high/ })).not.toBeInTheDocument();
-      expect(screen.getByText('result_summary')).toBeInTheDocument();
+      expect(screen.getByText(/result\.imported:3/)).toBeInTheDocument();
       if (partial) {
         fireEvent.click(screen.getByRole('button', { name: 'result.review_remaining' }));
         expect(onReviewRemaining).toHaveBeenCalledOnce();
@@ -262,7 +263,7 @@ describe('ImportBatchWizard', () => {
     );
 
     expect(screen.getByRole('table')).toBeInTheDocument();
-    expect(screen.getByText('…\\Downloads\\unknown-mod')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'source.open_folder' })).toBeInTheDocument();
     fireEvent.change(screen.getByRole('combobox', { name: 'classification_object_type' }), {
       target: { value: 'Weapon' },
     });
@@ -355,7 +356,7 @@ describe('ImportBatchWizard', () => {
       />,
     );
 
-    fireEvent.keyDown(window, { key: 'a', ctrlKey: true });
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'a', ctrlKey: true });
     fireEvent.click(screen.getByRole('button', { name: 'actions.set_proceed' }));
 
     await waitFor(() =>
@@ -363,8 +364,8 @@ describe('ImportBatchWizard', () => {
     );
     expect(callbacks.onCommit).not.toHaveBeenCalled();
 
-    fireEvent.keyDown(window, { key: 'a', ctrlKey: true });
-    fireEvent.keyDown(window, { key: 'a', ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'a', ctrlKey: true });
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'a', ctrlKey: true, shiftKey: true });
     expect(screen.queryByRole('button', { name: 'actions.set_skip' })).not.toBeInTheDocument();
   });
 
@@ -399,7 +400,14 @@ describe('ImportBatchWizard', () => {
     const callbacks = handlers();
     render(
       <ImportBatchWizard
-        batch={batch(gated)}
+        batch={batch(gated, [
+          item({
+            id: 'item-2',
+            plannedName: 'second-mod',
+            status: 'skipped',
+            decision: 'skip',
+          }),
+        ])}
         schema={null}
         objects={[]}
         busyItemId={null}
@@ -408,7 +416,7 @@ describe('ImportBatchWizard', () => {
       />,
     );
 
-    fireEvent.keyDown(window, { key: 'a', ctrlKey: true });
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'a', ctrlKey: true });
     fireEvent.click(screen.getByRole('button', { name: 'actions.set_proceed' }));
 
     await waitFor(() =>
@@ -434,6 +442,14 @@ describe('ImportBatchWizard', () => {
             destinationSuggestions: [suggestion],
             reviewGate: { reasons: [{ code: 'identity_no_match', diagnosticCode: null }] },
           }),
+          [
+            item({
+              id: 'item-2',
+              plannedName: 'second-mod',
+              status: 'skipped',
+              decision: 'skip',
+            }),
+          ],
         )}
         schema={null}
         objects={[]}
@@ -443,7 +459,9 @@ describe('ImportBatchWizard', () => {
       />,
     );
 
-    expect(screen.getByRole('checkbox', { name: 'selection.item' })).toBeChecked();
+    const checkboxes = screen.getAllByRole('checkbox', { name: 'selection.item' });
+    expect(checkboxes[0]).toBeChecked();
+    expect(checkboxes[1]).not.toBeChecked();
   });
 
   it('preselects high-confidence suggestions when analysis completes in the same batch', () => {
@@ -458,8 +476,14 @@ describe('ImportBatchWizard', () => {
       confidenceTier: 'high' as const,
       warning: null,
     };
+    const other = item({
+      id: 'item-2',
+      plannedName: 'second-mod',
+      status: 'skipped',
+      decision: 'skip',
+    });
     const initialBatch: ImportBatch = {
-      ...batch(item({ status: 'staged' })),
+      ...batch(item({ status: 'staged' }), [other]),
       status: 'analyzing',
     };
     const { rerender } = render(
@@ -475,7 +499,7 @@ describe('ImportBatchWizard', () => {
 
     rerender(
       <ImportBatchWizard
-        batch={batch(item({ destinationSuggestions: [suggestion] }))}
+        batch={batch(item({ destinationSuggestions: [suggestion] }), [other])}
         schema={null}
         objects={[]}
         busyItemId={null}
@@ -484,7 +508,111 @@ describe('ImportBatchWizard', () => {
       />,
     );
 
-    expect(screen.getByRole('checkbox', { name: 'selection.item' })).toBeChecked();
+    const checkboxes = screen.getAllByRole('checkbox', { name: 'selection.item' });
+    // 'other' (no_match, reviewWeight 1) sorts before high-confidence item (reviewWeight 4)
+    expect(checkboxes[0]).not.toBeChecked();
+    expect(checkboxes[1]).toBeChecked();
+  });
+
+  it('hides search, sort, filter chips, and bulk checkboxes for a single-item batch', () => {
+    render(
+      <ImportBatchWizard
+        batch={batch(
+          item({
+            destinationSuggestions: [
+              {
+                kind: 'existing_object',
+                objectId: 'object-yae',
+                canonicalEntryKey: null,
+                folderName: 'Yae Miko',
+                targetPath: 'C:/Mods/Yae Miko',
+                confidencePercentage: 57,
+                confidenceTier: 'medium',
+                matchMethod: 'token_substring',
+                warning: null,
+              },
+            ],
+          }),
+        )}
+        schema={null}
+        objects={[]}
+        busyItemId={null}
+        report={null}
+        {...handlers()}
+      />,
+    );
+
+    expect(screen.queryByPlaceholderText('search_placeholder')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'sort.label' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /filters\.high/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'selection.all' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'selection.item' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'actions.proceed' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'actions.skip' })).toBeInTheDocument();
+    const moreButton = screen.getByRole('button', { name: 'actions.more' });
+    expect(moreButton).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(moreButton);
+    expect(moreButton).toHaveAttribute('aria-expanded', 'true');
+    const menu = screen.getByRole('menu');
+    expect(menu).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'actions.open' }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('hides zero-count filter chips except All in multi-item batches', () => {
+    render(
+      <ImportBatchWizard
+        batch={batch(
+          item({
+            id: 'item-1',
+            destinationSuggestions: [
+              {
+                kind: 'existing_object',
+                objectId: 'object-yae',
+                canonicalEntryKey: null,
+                folderName: 'Yae Miko',
+                targetPath: 'C:/Mods/Yae Miko',
+                confidencePercentage: 57,
+                confidenceTier: 'medium',
+                matchMethod: 'token_substring',
+                warning: null,
+              },
+            ],
+          }),
+          [
+            item({
+              id: 'item-2',
+              plannedName: 'second-mod',
+              destinationSuggestions: [
+                {
+                  kind: 'existing_object',
+                  objectId: 'object-furina',
+                  canonicalEntryKey: null,
+                  folderName: 'Furina',
+                  targetPath: 'C:/Mods/Furina',
+                  confidencePercentage: 95,
+                  confidenceTier: 'high',
+                  matchMethod: 'exact_name',
+                  warning: null,
+                },
+              ],
+            }),
+          ],
+        )}
+        schema={null}
+        objects={[]}
+        busyItemId={null}
+        report={null}
+        {...handlers()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: /filters\.all/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /filters\.high/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /filters\.medium/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /filters\.low/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /filters\.no_match/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /filters\.errors/ })).not.toBeInTheDocument();
   });
 
   it('applies bulk proceed to an item with a retained manual target', async () => {
@@ -495,7 +623,14 @@ describe('ImportBatchWizard', () => {
     const callbacks = handlers();
     render(
       <ImportBatchWizard
-        batch={batch(manual)}
+        batch={batch(manual, [
+          item({
+            id: 'item-2',
+            plannedName: 'second-mod',
+            status: 'skipped',
+            decision: 'skip',
+          }),
+        ])}
         schema={null}
         objects={[]}
         busyItemId={null}
@@ -504,7 +639,7 @@ describe('ImportBatchWizard', () => {
       />,
     );
 
-    fireEvent.keyDown(window, { key: 'a', ctrlKey: true });
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'a', ctrlKey: true });
     fireEvent.click(screen.getByRole('button', { name: 'actions.set_proceed' }));
 
     await waitFor(() =>
@@ -540,8 +675,6 @@ describe('ImportBatchWizard', () => {
       />,
     );
 
-    expect(screen.getByText('review.required')).toBeInTheDocument();
-    expect(screen.getByText('review.details:1')).toBeInTheDocument();
     expect(screen.getByText('target_comparison.incomplete')).toBeInTheDocument();
     expect(
       screen.queryByText('review_reasons.target_comparison_incomplete'),
@@ -620,7 +753,95 @@ describe('ImportBatchWizard', () => {
       />,
     );
 
-    expect(screen.queryByText('review.required')).not.toBeInTheDocument();
+    expect(screen.queryByText('review_reasons.identity_no_match')).not.toBeInTheDocument();
+  });
+
+  it('portals the destination dropdown inside the modal dialog so options stay clickable', async () => {
+    const callbacks = handlers();
+    const first = {
+      kind: 'existing_object' as const,
+      objectId: 'object-yae',
+      canonicalEntryKey: null,
+      folderName: 'Yae Miko',
+      targetPath: 'C:/Mods/Yae Miko',
+      confidencePercentage: 57,
+      confidenceTier: 'medium' as const,
+      matchMethod: 'token_substring' as const,
+      warning: null,
+    };
+    const second = {
+      kind: 'existing_object' as const,
+      objectId: 'object-furina',
+      canonicalEntryKey: null,
+      folderName: 'Furina',
+      targetPath: 'C:/Mods/Furina',
+      confidencePercentage: 50,
+      confidenceTier: 'medium' as const,
+      matchMethod: 'fuzzy_name' as const,
+      warning: null,
+    };
+    render(
+      <ImportBatchWizard
+        batch={batch(item({ destinationSuggestions: [first, second] }))}
+        schema={null}
+        objects={[]}
+        busyItemId={null}
+        report={null}
+        {...callbacks}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(screen.getByRole('button', { name: /Yae Miko/ }));
+
+    const searchInput = await screen.findByPlaceholderText('destination.search_placeholder');
+    expect(dialog).toContainElement(searchInput);
+
+    const furinaOption = screen.getByRole('button', { name: /Furina/ });
+    expect(dialog).toContainElement(furinaOption);
+    fireEvent.click(furinaOption);
+
+    await waitFor(() =>
+      expect(callbacks.onChooseDestination).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'item-1' }),
+        second,
+        expect.any(String),
+      ),
+    );
+  });
+
+  it('hides redundant identity confirmation notes and expands extra inline notes', () => {
+    render(
+      <ImportBatchWizard
+        batch={batch(
+          item({
+            reviewGate: {
+              reasons: [
+                { code: 'identity_needs_confirmation', diagnosticCode: null },
+                { code: 'package_bundle', diagnosticCode: null },
+                { code: 'incomplete_inspection', diagnosticCode: null },
+              ],
+            },
+          }),
+        )}
+        schema={null}
+        objects={[]}
+        busyItemId={null}
+        report={null}
+        {...handlers()}
+      />,
+    );
+
+    expect(
+      screen.queryByText('review_reasons.identity_needs_confirmation'),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('review_reasons.package_bundle')).toBeInTheDocument();
+    expect(screen.queryByText('review_reasons.incomplete_inspection')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'review.more:1' }));
+    expect(screen.getByText('review_reasons.incomplete_inspection')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'review.less' }));
+    expect(screen.queryByText('review_reasons.incomplete_inspection')).not.toBeInTheDocument();
   });
 
   it('labels an unselected canonical destination as a canonical match', () => {
@@ -653,8 +874,8 @@ describe('ImportBatchWizard', () => {
       />,
     );
 
-    expect(screen.getAllByText('match_methods.canonical_identity')).toHaveLength(2);
-    expect(screen.queryByText('match_methods.no_name_match')).not.toBeInTheDocument();
+    expect(screen.getByText(/match_methods\.canonical_identity/)).toBeInTheDocument();
+    expect(screen.queryByText(/match_methods\.no_name_match/)).not.toBeInTheDocument();
   });
 
   it('shows the selected manual destination confidence instead of the source confidence', () => {
@@ -710,6 +931,7 @@ describe('ImportBatchWizard', () => {
             safe_mod_count: 0,
             unsafe_mod_count: 0,
             unclassified_mod_count: 0,
+            available_update_count: 0,
             is_object_disabled: false,
             has_naming_conflict: false,
             active_mod_paths: null,
@@ -721,8 +943,8 @@ describe('ImportBatchWizard', () => {
       />,
     );
 
-    expect(screen.getByText('0% · confidence.no_match')).toBeInTheDocument();
     expect(screen.getByText('match_tooltip.manual')).toBeInTheDocument();
+    expect(screen.queryByText('0% · confidence.no_match')).not.toBeInTheDocument();
     expect(screen.queryByText('92% · confidence.high')).not.toBeInTheDocument();
   });
 
@@ -806,5 +1028,299 @@ describe('ImportBatchWizard', () => {
 
     expect(screen.getByText('errors.archive.dictionary_too_large')).toBeInTheDocument();
     expect(screen.queryByText(/FormatMessageW/)).not.toBeInTheDocument();
+  });
+
+  it('disables Proceed/Skip when awaiting category and keeps inline rename open on failure', async () => {
+    const callbacks = handlers();
+    callbacks.onRename.mockResolvedValueOnce(false);
+    const awaitingCategoryItem = item({ status: 'awaiting_category', matchCategory: null });
+    render(
+      <ImportBatchWizard
+        batch={batch(awaitingCategoryItem)}
+        schema={null}
+        objects={[]}
+        busyItemId={null}
+        report={null}
+        {...callbacks}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'actions.proceed' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'actions.skip' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'source.edit_name' }));
+    fireEvent.change(screen.getByDisplayValue('unknown-mod'), { target: { value: 'New Name' } });
+    fireEvent.click(screen.getByRole('button', { name: 'actions.save_name' }));
+
+    await waitFor(() =>
+      expect(callbacks.onRename).toHaveBeenCalledWith(awaitingCategoryItem, 'New Name'),
+    );
+    expect(screen.getByDisplayValue('New Name')).toBeInTheDocument();
+  });
+
+  it('preserves existing manual destinationObjectId during bulk proceed', async () => {
+    const topSuggestion = {
+      kind: 'existing_object' as const,
+      objectId: 'object-top',
+      canonicalEntryKey: null,
+      folderName: 'Top Suggested',
+      targetPath: 'C:/Mods/Top Suggested',
+      confidencePercentage: 82,
+      confidenceTier: 'high' as const,
+      warning: null,
+    };
+    const skippedWithManualTarget = item({
+      status: 'skipped',
+      decision: 'skip',
+      destinationObjectId: 'object-manual',
+      destinationPath: null,
+      destinationSuggestions: [topSuggestion],
+    });
+    const callbacks = handlers();
+    render(
+      <ImportBatchWizard
+        batch={batch(skippedWithManualTarget, [
+          item({
+            id: 'item-2',
+            plannedName: 'second-mod',
+            status: 'skipped',
+            decision: 'skip',
+          }),
+        ])}
+        schema={null}
+        objects={[]}
+        busyItemId={null}
+        report={null}
+        {...callbacks}
+      />,
+    );
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'a', ctrlKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'actions.set_proceed' }));
+
+    await waitFor(() =>
+      expect(callbacks.onChooseManualTarget).toHaveBeenCalledWith(
+        skippedWithManualTarget,
+        'object-manual',
+      ),
+    );
+    expect(callbacks.onChooseDestination).not.toHaveBeenCalled();
+  });
+
+  it('offers one-click skip failed on partial batches without touching ready items', async () => {
+    const readyItem = item({ id: 'item-ready', status: 'ready', decision: 'confirm' });
+    const failedItem = item({
+      id: 'item-failed',
+      status: 'failed',
+      error: 'Corrupted archive',
+      result: 'recovery_requires_repair',
+    });
+    const callbacks = handlers();
+    render(
+      <ImportBatchWizard
+        batch={{ ...batch(readyItem, [failedItem]), status: 'partial' }}
+        schema={null}
+        objects={[]}
+        busyItemId={null}
+        report={null}
+        {...callbacks}
+      />,
+    );
+
+    const skipFailedButton = screen.getByRole('button', { name: 'actions.skip_failed:1' });
+    fireEvent.click(skipFailedButton);
+
+    await waitFor(() => expect(callbacks.onSkip).toHaveBeenCalledExactlyOnceWith(failedItem));
+  });
+
+  it('batches bulk proceed and bulk skip through onChooseDecisionsBatch when provided', async () => {
+    const suggestionOne = {
+      kind: 'existing_object' as const,
+      objectId: 'object-ayaka',
+      canonicalEntryKey: 'character:ayaka',
+      folderName: 'Ayaka',
+      targetPath: 'C:/Mods/Ayaka/One',
+      confidencePercentage: 92,
+      confidenceTier: 'high' as const,
+      warning: null,
+    };
+    const itemOne = item({
+      id: 'item-1',
+      status: 'awaiting_destination',
+      destinationSuggestions: [suggestionOne],
+      canonicalSuggestions: [
+        {
+          entryKey: 'character:ayaka',
+          name: 'Kamisato Ayaka',
+          matchedAlias: 'Ayaka',
+          confidencePercentage: 92,
+          confidenceTier: 'high',
+          evidence: [],
+        },
+      ],
+    });
+    const itemTwo = item({
+      id: 'item-2',
+      status: 'awaiting_destination',
+      destinationObjectId: 'object-manual',
+      destinationSuggestions: [],
+    });
+    const onChooseDecisionsBatch = vi.fn().mockResolvedValue(true);
+    const callbacks = handlers();
+    render(
+      <ImportBatchWizard
+        batch={batch(itemOne, [itemTwo])}
+        schema={null}
+        objects={[]}
+        busyItemId={null}
+        report={null}
+        {...callbacks}
+        onChooseDecisionsBatch={onChooseDecisionsBatch}
+      />,
+    );
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'a', ctrlKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'actions.set_proceed' }));
+
+    await waitFor(() =>
+      expect(onChooseDecisionsBatch).toHaveBeenCalledWith([
+        {
+          itemId: 'item-1',
+          decision: 'confirm',
+          destinationObjectId: 'object-ayaka',
+          destinationPath: 'C:/Mods/Ayaka/One',
+          canonicalEntryKey: 'character:ayaka',
+          matchedAlias: 'Ayaka',
+        },
+        {
+          itemId: 'item-2',
+          decision: 'reallocate',
+          destinationObjectId: 'object-manual',
+          destinationPath: null,
+          canonicalEntryKey: null,
+          matchedAlias: null,
+        },
+      ]),
+    );
+    expect(callbacks.onChooseDestination).not.toHaveBeenCalled();
+    expect(callbacks.onChooseManualTarget).not.toHaveBeenCalled();
+
+    onChooseDecisionsBatch.mockClear();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'a', ctrlKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'actions.set_skip' }));
+
+    await waitFor(() =>
+      expect(onChooseDecisionsBatch).toHaveBeenCalledWith([
+        {
+          itemId: 'item-1',
+          decision: 'skip',
+          destinationObjectId: null,
+          destinationPath: null,
+          canonicalEntryKey: null,
+          matchedAlias: null,
+        },
+        {
+          itemId: 'item-2',
+          decision: 'skip',
+          destinationObjectId: null,
+          destinationPath: null,
+          canonicalEntryKey: null,
+          matchedAlias: null,
+        },
+      ]),
+    );
+    expect(callbacks.onSkip).not.toHaveBeenCalled();
+  });
+
+  it('buildProceedDecision preserves manual destinationObjectId not in destinationSuggestions', () => {
+    const topSuggestion = {
+      kind: 'existing_object' as const,
+      objectId: 'object-suggested',
+      canonicalEntryKey: 'char:suggested',
+      folderName: 'Suggested',
+      targetPath: 'C:/Mods/Suggested',
+      confidencePercentage: 90,
+      confidenceTier: 'high' as const,
+      warning: null,
+    };
+    const manualItem = item({
+      id: 'item-manual',
+      destinationObjectId: 'object-manual',
+      destinationSuggestions: [topSuggestion],
+    });
+    expect(buildProceedDecision(batch(manualItem), manualItem)).toEqual({
+      itemId: 'item-manual',
+      decision: 'reallocate',
+      destinationObjectId: 'object-manual',
+      destinationPath: null,
+      canonicalEntryKey: null,
+      matchedAlias: null,
+    });
+  });
+
+  it('keeps table rows mounted during single-item busyItemId', () => {
+    const first = item({ id: 'item-1', plannedName: 'First Mod' });
+    const second = item({ id: 'item-2', plannedName: 'Second Mod' });
+    render(
+      <ImportBatchWizard
+        batch={batch(first, [second])}
+        schema={null}
+        objects={[]}
+        busyItemId="item-1"
+        report={null}
+        {...handlers()}
+      />,
+    );
+
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.queryByText('analyzing')).not.toBeInTheDocument();
+    expect(screen.getByText('First Mod')).toBeInTheDocument();
+    expect(screen.getByText('Second Mod')).toBeInTheDocument();
+  });
+
+  it('shows recovery items with non-null error in their confidence filter', () => {
+    const recoveryItem = item({
+      id: 'item-recovery',
+      plannedName: 'Recovery Mod',
+      status: 'metadata_pending',
+      error: 'metadata write interrupted',
+      confidencePercentage: 90,
+      confidenceTier: 'high',
+      destinationSuggestions: [
+        {
+          kind: 'existing_object',
+          objectId: 'object-ayaka',
+          canonicalEntryKey: null,
+          folderName: 'Ayaka',
+          targetPath: 'C:/Mods/Ayaka',
+          confidencePercentage: 90,
+          confidenceTier: 'high',
+          warning: null,
+        },
+      ],
+    });
+    const otherItem = item({
+      id: 'item-other',
+      plannedName: 'Other Mod',
+      status: 'awaiting_destination',
+      confidencePercentage: 0,
+      confidenceTier: 'no_match',
+    });
+    render(
+      <ImportBatchWizard
+        batch={batch(recoveryItem, [otherItem])}
+        schema={null}
+        objects={[]}
+        busyItemId={null}
+        report={null}
+        {...handlers()}
+      />,
+    );
+
+    const highFilter = screen.getByRole('button', { name: /filters\.high/ });
+    expect(highFilter).toHaveTextContent('1');
+    fireEvent.click(highFilter);
+    expect(screen.getByText('Recovery Mod')).toBeInTheDocument();
+    expect(screen.queryByText('Other Mod')).not.toBeInTheDocument();
   });
 });

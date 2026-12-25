@@ -1,4 +1,4 @@
-use crate::modules::games::application::game::schema_loader;
+use crate::modules::games::api::game::schema_loader;
 use crate::shared::errors::AppError;
 use tauri::Manager;
 
@@ -40,10 +40,7 @@ pub async fn get_game_schema(
 pub async fn get_object(
     pool: tauri::State<'_, sqlx::SqlitePool>,
     id: String,
-) -> Result<
-    Option<crate::modules::workspace::application::scanner::core::types::GameObject>,
-    AppError,
-> {
+) -> Result<Option<crate::modules::workspace::api::scanner::core::types::GameObject>, AppError> {
     let row =
         crate::modules::catalog::application::objects::query::get_object_by_id_service(&pool, &id)
             .await?;
@@ -57,16 +54,23 @@ pub async fn get_object(
 #[specta::specta]
 pub async fn get_master_db(
     app: tauri::AppHandle,
+    update_state: tauri::State<
+        '_,
+        crate::modules::workspace::api::scanner::master_db::CatalogUpdateState,
+    >,
     game_type: i32,
-) -> Result<Vec<crate::modules::matching::application::deep_matcher::DbEntry>, AppError> {
+) -> Result<Vec<crate::modules::matching::api::deep_matcher::DbEntry>, AppError> {
     use tauri::Manager;
+    let _read = update_state.0.read().await;
     let app_data_dir = app.path().app_data_dir()?;
-    Ok(
-        crate::modules::workspace::application::scanner::master_db::load_master_db_entries(
+    Ok(tokio::task::spawn_blocking(move || {
+        crate::modules::workspace::api::scanner::master_db::load_master_db_entries(
             &app_data_dir,
             game_type,
-        )?,
-    )
+        )
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("MasterDB load worker failed: {error}")))??)
 }
 
 /// Report whether a user-installed, data-only catalog pack is available.
@@ -74,8 +78,21 @@ pub async fn get_master_db(
 #[specta::specta]
 pub fn get_catalog_pack_status(
     app: tauri::AppHandle,
-) -> crate::modules::workspace::application::scanner::master_db::CatalogPackStatus {
-    crate::modules::workspace::application::scanner::master_db::asset_pack::status(&app)
+    update_state: tauri::State<
+        '_,
+        crate::modules::workspace::api::scanner::master_db::CatalogUpdateState,
+    >,
+) -> crate::modules::workspace::api::scanner::master_db::CatalogPackStatus {
+    let Ok(_read) = update_state.0.try_read() else {
+        return crate::modules::workspace::api::scanner::master_db::CatalogPackStatus {
+            state: "loading".to_string(),
+            pack_id: None,
+            version: None,
+            message: Some("Catalog update in progress".to_string()),
+            entries: 0,
+        };
+    };
+    crate::modules::workspace::api::scanner::master_db::asset_pack::status(&app)
 }
 
 /// Open the user-writable folder where a manually extracted catalog pack belongs.
@@ -94,12 +111,11 @@ pub fn open_catalog_pack_folder(app: tauri::AppHandle) -> Result<(), AppError> {
 pub async fn refresh_catalog_pack(
     app: tauri::AppHandle,
     pool: tauri::State<'_, sqlx::SqlitePool>,
-) -> Result<
-    crate::modules::workspace::application::scanner::master_db::CatalogPackRefreshResult,
-    AppError,
-> {
-    let update_state = app.state::<crate::modules::workspace::application::scanner::master_db::CatalogUpdateState>();
-    let _operation = update_state.0.lock().await;
+) -> Result<crate::modules::workspace::api::scanner::master_db::CatalogPackRefreshResult, AppError>
+{
+    let update_state =
+        app.state::<crate::modules::workspace::api::scanner::master_db::CatalogUpdateState>();
+    let _operation = update_state.0.write().await;
     refresh_catalog_pack_service(&app, pool.inner()).await
 }
 
@@ -109,32 +125,31 @@ pub async fn refresh_catalog_pack(
 pub(crate) async fn refresh_catalog_pack_service(
     app: &tauri::AppHandle,
     pool: &sqlx::SqlitePool,
-) -> Result<
-    crate::modules::workspace::application::scanner::master_db::CatalogPackRefreshResult,
-    AppError,
-> {
+) -> Result<crate::modules::workspace::api::scanner::master_db::CatalogPackRefreshResult, AppError>
+{
     let result = refresh_catalog_metadata(&app.path().app_data_dir()?, pool).await?;
-    crate::modules::workspace::application::scanner::master_db::MasterDbCache::invalidate(app)
-        .await;
+    crate::modules::workspace::api::scanner::master_db::MasterDbCache::invalidate(app).await;
     Ok(result)
 }
 
 async fn refresh_catalog_metadata(
     app_data_dir: &std::path::Path,
     pool: &sqlx::SqlitePool,
-) -> Result<
-    crate::modules::workspace::application::scanner::master_db::CatalogPackRefreshResult,
-    AppError,
-> {
-    let review =
-        crate::modules::workspace::application::scanner::master_db::asset_pack::CatalogPack::load(
-            app_data_dir,
+) -> Result<crate::modules::workspace::api::scanner::master_db::CatalogPackRefreshResult, AppError>
+{
+    let app_data_dir = app_data_dir.to_path_buf();
+    let review = tokio::task::spawn_blocking(move || {
+        crate::modules::workspace::api::scanner::master_db::asset_pack::CatalogPack::load(
+            &app_data_dir,
         )?
-        .review()?;
+        .review()
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("Catalog pack review worker failed: {error}")))??;
     crate::modules::catalog::adapters::sqlite::object::clear_catalog_thumbnail_references(pool)
         .await?;
     Ok(
-        crate::modules::workspace::application::scanner::master_db::CatalogPackRefreshResult {
+        crate::modules::workspace::api::scanner::master_db::CatalogPackRefreshResult {
             state: "ready".to_string(),
             entries: review.entries,
         },
@@ -149,17 +164,15 @@ pub async fn check_catalog_update(
     app: tauri::AppHandle,
     update_state: tauri::State<
         '_,
-        crate::modules::workspace::application::scanner::master_db::CatalogUpdateState,
+        crate::modules::workspace::api::scanner::master_db::CatalogUpdateState,
     >,
-) -> Result<crate::modules::workspace::application::scanner::master_db::CatalogUpdateCheck, AppError>
-{
+) -> Result<crate::modules::workspace::api::scanner::master_db::CatalogUpdateCheck, AppError> {
     use tauri::Manager;
-    let _operation = update_state.0.lock().await;
+    let _operation = update_state.0.write().await;
     let app_data_dir = app.path().app_data_dir()?;
-    let update = crate::modules::workspace::application::scanner::master_db::catalog_update::check(
-        &app_data_dir,
-    )
-    .await?;
+    let update =
+        crate::modules::workspace::api::scanner::master_db::catalog_update::check(&app_data_dir)
+            .await?;
     Ok(update)
 }
 
@@ -169,24 +182,22 @@ pub async fn check_catalog_update(
 #[specta::specta]
 pub async fn install_catalog_update(
     app: tauri::AppHandle,
+    pool: tauri::State<'_, sqlx::SqlitePool>,
     update_state: tauri::State<
         '_,
-        crate::modules::workspace::application::scanner::master_db::CatalogUpdateState,
+        crate::modules::workspace::api::scanner::master_db::CatalogUpdateState,
     >,
-) -> Result<
-    crate::modules::workspace::application::scanner::master_db::CatalogUpdateInstallResult,
-    AppError,
-> {
+) -> Result<crate::modules::workspace::api::scanner::master_db::CatalogUpdateInstallResult, AppError>
+{
     use tauri::Manager;
-    let _operation = update_state.0.lock().await;
+    let _operation = update_state.0.write().await;
     let app_data_dir = app.path().app_data_dir()?;
-    let installed =
-        crate::modules::workspace::application::scanner::master_db::catalog_update::install(
-            &app_data_dir,
-        )
-        .await?;
-    crate::modules::workspace::application::scanner::master_db::MasterDbCache::invalidate(&app)
-        .await;
+    let installed = crate::modules::workspace::api::scanner::master_db::catalog_update::install(
+        &app_data_dir,
+        pool.inner(),
+    )
+    .await?;
+    crate::modules::workspace::api::scanner::master_db::MasterDbCache::invalidate(&app).await;
     Ok(installed)
 }
 
@@ -198,21 +209,17 @@ pub async fn preview_catalog_github_import(
     app: tauri::AppHandle,
     import_state: tauri::State<
         '_,
-        crate::modules::workspace::application::scanner::master_db::CatalogImportState,
+        crate::modules::workspace::api::scanner::master_db::CatalogImportState,
     >,
-    update_state: tauri::State<
+    _update_state: tauri::State<
         '_,
-        crate::modules::workspace::application::scanner::master_db::CatalogUpdateState,
+        crate::modules::workspace::api::scanner::master_db::CatalogUpdateState,
     >,
     source_url: String,
-) -> Result<
-    crate::modules::workspace::application::scanner::master_db::CatalogImportPreview,
-    AppError,
-> {
+) -> Result<crate::modules::workspace::api::scanner::master_db::CatalogImportPreview, AppError> {
     use tauri::Manager;
-    let _operation = update_state.0.lock().await;
     let app_data_dir = app.path().app_data_dir()?;
-    crate::modules::workspace::application::scanner::master_db::catalog_import::preview_github(
+    crate::modules::workspace::api::scanner::master_db::catalog_import::preview_github(
         import_state.inner(),
         &app_data_dir,
         &source_url,
@@ -230,14 +237,14 @@ pub async fn preview_catalog_local_import(
     app: tauri::AppHandle,
     import_state: tauri::State<
         '_,
-        crate::modules::workspace::application::scanner::master_db::CatalogImportState,
+        crate::modules::workspace::api::scanner::master_db::CatalogImportState,
     >,
-    update_state: tauri::State<
+    _update_state: tauri::State<
         '_,
-        crate::modules::workspace::application::scanner::master_db::CatalogUpdateState,
+        crate::modules::workspace::api::scanner::master_db::CatalogUpdateState,
     >,
 ) -> Result<
-    Option<crate::modules::workspace::application::scanner::master_db::CatalogImportPreview>,
+    Option<crate::modules::workspace::api::scanner::master_db::CatalogImportPreview>,
     AppError,
 > {
     use tauri_plugin_dialog::DialogExt;
@@ -258,9 +265,8 @@ pub async fn preview_catalog_local_import(
         AppError::Validation("Selected catalog ZIP is not available as a local file".to_string())
     })?;
     use tauri::Manager;
-    let _operation = update_state.0.lock().await;
     let app_data_dir = app.path().app_data_dir()?;
-    crate::modules::workspace::application::scanner::master_db::catalog_import::preview_local_archive(
+    crate::modules::workspace::api::scanner::master_db::catalog_import::preview_local_archive(
         import_state.inner(),
         &app_data_dir,
         &path,
@@ -279,31 +285,27 @@ pub async fn install_catalog_import(
     pool: tauri::State<'_, sqlx::SqlitePool>,
     import_state: tauri::State<
         '_,
-        crate::modules::workspace::application::scanner::master_db::CatalogImportState,
+        crate::modules::workspace::api::scanner::master_db::CatalogImportState,
     >,
     update_state: tauri::State<
         '_,
-        crate::modules::workspace::application::scanner::master_db::CatalogUpdateState,
+        crate::modules::workspace::api::scanner::master_db::CatalogUpdateState,
     >,
     staging_token: String,
-) -> Result<
-    crate::modules::workspace::application::scanner::master_db::CatalogPackRefreshResult,
-    AppError,
-> {
+) -> Result<crate::modules::workspace::api::scanner::master_db::CatalogPackRefreshResult, AppError>
+{
     use tauri::Manager;
-    let _operation = update_state.0.lock().await;
+    let _operation = update_state.0.write().await;
     let app_data_dir = app.path().app_data_dir()?;
-    let result =
-        crate::modules::workspace::application::scanner::master_db::catalog_import::install(
-            import_state.inner(),
-            &app_data_dir,
-            &staging_token,
-            pool.inner(),
-        )
-        .await;
+    let result = crate::modules::workspace::api::scanner::master_db::catalog_import::install(
+        import_state.inner(),
+        &app_data_dir,
+        &staging_token,
+        pool.inner(),
+    )
+    .await;
     // Also clear reads that may have observed a temporary swap before rollback.
-    crate::modules::workspace::application::scanner::master_db::MasterDbCache::invalidate(&app)
-        .await;
+    crate::modules::workspace::api::scanner::master_db::MasterDbCache::invalidate(&app).await;
     result.map_err(Into::into)
 }
 
@@ -313,16 +315,16 @@ pub async fn discard_catalog_import(
     app: tauri::AppHandle,
     import_state: tauri::State<
         '_,
-        crate::modules::workspace::application::scanner::master_db::CatalogImportState,
+        crate::modules::workspace::api::scanner::master_db::CatalogImportState,
     >,
     update_state: tauri::State<
         '_,
-        crate::modules::workspace::application::scanner::master_db::CatalogUpdateState,
+        crate::modules::workspace::api::scanner::master_db::CatalogUpdateState,
     >,
     staging_token: String,
 ) -> Result<(), AppError> {
-    let _operation = update_state.0.lock().await;
-    crate::modules::workspace::application::scanner::master_db::catalog_import::discard(
+    let _operation = update_state.0.write().await;
+    crate::modules::workspace::api::scanner::master_db::catalog_import::discard(
         import_state.inner(),
         &app.path().app_data_dir()?,
         &staging_token,
@@ -417,7 +419,18 @@ pub async fn reset_object_identity_suggestion_dismissals(
         pool.inner(),
         &game_id,
     )
-    .await
+    .await?;
+    let _ = crate::modules::history::api::record_best_effort(
+        pool.inner(),
+        crate::modules::history::api::NewHistoryRecord::info_only(
+            game_id,
+            crate::modules::history::api::HistoryCategory::Classification,
+            "identity-dismissals-reset",
+            "Reset dismissed object identity suggestions",
+        ),
+    )
+    .await;
+    Ok(())
 }
 
 /// Pin or unpin an object in the database.
@@ -441,20 +454,13 @@ pub async fn search_master_db(
     game_type: i32,
     query: String,
     object_type: Option<String>,
-) -> Result<
-    Vec<crate::modules::workspace::application::scanner::master_db::SearchResultEntry>,
-    AppError,
-> {
+) -> Result<Vec<crate::modules::workspace::api::scanner::master_db::SearchResultEntry>, AppError> {
     let db =
-        crate::modules::workspace::application::scanner::master_db::get_cached(&app, game_type)
-            .await?;
-
-    let resource_dir = resource_dir(&app)?;
+        crate::modules::workspace::api::scanner::master_db::get_cached(&app, game_type).await?;
 
     Ok(
-        crate::modules::workspace::application::scanner::master_db::search_master_db_service(
+        crate::modules::workspace::api::scanner::master_db::search_master_db_service(
             &db,
-            &resource_dir,
             &query,
             object_type.as_deref(),
         ),

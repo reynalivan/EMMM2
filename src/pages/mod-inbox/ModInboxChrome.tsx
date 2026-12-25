@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { FolderInput, FolderOpen, Inbox, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import type { ModInboxSnapshot } from './types';
 import { LiquidSurface } from '@/shared/ui/liquid';
+import { useDialogSync } from '@/shared/lib/hooks/useDialogSync';
 
 export function NoGameState() {
   const { t } = useTranslation('mod_inbox');
@@ -22,17 +23,13 @@ export function NoGameState() {
 
 export function ModInboxHeader({
   snapshot,
-  loading,
   onSettings,
   onOpen,
-  onRefresh,
   topBarAction,
 }: {
   snapshot: ModInboxSnapshot | null;
-  loading: boolean;
   onSettings: () => void;
   onOpen: () => void;
-  onRefresh: () => void;
   topBarAction?: ReactNode;
 }) {
   const { t } = useTranslation('mod_inbox');
@@ -73,16 +70,6 @@ export function ModInboxHeader({
       >
         <FolderOpen size={18} />
       </button>
-      <button
-        type="button"
-        className="btn btn-ghost btn-sm btn-square text-base-content/70 hover:text-primary hover:bg-base-content/5 tooltip tooltip-bottom"
-        data-tip={t('actions.refresh')}
-        aria-label={t('actions.refresh')}
-        disabled={loading}
-        onClick={onRefresh}
-      >
-        <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
-      </button>
       {topBarAction}
     </>,
     portalTarget,
@@ -95,7 +82,10 @@ export function ModInboxTabs({
   processedCount,
   allSelected,
   selectionDisabled,
+  loading = false,
+  onRefresh,
   onToggleSelectAll,
+  selectionAction,
   onChange,
 }: {
   activeTab: 'ready' | 'processed';
@@ -103,7 +93,10 @@ export function ModInboxTabs({
   processedCount: number;
   allSelected: boolean;
   selectionDisabled: boolean;
+  loading?: boolean;
+  onRefresh?: () => void;
   onToggleSelectAll: () => void;
+  selectionAction?: ReactNode;
   onChange: (tab: 'ready' | 'processed') => void;
 }) {
   const { t } = useTranslation('mod_inbox');
@@ -111,37 +104,58 @@ export function ModInboxTabs({
   return (
     <LiquidSurface liquidRole="nav" className="block w-full" contentClassName="h-auto">
       <div className="flex items-center justify-between gap-3 px-5 pb-3 pt-[calc(var(--workspace-topbar-height)+0.75rem)] lg:pt-[calc(var(--workspace-topbar-height)+0.75rem)]">
-        <div className="min-w-0" role="tablist" aria-label={t('tabs.label', 'Inbox status')}>
-          <LiquidSurface
-            liquidRole="control"
-            className="rounded-[var(--radius-box)]"
-            contentClassName="flex gap-1 p-1"
+        <div className="flex min-w-0 items-center gap-2">
+          <div
+            className="min-w-0 overflow-x-auto"
+            role="tablist"
+            aria-label={t('tabs.label', 'Inbox status')}
           >
-            <InboxTab
-              active={activeTab === 'ready'}
-              label={t('tabs.ready')}
-              count={readyCount}
-              onClick={() => onChange('ready')}
-            />
-            <InboxTab
-              active={activeTab === 'processed'}
-              label={t('tabs.processed')}
-              count={processedCount}
-              onClick={() => onChange('processed')}
-            />
-          </LiquidSurface>
+            <LiquidSurface
+              liquidRole="control"
+              className="rounded-[var(--radius-box)]"
+              contentClassName="flex gap-1 p-1"
+            >
+              <InboxTab
+                active={activeTab === 'ready'}
+                label={t('tabs.ready')}
+                count={readyCount}
+                onClick={() => onChange('ready')}
+              />
+              <InboxTab
+                active={activeTab === 'processed'}
+                label={t('tabs.processed')}
+                count={processedCount}
+                onClick={() => onChange('processed')}
+              />
+            </LiquidSurface>
+          </div>
+          {onRefresh && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm btn-square shrink-0 text-base-content/70 hover:bg-base-content/5 hover:text-primary"
+              title={t('actions.refresh')}
+              aria-label={t('actions.refresh')}
+              disabled={loading}
+              onClick={onRefresh}
+            >
+              <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+            </button>
+          )}
         </div>
-        <label className="flex shrink-0 cursor-pointer items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="checkbox checkbox-sm"
-            aria-label={t(activeTab === 'ready' ? 'ready.select_all' : 'processed.select_all')}
-            checked={allSelected}
-            disabled={selectionDisabled}
-            onChange={onToggleSelectAll}
-          />
-          {t('actions.select_all')}
-        </label>
+        <div className="flex shrink-0 items-center gap-3">
+          <label className="flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-sm">
+            <input
+              type="checkbox"
+              className="checkbox checkbox-sm"
+              aria-label={t(activeTab === 'ready' ? 'ready.select_all' : 'processed.select_all')}
+              checked={allSelected}
+              disabled={selectionDisabled}
+              onChange={onToggleSelectAll}
+            />
+            {t('actions.select_all')}
+          </label>
+          {selectionAction}
+        </div>
       </div>
     </LiquidSurface>
   );
@@ -164,7 +178,7 @@ function InboxTab({
       role="tab"
       aria-label={label}
       aria-selected={active}
-      className={`flex min-h-8 items-center justify-center gap-2 rounded-[calc(var(--radius-box)-0.25rem)] px-3 text-sm font-medium transition-[background-color,color] duration-150 ${
+      className={`flex min-h-8 items-center justify-center gap-2 whitespace-nowrap rounded-[calc(var(--radius-box)-0.25rem)] px-3 text-sm font-medium transition-[background-color,color] duration-150 ${
         active
           ? 'bg-base-content/[0.08] text-base-content'
           : 'text-base-content/55 hover:bg-base-content/[0.05] hover:text-base-content'
@@ -229,9 +243,19 @@ export function DeleteProcessedDialog({
   onConfirm: () => void;
 }) {
   const { t } = useTranslation('mod_inbox');
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useDialogSync(dialogRef, true);
 
   return (
-    <dialog open className="modal modal-open" aria-labelledby="mod-inbox-delete-title">
+    <dialog
+      ref={dialogRef}
+      className="modal modal-bottom sm:modal-middle"
+      aria-labelledby="mod-inbox-delete-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!deleting) onCancel();
+      }}
+    >
       <div className="modal-box max-w-md border border-base-content/10 bg-base-100 shadow-none">
         <h2 id="mod-inbox-delete-title" className="text-base font-medium">
           {t('delete.title', { count })}
@@ -247,6 +271,18 @@ export function DeleteProcessedDialog({
           </button>
         </div>
       </div>
+      <form method="dialog" className="modal-backdrop">
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden="true"
+          onClick={() => {
+            if (!deleting) onCancel();
+          }}
+        >
+          {t('actions.cancel')}
+        </button>
+      </form>
     </dialog>
   );
 }

@@ -98,7 +98,7 @@ describe('MoveToObjectDialog', () => {
 
     fireEvent.click(screen.getByText('Alpha'));
     await screen.findByText('Alpha');
-    fireEvent.click(screen.getByText('common:actions.move'));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('2', 'keep', null));
   });
@@ -152,7 +152,7 @@ describe('MoveToObjectDialog', () => {
     expect(screen.queryByText('Alpha/Skins')).toBeNull();
     fireEvent.click(await screen.findByText('Alpha/Variants'));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Set moved mods to Disabled' }));
-    fireEvent.click(screen.getByText('common:actions.move'));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('2', 'disabled', 'Variants'));
     expect(screen.getByText('(Current)')).toBeInTheDocument();

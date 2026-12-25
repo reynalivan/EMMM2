@@ -1,47 +1,25 @@
 # EMMM landing page
 
-Static Astro site for the EMMM project. It is independent of the Tauri frontend.
+Static Astro site for **EMMM — 3DMigoto Mods Studio**. It is independent of the Tauri frontend.
 
 ```powershell
 cd landing
-npm ci
-npm run dev
-npm run build
+pnpm install --frozen-lockfile
+pnpm dev
+pnpm build
 ```
 
-The site uses the onyx colors and restrained glass treatment from the desktop app. `quick-liquid` enhances the navigation and main hero control on capable desktop browsers; CSS provides the fallback. Reduced motion and small screens use the fallback without loading the liquid engine.
+The site uses the dealt `green-black-bone` palette (`#161c1a` / `#1f2725`, ink `#e3e2da`, accent `#9fc7b8`), `Outfit` + `DM Mono` typography, and `design-taste-frontend` layout/motion/moment assets under `public/assets/`. Scroll moments (`iris-opens` and `giant-type-pass`) fall back cleanly to static layouts on mobile and reduced-motion preferences.
 
-The Astro `site` and `base` settings target `https://reynalivan.github.io/EMMM2/`. The Pages workflow builds this directory when landing files are pushed to `main`.
+The Astro `site` and `base` settings target `https://reynalivan.github.io/EMMM2/`. Asset paths inside `src/pages/index.astro` are relative (`./assets/`, `./screenshots/`) so both GitHub Pages subpaths and local static checks resolve identically.
 
 ## Application screenshots
 
-The images in `public/screenshots/` are optimized WebP captures of the native Tauri app with a fictional sample library. Raw captures are kept out of the published site.
+Images in `public/screenshots/` are optimized WebP captures produced from the native Tauri app via `tests/e2e/capture/landing.capture.ts` and `tests/e2e/capture/crop-landing-screenshots.py`. Raw captures stay out of version control.
 
-| Screenshot | What it shows |
-| --- | --- |
-| `aster-costume-grid.webp` | One character in distinct outfits, a full Object List, and selected preview; used in hero and CTA |
-| `workspace-library.webp` | Dense Object List, costume mod grid, and selected preview |
-| `dashboard-play.webp` | Dashboard quick actions, fixture statistics, and charts |
-| `home-key-mapping.webp`, `home-key-mapping-focus.webp` | Searchable active mod keybinds on Home and a readable crop for the keybind section |
-| `settings-hotkeys.webp`, `hotkey-settings-focus.webp` | Collection shortcuts, optional game notices, and KeyViewer controls in Settings |
-| `settings-catalog.webp`, `settings-catalog-focus.webp` | Catalog Assets settings and the ZIP import controls |
-| `metadata-filters-focus.webp` | Search, status, category, and metadata controls in the Object sidebar |
-| `mod-inbox-sample.webp` | New mods waiting in the Inbox |
-| `smart-classification.webp` | High-confidence suggestions alongside matches needing review |
-| `nested-subfolders.webp` | Variants inside an existing nested folder |
-| `collections-safe-mode.webp` | Saved Collections and their safety labels |
-| `collection-switch-preview.webp` | Compact before/after review before applying a Collection |
-| `paste-thumbnail.webp` | Paste image from clipboard in preview image actions |
-| `switch-controls.webp` | Enabled and disabled switches on costume cards |
-| `switch-bulk-actions.webp` | Multi-selection and bulk action toolbar |
-| `switch-toggle-detail.webp`, `switch-bulk-detail.webp` | Tight crops of switches and the bulk toolbar for the feature card |
-| `pin-mod-menu.webp` | Pin Selected in the mod context menu |
-| `search-filters.webp` | Object search and filters |
-| `favorites-filters.webp` | Favorite mod and pinned Object List entry |
-| `mod-health-details.webp` | Detected hotkey in Mod Health details |
-| `storage-optimizer-sample.webp` | Duplicate scan results and resolution actions |
-| `setup-games.webp` | Game path and executable settings |
-| `setup-xxmi-welcome.webp`, `setup-xxmi-actions.webp` | Native onboarding entry with XXMI Auto-Detect and manual setup |
-| `quick-play-focus.webp`, `game-settings-focus.webp` | Tight crops of Quick Play and the Game Settings dialog |
+- **Mods Studio & 3D Viewer:** `mods-studio-hero.webp`, `mods-studio-recolor.webp`, `mods-studio-parts.webp`, `mods-studio-doctor.webp`, `mods-studio-aether.webp`, `viewer-3d-lighting.webp`, `viewer-3d-toggles.webp` (captured from isolated temp copies of SFW mods with originals untouched)
+- **Discover & Browser:** `discover-gamebanana.webp` (anonymized artwork/titles/authors over the native Discover layout), `browser-downloads.webp`
+- **Library & Collections:** `workspace-library.webp`, `dashboard-play.webp`, `mod-inbox.webp`, `smart-classification.webp`, `nested-subfolders.webp`, `collections-safe-mode.webp`, `collection-switch-preview.webp`, `home-key-mapping.webp`, `switch-controls.webp`, `switch-bulk-actions.webp`, `pin-mod-menu.webp`, `favorites-filters.webp`, `search-filters.webp`, `paste-thumbnail.webp`
+- **Diagnostics & Setup:** `diagnostics.webp`, `storage-optimizer.webp`, `settings-catalog.webp`, `settings-hotkeys.webp`, `setup-games.webp`, `setup-xxmi-welcome.webp`
 
-The sample characters and mod names are fictional. The captures show the actual application UI; no screenshot elements are composited into the images. The Game Settings capture displays sample paths so a local Windows account name is not published.
+The sample library (`Studio Library` / `Aster`) is fictional. Real mod preview screenshots use [Afterlife Riff Hu Tao by Dasbirb](https://gamebanana.com/mods/562439) (isolated read-only temp copy) for demonstration only and are not bundled with EMMM.

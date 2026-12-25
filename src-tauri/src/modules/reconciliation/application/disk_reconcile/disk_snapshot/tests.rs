@@ -308,17 +308,79 @@ fn trusted_scoped_discovery_does_not_census_unrelated_roots() {
 }
 
 #[test]
-fn snapshot_rejects_lossy_ini_bytes_instead_of_silently_skipping_the_mod() {
+fn snapshot_tolerates_lossy_ini_bytes_with_warning_instead_of_failing_snapshot() {
     let temp = tempfile::tempdir().expect("tempdir should be created");
     let terminal = temp.path().join("Alice").join("Blue Dress");
     std::fs::create_dir_all(&terminal).expect("terminal folder should be created");
     std::fs::write(terminal.join("mod.ini"), [0xFF, 0xFE, 0xFD])
         .expect("invalid ini bytes should be written");
+    std::fs::write(
+        terminal.join("active.ini"),
+        "[TextureOverrideAlice]\nhash=abc\n",
+    )
+    .expect("valid sibling ini should be written");
 
-    let error = collect_disk_projection(temp.path(), &[], false)
-        .expect_err("authoritative snapshot must reject lossy INI bytes");
+    let discovery = collect_scoped_disk_discovery_with_progress(temp.path(), &[], false, None)
+        .expect("reconcile snapshot should tolerate lossy INI bytes cleanly");
 
-    assert!(matches!(error, DiskProjectionError::Failed(message) if message.contains("encoding")));
+    assert_eq!(discovery.projection.mods.len(), 1);
+    assert_eq!(discovery.projection.mods[0].raw_name, "Blue Dress");
+    assert!(
+        discovery
+            .ini_warnings
+            .iter()
+            .any(|warning| warning.contains("Lossy INI encoding")),
+        "expected lossy INI warning in {:?}",
+        discovery.ini_warnings
+    );
+}
+
+#[test]
+fn snapshot_suppresses_corrupt_ini_warnings_only_while_disabled() {
+    let temp = tempfile::tempdir().expect("tempdir should be created");
+    let disabled_folder = temp.path().join("Alice").join("DISABLED Broken");
+    let enabled_folder = temp.path().join("Alice").join("Active Broken");
+    std::fs::create_dir_all(&disabled_folder).expect("disabled folder should be created");
+    std::fs::create_dir_all(&enabled_folder).expect("enabled folder should be created");
+    std::fs::write(disabled_folder.join("mod.ini"), []).expect("disabled ini should be written");
+    std::fs::write(enabled_folder.join("mod.ini"), []).expect("enabled ini should be written");
+
+    let discovery = collect_scoped_disk_discovery_with_progress(temp.path(), &[], false, None)
+        .expect("reconcile snapshot should succeed");
+
+    assert_eq!(
+        discovery.ini_warnings.len(),
+        1,
+        "{:?}",
+        discovery.ini_warnings
+    );
+    assert!(
+        discovery.ini_warnings[0].contains("Active Broken"),
+        "expected enabled mod warning, got {:?}",
+        discovery.ini_warnings
+    );
+    assert!(
+        discovery.ini_warnings[0].contains("[WARNING] Corrupt INI file: mod.ini (0 KB)"),
+        "expected corrupt INI warning text, got {:?}",
+        discovery.ini_warnings
+    );
+
+    let onboarding = collect_onboarding_disk_discovery_with_parallelism(
+        temp.path(),
+        None,
+        None,
+        None,
+        std::num::NonZeroUsize::new(2).unwrap(),
+    )
+    .expect("onboarding snapshot should succeed");
+
+    assert_eq!(
+        onboarding.discovery.ini_warnings.len(),
+        1,
+        "{:?}",
+        onboarding.discovery.ini_warnings
+    );
+    assert!(onboarding.discovery.ini_warnings[0].contains("Active Broken"));
 }
 
 #[test]
@@ -408,9 +470,9 @@ fn benchmark_disk_snapshot_fixtures() {
         let scoped_p50 = percentile(&mut warm_scoped.clone(), 50);
         let scoped_p95 = percentile(&mut warm_scoped, 95);
         eprintln!(
-                "disk_snapshot_{total_mods}: legacy_first_full={cold_full_elapsed:?} onboarding_first={cold_onboarding_elapsed:?} first_scoped={cold_scoped_elapsed:?} legacy_warm_full_p50={full_p50:?} legacy_warm_full_p95={full_p95:?} onboarding_warm_p50={onboarding_p50:?} onboarding_warm_p95={onboarding_p95:?} warm_scoped_p50={scoped_p50:?} warm_scoped_p95={scoped_p95:?} scoped_census={} scoped_classified={}",
-                cold_scoped.scan_counts.census_directories,
-                cold_scoped.scan_counts.classified_directories,
-            );
+            "disk_snapshot_{total_mods}: legacy_first_full={cold_full_elapsed:?} onboarding_first={cold_onboarding_elapsed:?} first_scoped={cold_scoped_elapsed:?} legacy_warm_full_p50={full_p50:?} legacy_warm_full_p95={full_p95:?} onboarding_warm_p50={onboarding_p50:?} onboarding_warm_p95={onboarding_p95:?} warm_scoped_p50={scoped_p50:?} warm_scoped_p95={scoped_p95:?} scoped_census={} scoped_classified={}",
+            cold_scoped.scan_counts.census_directories,
+            cold_scoped.scan_counts.classified_directories,
+        );
     }
 }

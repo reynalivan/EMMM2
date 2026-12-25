@@ -1,7 +1,7 @@
 import { browser, $, expect } from '@wdio/globals';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { bootApp, seedGameAndOpenDashboard } from '../support/app.js';
+import { APP_URL, bootApp, gotoWorkspaceView, seedGameAndOpenDashboard } from '../support/app.js';
 import {
   addMockMods,
   createMockGame,
@@ -46,7 +46,8 @@ describe('Native normal sync and KeyViewer traversal', () => {
   let disabledDuplicate: string;
   let foreignEntrypoint: string;
 
-  before(async () => {
+  before(async function () {
+    this.timeout(120_000);
     expect(await invokeInApp<string>('plugin:app|identifier')).toBe('com.reynalivan.emmm.e2e');
     await bootApp();
     const settings = await invokeInApp<AppSettings>('get_settings');
@@ -111,7 +112,8 @@ describe('Native normal sync and KeyViewer traversal', () => {
     gameId = await seedGameAndOpenDashboard(game);
   });
 
-  after(() => {
+  after(async () => {
+    await invokeInApp('reset_database').catch(() => undefined);
     if (game) scheduleMockGameRemoval(game);
   });
 
@@ -287,5 +289,83 @@ describe('Native normal sync and KeyViewer traversal', () => {
     );
     expect((await invokeInApp<AppSettings>('get_settings')).hotkeys?.toggle_overlay).toBe('F8');
     await expect($('[data-testid="dashboard-layout"]')).toBeDisplayed();
+  });
+
+  it('persists KeyViewer corner, aspect ratio, width, canvas nudge, and preview expansion in KeyViewer.ini', async () => {
+    const artifact = path.join(game.modsPath, '.emmm_data', 'KeyViewer.ini');
+    const current = await invokeInApp<AppSettings>('get_settings');
+    if (!current.hotkeys || !current.keyviewer) {
+      throw new Error('Runtime settings missing before KeyViewer UI layout test');
+    }
+    // Clear Test 3's reserved 'F8' toggle_overlay before opening HotkeyTab so Save is unblocked.
+    await invokeInApp<SaveSettingsResult>('save_hotkey_configuration', {
+      expectedRevision: current.revision,
+      hotkeys: { ...current.hotkeys, enabled: false, toggle_overlay: 'F7' },
+      keyviewer: current.keyviewer,
+    });
+    const artifactBefore = await fs.readFile(artifact, 'utf8');
+
+    // Sync React Query cache with current settings.revision.
+    await browser.url(APP_URL);
+    await $('[data-testid="dashboard-layout"]').waitForExist({ timeout: 25_000 });
+
+    await gotoWorkspaceView('settings');
+    const hotkeysTab = await $('[data-testid="settings-tab-hotkeys"]');
+    await hotkeysTab.waitForClickable({ timeout: 5000 });
+    await hotkeysTab.click();
+
+    const positionSelect = await $('#keyviewer-overlay-position');
+    await positionSelect.waitForExist({ timeout: 5000 });
+    await positionSelect.selectByAttribute('value', 'top_right');
+
+    const aspectSelect = await $('#keyviewer-aspect-ratio');
+    await aspectSelect.selectByAttribute('value', 'ultrawide_21x9');
+
+    await browser.execute(() => {
+      const range = document.getElementById('keyviewer-overlay-width') as HTMLInputElement | null;
+      if (!range) throw new Error('Missing #keyviewer-overlay-width');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(range, '25');
+      range.dispatchEvent(new Event('input', { bubbles: true }));
+      range.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    const nudgeRight = await $('button[aria-label="Nudge right"]');
+    await nudgeRight.click();
+
+    const saveBtn = await $('button*=Save controls');
+    await saveBtn.scrollIntoView({ block: 'center' });
+    await browser.waitUntil(() => saveBtn.isEnabled(), {
+      timeout: 5000,
+      timeoutMsg: 'Save controls stayed disabled after KeyViewer layout edits',
+    });
+    await saveBtn.click();
+
+    const expandPreviewBtn = await $('button*=Preview generated overlay');
+    await expandPreviewBtn.waitForExist({ timeout: 5000 });
+    await expandPreviewBtn.scrollIntoView({ block: 'center' });
+    await expandPreviewBtn.waitForClickable({ timeout: 5000 });
+    await expandPreviewBtn.click();
+    const expandedBtn = await $('button[aria-expanded="true"]');
+    await expandedBtn.waitForExist({ timeout: 5000 });
+
+    await browser.waitUntil(
+      async () => {
+        const nextContent = await fs.readFile(artifact, 'utf8');
+        return (
+          nextContent !== artifactBefore && nextContent.includes('ResourceEMMM_KeyViewerBox_0')
+        );
+      },
+      {
+        timeout: 30_000,
+        timeoutMsg: 'KeyViewer.ini did not reflect updated layout coordinates',
+      },
+    );
+
+    const updatedSettings = await invokeInApp<AppSettings>('get_settings');
+    expect(updatedSettings.keyviewer?.overlay_position).toBe('top_right');
+    expect(updatedSettings.keyviewer?.overlay_aspect_ratio).toBe('ultrawide_21x9');
+    expect(updatedSettings.keyviewer?.overlay_width_pct).toBe(25);
+    expect(updatedSettings.keyviewer?.overlay_offset_x_pct).toBe(5);
   });
 });

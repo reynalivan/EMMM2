@@ -5,8 +5,7 @@ use super::naming::{
     find_existing_destination_case_insensitive, rename_conflict_error, standardize_prefix,
     SiblingNameIndex,
 };
-use crate::modules::workspace::application::scanner::watcher::WatcherState;
-use crate::platform::fs::rename::PinnedDirectory;
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::platform::fs::retry::{blocking_error, RetryBudget};
 use crate::shared::errors::AppError;
 use std::path::{Path, PathBuf};
@@ -115,65 +114,14 @@ impl ToggleRenamePlan {
         destination: &Path,
         before_publication: impl FnOnce(),
     ) -> std::io::Result<()> {
-        let parent = source
-            .parent()
-            .ok_or_else(|| std::io::Error::other("Invalid path"))?;
-        if destination.parent() != Some(parent) {
-            return Err(std::io::Error::other(
-                "Toggle rename must remain in one parent",
-            ));
-        }
-        if crate::platform::fs::file_utils::filesystem_identity(parent).as_deref()
-            != Some(self.expected_parent_identity.as_str())
-        {
-            return Err(std::io::Error::other(
-                "Toggle parent changed after planning",
-            ));
-        }
-        let namespace_pins = self
-            .namespace_proof
-            .as_ref()
-            .map(|proof| {
-                proof
-                    .pin_paths(&[source.to_path_buf(), destination.to_path_buf()])
-                    .map_err(|error| std::io::Error::other(error.to_string()))
-            })
-            .transpose()?;
-        let fallback_parent = if namespace_pins.is_none() {
-            Some(PinnedDirectory::open(parent)?)
-        } else {
-            None
-        };
-        let parent_pin = if let Some(pins) = namespace_pins.as_ref() {
-            let normalized_parent = crate::shared::path_key::physical_namespace_path(parent)
-                .map_err(|error| std::io::Error::other(error.to_string()))?;
-            pins.iter()
-                .find(|pin| pin.path() == normalized_parent.as_path())
-                .ok_or_else(|| std::io::Error::other("Toggle parent is not pinned"))?
-        } else {
-            fallback_parent
-                .as_ref()
-                .ok_or_else(|| std::io::Error::other("Toggle parent pin is unavailable"))?
-        };
-        if parent_pin.identity() != self.expected_parent_identity {
-            return Err(std::io::Error::other("Toggle parent changed while pinning"));
-        }
-        let source_name = source
-            .file_name()
-            .ok_or_else(|| std::io::Error::other("Toggle source has no name"))?;
-        let destination_name = destination
-            .file_name()
-            .ok_or_else(|| std::io::Error::other("Toggle destination has no name"))?;
-        let owned_source =
-            PinnedDirectory::open_for_rename(&parent_pin.stable_path().join(source_name))?;
-        if owned_source.identity() != self.expected_identity {
-            return Err(std::io::Error::other(format!(
-                "Folder changed while preparing the rename: {}",
-                source.display()
-            )));
-        }
-        before_publication();
-        owned_source.rename_into(parent_pin, destination_name)
+        crate::platform::fs::rename::rename_pinned_with_identity(
+            source,
+            destination,
+            &self.expected_identity,
+            &self.expected_parent_identity,
+            self.namespace_proof.as_deref(),
+            before_publication,
+        )
     }
 
     fn map_rename_failure(
@@ -210,9 +158,10 @@ impl ToggleRenamePlan {
                 find_existing_destination_case_insensitive(parent, &destination_name, source)
             {
                 let source_name = source.file_name().unwrap_or_default().to_string_lossy();
-                let base = crate::modules::workspace::domain::normalizer::normalize_display_name(
-                    &source_name,
-                );
+                let base =
+                    crate::modules::workspace::api::domain::normalizer::normalize_display_name(
+                        &source_name,
+                    );
                 return rename_conflict_error(destination, &existing_path, &base);
             }
         }
@@ -260,7 +209,8 @@ pub fn plan_toggle_rename_with_sibling_index(
         None => find_existing_destination_case_insensitive(parent, &new_name, src),
     };
     if let Some(existing_path) = existing_path {
-        let base = crate::modules::workspace::domain::normalizer::normalize_display_name(&old_name);
+        let base =
+            crate::modules::workspace::api::domain::normalizer::normalize_display_name(&old_name);
         return Err(rename_conflict_error(&new_path, &existing_path, &base));
     }
 

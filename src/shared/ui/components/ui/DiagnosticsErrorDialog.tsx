@@ -1,6 +1,10 @@
 import { AlertTriangle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { commands } from '@/shared/api/tauri/bindings';
+import { formatAppError } from '@/shared/lib/appError';
+import { RecoveryBackupActions } from '@/shared/ui/components/ui/RecoveryBackupActions';
+import { toast } from '@/shared/ui/toast';
 import {
   sendVoluntaryFrontendDiagnostic,
   subscribeToFrontendDiagnostics,
@@ -60,7 +64,20 @@ export function DiagnosticsErrorDialog() {
             )}
           </div>
         </div>
+        <RecoveryBackupActions onRestored={() => window.location.reload()} />
         <div className="modal-action">
+          <button
+            type="button"
+            className="btn btn-ghost mr-auto"
+            onClick={() =>
+              void commands.openLogFolder().catch((error) => {
+                console.warn('Failed to open log folder:', error);
+                toast.error(formatAppError(error));
+              })
+            }
+          >
+            {t('startup_recovery.open_logs')}
+          </button>
           <button type="button" className="btn btn-ghost" onClick={close}>
             {t('diagnostics.report.dismiss')}
           </button>

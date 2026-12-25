@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 
-use crate::modules::collections::domain::collection::CollectionReferenceImpact;
-use crate::modules::games::domain::models::{GameType, ItemStatus};
+use crate::modules::collections::api::domain::collection::CollectionReferenceImpact;
+use crate::modules::games::api::domain::models::{GameType, ItemStatus};
 use crate::modules::reconciliation::application::disk_reconcile::change_summary::ChangeSummaryBuilder;
 use crate::modules::reconciliation::application::disk_reconcile::types::{
     DiskReconcilePathKind, DiskReconcilePathUpdate,
 };
-use crate::modules::system::adapters::sqlite::utils::stable_ids::generate_stable_id;
+use crate::modules::system::api::sqlite::utils::stable_ids::generate_stable_id;
 use crate::shared::safety_constants::SAFETY_SOURCE_UNKNOWN;
 use crate::test_utils::{
     init_test_db, insert_test_game, insert_test_mod, insert_test_object, TestGameFixture,
@@ -322,7 +322,11 @@ async fn benchmark_fresh_projection_and_unchanged_sync() {
             .await
             .unwrap();
             let read_start = Instant::now();
-            crate::modules::workspace::adapters::sqlite::runtime_projection::rebuild_game_projection_tx(&mut tx, "game-1").await.unwrap();
+            crate::modules::workspace::api::sqlite::runtime_projection::rebuild_game_projection_tx(
+                &mut tx, "game-1",
+            )
+            .await
+            .unwrap();
             let read_us = read_start.elapsed().as_micros();
             tx.commit().await.unwrap();
             let total_us = start.elapsed().as_micros();
@@ -338,7 +342,15 @@ async fn benchmark_fresh_projection_and_unchanged_sync() {
             if warm {
                 assert!(!outcome.folders_changed && !outcome.objects_changed);
             }
-            eprintln!("fresh_projection repeat={repeat} warm={warm} mods={MODS} initial_index_us={} identity_us={} objects_us={} mods_us={} metadata_within_mods_us={} finalization_us={} read_model_us={read_us} total_us={total_us}",outcome.timings.initial_index.as_micros(),outcome.timings.identity.as_micros(),outcome.timings.objects.as_micros(),outcome.timings.mods.as_micros(),outcome.timings.metadata_within_mods.as_micros(),outcome.timings.finalization.as_micros());
+            eprintln!(
+                "fresh_projection repeat={repeat} warm={warm} mods={MODS} initial_index_us={} identity_us={} objects_us={} mods_us={} metadata_within_mods_us={} finalization_us={} read_model_us={read_us} total_us={total_us}",
+                outcome.timings.initial_index.as_micros(),
+                outcome.timings.identity.as_micros(),
+                outcome.timings.objects.as_micros(),
+                outcome.timings.mods.as_micros(),
+                outcome.timings.metadata_within_mods.as_micros(),
+                outcome.timings.finalization.as_micros()
+            );
         }
     }
 }
@@ -411,7 +423,7 @@ async fn benchmark_paired_mod_inserts() {
         safety_source: String,
         filesystem_identity: Option<String>,
     }
-    use crate::modules::library::adapters::sqlite::mods::{
+    use crate::modules::library::api::sqlite::mods::{
         insert_reconcile_mods_tx, set_filesystem_identity_tx, ReconcileModInsert,
     };
     async fn insert_reference_mod_tx(
@@ -583,34 +595,39 @@ async fn benchmark_bounded_metadata_observations() {
                     let mut fields = Vec::with_capacity(MODS);
                     let mut peak_observation_bytes = 0;
                     if batched {
-                        for batch in entries.chunks(crate::modules::library::adapters::sqlite::mods::RECONCILE_INSERT_BATCH_SIZE) {
-                        let observations = super::mods::observe_metadata_batch(batch)
-                            .await
-                            .expect("bounded metadata observation");
-                        peak_observation_bytes = peak_observation_bytes.max(
-                            observations.capacity() * std::mem::size_of_val(&observations[0])
-                                + observations
-                                    .iter()
-                                    .map(|observation| {
-                                        observation.actual_name.as_ref().map_or(0, String::capacity)
-                                    })
-                                    .sum::<usize>(),
-                        );
-                        for (entry, observation) in batch.iter().zip(&observations) {
-                            let metadata = derive_runtime_mod_metadata(
-                                observation,
-                                &entry.raw_name,
-                                &[],
-                                None,
+                        for batch in entries.chunks(
+                            crate::modules::library::api::sqlite::mods::RECONCILE_INSERT_BATCH_SIZE,
+                        ) {
+                            let observations = super::mods::observe_metadata_batch(batch)
+                                .await
+                                .expect("bounded metadata observation");
+                            peak_observation_bytes = peak_observation_bytes.max(
+                                observations.capacity() * std::mem::size_of_val(&observations[0])
+                                    + observations
+                                        .iter()
+                                        .map(|observation| {
+                                            observation
+                                                .actual_name
+                                                .as_ref()
+                                                .map_or(0, String::capacity)
+                                        })
+                                        .sum::<usize>(),
                             );
-                            fields.push((
-                                metadata.actual_name,
-                                metadata.is_safe,
-                                metadata.safety_source,
-                                metadata.status,
-                            ));
+                            for (entry, observation) in batch.iter().zip(&observations) {
+                                let metadata = derive_runtime_mod_metadata(
+                                    observation,
+                                    &entry.raw_name,
+                                    &[],
+                                    None,
+                                );
+                                fields.push((
+                                    metadata.actual_name,
+                                    metadata.is_safe,
+                                    metadata.safety_source,
+                                    metadata.status,
+                                ));
+                            }
                         }
-                    }
                     } else {
                         for entry in &entries {
                             let metadata = load_runtime_mod_metadata(
@@ -641,14 +658,16 @@ async fn benchmark_bounded_metadata_observations() {
                 } else {
                     reference = Some(fields);
                 }
-                eprintln!("metadata_profile one_root={one_root} round={round} batched={batched} mods={MODS} info_json=683 elapsed_us={elapsed_us} foreground_probe_us={foreground_probe_us} peak_retained_observation_bytes={peak_observation_bytes} os_cache=uncontrolled");
+                eprintln!(
+                    "metadata_profile one_root={one_root} round={round} batched={batched} mods={MODS} info_json=683 elapsed_us={elapsed_us} foreground_probe_us={foreground_probe_us} peak_retained_observation_bytes={peak_observation_bytes} os_cache=uncontrolled"
+                );
             }
         }
     }
 }
 
 async fn seed_collection_with_members(pool: &sqlx::SqlitePool, mod_paths: &[&str]) {
-    crate::modules::collections::adapters::sqlite::create(
+    crate::modules::collections::api::sqlite::create(
         pool,
         "collection-swap",
         "game-1",
@@ -822,13 +841,10 @@ async fn unchanged_full_reconcile_after_backfill_has_one_index_pass_and_no_ident
     seed_game(&ctx.pool, "game-1", &mods_path).await;
     run_writer(&ctx.pool, "game-1", &mods_path, &[], true).await;
 
-    crate::modules::system::adapters::sqlite::settings::delete_setting(
-        &ctx.pool,
-        "unicode_key_version",
-    )
-    .await
-    .expect("legacy backfill marker");
-    crate::modules::system::adapters::sqlite::utils::unicode_keys::ensure_unicode_keys(&ctx.pool)
+    crate::modules::system::api::sqlite::settings::delete_setting(&ctx.pool, "unicode_key_version")
+        .await
+        .expect("legacy backfill marker");
+    crate::modules::system::api::sqlite::utils::unicode_keys::ensure_unicode_keys(&ctx.pool)
         .await
         .expect("startup backfill");
     sqlx::query("CREATE TABLE observed_identity_writes (kind TEXT NOT NULL)")
@@ -1095,7 +1111,7 @@ async fn parent_delete_preserves_collection_members_and_reports_every_child_miss
     )
     .await
     .expect("mod seed");
-    crate::modules::collections::adapters::sqlite::create(
+    crate::modules::collections::api::sqlite::create(
         &ctx.pool,
         "collection-1",
         "game-1",
@@ -1151,10 +1167,9 @@ async fn parent_delete_preserves_collection_members_and_reports_every_child_miss
             .fetch_one(&ctx.pool)
             .await
             .expect("collection snapshot");
-    let snapshot = crate::modules::workspace::application::projected_state::parse_snapshot_json(
-        &snapshot_json,
-    )
-    .unwrap_or_else(|| panic!("invalid collection snapshot: {snapshot_json}"));
+    let snapshot =
+        crate::modules::workspace::api::projected_state::parse_snapshot_json(&snapshot_json)
+            .unwrap_or_else(|| panic!("invalid collection snapshot: {snapshot_json}"));
     assert_eq!(snapshot.summary.missing_root_count, 1);
 }
 
@@ -1194,7 +1209,7 @@ async fn recreated_parent_and_child_rebind_durable_collection_references() {
     )
     .await
     .expect("mod seed");
-    crate::modules::collections::adapters::sqlite::create(
+    crate::modules::collections::api::sqlite::create(
         &ctx.pool,
         "collection-1",
         "game-1",
@@ -1263,7 +1278,7 @@ async fn full_reconcile_heals_offline_nested_terminal_rename_by_filesystem_ident
             .fetch_one(&ctx.pool)
             .await
             .expect("initial mod row");
-    crate::modules::collections::adapters::sqlite::create(
+    crate::modules::collections::api::sqlite::create(
         &ctx.pool,
         "collection-1",
         "game-1",
@@ -1332,7 +1347,7 @@ async fn full_reconcile_heals_offline_parent_rename_and_all_collection_children(
     .fetch_one(&ctx.pool)
     .await
     .expect("runtime rows");
-    crate::modules::collections::adapters::sqlite::create(
+    crate::modules::collections::api::sqlite::create(
         &ctx.pool,
         "collection-1",
         "game-1",
@@ -1402,7 +1417,7 @@ async fn offline_rename_into_deleted_destination_keeps_source_row_metadata() {
         .execute(&ctx.pool)
         .await
         .expect("source metadata");
-    crate::modules::collections::adapters::sqlite::create(
+    crate::modules::collections::api::sqlite::create(
         &ctx.pool,
         "collection-1",
         "game-1",
@@ -1751,4 +1766,104 @@ async fn scoped_run_loads_only_rows_below_affected_roots() {
     .await
     .expect("Bob row count");
     assert_eq!(bob_count, 1);
+}
+
+#[tokio::test]
+async fn unlinked_gb_tombstone_and_update_checks_survive_reconcile_move_without_info_resurrection()
+{
+    let ctx = init_test_db().await;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mods_path = temp.path().join("Mods");
+    let mod_a = create_terminal_mod(&mods_path, "Alice", "ModA");
+    std::fs::write(
+        mod_a.join("info.json"),
+        r#"{"actual_name":"ModA","metadata":{"gamebanana_item_id":"5555"}}"#,
+    )
+    .expect("write mod_a info");
+    let mod_b = create_terminal_mod(&mods_path, "Alice", "ModB");
+    seed_game(&ctx.pool, "game-1", &mods_path).await;
+    run_writer(&ctx.pool, "game-1", &mods_path, &[], true).await;
+
+    crate::modules::discover::api::sqlite::mod_update_checks::mark_mod_gb_unlinked(
+        &ctx.pool,
+        "game-1",
+        "alice/moda",
+        None,
+    )
+    .await
+    .expect("mark mod a unlinked");
+
+    let mod_b_id: String =
+        sqlx::query_scalar("SELECT id FROM mods WHERE game_id = 'game-1' AND folder_path_key = ?")
+            .bind(crate::shared::path_key::folder_path_key(
+                "Alice/ModB",
+                mods_path.to_str(),
+            ))
+            .fetch_one(&ctx.pool)
+            .await
+            .expect("mod b id");
+    let empty_diff = crate::modules::discover::api::ModUpdateDiffDto::default();
+    crate::modules::discover::api::sqlite::mod_update_checks::upsert_mod_update_check(
+        &ctx.pool,
+        &crate::modules::discover::api::sqlite::mod_update_checks::UpsertModUpdateRow {
+            mod_id: &mod_b_id,
+            game_id: "game-1",
+            gb_item_id: 7777,
+            local_file_id: Some(123),
+            local_file_md5: Some("md5-b"),
+            local_date_added: Some(1700),
+            local_version: Some("1.0"),
+            remote_date_modified: Some(1800),
+            remote_version: Some("1.1"),
+            diff: &empty_diff,
+            status: crate::modules::discover::api::ModUpdateStatus::Available,
+            confidence: crate::modules::discover::api::ModUpdateConfidence::FileHash,
+            last_checked_at: "2026-12-20T00:00:00Z",
+            last_error: None,
+        },
+    )
+    .await
+    .expect("seed update check for mod b");
+
+    let moved_a = mods_path.join("Bob").join("ModA Renamed");
+    let moved_b = mods_path.join("Bob").join("ModB Renamed");
+    std::fs::create_dir_all(mods_path.join("Bob")).expect("bob dir");
+    std::fs::rename(&mod_a, &moved_a).expect("rename a");
+    std::fs::rename(&mod_b, &moved_b).expect("rename b");
+
+    run_writer(&ctx.pool, "game-1", &mods_path, &[], true).await;
+
+    let unlinked_effective =
+        crate::modules::discover::api::sqlite::mod_update_checks::get_effective_mod_gb_link(
+            &ctx.pool,
+            "game-1",
+            "bob/moda renamed",
+            Some(&moved_a),
+            Some(&mods_path),
+        )
+        .await
+        .expect("fetch moved unlinked");
+    assert!(matches!(
+        unlinked_effective,
+        crate::modules::discover::api::sqlite::mod_update_checks::EffectiveModLinkLookup::Unlinked
+    ));
+
+    let moved_b_id: String =
+        sqlx::query_scalar("SELECT id FROM mods WHERE game_id = 'game-1' AND folder_path_key = ?")
+            .bind(crate::shared::path_key::folder_path_key(
+                "Bob/ModB Renamed",
+                mods_path.to_str(),
+            ))
+            .fetch_one(&ctx.pool)
+            .await
+            .expect("moved b id");
+    assert_ne!(moved_b_id, mod_b_id);
+    let check_item =
+        crate::modules::discover::api::sqlite::mod_update_checks::get_mod_update_gb_item(
+            &ctx.pool,
+            &moved_b_id,
+        )
+        .await
+        .expect("query migrated check");
+    assert_eq!(check_item, Some(("game-1".to_string(), 7777)));
 }

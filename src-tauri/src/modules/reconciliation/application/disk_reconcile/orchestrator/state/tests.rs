@@ -385,8 +385,9 @@ mod initial_recovery_tests {
         ));
         let mut published = 0;
         assert!(state
-            .with_initial_recovery_owner("game", generation, temp.path(), &runtime, || published +=
-                1)
+            .with_initial_recovery_owner("game", generation, temp.path(), &runtime, || {
+                published += 1
+            })
             .is_some());
         let optional_settlement = async {
             tokio::task::yield_now().await;
@@ -394,8 +395,9 @@ mod initial_recovery_tests {
         };
         optional_settlement.await;
         assert!(state
-            .with_initial_recovery_owner("game", generation, temp.path(), &runtime, || published +=
-                1)
+            .with_initial_recovery_owner("game", generation, temp.path(), &runtime, || {
+                published += 1
+            })
             .is_none());
         assert_eq!(published, 1);
     }

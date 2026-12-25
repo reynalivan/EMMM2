@@ -94,21 +94,33 @@ fn item_state_machine_supports_commit_recovery_states() {
     assert!(!ImportItemStatus::Done.can_transition_to(ImportItemStatus::Committing));
 }
 
-#[tokio::test]
-async fn create_batch_is_read_only_and_rename_changes_only_the_plan() {
-    let context = init_test_db().await;
+async fn insert_temp_game(
+    pool: &sqlx::SqlitePool,
+    game_id: &str,
+    mods_subdir: &str,
+) -> tempfile::TempDir {
+    let game_dir = tempfile::tempdir().unwrap();
+    let mods_dir = game_dir.path().join(mods_subdir);
+    std::fs::create_dir_all(&mods_dir).unwrap();
     insert_test_game(
-        &context.pool,
+        pool,
         &TestGameFixture {
-            id: "gimi",
+            id: game_id,
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
-            path: "C:/Games/Genshin",
-            mods_path: Some("C:/Games/Genshin/Mods"),
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
+            path: game_dir.path().to_str().unwrap(),
+            mods_path: Some(mods_dir.to_str().unwrap()),
         },
     )
     .await
     .unwrap();
+    game_dir
+}
+
+#[tokio::test]
+async fn create_batch_is_read_only_and_rename_changes_only_the_plan() {
+    let context = init_test_db().await;
+    let _game_dir = insert_temp_game(&context.pool, "gimi", "Mods").await;
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("DISABLED ayaka-12319mods");
     std::fs::create_dir(&source).unwrap();
@@ -165,9 +177,9 @@ async fn import_rejects_sources_inside_any_configured_game_workspace() {
                 id,
                 name,
                 game_type: if id == "gimi" {
-                    crate::modules::games::domain::models::GameType::Gimi
+                    crate::modules::games::api::domain::models::GameType::Gimi
                 } else {
-                    crate::modules::games::domain::models::GameType::Srmi
+                    crate::modules::games::api::domain::models::GameType::Srmi
                 },
                 path: mods_path.to_str().unwrap(),
                 mods_path: Some(mods_path.to_str().unwrap()),
@@ -204,18 +216,7 @@ async fn import_rejects_sources_inside_any_configured_game_workspace() {
 #[tokio::test]
 async fn classification_requires_awaiting_category_and_keeps_user_metadata_authoritative() {
     let context = init_test_db().await;
-    insert_test_game(
-        &context.pool,
-        &TestGameFixture {
-            id: "gimi",
-            name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
-            path: "C:/Games/Genshin",
-            mods_path: Some("C:/Games/Genshin/Mods"),
-        },
-    )
-    .await
-    .unwrap();
+    let _game_dir = insert_temp_game(&context.pool, "gimi", "Mods").await;
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("mod");
     std::fs::create_dir(&source).unwrap();
@@ -290,18 +291,7 @@ async fn classification_requires_awaiting_category_and_keeps_user_metadata_autho
 #[tokio::test]
 async fn multi_root_archive_becomes_one_batch_item_per_mod_root_without_moving_archive() {
     let context = init_test_db().await;
-    insert_test_game(
-        &context.pool,
-        &TestGameFixture {
-            id: "gimi",
-            name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
-            path: "C:/Games/Genshin",
-            mods_path: Some("C:/Games/Genshin/Mods"),
-        },
-    )
-    .await
-    .unwrap();
+    let _game_dir = insert_temp_game(&context.pool, "gimi", "Mods").await;
     let root = tempfile::tempdir().unwrap();
     let archive = root.path().join("pack.zip");
     let file = std::fs::File::create(&archive).unwrap();
@@ -360,18 +350,7 @@ async fn multi_root_archive_becomes_one_batch_item_per_mod_root_without_moving_a
 #[tokio::test]
 async fn identical_archives_stage_one_representative_and_keep_the_duplicate_source() {
     let context = init_test_db().await;
-    insert_test_game(
-        &context.pool,
-        &TestGameFixture {
-            id: "gimi-archive-dedup",
-            name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
-            path: "C:/Games/Genshin",
-            mods_path: Some("C:/Games/Genshin/Mods/character"),
-        },
-    )
-    .await
-    .unwrap();
+    let _game_dir = insert_temp_game(&context.pool, "gimi-archive-dedup", "Mods/character").await;
     let root = tempfile::tempdir().unwrap();
     let first_archive = root.path().join("Ayaka blue.zip");
     let file = std::fs::File::create(&first_archive).unwrap();
@@ -467,13 +446,15 @@ async fn target_with_extra_files_requires_review_then_keeps_a_separate_name() {
         b"[TextureOverride]\nhash = abc\n",
     )
     .unwrap();
+    let game_dir = root.path().join("Game");
+    std::fs::create_dir_all(&game_dir).unwrap();
     insert_test_game(
         &context.pool,
         &TestGameFixture {
             id: "gimi-target-review",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
-            path: root.path().to_str().unwrap(),
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
+            path: game_dir.to_str().unwrap(),
             mods_path: Some(mods_root.to_str().unwrap()),
         },
     )
@@ -642,7 +623,7 @@ async fn folder_validation_failure_settles_the_item_and_allows_retry() {
     .unwrap();
     let executable = source.join("installer.exe");
     std::fs::write(&executable, b"blocked payload").unwrap();
-    let batch = create_staging_test_batch(
+    let (_game_dir, batch) = create_staging_test_batch(
         &context.pool,
         &source,
         ImportFlow::AutoImport,
@@ -698,7 +679,7 @@ async fn archive_hash_failure_settles_the_item_and_allows_retry() {
         .write_all(b"[TextureOverrideBody]\nhash = abc\n")
         .unwrap();
     writer.finish().unwrap();
-    let batch = create_staging_test_batch(
+    let (_game_dir, batch) = create_staging_test_batch(
         &context.pool,
         &archive,
         ImportFlow::AutoImport,
@@ -757,7 +738,7 @@ async fn ready_to_move_copy_cancellation_stops_before_the_next_file_and_keeps_so
     .unwrap();
     std::fs::write(mod_root.join("a.buf"), [1_u8; 128]).unwrap();
     std::fs::write(mod_root.join("z.buf"), [2_u8; 128]).unwrap();
-    let batch = create_staging_test_batch(
+    let (_game_dir, batch) = create_staging_test_batch(
         &context.pool,
         &pack,
         ImportFlow::ReadyToMove,
@@ -781,7 +762,7 @@ async fn ready_to_move_copy_cancellation_stops_before_the_next_file_and_keeps_so
         &context.pool,
         &batch.id,
         &staging,
-        &crate::modules::library::application::mods::archive::StagingExtractOptions {
+        &crate::modules::library::api::mods::archive::StagingExtractOptions {
             cancel_token: Some(cancel_token),
             on_progress: Some(on_progress),
             ..Default::default()
@@ -825,20 +806,9 @@ async fn create_staging_test_batch(
     source: &std::path::Path,
     flow: ImportFlow,
     source_kind: ImportSourceKind,
-) -> super::types::ImportBatch {
-    insert_test_game(
-        db,
-        &TestGameFixture {
-            id: "gimi",
-            name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
-            path: "C:/Games/Genshin",
-            mods_path: Some("C:/Games/Genshin/Mods"),
-        },
-    )
-    .await
-    .unwrap();
-    create_import_batch(
+) -> (tempfile::TempDir, super::types::ImportBatch) {
+    let game_dir = insert_temp_game(db, "gimi", "Mods").await;
+    let batch = create_import_batch(
         db,
         CreateImportBatchInput {
             game_id: "gimi".to_string(),
@@ -853,24 +823,14 @@ async fn create_staging_test_batch(
         },
     )
     .await
-    .unwrap()
+    .unwrap();
+    (game_dir, batch)
 }
 
 #[tokio::test]
 async fn failed_archive_staging_can_be_retried_after_the_source_is_repaired() {
     let context = init_test_db().await;
-    insert_test_game(
-        &context.pool,
-        &TestGameFixture {
-            id: "gimi",
-            name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
-            path: "C:/Games/Genshin",
-            mods_path: Some("C:/Games/Genshin/Mods"),
-        },
-    )
-    .await
-    .unwrap();
+    let _game_dir = insert_temp_game(&context.pool, "gimi", "Mods").await;
     let root = tempfile::tempdir().unwrap();
     let archive = root.path().join("retry.zip");
     std::fs::write(&archive, b"not a zip archive").unwrap();
@@ -919,18 +879,7 @@ async fn failed_archive_staging_can_be_retried_after_the_source_is_repaired() {
 #[tokio::test]
 async fn recovered_analysis_retry_removes_crash_staging_before_new_uuid_tree() {
     let context = init_test_db().await;
-    insert_test_game(
-        &context.pool,
-        &TestGameFixture {
-            id: "gimi",
-            name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
-            path: "C:/Games/Genshin",
-            mods_path: Some("C:/Games/Genshin/Mods"),
-        },
-    )
-    .await
-    .unwrap();
+    let _game_dir = insert_temp_game(&context.pool, "gimi", "Mods").await;
     let root = tempfile::tempdir().unwrap();
     let archive = root.path().join("recovered.zip");
     let file = std::fs::File::create(&archive).unwrap();
@@ -989,18 +938,7 @@ async fn recovered_analysis_retry_removes_crash_staging_before_new_uuid_tree() {
 #[tokio::test]
 async fn cancelled_staging_does_not_mark_the_item_failed_or_batch_partial() {
     let context = init_test_db().await;
-    insert_test_game(
-        &context.pool,
-        &TestGameFixture {
-            id: "gimi",
-            name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
-            path: "C:/Games/Genshin",
-            mods_path: Some("C:/Games/Genshin/Mods"),
-        },
-    )
-    .await
-    .unwrap();
+    let _game_dir = insert_temp_game(&context.pool, "gimi", "Mods").await;
     let root = tempfile::tempdir().unwrap();
     let archive = root.path().join("cancelled.zip");
     let file = std::fs::File::create(&archive).unwrap();
@@ -1034,7 +972,7 @@ async fn cancelled_staging_does_not_mark_the_item_failed_or_batch_partial() {
         &context.pool,
         &batch.id,
         &root.path().join("app-staging"),
-        &crate::modules::library::application::mods::archive::StagingExtractOptions {
+        &crate::modules::library::api::mods::archive::StagingExtractOptions {
             cancel_token: Some(cancel_token),
             ..Default::default()
         },
@@ -1057,18 +995,7 @@ async fn cancelled_staging_does_not_mark_the_item_failed_or_batch_partial() {
 #[tokio::test]
 async fn ready_to_move_nested_folder_pack_stages_one_item_per_detected_root() {
     let context = init_test_db().await;
-    insert_test_game(
-        &context.pool,
-        &TestGameFixture {
-            id: "gimi",
-            name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
-            path: "C:/Games/Genshin",
-            mods_path: Some("C:/Games/Genshin/Mods"),
-        },
-    )
-    .await
-    .unwrap();
+    let _game_dir = insert_temp_game(&context.pool, "gimi", "Mods").await;
     let root = tempfile::tempdir().unwrap();
     let pack = root.path().join("Downloaded Pack");
     let source_modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
@@ -1138,18 +1065,7 @@ async fn ready_to_move_nested_folder_pack_stages_one_item_per_detected_root() {
 
 async fn assert_staging_preserves_shared_assets(archive: bool, multiple_roots: bool) {
     let context = init_test_db().await;
-    insert_test_game(
-        &context.pool,
-        &TestGameFixture {
-            id: "gimi",
-            name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
-            path: "C:/Games/Genshin",
-            mods_path: Some("C:/Games/Genshin/Mods"),
-        },
-    )
-    .await
-    .unwrap();
+    let _game_dir = insert_temp_game(&context.pool, "gimi", "Mods").await;
     let root = tempfile::tempdir().unwrap();
     let package = root.path().join("Package");
     let roots = if multiple_roots {
@@ -1315,18 +1231,7 @@ async fn mod_inbox_snapshot_classifies_direct_wrapper_and_pack_folders() {
 #[tokio::test]
 async fn mod_inbox_selected_batch_reserves_only_selected_entries() {
     let context = init_test_db().await;
-    insert_test_game(
-        &context.pool,
-        &TestGameFixture {
-            id: "gimi",
-            name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
-            path: "C:/Games/Genshin",
-            mods_path: Some("C:/Games/Genshin/Mods"),
-        },
-    )
-    .await
-    .unwrap();
+    let _game_dir = insert_temp_game(&context.pool, "gimi", "Mods").await;
     let root = tempfile::tempdir().unwrap();
     for name in ["Ayaka", "Raiden"] {
         let folder = root.path().join(name);
@@ -1376,7 +1281,7 @@ async fn processed_mod_inbox_groups_pack_children_under_one_source_history() {
         &TestGameFixture {
             id: "gimi",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },
@@ -1465,7 +1370,7 @@ async fn processed_delete_preflights_every_source_before_recycling_anything() {
         &TestGameFixture {
             id: "gimi",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },
@@ -1541,4 +1446,98 @@ async fn processed_delete_preflights_every_source_before_recycling_anything() {
         "valid source must remain when any preflight fails"
     );
     assert!(escaped.exists());
+}
+
+#[tokio::test]
+async fn delete_processed_sources_rejects_symlinks_and_discovery_skips_links() {
+    let context = init_test_db().await;
+    insert_test_game(
+        &context.pool,
+        &TestGameFixture {
+            id: "gimi",
+            name: "Genshin",
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
+            path: "C:/Games/Genshin",
+            mods_path: Some("C:/Games/Genshin/Mods"),
+        },
+    )
+    .await
+    .unwrap();
+
+    let root = tempfile::tempdir().unwrap();
+    let processed = root.path().join("Processed");
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::create_dir(&processed).unwrap();
+    std::fs::write(outside.path().join("secret.txt"), b"outside").unwrap();
+    let valid_folder = root.path().join("ValidMod");
+    std::fs::create_dir(&valid_folder).unwrap();
+    std::fs::write(valid_folder.join("mod.ini"), "[TextureOverrideBody]").unwrap();
+
+    let linked_inbox_entry = root.path().join("LinkedMod");
+    let linked_processed_entry = processed.join("LinkedProcessed");
+    #[cfg(windows)]
+    {
+        if std::os::windows::fs::symlink_dir(outside.path(), &linked_inbox_entry).is_err() {
+            return;
+        }
+        if std::os::windows::fs::symlink_dir(outside.path(), &linked_processed_entry).is_err() {
+            return;
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        std::os::unix::fs::symlink(outside.path(), &linked_inbox_entry).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &linked_processed_entry).unwrap();
+    }
+
+    let snapshot = super::mod_inbox::build_mod_inbox_snapshot(&context.pool, "gimi", root.path())
+        .await
+        .unwrap();
+    assert_eq!(snapshot.ready_entries.len(), 1);
+    assert_eq!(snapshot.ready_entries[0].name, "ValidMod");
+
+    crate::modules::ingestion::adapters::sqlite::import_batch::create_batch(
+        &context.pool,
+        &crate::modules::ingestion::adapters::sqlite::import_batch::CreateImportBatchRecord {
+            id: "batch-link".to_string(),
+            game_id: "gimi".to_string(),
+            flow: ImportFlow::ReadyToMove,
+            target_mode: TargetMode::Auto,
+            target_object_id: None,
+            target_subpath: None,
+            source_archive_path: None,
+        },
+        &[
+            crate::modules::ingestion::adapters::sqlite::import_batch::NewImportItemRecord {
+                id: "source-link".to_string(),
+                source_kind: ImportSourceKind::ReadyToMove,
+                source_path: root.path().join("Linked").to_string_lossy().into(),
+                staging_path: Some("C:/Staging/Linked".to_string()),
+                planned_name: "DISABLED Linked".to_string(),
+            },
+        ],
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE import_jobs SET status = 'done', placed_path = 'C:/Mods/Object/Linked',
+         processed_source_path = ?, source_processed_at = CURRENT_TIMESTAMP WHERE id = 'source-link'",
+    )
+    .bind(linked_processed_entry.to_string_lossy().as_ref())
+    .execute(&context.pool)
+    .await
+    .unwrap();
+
+    let error = super::mod_inbox::delete_processed_sources(
+        &context.pool,
+        "gimi",
+        root.path(),
+        &["source-link".to_string()],
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        crate::shared::errors::AppError::Security(_)
+    ));
 }

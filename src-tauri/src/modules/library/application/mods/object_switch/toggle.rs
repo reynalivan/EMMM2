@@ -3,10 +3,8 @@
 #[cfg(test)]
 use super::resolve::heal_object_root_path;
 use super::resolve::{resolve_object_root_path, resolve_object_root_paths};
-use crate::modules::library::application::mods::core_ops::{
-    plan_toggle_rename, ToggleRenamePlan,
-};
-use crate::modules::workspace::application::scanner::watcher::WatcherState;
+use crate::modules::library::application::mods::core_ops::{plan_toggle_rename, ToggleRenamePlan};
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::shared::errors::AppError;
 use std::path::Path;
 

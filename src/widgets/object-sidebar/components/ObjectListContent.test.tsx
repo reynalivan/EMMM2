@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen } from '@testing-library/react';
+import { act, render, renderHook, screen } from '@/tests/testing/test-utils';
 import { describe, it, expect, vi } from 'vitest';
 import ObjectListContent from './ObjectListContent';
 import { buildObjectContextMenuTarget } from './ObjectContextMenuTarget';
@@ -7,9 +7,15 @@ import type { WorkspaceCapabilities, WorkspaceObjectNode } from '@/entities/work
 import { useObjectBulkSelect } from '../hooks/useObjectBulkSelect';
 
 vi.mock('../../../shared/ui/components/ui/ContextMenu', () => ({
-  ContextMenu: ({ children, content }: { children: React.ReactNode; content: React.ReactNode }) => (
+  ContextMenu: ({
+    children,
+    content,
+  }: {
+    children: React.ReactNode;
+    content: React.ReactNode | (() => React.ReactNode);
+  }) => (
     <div>
-      <div data-testid="context-content">{content}</div>
+      <div data-testid="context-content">{typeof content === 'function' ? content() : content}</div>
       {children}
     </div>
   ),
@@ -78,6 +84,7 @@ describe('ObjectListContent', () => {
     safe_mod_count: 3,
     unsafe_mod_count: 0,
     unclassified_mod_count: 0,
+    available_update_count: 0,
     thumbnail_path: null,
     is_pinned: true,
     is_auto_sync: false,
@@ -248,6 +255,7 @@ describe('ObjectListContent', () => {
           handleRevealInExplorer: vi.fn(),
           handleEnableObject: vi.fn(),
           handleDisableObject: vi.fn(),
+          handleDisableObjectMods: vi.fn(),
         }}
       />,
     );
@@ -302,6 +310,7 @@ describe('ObjectListContent', () => {
           handleRevealInExplorer: vi.fn(),
           handleEnableObject: vi.fn(),
           handleDisableObject: vi.fn(),
+          handleDisableObjectMods: vi.fn(),
         }}
       />,
     );

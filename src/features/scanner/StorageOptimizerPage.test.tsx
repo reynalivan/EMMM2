@@ -47,6 +47,14 @@ vi.mock('./components/DedupFeature', () => ({
   default: () => <div>Duplicate report</div>,
 }));
 
+vi.mock('./components/OptimizePanel', () => ({
+  OptimizePanel: () => <div>Optimize panel</div>,
+}));
+
+vi.mock('./components/ColdStoragePanel', () => ({
+  ColdStoragePanel: () => <div>Archive panel</div>,
+}));
+
 vi.mock('@/shared/ui/liquid', () => ({
   LiquidSurface: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
@@ -116,6 +124,7 @@ describe('StorageOptimizerPage', () => {
     expect(stopStoredScan).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'scanner:optimizer.stop_button' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'scanner:optimizer.start_button' })).toBeNull();
+    expect(screen.getByText('scanner:optimizer.other_game_scanning')).toBeInTheDocument();
   });
 
   it('disables Stop while the cancellation request is pending', () => {
@@ -128,5 +137,28 @@ describe('StorageOptimizerPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'scanner:optimizer.stop_button' }));
     expect(screen.getByRole('button', { name: 'scanner:optimizer.stop_button' })).toBeDisabled();
     expect(cancelScanMutate).not.toHaveBeenCalled();
+  });
+
+  it('renders Duplicates, Optimize, and Archive tabs without More Tools dropdown', () => {
+    render(<StorageOptimizerPage />);
+
+    expect(
+      screen.getByRole('button', { name: 'scanner:optimizer.view_duplicates' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'scanner:optimizer.view_optimize' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'scanner:optimizer.view_archive' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'common:actions.more_tools' })).toBeNull();
+    expect(screen.queryByText('common:actions.more_tools')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'scanner:optimizer.view_optimize' }));
+    expect(screen.getByText('Optimize panel')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'scanner:optimizer.start_button' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'scanner:optimizer.view_archive' }));
+    expect(screen.getByText('Archive panel')).toBeInTheDocument();
   });
 });

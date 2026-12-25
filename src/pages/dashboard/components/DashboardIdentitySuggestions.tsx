@@ -6,6 +6,9 @@ import { useTranslation } from 'react-i18next';
 import { commands } from '@/shared/api/tauri/bindings';
 import type { ObjectIdentitySuggestionStatus } from '@/shared/api/tauri/bindings.gen';
 import { publishQueryInvalidations } from '@/shared/lib/queryRefresh';
+import { formatAppError } from '@/shared/lib/appError';
+import { deferLibraryReminder } from '@/shared/lib/libraryReminder';
+import { toast } from '@/shared/ui/toast';
 import { openObjectClassificationWizard } from '@/features/import-batches';
 
 const identitySuggestionKeys = {
@@ -47,11 +50,16 @@ function GameIdentitySuggestions({ gameId, onOpenSettings }: GameProps) {
 
   if (!gameId || dismissedForSession === gameId || !query.data) return null;
   const status = query.data;
+  if (status.state === 'unsupported') return null;
   const invalidate = () =>
     publishQueryInvalidations(queryClient, [identitySuggestionKeys.status(gameId)], 'active');
   const check = async () => {
-    await commands.retryObjectIdentitySuggestions(gameId, null);
-    await invalidate();
+    try {
+      await commands.retryObjectIdentitySuggestions(gameId, null);
+      await invalidate();
+    } catch (error) {
+      toast.error(formatAppError(error));
+    }
   };
   const review = async () => {
     const reviewId = ++reviewGeneration.current;
@@ -87,7 +95,7 @@ function GameIdentitySuggestions({ gameId, onOpenSettings }: GameProps) {
       });
     } catch (error) {
       if (reviewGeneration.current !== reviewId) return;
-      throw error;
+      toast.error(formatAppError(error));
     } finally {
       if (reviewGeneration.current === reviewId) setReviewing(false);
     }
@@ -219,11 +227,19 @@ function GameIdentitySuggestions({ gameId, onOpenSettings }: GameProps) {
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             {status.state === 'catalog_missing' ? (
-              <button className="btn btn-sm btn-primary" type="button" onClick={onOpenSettings}>
-                <FolderSearch2 size={15} /> {t('identity_suggestions.setup_action')}
-              </button>
-            ) : status.state === 'unsupported' ||
-              status.state === 'checking' ? null : status.suggestedCount > 0 ? (
+              <>
+                <button className="btn btn-sm btn-primary" type="button" onClick={onOpenSettings}>
+                  <FolderSearch2 size={15} /> {t('identity_suggestions.setup_action')}
+                </button>
+                <button
+                  className="btn btn-sm btn-ghost"
+                  type="button"
+                  onClick={() => setDismissedForSession(gameId)}
+                >
+                  {t('identity_suggestions.not_now')}
+                </button>
+              </>
+            ) : status.state === 'checking' ? null : status.suggestedCount > 0 ? (
               <>
                 <button
                   className="btn btn-sm btn-primary"
@@ -242,6 +258,7 @@ function GameIdentitySuggestions({ gameId, onOpenSettings }: GameProps) {
                   className="btn btn-sm btn-ghost"
                   type="button"
                   onClick={() => {
+                    deferLibraryReminder(gameId);
                     reviewGeneration.current += 1;
                     setReviewing(false);
                     setDismissedForSession(gameId);
@@ -251,9 +268,22 @@ function GameIdentitySuggestions({ gameId, onOpenSettings }: GameProps) {
                 </button>
               </>
             ) : (
-              <button className="btn btn-sm btn-primary" type="button" onClick={() => void check()}>
-                <ScanSearch size={15} /> {t('identity_suggestions.check_action')}
-              </button>
+              <>
+                <button
+                  className="btn btn-sm btn-primary"
+                  type="button"
+                  onClick={() => void check()}
+                >
+                  <ScanSearch size={15} /> {t('identity_suggestions.check_action')}
+                </button>
+                <button
+                  className="btn btn-sm btn-ghost"
+                  type="button"
+                  onClick={() => setDismissedForSession(gameId)}
+                >
+                  {t('identity_suggestions.not_now')}
+                </button>
+              </>
             )}
             <button
               className="btn btn-sm btn-ghost btn-square"

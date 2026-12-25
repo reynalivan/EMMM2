@@ -13,7 +13,11 @@ import { formatAppError } from '../../../shared/lib/appError';
 import { canonicalPathKey } from '@/shared/lib/pathKey';
 import { toast } from '@/shared/ui/toast';
 import { useDiskReconcileProgress } from '../utils/reconcileProgress';
-import { isDuplicateWatcherError, type WatchErrorPayload } from '../utils/watcherError';
+import {
+  clearWatcherErrorDedupe,
+  isDuplicateWatcherError,
+  type WatchErrorPayload,
+} from '../utils/watcherError';
 
 import {
   applyDiskReconcileResult,
@@ -40,6 +44,9 @@ export function useDiskReconcileCoordinator(
   const setDiskReconcileProgress = useAppStore((state) => state.setDiskReconcileProgress);
   const inFlightRef = useRef<QueuedDiskReconcileRefresh | null>(null);
   const queuedRefreshRef = useRef<QueuedDiskReconcileRefresh | null>(null);
+  const retryRefreshRef = useRef<
+    ((reason: DiskReconcileReason, forceFull: boolean) => Promise<void>) | null
+  >(null);
   const lastModsViewSyncKeyRef = useRef<string | null>(null);
   const hydratedModsViewByGameRef = useRef<Record<string, boolean>>({});
   const requiresFullReconcileByGameRef = useRef<Record<string, boolean>>({});
@@ -89,6 +96,7 @@ export function useDiskReconcileCoordinator(
     hydratedModsViewByGameRef.current[gameId] = true;
     requiresFullReconcileByGameRef.current[gameId] = false;
     lastWindowBlurAtRef.current = 0;
+    clearWatcherErrorDedupe(gameId);
   }, []);
 
   const recordReconcileOutcome = useCallback(
@@ -249,8 +257,17 @@ export function useDiskReconcileCoordinator(
             isMountedRef.current &&
             isSameRefreshContext(currentRefresh, activeContextRef.current)
           ) {
-            toast.warning(
+            toast.upsert(
+              `disk-sync-failed:${currentRefresh.gameId}`,
+              'warning',
               i18next.t('grid:banners.disk_sync_failed', { error: formatAppError(error) }),
+              6000,
+              {
+                label: i18next.t('common:actions.retry'),
+                onClick: () => {
+                  void retryRefreshRef.current?.('ManualRepair', true);
+                },
+              },
             );
           }
         } finally {
@@ -275,6 +292,10 @@ export function useDiskReconcileCoordinator(
   );
 
   useEffect(() => {
+    retryRefreshRef.current = runRefresh;
+  }, [runRefresh]);
+
+  useEffect(() => {
     const currentGameId = activeGame?.id ?? null;
     const modsPathKey = canonicalPathKey(activeGame?.mod_path);
     const syncKey =
@@ -290,7 +311,7 @@ export function useDiskReconcileCoordinator(
       gameActivation?.phase === 'source_unavailable' ||
       gameActivation?.phase === 'failed'
     ) {
-      lastModsViewSyncKeyRef.current = syncKey;
+      lastModsViewSyncKeyRef.current = null;
       return;
     }
 
@@ -327,7 +348,7 @@ export function useDiskReconcileCoordinator(
           queryClient,
           currentGame,
           appliesToActiveContext && workspaceViewRef.current === 'mods',
-          activeGame.mod_path,
+          registeredContext?.modsPathKey,
         )
       ) {
         recordReconcileOutcome(result);
@@ -420,12 +441,15 @@ export function useDiskReconcileCoordinator(
         return;
       }
       toast.warning(i18next.t('common:watcher.error', { error: event.payload.error }));
+    }).catch((error: unknown) => {
+      console.error('Failed to register mod watch listener', error);
+      return undefined;
     });
 
     return () => {
       effectActive = false;
       void unlistenPromise
-        .then((unlisten) => unlisten())
+        .then((unlisten) => unlisten?.())
         .catch((error: unknown) => {
           console.error('Failed to remove mod watch listener', error);
         });
@@ -462,21 +486,27 @@ export function useDiskReconcileCoordinator(
       }
 
       void runRefresh('WindowRefocused', requiresFull);
+    }).catch((error: unknown) => {
+      console.error('Failed to register focus listener', error);
+      return undefined;
     });
     const unlistenBlurPromise = listen('tauri://blur', () => {
       if (!effectActive) return;
       lastWindowBlurAtRef.current = Date.now();
+    }).catch((error: unknown) => {
+      console.error('Failed to register blur listener', error);
+      return undefined;
     });
 
     return () => {
       effectActive = false;
       void unlistenFocusPromise
-        .then((unlisten) => unlisten())
+        .then((unlisten) => unlisten?.())
         .catch((error: unknown) => {
           console.error('Failed to remove focus listener', error);
         });
       void unlistenBlurPromise
-        .then((unlisten) => unlisten())
+        .then((unlisten) => unlisten?.())
         .catch((error: unknown) => {
           console.error('Failed to remove blur listener', error);
         });

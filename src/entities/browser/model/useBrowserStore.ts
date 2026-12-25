@@ -48,11 +48,15 @@ interface BrowserStore extends BrowserSession {
   isDownloadPanelOpen: boolean;
   /** Whether the app-level download confirmation modal is open. */
   isDownloadConfirmationOpen: boolean;
+  /** Outgoing game webview tabs kept hidden until their active download ids terminate. */
+  hiddenActiveDownloadTabs: Record<string, string[]>;
 
   toggleDownloadPanel: () => void;
   openDownloadPanel: () => void;
   closeDownloadPanel: () => void;
   setDownloadConfirmationOpen: (open: boolean) => void;
+  markHiddenActiveDownloadTab: (tabLabel: string, downloadIds: string[]) => void;
+  completeHiddenActiveDownload: (downloadId: string) => string[];
 }
 
 export const useBrowserStore = create<BrowserStore>()((set, get) => ({
@@ -129,11 +133,47 @@ export const useBrowserStore = create<BrowserStore>()((set, get) => ({
 
   isDownloadPanelOpen: false,
   isDownloadConfirmationOpen: false,
+  hiddenActiveDownloadTabs: {},
 
   toggleDownloadPanel: () => set((s) => ({ isDownloadPanelOpen: !s.isDownloadPanelOpen })),
   openDownloadPanel: () => set({ isDownloadPanelOpen: true }),
   closeDownloadPanel: () => set({ isDownloadPanelOpen: false }),
   setDownloadConfirmationOpen: (open) => set({ isDownloadConfirmationOpen: open }),
+  markHiddenActiveDownloadTab: (tabLabel, downloadIds) =>
+    set((s) => {
+      if (downloadIds.length === 0) return s;
+      const existing = s.hiddenActiveDownloadTabs[tabLabel] ?? [];
+      const merged = Array.from(new Set([...existing, ...downloadIds]));
+      return {
+        hiddenActiveDownloadTabs: {
+          ...s.hiddenActiveDownloadTabs,
+          [tabLabel]: merged,
+        },
+      };
+    }),
+  completeHiddenActiveDownload: (downloadId) => {
+    const current = get().hiddenActiveDownloadTabs;
+    const readyToClose: string[] = [];
+    let changed = false;
+    const next: Record<string, string[]> = {};
+    for (const [tabLabel, ids] of Object.entries(current)) {
+      if (!ids.includes(downloadId)) {
+        next[tabLabel] = ids;
+        continue;
+      }
+      changed = true;
+      const remaining = ids.filter((id) => id !== downloadId);
+      if (remaining.length === 0) {
+        readyToClose.push(tabLabel);
+      } else {
+        next[tabLabel] = remaining;
+      }
+    }
+    if (changed) {
+      set({ hiddenActiveDownloadTabs: next });
+    }
+    return readyToClose;
+  },
 }));
 
 function ownsSession(current: BrowserSession, owner: BrowserSession): boolean {

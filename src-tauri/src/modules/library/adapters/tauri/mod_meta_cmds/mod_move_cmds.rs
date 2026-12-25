@@ -1,7 +1,7 @@
 use super::mod_info_cmds::object_absolute_path;
 use crate::modules::mutation::coordinator::MutationCoordinator;
-use crate::modules::settings::application::config::ConfigService;
-use crate::modules::workspace::application::scanner::watcher::WatcherState;
+use crate::modules::settings::api::config::ConfigService;
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::shared::errors::AppError;
 use tauri::Manager;
 
@@ -40,7 +40,7 @@ pub async fn move_mods_to_object(
     op_lock: tauri::State<'_, MutationCoordinator>,
     disk_reconcile_state: tauri::State<
         '_,
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     >,
     watcher: tauri::State<'_, WatcherState>,
     input: MoveModsToObjectInput,
@@ -76,7 +76,7 @@ pub(crate) async fn move_mods_to_object_from_snapshot(
     op_lock: tauri::State<'_, MutationCoordinator>,
     disk_reconcile_state: tauri::State<
         '_,
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     >,
     watcher: tauri::State<'_, WatcherState>,
     input: MoveModsToObjectInput,
@@ -104,7 +104,7 @@ async fn move_mods_to_object_impl(
     op_lock: tauri::State<'_, MutationCoordinator>,
     disk_reconcile_state: tauri::State<
         '_,
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     >,
     watcher: tauri::State<'_, WatcherState>,
     input: MoveModsToObjectInput,
@@ -115,15 +115,21 @@ async fn move_mods_to_object_impl(
         &input.game_id,
         crate::modules::mutation::api::ImmutableMutationKind::StructuralMutation,
     )?;
+    if input.folder_paths.is_empty() {
+        return Ok(
+            crate::modules::library::application::mods::bulk::BulkResult::new(
+                Vec::new(),
+                Vec::new(),
+            ),
+        );
+    }
     let folders =
         crate::platform::fs::guard::validate_paths(&config, &input.game_id, &input.folder_paths)?;
     let source_proofs = folders
         .iter()
         .map(|folder| crate::platform::fs::file_utils::FilesystemIdentityProof::capture(folder))
         .collect::<Result<Vec<_>, _>>()?;
-    let root = config
-        .mods_root_for(&input.game_id)
-        .ok_or_else(|| AppError::NotFound("Game mods path not found".into()))?;
+    let root = config.require_mods_root(&input.game_id)?;
     let root_proof = crate::platform::fs::file_utils::FilesystemIdentityProof::capture(&root)?;
     let mut preflight_paths = folders
         .iter()
@@ -131,7 +137,7 @@ async fn move_mods_to_object_impl(
         .collect::<Vec<_>>();
     preflight_paths
         .push(object_absolute_path(pool.inner(), &input.game_id, &input.target_object_id).await?);
-    crate::modules::reconciliation::application::disk_reconcile::emit::ensure_mutation_preflight_for_paths(
+    crate::modules::reconciliation::api::disk_reconcile::emit::ensure_mutation_preflight_for_paths(
         &app,
         pool.inner(),
         &input.game_id,
@@ -144,16 +150,12 @@ async fn move_mods_to_object_impl(
         .await;
     disk_reconcile_state.ensure_core_ready_for_mutation(&input.game_id)?;
     root_proof.validate(&root)?;
-    root_proof.validate(
-        &config
-            .mods_root_for(&input.game_id)
-            .ok_or_else(|| AppError::NotFound("Game mods path not found".into()))?,
-    )?;
+    root_proof.validate(&config.require_mods_root(&input.game_id)?)?;
     for (folder, proof) in folders.iter().zip(&source_proofs) {
         proof.validate(folder)?;
     }
     if let Some(expected_identities) = expected_identities.as_deref() {
-        crate::modules::workspace::application::explorer::listing::validate_workspace_explorer_selection_identities(
+        crate::modules::workspace::api::explorer::listing::validate_workspace_explorer_selection_identities(
             expected_identities,
         )?;
     }
@@ -203,6 +205,26 @@ async fn move_mods_to_object_impl(
             .result,
         );
     }
+    let threshold = config.get_settings().history.checkpoint_batch_threshold as usize;
+    let pre_move_checkpoint_id = if selected_original_sources.len() >= threshold.max(1) {
+        let safe_mode = config
+            .get_settings()
+            .safety
+            .runtime_safe_mode_for(&input.game_id);
+        crate::modules::history::api::create_checkpoint_for_trigger(
+            pool.inner(),
+            &input.game_id,
+            "auto_organize",
+            &format!("Before moving {} mod(s)", selected_original_sources.len()),
+            safe_mode,
+            false,
+        )
+        .await
+        .ok()
+        .map(|cp| cp.id)
+    } else {
+        None
+    };
     let operation_guard = op_lock
         .acquire_operation(
             crate::modules::mutation::api::OperationPlan::new(
@@ -213,7 +235,7 @@ async fn move_mods_to_object_impl(
             .with_source_epoch(root_proof.identity().to_string()),
         )
         .await?;
-    let mutation_lease = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease::from_ready_durable_guard(
+    let mutation_lease = crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskMutationLease::from_ready_durable_guard(
         disk_reconcile_state.inner(),
         &input.game_id,
         game_guard,
@@ -221,11 +243,7 @@ async fn move_mods_to_object_impl(
     )?;
     if let Err(error) = root_proof.validate(&root).and_then(|()| {
         root_proof
-            .validate(
-                &config
-                    .mods_root_for(&input.game_id)
-                    .ok_or_else(|| AppError::NotFound("Game mods path not found".into()))?,
-            )
+            .validate(&config.require_mods_root(&input.game_id)?)
             .and_then(|()| {
                 folders
                     .iter()
@@ -287,18 +305,15 @@ async fn move_mods_to_object_impl(
     // folder already renamed under the target while its path is absent from
     // `success`, and reconciling only the sources would prune its row.
     let mut changed_paths = prepared.changed_paths();
-    if let Some(target_obj) =
-        crate::modules::catalog::adapters::sqlite::object::get_game_object_by_id(
-            pool.inner(),
-            &input.target_object_id,
-        )
-        .await?
+    if let Some(target_obj) = crate::modules::catalog::api::sqlite::object::get_game_object_by_id(
+        pool.inner(),
+        &input.target_object_id,
+    )
+    .await?
     {
-        if let Some(mods_path) = crate::modules::games::adapters::sqlite::game::get_mod_path(
-            pool.inner(),
-            &input.game_id,
-        )
-        .await?
+        if let Some(mods_path) =
+            crate::modules::games::api::sqlite::game::get_mod_path(pool.inner(), &input.game_id)
+                .await?
         {
             changed_paths.push(
                 std::path::Path::new(&mods_path)
@@ -309,7 +324,7 @@ async fn move_mods_to_object_impl(
         }
     }
     // Quiet: the move's caller publishes its own refresh from the result.
-    let reconcile = crate::modules::reconciliation::application::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
+    let reconcile = crate::modules::reconciliation::api::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
             &app,
             pool.inner(),
             &input.game_id,
@@ -322,7 +337,9 @@ async fn move_mods_to_object_impl(
         Ok(reconcile) if reconcile.status.applied() => {
             mutation_lease.mark_db_committed()?;
             mutation_lease.commit()?;
-            crate::modules::reconciliation::application::disk_reconcile::emit::settle_committed_reconcile(Ok(reconcile))
+            crate::modules::reconciliation::api::disk_reconcile::emit::settle_committed_reconcile(
+                Ok(reconcile),
+            )
         }
         Ok(reconcile) => {
             let error = AppError::Io(format!(
@@ -343,13 +360,16 @@ async fn move_mods_to_object_impl(
             for (sequence, _, _) in prepared.journal_steps() {
                 mutation_lease.mark_step_rolled_back(sequence)?;
             }
-            crate::modules::reconciliation::application::disk_reconcile::emit::run_full_internal_disk_reconcile_under_lease(
+            crate::modules::reconciliation::api::disk_reconcile::emit::run_full_internal_disk_reconcile_under_lease(
                 &app,
                 pool.inner(),
                 &input.game_id,
                 &mutation_lease,
             )
-            .await?;
+            .await
+            .and_then(
+                crate::modules::reconciliation::api::disk_reconcile::emit::require_applied_reconcile,
+            )?;
             mutation_lease.finish_rollback()?;
             return Err(error);
         }
@@ -368,13 +388,16 @@ async fn move_mods_to_object_impl(
             for (sequence, _, _) in prepared.journal_steps() {
                 mutation_lease.mark_step_rolled_back(sequence)?;
             }
-            crate::modules::reconciliation::application::disk_reconcile::emit::run_full_internal_disk_reconcile_under_lease(
+            crate::modules::reconciliation::api::disk_reconcile::emit::run_full_internal_disk_reconcile_under_lease(
                 &app,
                 pool.inner(),
                 &input.game_id,
                 &mutation_lease,
             )
-            .await?;
+            .await
+            .and_then(
+                crate::modules::reconciliation::api::disk_reconcile::emit::require_applied_reconcile,
+            )?;
             mutation_lease.finish_rollback()?;
             return Err(error);
         }
@@ -389,7 +412,7 @@ async fn move_mods_to_object_impl(
                     && rewrite.new_path.eq_ignore_ascii_case(&update.to)
             }) {
                 result.path_rewrites.push(
-                    crate::modules::workspace::domain::workspace::WorkspacePathRewrite {
+                    crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite {
                         old_path: update.from,
                         new_path: update.to,
                     },
@@ -398,6 +421,130 @@ async fn move_mods_to_object_impl(
         }
     }
     result.sync_warning = settlement.sync_warning;
+
+    if !result.path_rewrites.is_empty() {
+        if let Some(instance_path) = config
+            .get_settings()
+            .games
+            .iter()
+            .find(|g| g.id == input.game_id)
+            .map(|g| g.instance_path.clone())
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            if let Err(err) =
+                crate::modules::library::application::ini::user_ini::migrate_workspace_rewrites(
+                    &instance_path,
+                    &root,
+                    &result.path_rewrites,
+                )
+            {
+                log::warn!(
+                    "Failed to migrate user.ini paths after move for game '{}': {err}",
+                    input.game_id
+                );
+            }
+        }
+        crate::modules::automation::api::hotkeys::deferred_reload::mark_pending_reload_if_enabled(
+            &app,
+            &input.game_id,
+        );
+    }
+
+    if let Some(mods_root) = config.mods_root_for(&input.game_id) {
+        for rel_path in &result.success {
+            let dest_dir = mods_root.join(rel_path);
+            if dest_dir.is_dir() {
+                if let Err(err) =
+                    crate::modules::matching::api::sqlite::learned_hashes::record_learned_hashes_for_mod_dir(
+                        pool.inner(),
+                        &input.game_id,
+                        &input.target_object_id,
+                        &dest_dir,
+                    )
+                    .await
+                {
+                    log::warn!(
+                        "Best-effort learned hash capture failed for '{}': {err}",
+                        dest_dir.display()
+                    );
+                }
+            }
+        }
+    }
+
+    if !result.path_rewrites.is_empty() {
+        let identity_by_path: std::collections::HashMap<String, String> = selected_original_sources
+            .iter()
+            .map(|(p, id)| {
+                (
+                    p.to_string_lossy().replace('\\', "/").to_ascii_lowercase(),
+                    id.clone(),
+                )
+            })
+            .collect();
+        let src_paths: Vec<std::path::PathBuf> = result
+            .path_rewrites
+            .iter()
+            .map(|rw| std::path::PathBuf::from(&rw.old_path))
+            .collect();
+        let safety_by_path: std::collections::HashMap<String, (bool, String)> =
+            crate::modules::history::api::lookup_mod_safety_for_paths(
+                pool.inner(),
+                &input.game_id,
+                &root,
+                &src_paths,
+            )
+            .await
+            .into_iter()
+            .map(|(rel, safe, src)| (rel, (safe, src)))
+            .collect();
+        let steps = result
+            .path_rewrites
+            .iter()
+            .enumerate()
+            .map(|(idx, rw)| {
+                let norm_abs = rw.old_path.replace('\\', "/").to_ascii_lowercase();
+                let rel_key = std::path::Path::new(&rw.old_path)
+                    .strip_prefix(&root)
+                    .ok()
+                    .map(|p| p.to_string_lossy().replace('\\', "/").to_ascii_lowercase())
+                    .unwrap_or_else(|| norm_abs.clone());
+                let before_json = safety_by_path.get(&rel_key).map(|(is_safe, src)| {
+                    serde_json::json!({ "is_safe": is_safe, "safety_source": src }).to_string()
+                });
+                crate::modules::history::api::NewHistoryStep {
+                    sequence: idx as u32,
+                    step_kind: "rename_path".to_string(),
+                    target_scope: "mod".to_string(),
+                    old_path: Some(rw.old_path.clone()),
+                    new_path: Some(rw.new_path.clone()),
+                    quarantine_path: None,
+                    expected_identity: identity_by_path.get(&norm_abs).cloned(),
+                    before_json,
+                    after_json: None,
+                }
+            })
+            .collect();
+        result.history_id = crate::modules::history::api::record_best_effort(
+            pool.inner(),
+            crate::modules::history::api::NewHistoryRecord::undoable(
+                input.game_id.clone(),
+                crate::modules::history::api::HistoryCategory::Move,
+                "organizer-move",
+                format!("Moved {} mod(s)", result.path_rewrites.len()),
+            )
+            .with_params(serde_json::json!({ "count": result.path_rewrites.len() }).to_string())
+            .with_checkpoint(pre_move_checkpoint_id)
+            .with_source_epoch(Some(root_proof.identity().to_string()))
+            .with_steps(steps),
+        )
+        .await;
+    } else if let Some(cp_id) = pre_move_checkpoint_id {
+        let _ = sqlx::query("DELETE FROM action_checkpoints WHERE id = ?")
+            .bind(&cp_id)
+            .execute(pool.inner())
+            .await;
+    }
 
     Ok(result)
 }

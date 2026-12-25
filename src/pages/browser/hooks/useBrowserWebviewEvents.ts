@@ -1,4 +1,10 @@
-import { useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import {
+  useEffect,
+  useRef,
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
+} from 'react';
 import { listen } from '@tauri-apps/api/event';
 import type { TFunction } from 'i18next';
 import { useBrowserStore } from '@/entities/browser';
@@ -8,6 +14,7 @@ import {
   retainPendingBrowserNavigation,
   type BrowserNavigationUpdate,
 } from '../utils/browserNavigation';
+import { isAllowedBrowserScheme, isSafeFaviconUrl } from '../utils/browserUrl';
 
 const MAX_DECODED_TEXT_CHARS = 750_000;
 
@@ -23,6 +30,7 @@ interface UseBrowserWebviewEventsOptions {
   setNavigationError: Dispatch<SetStateAction<BrowserNavigationError | null>>;
   setPreviewImageUrl: Dispatch<SetStateAction<string | null>>;
   setDecodedText: Dispatch<SetStateAction<string | null>>;
+  onOpenNewWindowTabRef?: MutableRefObject<(url: string) => void>;
   t: TFunction<['browser', 'layout']>;
 }
 
@@ -33,8 +41,14 @@ export function useBrowserWebviewEvents({
   setNavigationError,
   setPreviewImageUrl,
   setDecodedText,
+  onOpenNewWindowTabRef,
   t,
 }: UseBrowserWebviewEventsOptions): void {
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
+
   useEffect(() => {
     if (isDemoMode) {
       return;
@@ -55,6 +69,12 @@ export function useBrowserWebviewEvents({
       'browser:url-changed',
       (event) => {
         const { label, url, title } = event.payload;
+        if (
+          !url ||
+          (!url.toLowerCase().startsWith('about:blank') && !isAllowedBrowserScheme(url))
+        ) {
+          return;
+        }
         const updates: { url: string; title?: string } = { url };
         if (title?.trim()) {
           updates.title = title;
@@ -72,6 +92,9 @@ export function useBrowserWebviewEvents({
     const unlistenFaviconPromise = listen<{ label: string; favicon: string }>(
       'browser:favicon-changed',
       (event) => {
+        if (!isSafeFaviconUrl(event.payload.favicon)) {
+          return;
+        }
         useBrowserStore
           .getState()
           .updateTab(event.payload.label, { favicon: event.payload.favicon });
@@ -87,7 +110,7 @@ export function useBrowserWebviewEvents({
     );
 
     const unlistenAdblockUpdateFailure = listen('browser:adblock-update-failed', () => {
-      toast.warning(t('tabs.adblock_update_failed'));
+      toast.warning(tRef.current('tabs.adblock_update_failed'));
     });
 
     const unlistenNavigationError = listen<{ label: string; url: string; status: number }>(
@@ -129,6 +152,12 @@ export function useBrowserWebviewEvents({
       },
     );
 
+    const unlistenNewWindow = listen<{ url: string }>('browser:new-window-requested', (event) => {
+      if (isAllowedBrowserScheme(event.payload.url)) {
+        onOpenNewWindowTabRef?.current?.(event.payload.url);
+      }
+    });
+
     const unlistenPromises = [
       unlistenUrlPromise,
       unlistenFaviconPromise,
@@ -137,6 +166,7 @@ export function useBrowserWebviewEvents({
       unlistenNavigationError,
       unlistenImagePreview,
       unlistenBase64Decoded,
+      unlistenNewWindow,
     ].map(register);
 
     return () => {
@@ -147,10 +177,10 @@ export function useBrowserWebviewEvents({
     };
   }, [
     activeTabIdRef,
+    onOpenNewWindowTabRef,
     pendingBrowserNavigationRef,
     setDecodedText,
     setNavigationError,
     setPreviewImageUrl,
-    t,
   ]);
 }

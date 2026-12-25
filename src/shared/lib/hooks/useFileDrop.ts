@@ -14,11 +14,12 @@ export interface DragPosition {
 }
 
 interface UseFileDropProps {
-  /**
-   * Called when files are dropped. Receives paths and cursor position.
+  /** Called when files are dropped. Receives paths and cursor position.
    * Source validation is performed by the receiving import flow.
    */
   onDrop: (paths: string[], position: DragPosition) => void;
+  /** Called when a drag enters with paths and cursor position. */
+  onDragEnter?: (paths: string[], position: DragPosition) => void;
   /** Called on every drag-over with the current cursor position. */
   onDragOver?: (position: DragPosition) => void;
   /** Called when dragging starts/stops. */
@@ -28,6 +29,7 @@ interface UseFileDropProps {
 
 export function useFileDrop({
   onDrop,
+  onDragEnter,
   onDragOver,
   onDragStateChange,
   enabled = true,
@@ -37,13 +39,15 @@ export function useFileDrop({
 
   // Use refs to avoid re-registering listeners on every callback change
   const onDropRef = useRef(onDrop);
+  const onDragEnterRef = useRef(onDragEnter);
   const onDragOverRef = useRef(onDragOver);
   const onDragStateChangeRef = useRef(onDragStateChange);
   useEffect(() => {
     onDropRef.current = onDrop;
+    onDragEnterRef.current = onDragEnter;
     onDragOverRef.current = onDragOver;
     onDragStateChangeRef.current = onDragStateChange;
-  }, [onDrop, onDragOver, onDragStateChange]);
+  }, [onDrop, onDragEnter, onDragOver, onDragStateChange]);
 
   useEffect(() => {
     if (!enabled || isDemoMode) return;
@@ -72,11 +76,10 @@ export function useFileDrop({
       register<FileDropPayload>('tauri://drag-enter', (event) => {
         setIsDragging(true);
         onDragStateChangeRef.current?.(true);
-        if (event.payload.position) {
-          const pos = toLogical(event.payload.position);
-          setDragPosition(pos);
-          onDragOverRef.current?.(pos);
-        }
+        const pos = toLogical(event.payload.position ?? { x: 0, y: 0 });
+        setDragPosition(pos);
+        onDragEnterRef.current?.(event.payload.paths ?? [], pos);
+        onDragOverRef.current?.(pos);
       }),
       register<FileDropPayload>('tauri://drag-over', (event) => {
         const pos = toLogical(event.payload.position);

@@ -1,6 +1,6 @@
 use super::inspection::normalized_match_name;
 use super::types::CanonicalIdentity;
-use crate::modules::ingestion::application::import_batch::types::{
+use crate::modules::ingestion::api::import_batch::types::{
     ConfidenceTier, DestinationKind, DestinationMatchMethod, DestinationSuggestion, StableCategory,
 };
 use std::collections::BTreeSet;
@@ -155,8 +155,8 @@ fn resolve_destination_candidates_inner(
     }
 
     if let Some(canonical) = context.canonical.filter(|identity| {
-        identity.entry_kind
-            == crate::modules::matching::application::deep_matcher::EntryKind::Canonical
+        identity.entry_kind == crate::modules::matching::api::deep_matcher::EntryKind::Canonical
+            && is_valid_canonical_folder_name(&identity.name)
     }) {
         if !context.existing.iter().any(|target| {
             target.canonical_entry_key.as_deref() == Some(canonical.entry_key.as_str())
@@ -194,6 +194,24 @@ fn resolve_destination_candidates_inner(
     }
 
     suggestions
+}
+
+fn is_valid_canonical_folder_name(name: &str) -> bool {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains(':')
+        || name.ends_with('.')
+        || name.ends_with(' ')
+        || crate::platform::fs::file_utils::is_reserved_windows_name(name)
+    {
+        return false;
+    }
+    let mut components = Path::new(name).components();
+    matches!(components.next(), Some(std::path::Component::Normal(_)))
+        && components.next().is_none()
 }
 
 fn category_warning(

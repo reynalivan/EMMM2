@@ -1,0 +1,45 @@
+{
+  "title": "MODライブラリをセットアップ",
+  "subtitle": "3DMigoto対応ゲームのMODを管理",
+  "demo": {
+    "aria_label": "MODワークスペースの例",
+    "pause": "デモを一時停止",
+    "resume": "デモを再開",
+    "classify": {
+      "title": "MODの配置先を見つける",
+      "description": "新しいMODをインポートする前に、提案された配置先を確認できます。"
+    },
+    "organize": {
+      "title": "MODをフォルダに移動",
+      "description": "既存のMODを選択したフォルダに移動できます。"
+    },
+    "toggle": {
+      "title": "MODの有効・無効を切り替え",
+      "description": "MODを無効にするとフォルダ名の先頭に DISABLED が追加され、有効に戻すと削除されます。"
+    },
+    "preset": {
+      "title": "保存済みの構成を切り替え",
+      "description": "保存した構成を適用する前に、変更されるMODをプレビューできます。"
+    },
+    "keyviewer": {
+      "title": "ゲーム内でMODキーを確認",
+      "description": "F6でサンプルMODの衣装を切り替えます。対応環境では、デフォルトでF7を押すとKeyViewerが開き、MODのキーバインドが表示されます。"
+    },
+    "review_match": "一致の提案",
+    "import_confirmed": "インポート済み",
+    "enabled": "有効",
+    "disabled": "無効",
+    "review_changes": "プレビュー",
+    "preset_active": "適用中",
+    "will_disable": "無効化予定",
+    "will_enable": "有効化予定",
+    "game_preview": "ゲームプレビュー",
+    "cycle_outfit": "衣装を切り替え",
+    "unsorted_folder": "未分類",
+    "destination_folder": "Aster",
+    "disabled_prefix": "DISABLED ",
+    "preset_title": "{{name}} セット",
+    "keyviewer_title": "KeyViewer",
+    "key_f6": "F6"
+  }
+}

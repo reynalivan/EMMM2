@@ -17,7 +17,9 @@
       "options": {
         "en": "English",
         "id": "Bahasa Indonesia",
-        "zh": "中文"
+        "zh": "中文",
+        "ko": "한국어",
+        "ja": "日本語"
       }
     }
   },
@@ -94,15 +96,6 @@
     "progress_label": "索引进度",
     "estimating": "正在根据扫描速度计算预计时间…",
     "estimated_remaining": "预计还需 {{duration}}",
-    "phases": {
-      "discovering": "1/4 正在查找文件夹",
-      "scanning": "2/4 正在扫描元数据",
-      "projecting": "3/4 正在同步数据库",
-      "finalizing": "4/4 正在完成",
-      "completed": "已完成",
-      "failed": "失败",
-      "starting": "正在启动引擎"
-    },
     "finishing_up": "即将完成",
     "first_game_not_ready": "{{game}} 无法完成索引。请先解决问题并重试，然后再打开仪表板。",
     "initializing": "正在初始化工作区",

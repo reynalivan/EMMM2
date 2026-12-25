@@ -34,16 +34,27 @@
       "current_runtime": "Current changes",
       "unsaved": "Unsaved changes",
       "modified": "Modified",
+      "modified_from": "Drifted from {{name}}",
       "matches_runtime": "Matches current runtime",
-      "save_changes": "Save changes"
+      "save_changes": "Save changes",
+      "reset_modified": "Reset",
+      "reset_modified_hint": "Revert active mods back to this saved collection",
+      "shortcut_hint": "Preset shortcut: {{key}}",
+      "set_shortcut": "Set shortcut"
     },
     "load_failed": "Failed to load collections",
     "active_filtered": "The active loadout is outside this safety filter.",
-    "show_active": "Show active"
+    "show_active": "Show active",
+    "modal": {
+      "delete_title": "Delete Collection",
+      "delete_confirm": "Are you sure you want to delete \"{{name}}\"? This action cannot be undone."
+    },
+    "empty_all": "No collections found",
+    "empty_all_desc": "Create your first collection by clicking \"Save Current State\" at the top right."
   },
   "last_changes": {
     "title": "Last changes",
-    "description": "A modified or unsaved runtime was preserved before switching collections.",
+    "description": "Modified or unsaved mod changes were preserved before switching collections.",
     "save_as": "Save as collection",
     "restore": "Restore",
     "clear": "Clear",
@@ -51,7 +62,18 @@
     "cleared": "Last changes cleared",
     "remove_missing_confirm": "Remove {{count}} missing mod(s) from this collection?"
   },
+  "compare": {
+    "title": "Compare with Collection",
+    "short": "Compare",
+    "no_peers": "Create another collection to compare differences.",
+    "select_label": "Target collection",
+    "run": "Compare",
+    "identical": "Both collections contain the exact same mods.",
+    "added": "+{{count}} only in target",
+    "removed": "-{{count}} only in current"
+  },
   "preview": {
+    "locked_update_hint": "Unlock this collection before saving changes.",
     "title": "Collection Preview",
     "no_selection": "Select a collection to see its contents.",
     "empty": "This collection is empty.",
@@ -59,9 +81,81 @@
       "mods": "Mods",
       "objects": "Characters",
       "variants": "Variants"
-    }
+    },
+    "sync_ini_preferences": "Remember variant choices",
+    "lock_collection": "Lock",
+    "export_modpack": "Export Modpack",
+    "export_short": "Export",
+    "unlock_collection": "Unlock",
+    "locked_badge": "Locked",
+    "locked_hint": "Read-only collection: unlock before editing, replacing, or deleting",
+    "replace_missing": "Replace",
+    "replace_missing_title": "Replace missing mod",
+    "replace_missing_desc": "Choose an installed mod to replace \"{{name}}\" in this collection.",
+    "replace_missing_select": "Replacement mod",
+    "replace_missing_submit": "Replace member",
+    "replace_missing_empty": "No installed mods available for replacement.",
+    "toast_locked": "Collection locked (read-only)",
+    "toast_unlocked": "Collection unlocked",
+    "toast_replaced_member": "Replaced missing mod in collection",
+    "sync_ini_preferences_hint": "Capture and restore per-mod d3dx_user.ini variant selections with this Collection",
+    "ini_keys_menu": "Variants & Keys",
+    "swaplock_policy_label": "Auto-SwapLock on Apply",
+    "swaplock_modes": {
+      "inherit": "Keep current state",
+      "lock_gameplay": "Lock gameplay keys",
+      "lock_all": "Lock all mod keys",
+      "unlocked": "Unlock collection keys"
+    },
+    "save_active_looks": "Save active looks (Collection)",
+    "swaplock_guard": "SwapLock guard (Collection)"
+  },
+  "export_modal": {
+    "title": "Export Modpack ({{count}})",
+    "pack_name": "Pack name",
+    "format": "Format",
+    "format_zip": "ZIP Archive",
+    "format_folder": "Clean Folder",
+    "destination": "Destination folder",
+    "destination_placeholder": "Choose an export folder outside Mods…",
+    "browse": "Browse…",
+    "organize_by_object": "Organize by Object",
+    "strip_internal": "Strip internal files",
+    "force_enabled_names": "Export enabled names",
+    "include_unsafe": "Include unsafe mods",
+    "ready_summary": "Ready: {{count}} mod(s) · {{size}}",
+    "skipped_summary": "Skipped: {{missing}} missing · {{unsafe}} unsafe",
+    "exported_summary": "Exported {{count}} mod(s) ({{size}})",
+    "open_output": "Open Output",
+    "copy_share_code": "Copy Share Code",
+    "share_code_copied": "Share code copied",
+    "share_code_failed": "Failed to copy share code",
+    "preview": "Preview",
+    "cancel_export": "Cancel export",
+    "exporting": "Exporting…",
+    "export": "Export",
+    "exported_toast": "Exported {{count}} mod(s)"
+  },
+  "share_import": {
+    "import_btn": "Import Code",
+    "title": "Import Mod List",
+    "desc": "Paste a share code from Collections to preview and open its mods.",
+    "placeholder": "Paste share code here...",
+    "paste": "Paste",
+    "reset": "Clear",
+    "decoded_summary": "{{count}} mod(s) for {{game}}",
+    "load_remaining": "Load info ({{count}})",
+    "loading_info": "Loading mod info...",
+    "installed": "Installed",
+    "unavailable": "Unavailable",
+    "open_in_discover": "View",
+    "install_missing": "Install Missing ({{count}})",
+    "decoding": "Loading…",
+    "decode": "Preview Mods",
+    "game_mismatch": "This share code targets \"{{codeGame}}\", which differs from the active game ({{activeGame}})."
   },
   "apply": {
+    "swaplock_policy_notice": "SwapLock auto-policy on apply: {{mode}}",
     "title_loading": "Apply Collection: ...",
     "title": "Apply Collection: {{name}}",
     "desc": "You are about to switch your active loadout. Review the target state before proceeding.",
@@ -75,7 +169,10 @@
       "anyway_q": "Do you want to apply the collection anyway?",
       "back": "Back to Preview",
       "confirm": "Apply Anyway (Skip Missing)",
-      "applying": "Applying..."
+      "applying": "Applying...",
+      "cold_found_title": "{{count}} missing mod(s) found in Cold Storage",
+      "cold_found_desc": "These mods were archived to save disk space. Restore them automatically and continue applying the collection.",
+      "cold_restore_apply": "Restore {{count}} Archived Mod(s) & Apply"
     },
     "panels": {
       "before": "Currently Active (Before)",
@@ -105,50 +202,74 @@
       "cancel": "Cancel",
       "confirm": "Confirm Apply",
       "loading": "Loading preview..."
+    },
+    "summary": {
+      "mods": "Active Roots",
+      "objects_on": "Objects On",
+      "enabled": "Enabled",
+      "disabled": "Disabled"
+    },
+    "success": {
+      "title": "Collection Applied",
+      "desc": "The collection runtime has been refreshed.",
+      "runtime": "Runtime snapshot"
+    },
+    "partial": {
+      "title": "Applied Available Files",
+      "desc": "Some saved files were missing. The current state is unsaved until you update the original collection.",
+      "keep_unsaved": "Keep Unsaved",
+      "update_original": "Update Original Collection"
     }
   },
   "save": {
+    "save_active_looks_opt": "Save current in-game looks permanently into mod INI defaults",
     "title": "Save as New Collection",
     "desc": "Creates a new collection from your current mod loadout.",
     "label": "Collection Name",
     "placeholder": "e.g. Abyss Run 1",
-    "error": {
-      "empty": "Please enter a name for the collection.",
-      "failed": "Failed to save collection: {{error}}"
-    },
     "actions": {
       "cancel": "Cancel",
       "save": "Save Collection",
       "saving": "Saving..."
     },
-    "default_name": "Preset {{date}}"
+    "default_name": "Preset {{date}}",
+    "snapshot_title": "Save Snapshot as New Collection",
+    "snapshot_desc": "Creates a new named collection from the selected stored snapshot.",
+    "save_active_looks_failed": "Collection saved, but active looks could not be saved: {{error}}"
+  },
+  "shortcut": {
+    "title": "Collection Shortcut",
+    "desc_prefix": "Assign a global hotkey to apply",
+    "desc_suffix": "while in game."
   },
   "recovery": {
-    "title": "Interrupted Task Detected",
-    "desc": "EMMM detected that a previous critical collection operation was interrupted before finishing.",
-    "pending": "Pending Tasks ({{count}})",
+    "title": "Action was interrupted",
+    "desc": "A previous collection change stopped before finishing.",
+    "close_backdrop": "Close backdrop",
+    "close_lower": "close",
+    "pending": "Interrupted changes ({{count}})",
     "important": "Important",
-    "warning": "Clearing these tasks will allow you to access the app again. You should manually retry the interrupted collection apply to ensure your game files are in the correct state.",
+    "warning": "Finish or undo these interrupted changes to keep your mods in sync.",
     "labels": {
       "id": "ID:",
-      "type": "Type:",
+      "type": "Action:",
       "target": "Target:"
     },
     "actions": {
-      "ignore": "Ignore Task",
-      "ignoring": "Ignoring...",
-      "rollback": "Rollback",
-      "rolling_back": "Rolling back...",
-      "resume": "Resume Task",
-      "resuming": "Resuming..."
+      "ignore": "Skip",
+      "ignoring": "Skipping...",
+      "rollback": "Undo changes",
+      "rolling_back": "Undoing...",
+      "resume": "Finish now",
+      "resuming": "Finishing..."
     },
     "toast": {
-      "ignored": "Interrupted task was ignored and marked as failed.",
-      "ignore_failed": "Failed to ignore task: {{error}}",
-      "rolled_back": "Interrupted operation was rolled back to the last stable state.",
-      "rollback_failed": "Failed to roll back: {{error}}",
-      "resumed": "Interrupted operation successfully resumed and completed.",
-      "resume_failed": "Failed to resume: {{error}}"
+      "ignored": "Interrupted change skipped.",
+      "ignore_failed": "Couldn't skip: {{error}}",
+      "rolled_back": "Undone and restored to the last safe state.",
+      "rollback_failed": "Couldn't undo: {{error}}",
+      "resumed": "Interrupted change finished.",
+      "resume_failed": "Couldn't finish: {{error}}"
     }
   },
   "randomizer": {
@@ -182,12 +303,16 @@
     "current_mods": "Current: {{names}}",
     "keep_current": "Keep current",
     "keeping_current": "Keeping current",
+    "keep_current_object_hint": "Keeping a skin slot also excludes that object on reroll.",
     "review_changes": "Review changes ({{count}})",
     "reviewing": "Reviewing...",
     "review_title": "Changes to apply",
     "review_totals": "Enable {{enable}}, disable {{disable}}, keep {{keep}} unchanged.",
     "review_replace": "replace with {{name}} (disable {{count}})",
     "review_add": "add {{name}}",
+    "include_vanilla": "Allow Vanilla (no mod) chance",
+    "vanilla_name": "Vanilla (Disable active mods)",
+    "review_vanilla": "reset to Vanilla (disable {{count}})",
     "warning_unsafe": "Unsafe mod: {{names}}",
     "warning_conflicts": "{{count}} runtime conflict(s) need review.",
     "warning_acknowledge": "I understand these warnings.",
@@ -218,5 +343,8 @@
       "flat_mod_root": "Flat Mod Root",
       "container_folder": "Container Folder"
     }
+  },
+  "actions": {
+    "save_current": "Save"
   }
 }

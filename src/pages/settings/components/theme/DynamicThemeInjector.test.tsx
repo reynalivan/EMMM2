@@ -2,6 +2,7 @@ import { render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CustomTheme } from '@/shared/api/tauri/bindings';
 import { DynamicThemeInjector } from './DynamicThemeInjector';
+import { sanitizeThemeCssValue } from './sanitizeThemeCss';
 
 const mocks = vi.hoisted(() => ({
   theme: 'ocean-night',
@@ -82,5 +83,14 @@ describe('DynamicThemeInjector', () => {
     expect(document.getElementById('dynamic-theme-style')?.textContent).toContain(
       '[data-theme="dark"]',
     );
+  });
+
+  it('sanitizes unsafe CSS values from imported themes', () => {
+    expect(sanitizeThemeCssValue('#112233')).toBe('#112233');
+    expect(sanitizeThemeCssValue('oklch(0.6 0.15 240)')).toBe('oklch(0.6 0.15 240)');
+    expect(sanitizeThemeCssValue('url(https://evil.test/x.png)')).toBeNull();
+    expect(sanitizeThemeCssValue('red; } body { display: none')).toBeNull();
+    expect(sanitizeThemeCssValue('expression(alert(1))')).toBeNull();
+    expect(sanitizeThemeCssValue('@import "evil.css"')).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 use super::{reconcile_projection_in_tx, ProjectionWriteRequest};
-use crate::modules::collections::domain::collection::CollectionReferenceImpact;
+use crate::modules::collections::api::domain::collection::CollectionReferenceImpact;
 use crate::modules::reconciliation::application::disk_reconcile::{
     change_summary::ChangeSummaryBuilder,
     disk_snapshot::{DiskModEntry, DiskObjectEntry, DiskProjection},
@@ -282,7 +282,9 @@ async fn benchmark_projection_phases_isolated() {
         .expect("counter");
     for table in ["objects", "mods", "object_runtime_projection"] {
         for operation in ["INSERT", "UPDATE", "DELETE"] {
-            let query = format!("CREATE TEMP TRIGGER profile_{table}_{operation} AFTER {operation} ON main.{table} BEGIN INSERT INTO profile_writes VALUES ('{table}_{operation}'); END");
+            let query = format!(
+                "CREATE TEMP TRIGGER profile_{table}_{operation} AFTER {operation} ON main.{table} BEGIN INSERT INTO profile_writes VALUES ('{table}_{operation}'); END"
+            );
             sqlx::query(&query)
                 .execute(&mut *connection)
                 .await
@@ -357,8 +359,11 @@ async fn benchmark_projection_phases_isolated() {
         .await
         .expect("writer");
         let refresh_started = Instant::now();
-        crate::modules::workspace::adapters::sqlite::runtime_projection::rebuild_game_projection_tx(&mut tx, &game_id)
-            .await.expect("read-model repair");
+        crate::modules::workspace::api::sqlite::runtime_projection::rebuild_game_projection_tx(
+            &mut tx, &game_id,
+        )
+        .await
+        .expect("read-model repair");
         let refresh = refresh_started.elapsed();
         let commit_started = Instant::now();
         tx.commit().await.expect("commit clone");
@@ -376,10 +381,18 @@ async fn benchmark_projection_phases_isolated() {
             );
             assert!(updates.is_empty());
         }
-        eprintln!("projection_profile trial={trial} suppress_noops={suppress_noops} initial_index_us={} identity_us={} objects_us={} mods_us={} metadata_within_mods_us={} finalization_us={} refresh_us={} commit_us={} total_us={} writes={counters:?}",
-            writer.timings.initial_index.as_micros(), writer.timings.identity.as_micros(), writer.timings.objects.as_micros(),
-            writer.timings.mods.as_micros(), writer.timings.metadata_within_mods.as_micros(), writer.timings.finalization.as_micros(),
-            refresh.as_micros(), commit.as_micros(), total.as_micros());
+        eprintln!(
+            "projection_profile trial={trial} suppress_noops={suppress_noops} initial_index_us={} identity_us={} objects_us={} mods_us={} metadata_within_mods_us={} finalization_us={} refresh_us={} commit_us={} total_us={} writes={counters:?}",
+            writer.timings.initial_index.as_micros(),
+            writer.timings.identity.as_micros(),
+            writer.timings.objects.as_micros(),
+            writer.timings.mods.as_micros(),
+            writer.timings.metadata_within_mods.as_micros(),
+            writer.timings.finalization.as_micros(),
+            refresh.as_micros(),
+            commit.as_micros(),
+            total.as_micros()
+        );
     }
     drop(connection);
     pool.close().await;

@@ -57,8 +57,7 @@ export function DownloadConfirmationHost() {
         onClick: () => setWorkspaceView('downloads'),
       });
     },
-    onError: (_error, request) => {
-      setRequests((current) => current.filter((item) => item.id !== request.id));
+    onError: () => {
       toast.error(t('downloads.confirmation.confirm_failed'));
     },
   });
@@ -69,8 +68,7 @@ export function DownloadConfirmationHost() {
     onSuccess: (_result, request) => {
       setRequests((current) => current.filter((item) => item.id !== request.id));
     },
-    onError: (_error, request) => {
-      setRequests((current) => current.filter((item) => item.id !== request.id));
+    onError: () => {
       toast.error(t('downloads.confirmation.cancel_failed'));
     },
   });
@@ -162,6 +160,7 @@ export function DownloadConfirmationHost() {
       />
     ) : (
       <DownloadInformationLoadingDialog
+        key={currentInformationFailure?.id ?? currentLoadingRequest!.id}
         request={currentInformationFailure ?? currentLoadingRequest!}
         failure={currentInformationFailure}
         onDismiss={() =>

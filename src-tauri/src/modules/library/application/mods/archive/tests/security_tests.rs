@@ -53,6 +53,8 @@ fn archive_entry_paths_reject_escape_and_windows_aliases() {
         "LPT9.txt",
         "trailing-dot./file.ini",
         "trailing-space /file.ini",
+        "control\x7fchar/file.ini",
+        "control\x07bell.ini",
     ] {
         let error =
             super::security::validate_entry_path(root, entry, super::security::EntryKind::File)
@@ -127,6 +129,32 @@ fn staging_rejects_executable_archive_entries() {
 
     assert_security(error);
     assert!(!staging.exists());
+}
+
+#[test]
+fn staging_skips_bundled_python_helper_scripts_without_writing_them() {
+    let dir = TempDir::new().unwrap();
+    let archive = create_zip(
+        dir.path(),
+        "mod_with_helper.zip",
+        zip::CompressionMethod::Stored,
+        &[
+            ("MikoFace(Aiui)/MikoFace.ini", b"[TextureOverride]\n"),
+            (
+                "MikoFace(Aiui)/Aiui_Face_Converter.py",
+                b"print('helper script')\n",
+            ),
+        ],
+    );
+    let staging = dir.path().join("staging");
+
+    let result = extract_archive_to_staging(&archive, &staging).unwrap();
+
+    assert_eq!(result.mod_roots, vec![staging.join("MikoFace(Aiui)")]);
+    assert!(staging.join("MikoFace(Aiui)/MikoFace.ini").is_file());
+    assert!(!staging
+        .join("MikoFace(Aiui)/Aiui_Face_Converter.py")
+        .exists());
 }
 
 #[test]
@@ -275,13 +303,36 @@ fn staging_enforces_single_total_and_ratio_limits() {
 #[test]
 fn multi_volume_archive_names_are_rejected_explicitly() {
     let dir = TempDir::new().unwrap();
-    for name in ["pack.part1.rar", "pack.z01", "pack.r00", "pack.001"] {
+    for name in ["pack.part1.rar", "pack.z01", "pack.r00"] {
         let path = dir.path().join(name);
         fs::write(&path, b"not used").unwrap();
-        let error = analyze_archive(&path).unwrap_err();
+        let error = extract_archive_to_staging(&path, &dir.path().join("out")).unwrap_err();
         assert!(matches!(error, AppError::Validation(_)), "{error}");
         assert!(error.to_string().contains("Multi-volume"), "{error}");
     }
+}
+
+#[test]
+fn numeric_split_archive_joins_and_extracts_end_to_end() {
+    let dir = TempDir::new().unwrap();
+    let full = create_zip(
+        dir.path(),
+        "splitmod.zip",
+        zip::CompressionMethod::Stored,
+        &[("SplitHero/config.ini", b"[TextureOverride]\n")],
+    );
+    let bytes = fs::read(&full).unwrap();
+    let mid = bytes.len() / 2;
+    let p1 = dir.path().join("splitmod.zip.001");
+    let p2 = dir.path().join("splitmod.zip.002");
+    fs::write(&p1, &bytes[..mid]).unwrap();
+    fs::write(&p2, &bytes[mid..]).unwrap();
+    fs::remove_file(&full).unwrap();
+
+    let staging = dir.path().join("split-out");
+    let staged = extract_archive_to_staging(&p1, &staging).unwrap();
+    assert_eq!(staged.files_extracted, 1);
+    assert!(staging.join("SplitHero/config.ini").is_file());
 }
 
 #[test]
@@ -298,7 +349,7 @@ fn chunk_budget_observes_cancellation_between_chunks() {
 }
 
 #[test]
-fn analysis_enforces_configurable_limits_and_cancellation() {
+fn staging_enforces_configurable_limits_and_cancellation() {
     let dir = TempDir::new().unwrap();
     let compressible = vec![0_u8; 16 * 1024];
     let archive = create_zip(
@@ -311,7 +362,7 @@ fn analysis_enforces_configurable_limits_and_cancellation() {
         ],
     );
 
-    for (limits, expected) in [
+    for (index, (limits, expected)) in [
         (
             ArchiveLimits {
                 max_entries: 1,
@@ -340,17 +391,29 @@ fn analysis_enforces_configurable_limits_and_cancellation() {
             },
             "compression-ratio",
         ),
-    ] {
-        let error =
-            super::analyze::analyze_archive_with_limits(&archive, limits, None).unwrap_err();
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let error = extract_archive_to_staging_with_limits(
+            &archive,
+            &dir.path().join(format!("out-{index}")),
+            StagingExtractOptions::default(),
+            limits,
+        )
+        .unwrap_err();
         assert_limit(error, expected);
     }
 
     let cancel_token = Arc::new(AtomicBool::new(true));
-    let error = super::analyze::analyze_archive_with_limits(
+    let error = extract_archive_to_staging_with_limits(
         &archive,
+        &dir.path().join("out-cancel"),
+        StagingExtractOptions {
+            cancel_token: Some(cancel_token),
+            ..Default::default()
+        },
         ArchiveLimits::default(),
-        Some(cancel_token),
     )
     .unwrap_err();
     assert!(matches!(error, AppError::Cancelled));
@@ -398,4 +461,51 @@ fn nested_extraction_uses_one_entry_and_byte_budget() {
     )
     .unwrap_err();
     assert_limit(byte_error, "total-bytes");
+}
+
+#[test]
+fn nested_archive_rejects_unsafe_destination_stem() {
+    let dir = TempDir::new().unwrap();
+    let inner = create_zip(
+        dir.path(),
+        "inner.zip",
+        zip::CompressionMethod::Stored,
+        &[("NestedMod/config.ini", b"[TextureOverride]\n")],
+    );
+    let inner_bytes = fs::read(inner).unwrap();
+    for bad_name in ["Mod .zip", ".hidden.zip"] {
+        let outer = create_zip(
+            dir.path(),
+            "bad-nested.zip",
+            zip::CompressionMethod::Stored,
+            &[(bad_name, &inner_bytes)],
+        );
+        let err =
+            extract_archive_to_staging(&outer, &dir.path().join("bad-nested-out")).unwrap_err();
+        assert_security(err);
+    }
+}
+
+#[test]
+fn normalize_entry_mode_fills_missing_type_bits_for_non_zip_while_preserving_links() {
+    use super::extractors::normalize_entry_mode;
+    use super::security::{validate_entry_type, EntryKind};
+
+    let file_mode = normalize_entry_mode(0o644, false);
+    assert_eq!(file_mode, 0o100644);
+    assert!(matches!(
+        validate_entry_type(file_mode, 1),
+        Ok(EntryKind::File)
+    ));
+
+    let dir_mode = normalize_entry_mode(0, true);
+    assert_eq!(dir_mode, 0o040755);
+    assert!(matches!(
+        validate_entry_type(dir_mode, 1),
+        Ok(EntryKind::Directory)
+    ));
+
+    let symlink_mode = normalize_entry_mode(0o120777, false);
+    assert_eq!(symlink_mode, 0o120777);
+    assert_security(validate_entry_type(symlink_mode, 1).unwrap_err());
 }

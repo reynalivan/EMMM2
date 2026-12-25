@@ -112,52 +112,56 @@ export default function FolderGridBanners({
 
       {/* ── Flat Mod Root Banner (ONLY when disabled) ─────────────────────── */}
       {isFlatModRoot && !selfIsEnabled && (
-        <div className="mb-4 bg-base-200 border border-base-content/10 rounded-xl p-6 flex flex-col md:flex-row items-start md:items-center gap-4 mx-4 shadow-sm relative overflow-hidden">
-          {/* Decorative left accent */}
-          <div className="absolute left-0 top-0 bottom-0 w-1 bg-base-content/20" />
-
-          <div className="flex-1 pl-2">
-            <h3 className="text-lg font-bold flex items-center gap-2">
-              <FolderOpen className="text-base-content/40" size={20} />
-              {t('banners.flat_mod_title')}
-            </h3>
-            <p className="text-sm text-base-content/60 mt-1 max-w-2xl">
-              {t('banners.flat_mod_desc')}
-            </p>
+        <div className="mb-3 flex flex-col gap-2.5 rounded-lg border border-base-content/10 bg-base-200/80 px-3 py-2.5 md:flex-row md:items-center md:justify-between">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <FolderOpen className="shrink-0 text-base-content/50" size={16} aria-hidden="true" />
+              <h3 className="truncate text-xs font-semibold text-base-content">
+                {t('banners.flat_mod_title')}
+              </h3>
+            </div>
+            <p className="mt-0.5 text-xs text-base-content/65">{t('banners.flat_mod_desc')}</p>
             {selfReasons.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {selfReasons.map((reason, i) => (
-                  <span
-                    key={i}
-                    className="text-[10px] font-mono bg-base-300 px-2 py-0.5 rounded text-base-content/50 border border-base-content/5"
-                  >
-                    {reason}
-                  </span>
-                ))}
-              </div>
+              <details className="mt-1.5">
+                <summary className="cursor-pointer select-none text-[11px] text-base-content/55 hover:text-base-content/80">
+                  {t('banners.technical_details')}
+                </summary>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {selfReasons.map((reason, i) => (
+                    <span
+                      key={i}
+                      className="rounded border border-base-content/5 bg-base-300 px-2 py-0.5 font-mono text-[10px] text-base-content/60"
+                    >
+                      {reason}
+                    </span>
+                  ))}
+                </div>
+              </details>
             )}
           </div>
 
-          <div className="flex items-center gap-2 mt-4 md:mt-0 whitespace-nowrap">
+          <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
             <button
-              className="btn btn-sm btn-success"
+              className="btn btn-xs btn-success"
               disabled={mutationsDisabled}
               onClick={() => handleToggleSelf(true)}
             >
               {t('banners.enable_mod')}
             </button>
-            <button
-              className="btn btn-sm btn-outline btn-ghost"
-              onClick={() => {
-                if (isMobile) {
-                  setMobilePane('details');
-                } else if (!isPreviewOpen) {
-                  togglePreview();
-                }
-              }}
-            >
-              {t('banners.view_details')}
-            </button>
+            {(isMobile || !isPreviewOpen) && (
+              <button
+                className="btn btn-xs btn-ghost border border-base-content/15"
+                onClick={() => {
+                  if (isMobile) {
+                    setMobilePane('details');
+                  } else if (!isPreviewOpen) {
+                    togglePreview();
+                  }
+                }}
+              >
+                {t('banners.view_details')}
+              </button>
+            )}
           </div>
         </div>
       )}

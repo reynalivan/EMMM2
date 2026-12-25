@@ -1,7 +1,7 @@
 //! Logical-path normalization used to tell a runtime toggle (DISABLED prefix)
 //! apart from a real move/rename before rewriting collection references.
 
-use crate::modules::workspace::domain::normalizer::normalize_display_name;
+use crate::modules::workspace::api::domain::normalizer::normalize_display_name;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CollectionPathTransitionKind {

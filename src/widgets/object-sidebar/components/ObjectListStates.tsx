@@ -16,6 +16,7 @@ interface StatesProps {
   isEmpty: boolean;
   sidebarSearchQuery: string;
   activeFilters: Record<string, string[]>;
+  hasExtraFilters?: boolean;
   onClearFilters: () => void;
   onClearSearch: () => void;
   onCreateNew: () => void;
@@ -30,6 +31,7 @@ export default function ObjectListStates({
   isEmpty,
   sidebarSearchQuery,
   activeFilters,
+  hasExtraFilters = false,
   onClearFilters,
   onClearSearch,
   onCreateNew,
@@ -46,7 +48,8 @@ export default function ObjectListStates({
       return null;
     }
 
-    const hasActiveFilters = Object.values(activeFilters).some((v) => v.length > 0);
+    const hasActiveFilters =
+      hasExtraFilters || Object.values(activeFilters).some((v) => v.length > 0);
     const message = sidebarSearchQuery
       ? t('states.no_search_results')
       : hasActiveFilters

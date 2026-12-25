@@ -111,6 +111,31 @@ fn save_ini_skips_backup_and_replacement_for_a_noop_line_update() {
     );
 }
 
+#[test]
+fn backup_path_helpers_preserve_existing_suffix_conventions() {
+    let ini = Path::new("dir/mod.ini");
+    assert_eq!(
+        backup_path_with_suffix(ini, ".bak"),
+        PathBuf::from("dir/mod.ini.bak")
+    );
+    assert_eq!(
+        emmm_backup_path_for(ini),
+        PathBuf::from("dir/mod.ini.emmm-backup")
+    );
+
+    let no_ext = Path::new("dir/readme");
+    assert_eq!(
+        emmm_backup_path_for(no_ext),
+        PathBuf::from("dir/readme.ini.emmm-backup")
+    );
+
+    let dds = Path::new("dir/a.b.dds");
+    assert_eq!(
+        backup_path_with_suffix(dds, ".bak"),
+        PathBuf::from("dir/a.b.dds.bak")
+    );
+}
+
 // Covers: NC-6.3-01
 #[test]
 fn test_save_ini_rejects_raw_fallback_document() {
@@ -266,6 +291,31 @@ fn save_rejects_unrepresentable_shift_jis_edit() {
 }
 
 #[test]
+fn save_preserves_windows_1252_smart_quotes() {
+    let tmp = TempDir::new().unwrap();
+    let ini_path = tmp.path().join("win1252.ini");
+    let mut raw = b"; ".to_vec();
+    raw.extend_from_slice(&[0x93]);
+    raw.extend_from_slice(b"toggle");
+    raw.extend_from_slice(&[0x94]);
+    raw.extend_from_slice(b"\r\n[Constants]\r\nglobal $mode = 0\r\n");
+    fs::write(&ini_path, raw).unwrap();
+
+    let document = read_ini_document(&ini_path).unwrap();
+    assert_eq!(document.encoding, IniEncoding::Windows1252);
+    save_ini_with_updates(
+        &document,
+        &document.source_hash,
+        &[(2, "global $mode = 1".to_string())],
+    )
+    .unwrap();
+
+    let saved = fs::read(&ini_path).unwrap();
+    assert!(saved.contains(&0x93) && saved.contains(&0x94));
+    assert!(saved.windows(16).any(|w| w == b"global $mode = 1"));
+}
+
+#[test]
 fn failed_commit_restores_recovery_file() {
     let tmp = TempDir::new().unwrap();
     let target = tmp.path().join("config.ini");
@@ -418,4 +468,37 @@ fn backup_read_failure_restores_the_live_ini() {
     assert_eq!(fs::read_to_string(&target).unwrap(), "original");
     assert!(!backup.exists());
     assert!(!temp.exists());
+}
+
+#[test]
+fn list_and_restore_ini_backups_preserves_rotation_and_diff_summary() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("mod.ini");
+    fs::write(&path, "[Constants]\n$value = 1\n").unwrap();
+
+    for next in ["$value = 2", "$value = 3", "$value = 4"] {
+        let doc = read_ini_document(&path).unwrap();
+        save_ini_with_updates(&doc, &doc.source_hash, &[(1, next.to_string())]).unwrap();
+    }
+
+    let backups = list_ini_backups_for_file(&path).unwrap();
+    assert_eq!(backups.len(), 3);
+    assert_eq!(backups[0].backup_name, "mod.ini.bak");
+    assert_eq!(backups[0].generation, 0);
+    assert!(backups[0].diff_preview.contains("- $value = 4"));
+    assert!(backups[0].diff_preview.contains("+ $value = 3"));
+    assert_eq!(backups[2].backup_name, "mod.ini.bak.2");
+    assert_eq!(backups[2].generation, 2);
+    assert!(backups[2].diff_preview.contains("+ $value = 1"));
+
+    restore_ini_backup_file(&path, 2, None).unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "[Constants]\n$value = 1\n"
+    );
+    // Pre-restore live content ($value = 4) was rotated into .bak rather than discarded.
+    assert_eq!(
+        fs::read_to_string(backup_path_for(&path).unwrap()).unwrap(),
+        "[Constants]\n$value = 4\n"
+    );
 }

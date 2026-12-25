@@ -1,6 +1,6 @@
 use super::collection_apply_changed_disk;
 use crate::modules::collections::domain::collection::ApplyResult;
-use crate::modules::reconciliation::application::disk_reconcile::types::{
+use crate::modules::reconciliation::api::disk_reconcile::types::{
     FolderNameConflictCandidate, FolderNameConflictGroup,
 };
 
@@ -14,7 +14,7 @@ fn object_only_collection_rename_requires_terminal_disk_authority() {
         partial_apply: false,
         skipped_missing_paths: Vec::new(),
         runtime_path_rewrites: vec![
-            crate::modules::workspace::domain::workspace::WorkspacePathRewrite {
+            crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite {
                 old_path: "DISABLED Object".to_string(),
                 new_path: "Object".to_string(),
             },
@@ -44,12 +44,20 @@ fn normal_apply_command_has_no_fallible_reconcile_after_service_commit() {
     let durable_apply = apply_command
         .find("apply_collection_durable")
         .expect("durable collection apply");
-    let runtime_queue = apply_command
-        .find("enqueue_runtime_sync_for_rewrites")
-        .expect("async runtime queue");
+    let finalize_call = apply_command
+        .find("finalize_collection_disk_apply(")
+        .expect("finalize helper call");
     assert!(
-        durable_apply < runtime_queue,
+        durable_apply < finalize_call,
         "runtime work must be queued only after the durable apply returns"
+    );
+    let finalize_start = source
+        .find("async fn finalize_collection_disk_apply(")
+        .expect("finalize helper definition");
+    let finalize_body = &source[finalize_start..];
+    assert!(
+        finalize_body.contains("enqueue_runtime_sync_for_rewrites"),
+        "finalize helper must queue async runtime sync"
     );
 }
 
@@ -99,7 +107,6 @@ fn current_runtime_snapshot_commands_share_projection_barrier() {
     let source = command_sources();
     for command in [
         "pub async fn create_collection(",
-        "pub async fn save_current_runtime_as_collection(",
         "pub async fn replace_collection_with_current_state(",
         "pub async fn save_collection_changes(",
     ] {
@@ -149,6 +156,12 @@ fn immutable_collection_admission_precedes_projection_and_storage_waits() {
                 .find("ensure_current_runtime_snapshot_preflight")
                 .unwrap()
     );
+    let lease_helper_start = source
+        .find("async fn acquire_apply_mutation_lease(")
+        .unwrap();
+    let lease_helper = &source[lease_helper_start..];
+    assert!(lease_helper.contains("acquire_nested_mutation_lease"));
+
     for command in [
         "pub async fn apply_collection(",
         "pub async fn restore_last_changes(",
@@ -162,9 +175,7 @@ fn immutable_collection_admission_precedes_projection_and_storage_waits() {
         let command_source = &remainder[..end];
         assert!(
             command_source.find("admit_immutable_mutation").unwrap()
-                < command_source
-                    .find("acquire_nested_mutation_lease")
-                    .unwrap()
+                < command_source.find("acquire_apply_mutation_lease").unwrap()
         );
     }
 }

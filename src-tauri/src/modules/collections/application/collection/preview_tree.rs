@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::modules::collections::domain::collection::{CollectionMod, CollectionObject};
-use crate::modules::workspace::domain::classifier::{classify_folder, NodeType};
+use crate::modules::workspace::api::domain::classifier::{classify_folder, NodeType};
 use crate::shared::path_key::{canonical_name_key, resolve_collection_path};
 
 #[derive(Debug, Clone)]

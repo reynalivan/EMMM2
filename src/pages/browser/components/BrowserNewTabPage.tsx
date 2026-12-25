@@ -1,4 +1,4 @@
-import { Bookmark, Library, Pencil, Search } from 'lucide-react';
+import { Bookmark, Home, Library, Pencil, Search } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import VirtualList from '@/shared/ui/components/ui/VirtualList';
@@ -6,6 +6,7 @@ import type { BrowserBookmark } from '@/shared/api/tauri/bindings';
 
 interface BrowserNewTabPageProps {
   bookmarks: BrowserBookmark[];
+  homepageUrl?: string | null;
   onNavigate: (url: string) => void;
   onSearchGoogle: (query: string) => void;
   onEditBookmark: (bookmark: BrowserBookmark) => void;
@@ -16,6 +17,7 @@ const getBookmarkKey = (bookmark: BrowserBookmark) => bookmark.id;
 
 export function BrowserNewTabPage({
   bookmarks,
+  homepageUrl,
   onNavigate,
   onSearchGoogle,
   onEditBookmark,
@@ -37,8 +39,19 @@ export function BrowserNewTabPage({
       className="absolute inset-0 flex min-h-0 flex-col overflow-hidden bg-base-100 px-5 py-8 sm:px-8"
     >
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
-        <div>
+        <div className="flex items-center justify-between gap-3">
           <h2 className="text-lg font-semibold">{t('new_tab.title')}</h2>
+          {homepageUrl && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm gap-2"
+              title={homepageUrl}
+              onClick={() => onNavigate(homepageUrl)}
+            >
+              <Home size={15} />
+              {t('new_tab.open_homepage')}
+            </button>
+          )}
         </div>
 
         <form className="flex gap-2" onSubmit={handleSearch}>

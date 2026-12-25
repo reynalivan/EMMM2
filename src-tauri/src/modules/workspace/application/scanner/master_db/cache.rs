@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use crate::modules::matching::application::deep_matcher;
+use crate::modules::matching::api::deep_matcher;
 
 static ALIAS_SOURCE_REVISION: AtomicU64 = AtomicU64::new(0);
 
@@ -18,14 +18,31 @@ fn alias_source_revision() -> u64 {
     ALIAS_SOURCE_REVISION.load(Ordering::Acquire)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackIdentity {
+    pub id: String,
+    pub version: String,
+}
+
+#[derive(Clone)]
+struct CachedMasterDb {
+    alias_revision: u64,
+    pack_identity: Option<PackIdentity>,
+    db: Arc<deep_matcher::MasterDb>,
+    canonical_db: Arc<deep_matcher::MasterDb>,
+}
+
 /// Parsed MasterDB per game type, so a 5 MB JSON is read and parsed once.
 #[derive(Default)]
-pub struct MasterDbCache(tokio::sync::RwLock<CacheState>);
+pub struct MasterDbCache {
+    state: tokio::sync::RwLock<CacheState>,
+    load_lock: tokio::sync::Mutex<()>,
+}
 
 #[derive(Default)]
 struct CacheState {
     generation: u64,
-    entries: HashMap<String, (u64, Arc<deep_matcher::MasterDb>)>,
+    entries: HashMap<String, CachedMasterDb>,
 }
 
 impl MasterDbCache {
@@ -40,11 +57,12 @@ impl MasterDbCache {
     }
 
     async fn clear(&self) {
-        let mut state = self.0.write().await;
+        let mut state = self.state.write().await;
         state.generation = state.generation.wrapping_add(1);
         state.entries.clear();
     }
 
+    #[cfg(test)]
     async fn get_or_load<F, Fut>(
         &self,
         canonical: &str,
@@ -55,39 +73,108 @@ impl MasterDbCache {
         F: Fn() -> Fut,
         Fut: std::future::Future<Output = Result<deep_matcher::MasterDb, ScannerError>>,
     {
+        self.get_or_load_with_pack_info(canonical, source_revision, || async {
+            let db = load().await?;
+            Ok((db, deep_matcher::MasterDb::new(Vec::new()), None))
+        })
+        .await
+        .map(|(db, _, _)| db)
+    }
+
+    async fn get_or_load_with_pack_info<F, Fut>(
+        &self,
+        canonical: &str,
+        source_revision: impl Fn() -> u64,
+        load: F,
+    ) -> Result<
+        (
+            Arc<deep_matcher::MasterDb>,
+            Arc<deep_matcher::MasterDb>,
+            Option<PackIdentity>,
+        ),
+        ScannerError,
+    >
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<
+            Output = Result<
+                (
+                    deep_matcher::MasterDb,
+                    deep_matcher::MasterDb,
+                    Option<PackIdentity>,
+                ),
+                ScannerError,
+            >,
+        >,
+    {
         loop {
             let alias_revision = source_revision();
-            let generation = {
-                let state = self.0.read().await;
+            {
+                let state = self.state.read().await;
                 if source_revision() != alias_revision {
                     continue;
                 }
-                if let Some((_, hit)) = state
+                if let Some(hit) = state
                     .entries
                     .get(canonical)
-                    .filter(|(revision, _)| *revision == alias_revision)
+                    .filter(|cached| cached.alias_revision == alias_revision)
                 {
-                    return Ok(Arc::clone(hit));
+                    return Ok((
+                        Arc::clone(&hit.db),
+                        Arc::clone(&hit.canonical_db),
+                        hit.pack_identity.clone(),
+                    ));
+                }
+            }
+            let _single_flight = self.load_lock.lock().await;
+            let alias_revision = source_revision();
+            let generation = {
+                let state = self.state.read().await;
+                if source_revision() != alias_revision {
+                    continue;
+                }
+                if let Some(hit) = state
+                    .entries
+                    .get(canonical)
+                    .filter(|cached| cached.alias_revision == alias_revision)
+                {
+                    return Ok((
+                        Arc::clone(&hit.db),
+                        Arc::clone(&hit.canonical_db),
+                        hit.pack_identity.clone(),
+                    ));
                 }
                 state.generation
             };
             let loaded = load().await;
-            let mut state = self.0.write().await;
+            let mut state = self.state.write().await;
             // Loading awaits SQLite. Do not publish a read from before an invalidation.
             if state.generation != generation || source_revision() != alias_revision {
                 continue;
             }
-            let parsed = Arc::new(loaded?);
-            let (_, hit) = state
+            let (db, canonical_db, pack_identity) = loaded?;
+            let parsed = Arc::new(db);
+            let parsed_canonical = Arc::new(canonical_db);
+            let entry = CachedMasterDb {
+                alias_revision,
+                pack_identity,
+                db: Arc::clone(&parsed),
+                canonical_db: Arc::clone(&parsed_canonical),
+            };
+            let hit = state
                 .entries
                 .entry(canonical.to_string())
                 .and_modify(|cached| {
-                    if cached.0 != alias_revision {
-                        *cached = (alias_revision, Arc::clone(&parsed));
+                    if cached.alias_revision != alias_revision {
+                        *cached = entry.clone();
                     }
                 })
-                .or_insert((alias_revision, parsed));
-            return Ok(Arc::clone(hit));
+                .or_insert(entry);
+            return Ok((
+                Arc::clone(&hit.db),
+                Arc::clone(&hit.canonical_db),
+                hit.pack_identity.clone(),
+            ));
         }
     }
 }
@@ -101,23 +188,80 @@ pub async fn get_cached(
     app: &tauri::AppHandle,
     game_type: i32,
 ) -> Result<Arc<deep_matcher::MasterDb>, ScannerError> {
+    get_cached_with_pack_info(app, game_type)
+        .await
+        .map(|(db, _)| db)
+}
+
+/// Loads the cached MasterDB paired atomically with the catalog pack identity
+/// read under the `CatalogUpdateState` read lock.
+pub async fn get_cached_with_pack_info(
+    app: &tauri::AppHandle,
+    game_type: i32,
+) -> Result<(Arc<deep_matcher::MasterDb>, Option<PackIdentity>), ScannerError> {
+    get_cached_with_pack_and_canonical(app, game_type)
+        .await
+        .map(|(db, _, pack_identity)| (db, pack_identity))
+}
+
+pub async fn get_cached_canonical(
+    app: &tauri::AppHandle,
+    game_type: i32,
+) -> Result<Arc<deep_matcher::MasterDb>, ScannerError> {
+    get_cached_with_pack_and_canonical(app, game_type)
+        .await
+        .map(|(_, canonical_db, _)| canonical_db)
+}
+
+pub async fn get_cached_with_pack_and_canonical(
+    app: &tauri::AppHandle,
+    game_type: i32,
+) -> Result<
+    (
+        Arc<deep_matcher::MasterDb>,
+        Arc<deep_matcher::MasterDb>,
+        Option<PackIdentity>,
+    ),
+    ScannerError,
+> {
     use tauri::Manager;
 
-    let canonical =
-        crate::modules::games::application::game::schema_loader::normalize_game_type(game_type);
+    let canonical = crate::modules::games::api::game::schema_loader::normalize_game_type(game_type);
     let cache = app.state::<MasterDbCache>();
 
     let app_data_dir = app.path().app_data_dir().map_err(|error| {
         ScannerError::Io(format!("failed to resolve app data directory: {error}"))
     })?;
     cache
-        .get_or_load(&canonical, alias_source_revision, || async {
-            let mut entries = super::load_master_db_entries(&app_data_dir, game_type)?;
-            attach_user_aliases(
-                &mut entries,
-                &load_user_aliases(&app.state::<sqlx::SqlitePool>(), game_type).await,
-            );
-            Ok(deep_matcher::MasterDb::new(entries))
+        .get_or_load_with_pack_info(&canonical, alias_source_revision, || async {
+            let dir = app_data_dir.clone();
+            let update_lock = app.try_state::<super::CatalogUpdateState>();
+            let _read_guard = match &update_lock {
+                Some(state) => Some(state.0.read().await),
+                None => None,
+            };
+            let (pack_identity, mut entries) = tokio::task::spawn_blocking(move || {
+                super::load_master_db_entries_with_pack_info(&dir, game_type)
+            })
+            .await
+            .map_err(|error| ScannerError::Io(format!("MasterDB load worker failed: {error}")))??;
+            drop(_read_guard);
+            let aliases = load_user_aliases(&app.state::<sqlx::SqlitePool>(), game_type).await;
+            let (db, canonical_db) = tokio::task::spawn_blocking(move || {
+                attach_user_aliases(&mut entries, &aliases);
+                let canonical_entries = entries
+                    .iter()
+                    .filter(|entry| entry.entry_kind == deep_matcher::EntryKind::Canonical)
+                    .cloned()
+                    .collect();
+                (
+                    deep_matcher::MasterDb::new(entries),
+                    deep_matcher::MasterDb::new(canonical_entries),
+                )
+            })
+            .await
+            .map_err(|error| ScannerError::Io(format!("MasterDB index worker failed: {error}")))?;
+            Ok((db, canonical_db, pack_identity))
         })
         .await
 }
@@ -131,17 +275,16 @@ async fn load_user_aliases(
     pool: &sqlx::SqlitePool,
     game_type: i32,
 ) -> HashMap<String, Vec<String>> {
-    let blobs = match crate::modules::catalog::adapters::sqlite::object::get_user_alias_blobs(
-        pool, game_type,
-    )
-    .await
-    {
-        Ok(rows) => rows,
-        Err(error) => {
-            log::warn!("user aliases unavailable, matching with bundled aliases only: {error}");
-            return HashMap::new();
-        }
-    };
+    let blobs =
+        match crate::modules::catalog::api::sqlite::object::get_user_alias_blobs(pool, game_type)
+            .await
+        {
+            Ok(rows) => rows,
+            Err(error) => {
+                log::warn!("user aliases unavailable, matching with bundled aliases only: {error}");
+                return HashMap::new();
+            }
+        };
 
     let mut grouped: HashMap<String, Vec<String>> = HashMap::new();
     for (entry_key, json) in blobs {

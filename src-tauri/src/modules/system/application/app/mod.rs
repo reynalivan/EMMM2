@@ -1,4 +1,6 @@
 pub mod app_service;
+pub mod cli_args;
+pub mod deep_link;
 mod keyviewer_publication;
 pub mod log_service;
 pub mod maintenance_service;
@@ -10,3 +12,4 @@ pub mod runtime_effects;
 mod tests;
 
 pub mod bootstrap;
+pub mod window_state;

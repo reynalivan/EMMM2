@@ -2,8 +2,9 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::modules::automation::application::keyviewer::{generator, models::KeyViewerPanel};
-use crate::modules::games::domain::models::GameType;
+use crate::modules::automation::api::hotkeys::{KeyViewerConfig, KeyViewerRenderMode};
+use crate::modules::automation::api::keyviewer::{generator, models::KeyViewerPanel};
+use crate::modules::games::api::domain::models::GameType;
 use crate::shared::errors::AppError;
 
 pub(super) const KEYVIEWER_MANIFEST_FILE: &str = "manifest.json";
@@ -35,22 +36,136 @@ pub(super) fn entrypoint_uses_generation(content: &[u8], generation_id: &str) ->
 pub(super) struct ExpectedKeyViewerResources<'a> {
     pub(super) panels: &'a [KeyViewerPanel],
     pub(super) toggle_key: &'a str,
-    pub(super) keyviewer_enabled: bool,
+    pub(super) keyviewer: KeyViewerConfig,
     pub(super) status_text: Option<String>,
     pub(super) game_type: GameType,
     pub(super) text_namespace: Option<&'a str>,
 }
 
 impl ExpectedKeyViewerResources<'_> {
+    pub(super) fn panel_pages(&self) -> Vec<Vec<String>> {
+        if !self.keyviewer.enabled {
+            return Vec::new();
+        }
+        let text_options = generator::KeybindTextOptions {
+            compact: self.keyviewer.compact_text,
+            skip_keyless: true,
+            show_cycle_summary: self.keyviewer.show_cycle_summary,
+        };
+        self.panels
+            .iter()
+            .map(|panel| {
+                generator::generate_keybind_pages_with_config(
+                    &panel.match_result.object_name,
+                    &panel.sources,
+                    self.toggle_key,
+                    &self.keyviewer.page_prev_key,
+                    &self.keyviewer.page_next_key,
+                    text_options,
+                )
+            })
+            .collect()
+    }
+
+    pub(super) fn card_pages(&self) -> Vec<Vec<generator::KeyViewerCardPage>> {
+        if !self.keyviewer.enabled {
+            return Vec::new();
+        }
+        let text_options = generator::KeybindTextOptions {
+            compact: self.keyviewer.compact_text,
+            skip_keyless: true,
+            show_cycle_summary: self.keyviewer.show_cycle_summary,
+        };
+        self.panels
+            .iter()
+            .map(|panel| {
+                generator::build_keyviewer_card_pages(
+                    &panel.match_result.object_name,
+                    &panel.sources,
+                    self.toggle_key,
+                    &self.keyviewer.page_prev_key,
+                    &self.keyviewer.page_next_key,
+                    text_options,
+                )
+            })
+            .collect()
+    }
+
+    pub(super) fn render_card_dds_pages(&self) -> Result<Vec<Vec<Vec<u8>>>, AppError> {
+        use rayon::prelude::*;
+        let theme = self.keyviewer.overlay_theme;
+        let opacity = self.keyviewer.overlay_bg_opacity_pct;
+        let scale = self.keyviewer.overlay_scale_pct;
+        let all_pages = self.card_pages();
+        all_pages
+            .into_par_iter()
+            .map(|pages| {
+                pages
+                    .iter()
+                    .map(|page| {
+                        let rgba = generator::render_card_to_rgba(page, theme, opacity, scale)?;
+                        generator::encode_card_dds(&rgba)
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .collect()
+    }
+
     pub(super) fn entrypoint_text(&self, generation_id: &str) -> Result<String, AppError> {
-        generator::generate_keyviewer_ini_for_namespace_with_options(
+        let is_card_mode =
+            self.keyviewer.enabled && self.keyviewer.render_mode == KeyViewerRenderMode::CardImage;
+        let (page_counts, card_sizes): (Vec<usize>, Vec<Vec<(u32, u32)>>) = if is_card_mode {
+            let cards = self.card_pages();
+            let counts = cards.iter().map(|pages| pages.len()).collect();
+            let sizes = cards
+                .iter()
+                .map(|pages| {
+                    pages
+                        .iter()
+                        .map(|page| {
+                            generator::compute_card_dimensions(
+                                page,
+                                self.keyviewer.overlay_scale_pct,
+                            )
+                        })
+                        .collect()
+                })
+                .collect();
+            (counts, sizes)
+        } else {
+            let counts = self
+                .panel_pages()
+                .into_iter()
+                .map(|pages| pages.len())
+                .collect();
+            (counts, Vec::new())
+        };
+        generator::generate_keyviewer_ini_for_namespace_with_layout_pages_keys_and_cards(
             self.panels,
             self.toggle_key,
+            &self.keyviewer.page_prev_key,
+            &self.keyviewer.page_next_key,
             self.game_type,
             self.text_namespace,
             &format!("{KEYVIEWER_RESOURCE_ROOT}/{generation_id}"),
-            self.keyviewer_enabled,
+            self.keyviewer.enabled,
             self.status_text.is_some(),
+            generator::KeyViewerLayoutOptions {
+                overlay_position: self.keyviewer.overlay_position,
+                overlay_scale_pct: self.keyviewer.overlay_scale_pct,
+                overlay_aspect_ratio: self.keyviewer.overlay_aspect_ratio,
+                overlay_width_pct: self.keyviewer.overlay_width_pct,
+                overlay_offset_x_pct: self.keyviewer.overlay_offset_x_pct,
+                overlay_offset_y_pct: self.keyviewer.overlay_offset_y_pct,
+                overlay_bg_opacity_pct: self.keyviewer.overlay_bg_opacity_pct,
+                overlay_theme: self.keyviewer.overlay_theme,
+                render_mode: self.keyviewer.render_mode,
+                active_guard_enabled: self.keyviewer.active_guard_enabled,
+                reset_active_on_present: self.keyviewer.reset_active_on_present,
+                ingame_drag_enabled: self.keyviewer.ingame_drag_enabled,
+            },
+            &page_counts,
+            &card_sizes,
         )
     }
 }
@@ -62,18 +177,40 @@ pub(super) fn generation_resources_match(
     if !generation.is_dir() {
         return false;
     }
-    if resources.keyviewer_enabled {
-        for (index, panel) in resources.panels.iter().enumerate() {
-            let expected = generator::generate_keybind_text(
-                &panel.match_result.object_name,
-                &panel.sources,
-                resources.toggle_key,
-            );
-            let path = generation
-                .join("keybinds/active")
-                .join(generator::keybind_file_name(index));
-            if !std::fs::read(path).is_ok_and(|bytes| bytes == expected.as_bytes()) {
+    if resources.keyviewer.enabled {
+        if resources.keyviewer.render_mode == KeyViewerRenderMode::CardImage {
+            let shader_path = generation.join(generator::KEYVIEWER_CARD_SHADER_REL_PATH);
+            if !std::fs::read(&shader_path)
+                .is_ok_and(|bytes| bytes == generator::KEYVIEWER_CARD_HLSL.as_bytes())
+            {
                 return false;
+            }
+            let card_pages = resources.card_pages();
+            let scale_pct = resources.keyviewer.overlay_scale_pct;
+            for (index, pages) in card_pages.iter().enumerate() {
+                for (page_index, page) in pages.iter().enumerate() {
+                    let expected_size = generator::compute_card_dimensions(page, scale_pct);
+                    let path = generation
+                        .join("keybinds/active")
+                        .join(generator::keybind_card_file_name(index, page_index));
+                    if !std::fs::read(path)
+                        .is_ok_and(|bytes| generator::validate_dds_bytes(&bytes, expected_size))
+                    {
+                        return false;
+                    }
+                }
+            }
+        } else {
+            let panel_pages = resources.panel_pages();
+            for (index, pages) in panel_pages.iter().enumerate() {
+                for (page_index, expected) in pages.iter().enumerate() {
+                    let path = generation
+                        .join("keybinds/active")
+                        .join(generator::keybind_page_file_name(index, page_index));
+                    if !std::fs::read(path).is_ok_and(|bytes| bytes == expected.as_bytes()) {
+                        return false;
+                    }
+                }
             }
         }
     }
@@ -184,7 +321,7 @@ mod tests {
         let resources = ExpectedKeyViewerResources {
             panels: &[],
             toggle_key: "F7",
-            keyviewer_enabled: true,
+            keyviewer: KeyViewerConfig::default(),
             status_text: None,
             game_type: GameType::Gimi,
             text_namespace: None,

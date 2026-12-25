@@ -9,6 +9,8 @@ export interface ObjectListSlice {
   objectMetaFilters: Record<string, string[]>;
   objectSortBy: 'name' | 'date' | 'rarity';
   objectStatusFilter: 'all' | 'enabled' | 'disabled';
+  objectHasUpdatesOnly: boolean;
+  objectNoPreviewsOnly: boolean;
 
   setSelectedObjectType: (type: string | null) => void;
   setSidebarSearch: (query: string) => void;
@@ -16,6 +18,8 @@ export interface ObjectListSlice {
   setObjectMetaFilters: (filters: Record<string, string[]>) => void;
   setObjectSortBy: (sortBy: 'name' | 'date' | 'rarity') => void;
   setObjectStatusFilter: (filter: 'all' | 'enabled' | 'disabled') => void;
+  setObjectHasUpdatesOnly: (hasUpdatesOnly: boolean) => void;
+  setObjectNoPreviewsOnly: (noPreviewsOnly: boolean) => void;
 }
 
 export const createObjectListSlice: AppSliceCreator<ObjectListSlice> = (set) => ({
@@ -25,6 +29,8 @@ export const createObjectListSlice: AppSliceCreator<ObjectListSlice> = (set) => 
   objectMetaFilters: {},
   objectSortBy: 'name',
   objectStatusFilter: 'all',
+  objectHasUpdatesOnly: false,
+  objectNoPreviewsOnly: false,
 
   setSelectedObjectType: (type) =>
     set((state) => (state.selectedObjectType === type ? state : { selectedObjectType: type })),
@@ -50,4 +56,16 @@ export const createObjectListSlice: AppSliceCreator<ObjectListSlice> = (set) => 
     set((state) => (state.objectSortBy === sortBy ? state : { objectSortBy: sortBy })),
   setObjectStatusFilter: (filter) =>
     set((state) => (state.objectStatusFilter === filter ? state : { objectStatusFilter: filter })),
+  setObjectHasUpdatesOnly: (hasUpdatesOnly) =>
+    set((state) =>
+      state.objectHasUpdatesOnly === hasUpdatesOnly
+        ? state
+        : { objectHasUpdatesOnly: hasUpdatesOnly },
+    ),
+  setObjectNoPreviewsOnly: (noPreviewsOnly) =>
+    set((state) =>
+      state.objectNoPreviewsOnly === noPreviewsOnly
+        ? state
+        : { objectNoPreviewsOnly: noPreviewsOnly },
+    ),
 });

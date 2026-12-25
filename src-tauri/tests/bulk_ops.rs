@@ -101,6 +101,7 @@ mod tests {
                 launch_mode: "standalone".into(),
                 xxmi_launcher_exe: None,
                 launch_args: None,
+                pre_launch_json: None,
             },
         )
         .await

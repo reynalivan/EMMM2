@@ -1,7 +1,11 @@
 import { Loader2 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import type { OnboardingIndexingSnapshotProgress } from '@/shared/api/tauri/bindings';
+import { usePrefersReducedMotion } from '../../../../shared/lib/hooks/usePrefersReducedMotion';
 import { formatElapsedDuration } from '../../utils/indexingProgress';
+import { WindowDragBar } from '@/shared/ui/window/WindowDragBar';
+import { EASE_OUT } from './welcomeModel';
 
 interface WelcomeIndexingProgressProps {
   isActivatingFirstGame: boolean;
@@ -35,10 +39,21 @@ export function WelcomeIndexingProgress({
   activeRoot,
 }: WelcomeIndexingProgressProps) {
   const { t } = useTranslation(['onboarding']);
+  const prefersReduced = usePrefersReducedMotion();
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-base-100 px-6 py-12">
-      <div className="w-full max-w-lg">
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-base-100 px-6 py-12">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-1/2 left-1/2 h-72 w-96 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary/10 blur-3xl"
+      />
+      <WindowDragBar />
+      <motion.div
+        initial={prefersReduced ? false : { opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.34, ease: EASE_OUT }}
+        className="relative z-10 w-full max-w-lg"
+      >
         {/* Header */}
         <div className="mb-6 flex items-center gap-3">
           {!isActivatingFirstGame && (
@@ -78,7 +93,7 @@ export function WelcomeIndexingProgress({
 
           {hasDeterminateProgress && progressPercent !== null ? (
             <div
-              className="relative h-2 w-full overflow-hidden rounded-sm bg-base-300"
+              className="relative h-2 w-full overflow-hidden rounded-full bg-base-300"
               role="progressbar"
               aria-label={progressLabel}
               aria-valuemin={0}
@@ -86,17 +101,19 @@ export function WelcomeIndexingProgress({
               aria-valuenow={completedUnits}
             >
               <div
-                className="absolute bottom-0 left-0 top-0 bg-primary transition-[width] duration-150 ease-out motion-reduce:transition-none"
+                className="relative h-full overflow-hidden rounded-full bg-primary transition-[width] duration-200 ease-out motion-reduce:transition-none"
                 style={{ width: `${progressPercent}%` }}
-              />
+              >
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-0 animate-pulse bg-gradient-to-r from-transparent via-primary-content/30 to-transparent motion-reduce:animate-none"
+                />
+              </div>
             </div>
           ) : null}
 
           <div className="flex items-center justify-between gap-3">
             <p className="text-sm text-base-content/70">{activityText}</p>
-            {!hasDeterminateProgress && (
-              <Loader2 className="size-4 shrink-0 animate-spin text-base-content/50 motion-reduce:animate-none" />
-            )}
           </div>
 
           <div className="space-y-2 border-t border-base-content/10 pt-4 text-left">
@@ -124,14 +141,14 @@ export function WelcomeIndexingProgress({
                 </p>
               </div>
             )}
-            {!hasDeterminateProgress && !isActivatingFirstGame && (
+            {!hasDeterminateProgress && !isActivatingFirstGame && !activityText && (
               <p className="text-sm text-base-content/70">
                 {t('onboarding:indexing.waiting_for_stage')}
               </p>
             )}
           </div>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 }

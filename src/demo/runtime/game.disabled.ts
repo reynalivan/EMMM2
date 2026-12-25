@@ -4,6 +4,6 @@ function unavailableInAppMode(): never {
   throw new Error('Demo fixtures are unavailable outside the development demo server.');
 }
 
-export const demoGameGateway = {
-  getSettings: async (): Promise<AppSettings> => unavailableInAppMode(),
-};
+export function getDemoSettings(): AppSettings {
+  return unavailableInAppMode();
+}

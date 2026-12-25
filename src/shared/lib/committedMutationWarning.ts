@@ -1,5 +1,7 @@
 import { toast } from '@/shared/ui/toast';
-import i18next from './i18n';
+import i18next from '@/shared/i18n/config';
+
+export const OPEN_RECONCILE_WARNINGS_EVENT = 'emmm:open-reconcile-warnings';
 
 type CommittedMutationResult = {
   sync_warning?: {

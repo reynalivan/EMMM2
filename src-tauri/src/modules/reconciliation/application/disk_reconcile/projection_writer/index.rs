@@ -5,8 +5,8 @@ use crate::shared::errors::AppError;
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::modules::catalog::adapters::sqlite::object::ReconcileObjectRow as DbObjectRow;
-use crate::modules::library::adapters::sqlite::mods::ReconcileModRow as DbModRow;
+use crate::modules::catalog::api::sqlite::object::ReconcileObjectRow as DbObjectRow;
+use crate::modules::library::api::sqlite::mods::ReconcileModRow as DbModRow;
 use crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::DiskProjection;
 
 use super::keys::runtime_logical_path_key;
@@ -15,20 +15,14 @@ async fn load_db_objects(
     conn: &mut sqlx::SqliteConnection,
     game_id: &str,
 ) -> Result<Vec<DbObjectRow>, AppError> {
-    Ok(
-        crate::modules::catalog::adapters::sqlite::object::get_rows_for_reconcile(conn, game_id)
-            .await?,
-    )
+    Ok(crate::modules::catalog::api::sqlite::object::get_rows_for_reconcile(conn, game_id).await?)
 }
 
 async fn load_db_mods(
     conn: &mut sqlx::SqliteConnection,
     game_id: &str,
 ) -> Result<Vec<DbModRow>, AppError> {
-    Ok(
-        crate::modules::library::adapters::sqlite::mods::get_rows_for_reconcile(conn, game_id)
-            .await?,
-    )
+    Ok(crate::modules::library::api::sqlite::mods::get_rows_for_reconcile(conn, game_id).await?)
 }
 
 async fn load_scoped_db_objects(
@@ -43,7 +37,7 @@ async fn load_scoped_db_objects(
         .filter_map(|entry| entry.filesystem_identity.clone())
         .collect::<Vec<_>>();
     Ok(
-        crate::modules::catalog::adapters::sqlite::object::get_rows_for_reconcile_scope(
+        crate::modules::catalog::api::sqlite::object::get_rows_for_reconcile_scope(
             conn,
             game_id,
             root_keys,
@@ -71,7 +65,7 @@ async fn load_scoped_db_mods(
         .map(|root| crate::shared::path_key::folder_path_key(root, Some(&mods_root)))
         .collect::<Vec<_>>();
     Ok(
-        crate::modules::library::adapters::sqlite::mods::get_rows_for_reconcile_scope(
+        crate::modules::library::api::sqlite::mods::get_rows_for_reconcile_scope(
             conn,
             game_id,
             &mod_root_path_keys,

@@ -8,19 +8,19 @@ import {
   forwardRef,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useAppStore } from '@/app/store';
 import {
+  Box,
   ChevronLeft,
   ChevronRight,
-  ClipboardPaste,
-  Box,
-  Eye,
-  EyeOff,
   ImageIcon,
   ImagePlus,
   Loader2,
   Maximize2,
 } from 'lucide-react';
-import { getFileUrl } from '../../../shared/lib/utils';
+import { getFileUrl, withImageRefreshKey } from '../../../shared/lib/utils';
+import { preloadWebGpuEngine } from '@/features/mod-3d-viewer/@x/widgets';
+import { extractSafeHttpsImageUrl } from '@/shared/lib/imageUrlClipboard';
 import {
   ContextMenu,
   ContextMenuItem,
@@ -28,7 +28,12 @@ import {
 } from '../../../shared/ui/components/ui/ContextMenu';
 import { shouldLoadGalleryImage } from '../utils/previewPanelUtils';
 
-import { GalleryActionMenu, type GalleryVisibilityProps } from './GalleryActionMenu';
+import {
+  buildGalleryMenuEntries,
+  type GalleryMenuBuilderOptions,
+  type GalleryVisibilityProps,
+} from './galleryMenuItems';
+import { GalleryActionMenu } from './GalleryActionMenu';
 import { GalleryLightbox } from './GalleryLightbox';
 
 interface GallerySectionProps extends GalleryVisibilityProps {
@@ -45,78 +50,34 @@ interface GallerySectionProps extends GalleryVisibilityProps {
   onImport: () => void;
   onRequestRemoveCurrent: () => void;
   onRequestClearAll: () => void;
-  modViewer?: {
-    visible: boolean;
-    actionLabel: string;
-    tooltip: string;
-    launch: () => Promise<void>;
-  };
+  onCropThumbnail?: () => void;
+  onBatchCrop?: () => void;
+  captureControl?: React.ReactNode;
+  onDropFiles?: (files: FileList) => void;
+  onDropImageUrl?: (imageUrl: string) => void;
+  onOpenStudio3d?: () => void;
 }
 
-const GalleryMenuContent = ({
-  canEdit,
-  isMutating,
-  hasImages,
-  activePath,
-  onPaste,
-  onImport,
-  onRequestRemoveCurrent,
-  onRequestClearAll,
-  showHiddenImages,
-  hasHiddenImages,
-  currentImageHidden,
-  hasVisibleImages,
-  onToggleShowHidden,
-  onRestoreCurrent,
-}: {
-  canEdit: boolean;
-  isMutating: boolean;
-  hasImages: boolean;
-  activePath: string | null;
-  onPaste: () => void;
-  onImport: () => void;
-  onRequestRemoveCurrent: () => void;
-  onRequestClearAll: () => void;
-} & GalleryVisibilityProps) => {
+const GalleryMenuContent = (props: GalleryMenuBuilderOptions) => {
   const { t } = useTranslation(['preview']);
+  const entries = buildGalleryMenuEntries(t, props);
   return (
     <>
-      <ContextMenuItem icon={ClipboardPaste} onClick={onPaste} disabled={!canEdit || isMutating}>
-        {t('preview:gallery.menu.paste')}
-      </ContextMenuItem>
-      <ContextMenuItem icon={ImagePlus} onClick={onImport} disabled={!canEdit || isMutating}>
-        {t('preview:gallery.menu.import')}
-      </ContextMenuItem>
-      <ContextMenuSeparator />
-      <ContextMenuItem
-        icon={showHiddenImages ? EyeOff : Eye}
-        onClick={onToggleShowHidden}
-        disabled={!hasHiddenImages && !showHiddenImages}
-      >
-        {t(
-          showHiddenImages
-            ? 'preview:gallery.menu.hide_hidden'
-            : 'preview:gallery.menu.show_hidden',
-        )}
-      </ContextMenuItem>
-      <ContextMenuItem
-        icon={currentImageHidden ? Eye : EyeOff}
-        onClick={currentImageHidden ? onRestoreCurrent : onRequestRemoveCurrent}
-        disabled={!canEdit || !activePath || isMutating}
-      >
-        {t(
-          currentImageHidden
-            ? 'preview:gallery.menu.restore_current'
-            : 'preview:gallery.menu.remove_current',
-        )}
-      </ContextMenuItem>
-      <ContextMenuItem
-        icon={EyeOff}
-        onClick={onRequestClearAll}
-        disabled={!canEdit || !hasImages || !hasVisibleImages || isMutating}
-      >
-        {t('preview:gallery.menu.clear_all')}
-      </ContextMenuItem>
+      {entries.flatMap((entry) => {
+        const item = (
+          <ContextMenuItem
+            key={entry.id}
+            icon={entry.icon}
+            onClick={entry.onSelect}
+            disabled={entry.disabled}
+          >
+            {entry.label}
+          </ContextMenuItem>
+        );
+        return entry.separatorBefore
+          ? [<ContextMenuSeparator key={`${entry.id}-sep`} />, item]
+          : [item];
+      })}
     </>
   );
 };
@@ -126,6 +87,7 @@ const GalleryTrigger = forwardRef<
   {
     hasImages: boolean;
     images: string[];
+    imageRefreshKey: number;
     boundedIndex: number;
     brokenPaths: Set<string>;
     onPrev: () => void;
@@ -136,12 +98,15 @@ const GalleryTrigger = forwardRef<
     isMutating: boolean;
     onOpenActionMenu: () => void;
     onOpenFullscreen: () => void;
+    onSelectIndex?: (index: number) => void;
+    onOpenStudio3d?: () => void;
   }
 >(
   (
     {
       hasImages,
       images,
+      imageRefreshKey,
       boundedIndex,
       brokenPaths,
       onPrev,
@@ -152,6 +117,8 @@ const GalleryTrigger = forwardRef<
       isMutating,
       onOpenActionMenu,
       onOpenFullscreen,
+      onSelectIndex,
+      onOpenStudio3d,
     },
     ref,
   ) => {
@@ -183,7 +150,9 @@ const GalleryTrigger = forwardRef<
           .map(({ imagePath, index }) => {
             const isActive = index === boundedIndex;
             const isBroken = brokenPaths.has(imagePath);
-            const imageUrl = imagePath ? getFileUrl(imagePath) : null;
+            const imageUrl = imagePath
+              ? withImageRefreshKey(getFileUrl(imagePath), imageRefreshKey)
+              : null;
 
             return (
               <div
@@ -194,7 +163,7 @@ const GalleryTrigger = forwardRef<
                   <img
                     src={imageUrl}
                     alt={t('preview:gallery.image_alt')}
-                    className="h-full w-full object-cover"
+                    className="h-full w-full object-cover object-top"
                     loading="lazy"
                     onError={() => {
                       setBrokenPaths((prev) => {
@@ -240,17 +209,76 @@ const GalleryTrigger = forwardRef<
           </div>
         )}
 
+        {onOpenStudio3d && (
+          <button
+            type="button"
+            className="glass-surface btn btn-xs absolute bottom-2 left-2 h-8 min-h-8 gap-1.5 rounded-full border-base-content/15 px-3 text-xs font-medium text-base-content shadow-sm hover:border-primary hover:bg-primary hover:text-white"
+            onPointerEnter={() => preloadWebGpuEngine()}
+            onFocus={() => preloadWebGpuEngine()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenStudio3d();
+            }}
+            aria-label={t('preview:gallery.open_studio_3d')}
+            title={t('preview:gallery.open_studio_3d')}
+          >
+            <Box size={13} aria-hidden="true" />
+            <span>{t('preview:gallery.view_3d_short', '3D View')}</span>
+          </button>
+        )}
+
+        {images.length > 1 && (
+          <div className="glass-surface pointer-events-auto absolute bottom-2.5 left-1/2 flex h-6 -translate-x-1/2 items-center justify-center rounded-full px-2.5 shadow-sm">
+            <div className="flex items-center gap-1 transition-opacity duration-150 group-hover:opacity-0">
+              {galleryPageIndexes(boundedIndex, images.length).map((index, position) =>
+                index === null ? (
+                  <span
+                    key={`ellipsis-${position}`}
+                    className="w-2 text-center text-[10px] text-base-content/50"
+                    aria-hidden="true"
+                  >
+                    …
+                  </span>
+                ) : (
+                  <button
+                    key={`${images[index]}-dot`}
+                    type="button"
+                    aria-label={t('preview:gallery.go_to_image', { index: index + 1 })}
+                    aria-current={index === boundedIndex ? 'true' : undefined}
+                    className="flex h-4 w-3 items-center justify-center focus-visible:outline-none"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectIndex?.(index);
+                    }}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full transition-colors ${
+                        index === boundedIndex
+                          ? 'bg-primary'
+                          : 'bg-base-content/45 hover:bg-base-content/75'
+                      }`}
+                    />
+                  </button>
+                ),
+              )}
+            </div>
+            <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[11px] font-medium tabular-nums text-base-content opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+              {`${boundedIndex + 1} / ${images.length}`}
+            </span>
+          </div>
+        )}
+
         {activePath && (
           <button
             aria-label={t('preview:gallery.maximize_label')}
-            className="glass-surface btn btn-circle absolute bottom-2 right-2 h-10 min-h-10 w-10 text-base-content shadow-sm hover:border-primary hover:bg-primary hover:text-primary-content"
+            className="glass-surface btn btn-circle absolute bottom-2 right-2 h-8 min-h-8 w-8 text-base-content shadow-sm hover:border-primary hover:bg-primary hover:text-white"
             title={t('preview:gallery.maximize_label')}
             onClick={(e) => {
               e.stopPropagation();
               onOpenFullscreen();
             }}
           >
-            <Maximize2 size={14} />
+            <Maximize2 size={13} />
           </button>
         )}
       </div>
@@ -287,7 +315,13 @@ export default function GallerySection({
   hasVisibleImages,
   onToggleShowHidden,
   onRestoreCurrent,
-  modViewer,
+  onSetAsThumbnail,
+  onCropThumbnail,
+  onBatchCrop,
+  captureControl,
+  onDropFiles,
+  onDropImageUrl,
+  onOpenStudio3d,
 }: GallerySectionProps) {
   const { t } = useTranslation(['preview']);
   const hasImages = images.length > 0;
@@ -296,6 +330,7 @@ export default function GallerySection({
   const touchStartXRef = useRef<number | null>(null);
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
   const [isFullscreenOpen, setIsFullscreenOpen] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
 
   useEffect(() => {
     setBrokenPaths((previous) => (previous.size === 0 ? previous : new Set()));
@@ -309,14 +344,8 @@ export default function GallerySection({
   }, [hasImages, images, boundedIndex]);
 
   return (
-    <div className="mb-5">
-      <div className="mb-2 flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-base-content/80">{t('preview:gallery.title')}</h3>
-        <div className="flex items-center gap-2 text-xs tabular-nums text-base-content/45">
-          {isFetching && <Loader2 size={14} className="animate-spin" />}
-          <span>{hasImages ? `${boundedIndex + 1} / ${images.length}` : '0 / 0'}</span>
-        </div>
-      </div>
+    <div className="mb-3">
+      <h3 className="sr-only">{t('preview:gallery.title')}</h3>
 
       <div className="relative">
         <ContextMenu
@@ -336,12 +365,50 @@ export default function GallerySection({
               hasVisibleImages={hasVisibleImages}
               onToggleShowHidden={onToggleShowHidden}
               onRestoreCurrent={onRestoreCurrent}
+              onSetAsThumbnail={onSetAsThumbnail}
             />
           }
         >
           <div
             role="region"
             aria-label={t('preview:gallery.slider_label')}
+            className={
+              isDragOver ? 'rounded-lg ring-2 ring-primary/70 transition-shadow' : undefined
+            }
+            onDragOver={(event) => {
+              if (!canEdit || isMutating) return;
+              if (
+                event.dataTransfer?.types?.includes('Files') ||
+                event.dataTransfer?.types?.includes('text/uri-list') ||
+                event.dataTransfer?.types?.includes('text/plain')
+              ) {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'copy';
+                if (!isDragOver) setIsDragOver(true);
+              }
+            }}
+            onDragLeave={() => {
+              if (isDragOver) setIsDragOver(false);
+            }}
+            onDrop={(event) => {
+              setIsDragOver(false);
+              if (!canEdit || isMutating) return;
+              const files = event.dataTransfer?.files;
+              if (files && files.length > 0 && onDropFiles) {
+                event.preventDefault();
+                onDropFiles(files);
+                return;
+              }
+              const droppedUri =
+                event.dataTransfer?.getData('text/uri-list')?.trim() ||
+                event.dataTransfer?.getData('text/plain')?.trim() ||
+                '';
+              const safeUrl = droppedUri ? extractSafeHttpsImageUrl(droppedUri) : null;
+              if (safeUrl && onDropImageUrl) {
+                event.preventDefault();
+                onDropImageUrl(safeUrl);
+              }
+            }}
             onTouchStart={(event) => {
               touchStartXRef.current = event.changedTouches[0]?.clientX ?? null;
             }}
@@ -366,6 +433,7 @@ export default function GallerySection({
             <GalleryTrigger
               hasImages={hasImages}
               images={images}
+              imageRefreshKey={imageRefreshKey}
               boundedIndex={boundedIndex}
               brokenPaths={brokenPaths}
               onPrev={onPrev}
@@ -376,6 +444,8 @@ export default function GallerySection({
               isMutating={isMutating}
               onOpenActionMenu={() => setIsActionMenuOpen(true)}
               onOpenFullscreen={() => setIsFullscreenOpen(true)}
+              onSelectIndex={onSelectIndex}
+              onOpenStudio3d={onOpenStudio3d}
             />
           </div>
         </ContextMenu>
@@ -396,61 +466,36 @@ export default function GallerySection({
           hasVisibleImages={hasVisibleImages}
           onToggleShowHidden={onToggleShowHidden}
           onRestoreCurrent={onRestoreCurrent}
+          onSetAsThumbnail={onSetAsThumbnail}
+          onCropThumbnail={onCropThumbnail}
+          onBatchCrop={images.length >= 2 ? onBatchCrop : undefined}
+          onConfigureCaptureDir={() => {
+            const store = useAppStore.getState();
+            store.setSettingsTab('general');
+            store.setWorkspaceView('settings');
+          }}
         />
+        {(isFetching || (canEdit && captureControl)) && (
+          <div className="absolute left-2 top-2 z-10 flex items-center gap-1.5">
+            {canEdit && captureControl}
+            {isFetching && (
+              <span className="glass-surface flex h-7 w-7 items-center justify-center rounded-full shadow-sm">
+                <Loader2 size={13} className="animate-spin text-base-content/75" />
+              </span>
+            )}
+          </div>
+        )}
         {currentImageHidden && (
-          <span className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-base-100/90 px-2 py-1 text-xs text-base-content">
+          <span className="pointer-events-none absolute left-2 top-11 rounded-md bg-base-100/90 px-2 py-1 text-xs text-base-content">
             {t('preview:gallery.hidden_image')}
           </span>
         )}
       </div>
 
-      {images.length > 1 && (
-        <div className="mt-2 flex items-center justify-center gap-1">
-          {galleryPageIndexes(boundedIndex, images.length).map((index, position) =>
-            index === null ? (
-              <span
-                key={`ellipsis-${position}`}
-                className="w-3 text-center text-sm text-base-content/40"
-                aria-hidden="true"
-              >
-                …
-              </span>
-            ) : (
-              <button
-                key={`${images[index]}-dot`}
-                type="button"
-                aria-label={t('preview:gallery.go_to_image', { index: index + 1 })}
-                aria-current={index === boundedIndex ? 'true' : undefined}
-                className="group flex h-7 w-7 items-center justify-center rounded-full focus-visible:outline-none"
-                onClick={() => onSelectIndex?.(index)}
-              >
-                <span
-                  className={`h-2 w-2 rounded-full transition-colors ${
-                    index === boundedIndex
-                      ? 'bg-primary'
-                      : 'bg-base-content/30 group-hover:bg-base-content/50'
-                  }`}
-                />
-              </button>
-            ),
-          )}
-        </div>
-      )}
-      {modViewer?.visible && (
-        <button
-          type="button"
-          className="btn btn-outline btn-sm mt-2 w-full gap-2"
-          aria-label={modViewer.actionLabel}
-          title={modViewer.tooltip}
-          onClick={() => void modViewer.launch()}
-        >
-          <Box size={15} />
-          {t('preview:gallery.view_3d')}
-        </button>
-      )}
       {isFullscreenOpen && activePath && (
         <GalleryLightbox
           activePath={activePath}
+          imageRefreshKey={imageRefreshKey}
           imageCount={images.length}
           onClose={() => setIsFullscreenOpen(false)}
           onPrev={onPrev}

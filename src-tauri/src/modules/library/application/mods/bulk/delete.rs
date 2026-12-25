@@ -1,10 +1,10 @@
 //! Bulk soft-delete (move to trash) across many mod folders.
 
 use super::types::{BulkActionError, BulkProgressPayload, BulkResult};
-use crate::modules::collections::domain::collection::CollectionReferenceImpact;
+use crate::modules::collections::api::domain::collection::CollectionReferenceImpact;
 use crate::modules::library::application::mods::trash;
 use crate::modules::library::application::mods::trash::PreparedTrashMove;
-use crate::modules::workspace::application::scanner::watcher::{SuppressionGuard, WatcherState};
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::platform::fs::guard::ValidatedPath;
 use crate::shared::errors::AppError;
 use std::collections::HashSet;
@@ -186,97 +186,6 @@ pub fn finalize_prepared_bulk_delete(
             failures.join("; ")
         )))
     }
-}
-
-#[allow(clippy::too_many_arguments)] // Mirrors the command boundary's argument list.
-pub async fn bulk_delete(
-    app: &AppHandle,
-    state: &WatcherState,
-    paths: Vec<String>,
-    cancel: &AtomicBool,
-    operation_id: &str,
-) -> Result<BulkResult, crate::shared::errors::AppError> {
-    // One guard across the whole batch: no watcher-event leaks between items.
-    let _suppression = SuppressionGuard::new(&state.suppressor);
-
-    let total = paths.len();
-    let _ = app.emit(
-        "bulk-progress",
-        BulkProgressPayload {
-            operation_id: operation_id.to_string(),
-            cancellable: true,
-            label: "common:bulk_progress.deleting".to_string(),
-            current: 0,
-            total,
-            active: true,
-        },
-    );
-
-    let mut success = Vec::new();
-    let mut failures = Vec::new();
-
-    // Opt-O: Batch progress — emit every N items
-    let progress_interval = std::cmp::max(1, total / 10);
-
-    let mut cancelled = false;
-    let mut processed_count = 0;
-    for (i, path) in paths.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            cancelled = true;
-            break;
-        }
-
-        if i % progress_interval == 0 || i == total - 1 {
-            let _ = app.emit(
-                "bulk-progress",
-                BulkProgressPayload {
-                    operation_id: operation_id.to_string(),
-                    cancellable: true,
-                    label: "common:bulk_progress.deleting".to_string(),
-                    current: i + 1,
-                    total,
-                    active: true,
-                },
-            );
-        }
-
-        match trash::move_to_trash_guarded(state, path.clone()).await {
-            Ok(_) => success.push(path.clone()),
-            Err(e) => failures.push(BulkActionError {
-                path: path.clone(),
-                error: e,
-            }),
-        }
-        processed_count += 1;
-        if should_yield_after(processed_count) {
-            tokio::task::yield_now().await;
-        }
-    }
-
-    let _ = app.emit(
-        "bulk-progress",
-        BulkProgressPayload {
-            operation_id: operation_id.to_string(),
-            cancellable: true,
-            label: if cancelled {
-                "common:bulk_progress.cancelled"
-            } else {
-                "common:bulk_progress.done"
-            }
-            .to_string(),
-            current: processed_count,
-            total,
-            active: false,
-        },
-    );
-
-    Ok(BulkResult::with_collection_impact(
-        success,
-        failures,
-        CollectionReferenceImpact::default(),
-        Vec::new(),
-    )
-    .with_execution_state(cancelled, processed_count, total))
 }
 
 #[cfg(test)]

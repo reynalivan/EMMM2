@@ -5,10 +5,11 @@
  */
 
 import { useCallback } from 'react';
-import {
-  focusWorkspaceObject,
-  navigateWorkspaceExplorer,
-} from '@/features/workspace-runtime';
+import { focusWorkspaceObject, navigateWorkspaceExplorer } from '@/features/workspace-runtime';
+
+function splitSubPathSegments(path: string | undefined): string[] {
+  return path ? path.split(/[\\/]/).filter(Boolean) : [];
+}
 
 interface FolderGridNavOptions {
   currentPath: string[];
@@ -23,9 +24,22 @@ export function useFolderGridNav({
 }: FolderGridNavOptions) {
   const handleNavigate = useCallback(
     (folderName: string) => {
+      const normalizedSubPath = splitSubPathSegments(explorerSubPath).join('/');
       const newPath = [...currentPath, folderName];
-      const newSubPath = explorerSubPath ? `${explorerSubPath}/${folderName}` : folderName;
+      const newSubPath = normalizedSubPath ? `${normalizedSubPath}/${folderName}` : folderName;
       navigateWorkspaceExplorer(newPath, newSubPath);
+    },
+    [currentPath, explorerSubPath],
+  );
+
+  const handleNavigateToSibling = useCallback(
+    (folderName: string) => {
+      const newPath =
+        currentPath.length > 0 ? [...currentPath.slice(0, -1), folderName] : [folderName];
+      const subSegments = splitSubPathSegments(explorerSubPath);
+      const nextSubPath =
+        subSegments.length > 0 ? [...subSegments.slice(0, -1), folderName].join('/') : folderName;
+      navigateWorkspaceExplorer(newPath, nextSubPath);
     },
     [currentPath, explorerSubPath],
   );
@@ -37,17 +51,20 @@ export function useFolderGridNav({
       if (selectedObjectFolderPath && index < 0) return;
 
       const newPath = currentPath.slice(0, index + 1);
+      const normalizedObjectPath = splitSubPathSegments(selectedObjectFolderPath ?? undefined).join(
+        '/',
+      );
 
-      if (selectedObjectFolderPath) {
+      if (normalizedObjectPath) {
         if (index <= 0) {
-          focusWorkspaceObject(selectedObjectFolderPath);
+          focusWorkspaceObject(selectedObjectFolderPath!);
           return;
         }
         const nestedSegments = newPath.slice(1);
         const nextSubPath =
           nestedSegments.length > 0
-            ? `${selectedObjectFolderPath}/${nestedSegments.join('/')}`
-            : selectedObjectFolderPath;
+            ? `${normalizedObjectPath}/${nestedSegments.join('/')}`
+            : normalizedObjectPath;
         navigateWorkspaceExplorer(newPath, nextSubPath);
         return;
       }
@@ -57,7 +74,7 @@ export function useFolderGridNav({
         return;
       }
 
-      const subSegments = explorerSubPath.split('/');
+      const subSegments = splitSubPathSegments(explorerSubPath);
       const keepCount = index + 1;
       const truncated = subSegments.slice(0, keepCount);
       navigateWorkspaceExplorer(newPath, truncated.length > 0 ? truncated.join('/') : undefined);
@@ -76,6 +93,7 @@ export function useFolderGridNav({
 
   return {
     handleNavigate,
+    handleNavigateToSibling,
     handleBreadcrumbClick,
     handleGoHome,
   };

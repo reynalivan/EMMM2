@@ -16,15 +16,27 @@ pub fn canonical_active_conflict_group_key(mod_paths: &[String]) -> Result<Strin
     }
 
     let mut normalized = Vec::with_capacity(mod_paths.len());
+    let mut seen_folded = std::collections::HashSet::with_capacity(mod_paths.len());
     for path in mod_paths {
-        if path.trim().is_empty() {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
             return Err("An active conflict group cannot contain an empty mod path".to_string());
         }
-        normalized.push(path.to_string());
+        let cleaned = trimmed.replace('\\', "/").trim_end_matches('/').to_string();
+        if cleaned.is_empty() {
+            return Err("An active conflict group cannot contain an empty mod path".to_string());
+        }
+        let dedup_key = if cfg!(windows) {
+            cleaned.to_ascii_lowercase()
+        } else {
+            cleaned.clone()
+        };
+        if seen_folded.insert(dedup_key) {
+            normalized.push(cleaned);
+        }
     }
 
     normalized.sort_unstable();
-    normalized.dedup();
 
     if normalized.len() < 2 {
         return Err("An active conflict group must contain two distinct mod paths".to_string());

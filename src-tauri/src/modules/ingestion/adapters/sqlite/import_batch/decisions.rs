@@ -38,6 +38,7 @@ pub async fn store_decision(
     } else {
         ImportItemStatus::Ready
     };
+    let is_skip = input.decision == ImportDecision::Skip;
     let review_gate_json = serde_json::to_string(review_gate)
         .map_err(|error| decode_error(format!("could not encode review gate: {error}")))?;
     let result = sqlx::query(
@@ -45,10 +46,19 @@ pub async fn store_decision(
          SET decision = ?, destination_object_id = ?, match_object_id = ?, destination_path = ?,
              match_entry_key = ?, match_alias_name = ?, match_confidence = ?, confidence_tier = ?,
              target_comparison_json = NULL, review_gate_json = ?,
-             result = CASE WHEN result = 'target_conflict' THEN NULL ELSE result END,
+             error_msg = CASE WHEN ? THEN NULL ELSE error_msg END,
+             result = CASE
+                 WHEN ? THEN NULL
+                 WHEN result = 'target_conflict' THEN NULL
+                 ELSE result
+             END,
              analysis_ack_revision = analysis_revision,
              status = ?, updated_at = CURRENT_TIMESTAMP
-         WHERE id = ? AND status IN ('awaiting_destination', 'ready', 'skipped')",
+         WHERE id = ?
+           AND (
+             status IN ('awaiting_destination', 'ready', 'skipped')
+             OR (? AND status IN ('discovered', 'staged', 'awaiting_category', 'failed'))
+           )",
     )
     .bind(input.decision.as_str())
     .bind(&input.destination_object_id)
@@ -59,8 +69,11 @@ pub async fn store_decision(
     .bind(f64::from(confidence))
     .bind(tier.as_str())
     .bind(review_gate_json)
+    .bind(is_skip)
+    .bind(is_skip)
     .bind(next_status.as_str())
     .bind(&input.item_id)
+    .bind(is_skip)
     .execute(db)
     .await?;
     Ok(result.rows_affected() == 1)
@@ -269,22 +282,30 @@ pub async fn store_keep_separate_decision(
     planned_name: &str,
     confidence: u8,
     tier: ConfidenceTier,
+    review_gate: &ReviewGate,
 ) -> Result<bool, sqlx::Error> {
+    let review_gate_json = serde_json::to_string(review_gate)
+        .map_err(|error| decode_error(format!("could not encode review gate: {error}")))?;
     let result = sqlx::query(
         "UPDATE import_jobs
          SET planned_name = ?, decision = 'keep_separate', destination_object_id = ?,
-             destination_path = ?, match_entry_key = ?, match_alias_name = ?,
-             match_confidence = ?, confidence_tier = ?, status = 'ready',
+             match_object_id = ?, destination_path = ?, match_entry_key = ?,
+             match_alias_name = ?, match_confidence = ?, confidence_tier = ?,
+             review_gate_json = ?,
+             result = CASE WHEN result = 'target_conflict' THEN NULL ELSE result END,
+             status = 'ready',
              analysis_ack_revision = analysis_revision, updated_at = CURRENT_TIMESTAMP
          WHERE id = ? AND status IN ('awaiting_destination', 'ready', 'skipped')",
     )
     .bind(planned_name)
+    .bind(&input.destination_object_id)
     .bind(&input.destination_object_id)
     .bind(&input.destination_path)
     .bind(&input.canonical_entry_key)
     .bind(&input.matched_alias)
     .bind(f64::from(confidence))
     .bind(tier.as_str())
+    .bind(review_gate_json)
     .bind(&input.item_id)
     .execute(db)
     .await?;

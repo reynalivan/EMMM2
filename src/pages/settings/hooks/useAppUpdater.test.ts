@@ -29,6 +29,9 @@ const AVAILABLE_UPDATE: AppUpdateInfo = {
   version: '1.1.0',
   currentVersion: '1.0.0',
   body: null,
+  canSelfUpdate: true,
+  installDir: 'C:\\EMMM',
+  manualUpdateReason: null,
 };
 
 function deferred<T>() {
@@ -276,5 +279,26 @@ describe('useAppUpdater', () => {
 
     expect(installAppUpdate).not.toHaveBeenCalled();
     expect(result.current.isInstalling).toBe(false);
+  });
+
+  it('refuses in-place install when install folder is not writable', async () => {
+    checkAppUpdate.mockResolvedValue({
+      ...AVAILABLE_UPDATE,
+      canSelfUpdate: false,
+      installDir: 'C:\\Program Files\\EMMM',
+      manualUpdateReason: 'Protected Program Files folder',
+    });
+
+    const { result } = renderHook(() => useAppUpdater());
+    await act(async () => {
+      await result.current.checkForUpdate();
+    });
+    await act(async () => {
+      await result.current.downloadAndInstall();
+    });
+
+    expect(installAppUpdate).not.toHaveBeenCalled();
+    expect(result.current.isInstalling).toBe(false);
+    expect(result.current.error).toContain('Protected Program Files folder');
   });
 });

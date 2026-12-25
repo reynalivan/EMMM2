@@ -290,7 +290,7 @@ async fn save_current_rejects_a_draft_referenced_by_an_open_apply() {
     )
     .await
     .expect("set draft pointer");
-    crate::modules::workspace::adapters::sqlite::task::create_task_with_rollback_intent(
+    crate::modules::workspace::api::sqlite::task::create_task_with_rollback_intent(
         &ctx.pool,
         "open-save-rollback",
         "game-save-protected",
@@ -302,11 +302,11 @@ async fn save_current_rejects_a_draft_referenced_by_an_open_apply() {
     .await
     .expect("create open task");
     assert!(
-        crate::modules::workspace::adapters::sqlite::task::compare_and_set_status(
+        crate::modules::workspace::api::sqlite::task::compare_and_set_status(
             &ctx.pool,
             "open-save-rollback",
-            crate::modules::workspace::domain::task::TaskStatus::Pending,
-            crate::modules::workspace::domain::task::TaskStatus::Running,
+            crate::modules::workspace::api::domain::task::TaskStatus::Pending,
+            crate::modules::workspace::api::domain::task::TaskStatus::Running,
         )
         .await
         .expect("claim open task")

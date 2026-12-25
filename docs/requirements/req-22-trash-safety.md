@@ -1,15 +1,17 @@
 # Epic 22: Trash Safety System
 
+> **[2026-12-20] Architecture alignment:** The legacy app-managed `{app_data_dir}/trash/` directory, `list_trash`, `restore_mod`, and `TrashManagerModal` have been retired. All deletes go through the native OS Recycle Bin (`trash::delete` via sibling quarantine `.emmm-trash-<uuid>`), and EMMM tracks deleted entries in `action_history` / `action_history_steps` so `undo_history_action` can deterministically restore them via `trash::os_limited::{list, restore_all}` with `open_recycle_bin` as fallback.
+
 ## 1. Executive Summary
 
-- **Problem Statement**: EMMM enforces a strict "no data loss" policy — hard-deleting mod folders with `fs::remove_dir_all` is never acceptable; accidental deletes must be recoverable via OS Trash or an in-app Trash Manager.
-- **Proposed Solution**: All delete operations move folders to a protected `{app_data_dir}/trash/{uuid}/` storage area with a `metadata.json` sidecar. This ensures deterministic recovery and consistency regardless of OS-specific Trash behaviors or cross-drive limitations. An optional `TrashManagerModal` lists these soft-deleted items and allows restore or permanent purge.
+- **Problem Statement**: EMMM enforces a strict "no data loss" policy — hard-deleting mod folders with `fs::remove_dir_all` is never acceptable; accidental deletes must be recoverable via the OS Recycle Bin (`trash::delete`).
+- **Proposed Solution**: Delete operations rename folders to a unique sibling quarantine key (`.emmm-trash-<uuid>`) and move them to the Windows Recycle Bin via `trash::delete`. Each delete records an `action_history` step (`move_to_recycle_bin`) storing the original path, quarantine path, and identity fingerprint so Undo can restore matching items from the OS Recycle Bin into a collision-free slot before atomic rename back, or open the system Recycle Bin via `open_recycle_bin` if missing or unavailable.
 - **Success Criteria**:
-  - Soft delete (move to Trash) completes in ≤ 500ms for a mod folder ≤ 1GB on SSD.
-  - DB record is purged within the same operation (atomic: trash + `DELETE FROM folders`) — never an orphaned DB record.
-  - `list_trash` returns results in ≤ 200ms for up to 100 cached soft-deleted entries.
-  - `restore_mod` re-materializes the folder at the original path in ≤ 500ms.
-  - Hard delete never executes without a second explicit confirmation — 0 accidental permanent deletes.
+  - Soft delete (move to OS Recycle Bin) completes in ≤ 500ms for a mod folder ≤ 1GB on SSD.
+  - DB record is reconciled/purged cleanly with the trash move — never an orphaned DB record.
+  - `preview_undo_history_action` deterministically checks OS Recycle Bin presence by `(original_parent, quarantine_name)` before attempting restore.
+  - `undo_history_action` restores matching items into a collision-free quarantine slot and renames back without overwriting existing folders.
+  - Hard delete never executes during normal delete workflows.
 
 ---
 
@@ -17,39 +19,37 @@
 
 ### User Stories
 
-#### US-22.1: Soft Delete (Move to Trash)
+#### US-22.1: Soft Delete (Move to OS Recycle Bin)
 
-As a user, I want clicking "Delete" to move the mod to a safe place, so that I can recover it if I made a mistake.
+As a user, I want clicking "Delete" to send the mod to the Recycle Bin, so that I can recover it from either EMMM History Undo or the OS Recycle Bin.
 
-| ID        | Type        | Criteria                                                                                                                                                                                                  |
-| --------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| AC-22.1.1 | ✅ Positive | Given a mod folder, when I delete via context menu and confirm, then the folder is moved to the internal `{app_data_dir}/trash/` storage and the `folders` DB record is purged in ≤ 500ms                 |
-| AC-22.1.2 | ✅ Positive | Given the delete succeeds, then: (1) the `FolderCard` disappears from the grid via optimistic splice, and (2) the parent Object's `total_count` and `enabled_count` decrement in the objectlist           |
-| AC-22.1.3 | ✅ Positive | Given a delete operation, then a UUID is generated and the folder is renamed/moved to `{app_data_dir}/trash/{uuid}/` with a `metadata.json` containing the original path and delete timestamp             |
-| AC-22.1.4 | ⚠️ Edge     | Given a mod folder that is in use by the game engine (file lock), when delete is attempted, then the OS returns a lock error; the app shows "Cannot delete — game may be running"; no partial move occurs |
+| ID        | Type        | Criteria                                                                                                                                                                                                     |
+| --------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| AC-22.1.1 | ✅ Positive | Given a mod folder, when I delete via context menu and confirm, then the folder is renamed to `.emmm-trash-<uuid>`, moved to the OS Recycle Bin via `trash::delete`, and reconciled out of the DB in ≤ 500ms |
+| AC-22.1.2 | ✅ Positive | Given the delete succeeds, then: (1) the `FolderCard` disappears after query invalidation/refetch, and (2) the parent Object's `total_count` and `enabled_count` decrement in the objectlist                 |
+| AC-22.1.3 | ✅ Positive | Given a delete operation, then an `action_history` entry with step `move_to_recycle_bin` records `old_path`, `quarantine_path`, `expected_identity`, and `raw_info_json`                                     |
+| AC-22.1.4 | ⚠️ Edge     | Given a mod folder that is in use by the game engine (file lock), when delete is attempted, then the OS returns a lock error; the app shows "Cannot delete — game may be running"; no partial move occurs    |
 
 ---
 
-#### US-22.2: Trash Manager (In-App Recovery)
+#### US-22.2: Deterministic Undo & OS Recycle Bin Fallback
 
-As a user, I want to view and manage soft-deleted mods from the app, so that I can restore or permanently purge items without using the OS Recycle Bin.
+As a user, I want to undo a deleted mod directly from History & Backups (or open the OS Recycle Bin when emptied/restored outside EMMM).
 
-| ID        | Type        | Criteria                                                                                                                                                                                   |
-| --------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| AC-22.2.1 | ✅ Positive | Given the Trash Manager Modal, when opened, then it lists all app-managed soft-deleted mods found in `{app_data_dir}/trash/` with: mod name, deleted-at timestamp, and size                |
-| AC-22.2.2 | ✅ Positive | Given clicking "Restore" on a trash item, then the folder is moved back to its original path in ≤ 500ms, the `folders` DB record is re-registered via watcher/sync, and the grid refreshes |
-| AC-22.2.3 | ✅ Positive | Given clicking "Empty Trash", then a confirmation dialog appears — on confirm, all folders in `{app_data_dir}/trash/` are permanently removed and the trash session is cleared             |
-| AC-22.2.4 | ❌ Negative | Given clicking "Restore" but the original path now contains a different folder (conflict), then an error toast appears — restore is blocked to prevent data overwrite                      |
-| AC-22.2.5 | ⚠️ Edge     | Given the app's `trash/` folder contains many items, the total count and size are displayed in the modal header to encourage cleanup                                                       |
+| ID        | Type        | Criteria                                                                                                                                                                                                    |
+| --------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AC-22.2.1 | ✅ Positive | Given a recorded `move_to_recycle_bin` entry, when I open Undo Preview in History & Backups, then the backend checks `trash::os_limited::list()` matching `(original_parent, quarantine_name)`              |
+| AC-22.2.2 | ✅ Positive | Given the item exists in the OS Recycle Bin and the original path is free, when I confirm Undo, then `trash::os_limited::restore_all` restores it into a collision-free slot and atomically renames it back |
+| AC-22.2.3 | ❌ Negative | Given the original path now contains a different folder (conflict), then Undo is blocked to prevent data overwrite                                                                                          |
+| AC-22.2.4 | ⚠️ Edge     | Given the item was emptied or moved outside EMMM, then Undo Preview marks `recycle_bin_found = false`, offers `skip_missing_recycle_bin` for batch actions, and exposes `open_recycle_bin` fallback         |
 
 ---
 
 ### Non-Goals
 
-- No browsing of OS Recycle Bin contents — the app strictly manages its own internal `trash/` storage.
-- No "Restore" for items deleted outside of EMMM.
-- No undo stack — Trash IS the undo mechanism for deletes.
-- No file-level restore (only whole mod folder restore).
+- No app-managed `{app_data_dir}/trash/` directory or custom `Empty Trash` command.
+- No restoring items deleted outside of EMMM (users use the OS Recycle Bin directly via `open_recycle_bin`).
+- No file-level restore inside EMMM History Undo (whole mod folder restore).
 
 ---
 
@@ -58,31 +58,30 @@ As a user, I want to view and manage soft-deleted mods from the app, so that I c
 ### Architecture Overview
 
 ```
-delete_mod(game_id, folder_path) → Result<(), CommandError>:
+delete_mod(game_id, folder_path) → Result<..., AppError>:
   1. Validate folder_path (canonicalize + starts_with mods_path)
   2. Acquire OperationLock(game_id) + WatcherSuppression(folder_path)
-  3. uuid = generate()
-  4. fs::rename(folder_path, {app_data_dir}/trash/{uuid}/mod_folder)
-  5. fs::write({app_data_dir}/trash/{uuid}/metadata.json)
-  6. DELETE FROM folders WHERE folder_path = ?
-  7. Return Ok(())
+  3. Rename folder_path -> sibling .emmm-trash-<uuid>
+  4. trash::delete(quarantine_path)
+  5. Purge/reconcile DB record
+  6. Fail-open: record action_history + move_to_recycle_bin step
 
-restore_mod(game_id, trash_uuid) → Result<(), CommandError>:
-  1. Load metadata from {app_data_dir}/trash/{trash_uuid}/metadata.json
-  2. Check original_path.exists() → Error if true
-  3. fs::rename({app_data_dir}/trash/{trash_uuid}/mod_folder, original_path)
-  4. fs::remove_dir_all({app_data_dir}/trash/{trash_uuid}/)
-  5. Return Ok(())
+undo_history_action(history_id, options) → Result<UndoActionResult, AppError>:
+  1. Match trash::os_limited::list() item by (original_parent, .emmm-trash-<uuid>)
+  2. Verify original_path does not exist (no-replace guard)
+  3. trash::os_limited::restore_all() into collision-free quarantine slot
+  4. Atomic rename_no_replace(restored_path, original_path)
+  5. Reconcile disk state & mark step/entry undone
 ```
 
 ### Integration Points
 
 | Component     | Detail                                                                                                                      |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| App Trash     | `{app_data_dir}/trash/{uuid}/` — full folder capture with metadata sidecar                                                  |
+| App Trash     | OS Recycle Bin via `trash::delete` (`trash_cmds.rs::delete_mod`, `open_recycle_bin`) — no app-managed `trash/` store        |
 | UI refresh    | Invalidation-only: the delete result publishes a runtime descriptor; the folder list refetches (no `setQueryData` patching) |
 | DB Purge      | `DELETE FROM folders WHERE folder_path = ?` — in same `sqlx` transaction as trash move                                      |
-| Trash Manager | `TrashManagerModal.tsx` → `list_trash`, `restore_mod`, `empty_trash` commands                                               |
+| Trash Manager | System Recycle Bin launched via `%SystemRoot%\\explorer.exe shell:RecycleBinFolder` (`open_recycle_bin`)                    |
 
 ### Security & Privacy
 

@@ -1,5 +1,7 @@
 import type { DupScanEvent } from '@/entities/workspace';
 
+export type DedupScanStage = 'walk' | 'hash' | 'group';
+
 export interface DedupScanProgress {
   isScanning: boolean;
   totalFolders: number;
@@ -15,6 +17,22 @@ export const IDLE_DEDUP_SCAN_PROGRESS: DedupScanProgress = {
   currentFolder: '',
   error: '',
 };
+
+const STAGE_PREFIX_RE = /^\[(walk|hash|group)\]\s*(.*)$/;
+
+export function parseDedupStage(rawFolder: string): {
+  stage: DedupScanStage | null;
+  label: string;
+} {
+  const match = STAGE_PREFIX_RE.exec(rawFolder);
+  if (!match) {
+    return { stage: null, label: rawFolder };
+  }
+  return {
+    stage: match[1] as DedupScanStage,
+    label: match[2] ?? '',
+  };
+}
 
 export function reduceDedupProgress(
   current: DedupScanProgress,

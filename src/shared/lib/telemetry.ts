@@ -1,9 +1,4 @@
-import {
-  initializeFaro,
-  TransportItemType,
-  type BeforeSendHook,
-  type EventEvent,
-} from '@grafana/faro-web-sdk';
+import type { BeforeSendHook, EventEvent, initializeFaro } from '@grafana/faro-web-sdk';
 
 const APP_NAME = 'emmm-desktop';
 const FARO_URL = import.meta.env.VITE_GRAFANA_FARO_URL?.trim();
@@ -61,14 +56,14 @@ function isDiagnosticAttributes(
 }
 
 const privacyFilter: BeforeSendHook = (item) => {
-  if (item.type !== TransportItemType.EVENT) return null;
+  if (item.type !== 'event') return null;
 
   const event = item.payload as EventEvent;
   const attributes = event.attributes;
   if (event.name !== DIAGNOSTIC_EVENT || !isDiagnosticAttributes(attributes)) return null;
 
   return {
-    type: TransportItemType.EVENT,
+    type: item.type,
     payload: {
       name: DIAGNOSTIC_EVENT,
       timestamp: event.timestamp,
@@ -95,6 +90,7 @@ type FaroClient = ReturnType<typeof initializeFaro>;
 type DiagnosticListener = (diagnostic: FrontendDiagnostic) => void;
 
 let faro: FaroClient | null = null;
+let faroPromise: Promise<FaroClient | null> | null = null;
 let telemetryEnabled = false;
 const diagnosticListeners = new Set<DiagnosticListener>();
 
@@ -126,32 +122,49 @@ function stableHash(value: string): string {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
-function ensureFaro(): FaroClient | null {
-  if (faro || !FARO_URL) return faro;
+function ensureFaroAsync(): Promise<FaroClient | null> {
+  if (faro) return Promise.resolve(faro);
+  if (!FARO_URL) return Promise.resolve(null);
+  if (faroPromise) return faroPromise;
 
-  faro = initializeFaro({
-    url: FARO_URL,
-    apiKey: FARO_API_KEY || undefined,
-    app: APP_METADATA,
-    paused: true,
-    batching: { enabled: false },
-    sessionTracking: { enabled: false, persistent: false },
-    metas: [],
-    beforeSend: privacyFilter,
-    instrumentations: [],
-  });
-  faro.pause();
-  return faro;
+  faroPromise = import('@grafana/faro-web-sdk')
+    .then(({ initializeFaro }) => {
+      faro = initializeFaro({
+        url: FARO_URL,
+        apiKey: FARO_API_KEY || undefined,
+        app: APP_METADATA,
+        paused: true,
+        batching: { enabled: false },
+        sessionTracking: { enabled: false, persistent: false },
+        metas: [],
+        beforeSend: privacyFilter,
+        instrumentations: [],
+      });
+      faro.pause();
+      return faro;
+    })
+    .catch((error: unknown) => {
+      faroPromise = null;
+      console.warn('Could not load telemetry SDK:', error);
+      return null;
+    });
+
+  return faroPromise;
 }
 
-function emitToFaro(diagnostic: FrontendDiagnostic): boolean {
+function buildDiagnosticAttributes(diagnostic: FrontendDiagnostic): Record<string, string> | null {
   const attributes = {
     operation: diagnostic.operation,
     error_code: diagnostic.errorCode,
     fingerprint: diagnostic.fingerprint,
   };
-  if (!isDiagnosticAttributes(attributes)) return false;
-  const client = ensureFaro();
+  return isDiagnosticAttributes(attributes) ? attributes : null;
+}
+
+async function emitToFaroAsync(diagnostic: FrontendDiagnostic): Promise<boolean> {
+  const attributes = buildDiagnosticAttributes(diagnostic);
+  if (!attributes) return false;
+  const client = await ensureFaroAsync();
   if (!client) return false;
 
   client.api.pushEvent(DIAGNOSTIC_EVENT, attributes);
@@ -164,9 +177,11 @@ export function setFrontendTelemetryEnabled(enabled: boolean): void {
     faro?.pause();
     return;
   }
-  const client = ensureFaro();
-  if (!client) return;
-  client.unpause();
+  void ensureFaroAsync().then((client) => {
+    if (client && telemetryEnabled) {
+      client.unpause();
+    }
+  });
 }
 
 export function subscribeToFrontendDiagnostics(listener: DiagnosticListener): () => void {
@@ -185,17 +200,24 @@ export function reportFrontendError(
   );
   const diagnostic = { operation, errorCode, fingerprint };
 
-  if (telemetryEnabled && SESSION_SAMPLED) emitToFaro(diagnostic);
+  if (telemetryEnabled && SESSION_SAMPLED) {
+    void emitToFaroAsync(diagnostic);
+  }
   if (options.promptUser) diagnosticListeners.forEach((listener) => listener(diagnostic));
   return diagnostic;
 }
 
 export function sendVoluntaryFrontendDiagnostic(diagnostic: FrontendDiagnostic): boolean {
+  const attributes = buildDiagnosticAttributes(diagnostic);
+  if (!FARO_URL || !attributes) return false;
   const wasEnabled = telemetryEnabled;
-  const client = ensureFaro();
-  if (!client) return false;
-  client.unpause();
-  const sent = emitToFaro(diagnostic);
-  if (!wasEnabled) client.pause();
-  return sent;
+  void ensureFaroAsync().then((client) => {
+    if (!client) return;
+    client.unpause();
+    client.api.pushEvent(DIAGNOSTIC_EVENT, attributes);
+    if (!wasEnabled && !telemetryEnabled) {
+      client.pause();
+    }
+  });
+  return true;
 }

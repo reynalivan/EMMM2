@@ -1,7 +1,8 @@
 use sqlx::SqlitePool;
 
-use crate::modules::games::domain::models::ItemStatus;
+use crate::modules::games::api::domain::models::ItemStatus;
 use crate::shared::path_key::{canonical_name_key, folder_path_key};
+use crate::shared::sql::escape_like;
 
 pub(crate) async fn clear_catalog_thumbnail_references(
     pool: &SqlitePool,
@@ -17,8 +18,8 @@ pub(crate) async fn clear_catalog_thumbnail_references(
 }
 
 #[allow(clippy::too_many_arguments)] // Repository insert keeps DB columns explicit at call sites.
-pub async fn create_object(
-    pool: &SqlitePool,
+pub async fn create_object_with_executor<'c, E>(
+    executor: E,
     id: &str,
     game_id: &str,
     name: &str,
@@ -30,7 +31,10 @@ pub async fn create_object(
     thumbnail_path: Option<&String>,
     hash_db_str: Option<&str>,
     custom_skins_str: Option<&str>,
-) -> Result<(), sqlx::Error> {
+) -> Result<(), sqlx::Error>
+where
+    E: sqlx::Executor<'c, Database = sqlx::Sqlite>,
+{
     sqlx::query(
         r#"
         INSERT INTO objects (id, game_id, name, name_key, folder_path, folder_path_key, status, object_type, sub_category, is_auto_sync, tags, metadata, hash_db, custom_skins, thumbnail_path, created_at)
@@ -50,9 +54,41 @@ pub async fn create_object(
     .bind(hash_db_str)
     .bind(custom_skins_str)
     .bind(thumbnail_path)
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments, dead_code)] // Repository insert keeps DB columns explicit at call sites.
+pub async fn create_object(
+    pool: &SqlitePool,
+    id: &str,
+    game_id: &str,
+    name: &str,
+    folder_path: &str,
+    object_type: &str,
+    sub_category: Option<&String>,
+    status: Option<ItemStatus>,
+    metadata_str: &str,
+    thumbnail_path: Option<&String>,
+    hash_db_str: Option<&str>,
+    custom_skins_str: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    create_object_with_executor(
+        pool,
+        id,
+        game_id,
+        name,
+        folder_path,
+        object_type,
+        sub_category,
+        status,
+        metadata_str,
+        thumbnail_path,
+        hash_db_str,
+        custom_skins_str,
+    )
+    .await
 }
 
 /// Atomically delete an object folder and all its child mods from the DB.
@@ -85,7 +121,8 @@ pub async fn delete_object_and_mods_by_folder(
             .await?
             .rows_affected();
 
-    // Delete the object itself
+    // `objects.folder_path_key` stores the relative folder key without `mods_path`
+    // (matching create/sync/update writes), whereas `mods.folder_path_key` includes `mods_path`.
     sqlx::query("DELETE FROM objects WHERE game_id = ? AND folder_path_key = ?")
         .bind(game_id)
         .bind(folder_path_key(folder_path, None))
@@ -99,13 +136,6 @@ pub async fn delete_object_and_mods_by_folder(
         mods_deleted
     );
     Ok(mods_deleted)
-}
-
-fn escape_like(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_")
 }
 
 pub async fn set_is_pinned(

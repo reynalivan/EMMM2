@@ -2,6 +2,7 @@ import { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import i18n from '@/shared/i18n/config';
 import { reportFrontendError } from '@/shared/lib/telemetry';
+import { RecoveryBackupActions } from '@/shared/ui/components/ui/RecoveryBackupActions';
 
 interface Props {
   children?: ReactNode;
@@ -29,7 +30,7 @@ export class ErrorBoundary extends Component<Props, State> {
     console.error('Uncaught error:', error, errorInfo);
     reportFrontendError(error, 'react_render', {
       componentStack: errorInfo.componentStack ?? undefined,
-      promptUser: true,
+      promptUser: false,
     });
     this.setState({ errorInfo });
   }
@@ -50,9 +51,33 @@ export class ErrorBoundary extends Component<Props, State> {
               {this.state.errorInfo?.componentStack || this.state.error?.stack}
             </pre>
           </div>
-          <button className="btn btn-primary mt-6" onClick={() => window.location.reload()}>
-            {i18n.t('common:actions.reload_app')}
-          </button>
+          <div className="mt-6 flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => {
+                const details = [
+                  this.state.error?.message,
+                  this.state.errorInfo?.componentStack || this.state.error?.stack,
+                ]
+                  .filter(Boolean)
+                  .join('\n\n');
+                void navigator.clipboard?.writeText(details).catch(() => undefined);
+              }}
+            >
+              {i18n.t('common:actions.copy_error', { defaultValue: 'Copy Error Details' })}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => window.location.reload()}
+            >
+              {i18n.t('common:actions.reload_app')}
+            </button>
+          </div>
+          <div className="w-full max-w-2xl">
+            <RecoveryBackupActions onRestored={() => window.location.reload()} />
+          </div>
         </div>
       );
     }

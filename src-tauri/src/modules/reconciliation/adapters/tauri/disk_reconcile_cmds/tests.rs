@@ -285,12 +285,23 @@ fn mods_entry_reuses_an_in_flight_initial_recovery() {
 
 #[test]
 fn manual_reconcile_keeps_known_roots_scoped_for_runtime() {
+    use crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileScanScope;
     assert!(matches!(
-        manual_reconcile_runtime_request(&["Character/Mod A".to_string()]),
+        manual_reconcile_runtime_request(
+            DiskReconcileScanScope::Scoped,
+            &["Character/Mod A".to_string()],
+        ),
         RuntimeSyncRequest::ScopedRoots { .. }
     ));
     assert!(matches!(
-        manual_reconcile_runtime_request(&[]),
+        manual_reconcile_runtime_request(DiskReconcileScanScope::Scoped, &[]),
+        RuntimeSyncRequest::Full
+    ));
+    assert!(matches!(
+        manual_reconcile_runtime_request(
+            DiskReconcileScanScope::Full,
+            &["Character/Mod A".to_string()],
+        ),
         RuntimeSyncRequest::Full
     ));
 }

@@ -60,6 +60,7 @@ describe('toModHealthPanelData', () => {
           defaultValue: '1.0',
         },
       ],
+      perfProfile: null,
     });
   });
 

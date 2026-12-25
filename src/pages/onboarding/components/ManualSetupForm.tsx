@@ -12,9 +12,11 @@ import type { GameConfig } from '@/entities/game';
 import { GAME_OPTIONS, GameType } from '@/entities/game';
 import {
   GameExecutableField,
+  XxmiInstallCard,
   useGameExecutableDiscovery,
   validateSelectedGameExecutables,
 } from '@/features/game-executable-detection';
+import { WindowDragBar } from '@/shared/ui/window/WindowDragBar';
 
 interface ManualSetupFormProps {
   onBack: () => void;
@@ -32,6 +34,7 @@ const GAME_TYPES: Record<(typeof GAME_OPTIONS)[number]['value'], GameType> = {
   ZZMI: GameType.ZZMI,
   WWMI: GameType.WWMI,
   EFMI: GameType.EFMI,
+  HIMI: GameType.HIMI,
 };
 
 function numericGameType(value: string): GameType | undefined {
@@ -46,6 +49,8 @@ export function ManualSetupForm({ onBack, onSuccess }: ManualSetupFormProps) {
   const [executables, setExecutables] = useState<
     Record<string, { value: string; detected: boolean }>
   >({});
+  const [launchMode, setLaunchMode] = useState<'standalone' | 'xxmi_managed'>('standalone');
+  const [xxmiLauncherExe, setXxmiLauncherExe] = useState('');
   const revisionRef = useRef(0);
   const submittingRef = useRef(false);
 
@@ -95,13 +100,29 @@ export function ManualSetupForm({ onBack, onSuccess }: ManualSetupFormProps) {
     const revision = ++revisionRef.current;
     setIsSubmitting(true);
     setServerError(null);
+    if (launchMode === 'xxmi_managed' && !xxmiLauncherExe.trim()) {
+      setServerError(t('settings:games.form.validation.xxmi_required'));
+      submittingRef.current = false;
+      setIsSubmitting(false);
+      return;
+    }
     discovery.cancel();
     try {
       const game = await commands.addGameManual(data.gameType, data.path);
       const executable = executables[data.gameType];
-      const configuredGame = executable
-        ? { ...game, game_exe: executable.value.trim() || null }
-        : game;
+      const trimmedXxmi = xxmiLauncherExe.trim();
+      const configuredGame: GameConfig = {
+        ...game,
+        ...(executable ? { game_exe: executable.value.trim() || null } : {}),
+        ...(launchMode === 'xxmi_managed'
+          ? {
+              launch_mode: 'xxmi_managed' as const,
+              xxmi_launcher_exe: trimmedXxmi || null,
+            }
+          : trimmedXxmi
+            ? { xxmi_launcher_exe: trimmedXxmi }
+            : {}),
+      };
       if (executable?.detected) {
         await validateSelectedGameExecutables(
           [configuredGame],
@@ -120,7 +141,8 @@ export function ManualSetupForm({ onBack, onSuccess }: ManualSetupFormProps) {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-base-100 px-6 py-8">
+    <div className="flex min-h-screen items-center justify-center bg-base-100 px-6 pt-12 pb-8">
+      <WindowDragBar />
       <div className="w-full max-w-xl space-y-6">
         {/* Header */}
         <div className="flex items-start gap-3">
@@ -201,7 +223,7 @@ export function ManualSetupForm({ onBack, onSuccess }: ManualSetupFormProps) {
               <button
                 type="button"
                 disabled={isSubmitting}
-                className="btn btn-primary min-h-11 shrink-0 gap-2 whitespace-nowrap shadow-none"
+                className="btn btn-neutral min-h-11 shrink-0 gap-2 whitespace-nowrap shadow-none"
                 onClick={handleBrowse}
               >
                 <FolderOpen className="size-4" />
@@ -232,11 +254,105 @@ export function ManualSetupForm({ onBack, onSuccess }: ManualSetupFormProps) {
                 setExecutables((current) => ({ ...current, [gameType]: { value, detected } }));
                 setServerError(null);
               }}
+              onCandidateSelected={(candidate) => {
+                if (!xxmiLauncherExe.trim() && candidate.xxmi_launcher_exe) {
+                  setXxmiLauncherExe(formatWindowsPath(candidate.xxmi_launcher_exe));
+                }
+              }}
             />
           )}
+          <div className="form-control w-full space-y-2">
+            <label className="label py-0">
+              <span className="label-text text-sm font-medium">
+                {t('settings:games.form.launch_mode_label', 'Launch mode')}
+              </span>
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                className={`btn btn-sm ${
+                  launchMode === 'standalone' ? 'btn-primary' : 'btn-outline border-base-content/15'
+                }`}
+                onClick={() => {
+                  setLaunchMode('standalone');
+                  setServerError(null);
+                }}
+              >
+                {t('settings:games.form.launch_mode_standalone', 'Standalone')}
+              </button>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                className={`btn btn-sm ${
+                  launchMode === 'xxmi_managed'
+                    ? 'btn-primary'
+                    : 'btn-outline border-base-content/15'
+                }`}
+                onClick={() => {
+                  setLaunchMode('xxmi_managed');
+                  setServerError(null);
+                }}
+              >
+                {t('settings:games.form.launch_mode_xxmi', 'XXMI Managed')}
+              </button>
+            </div>
+            {launchMode === 'xxmi_managed' && (
+              <div className="join w-full">
+                <input
+                  type="text"
+                  className="input input-bordered input-sm join-item w-full font-mono"
+                  placeholder={t('settings:games.form.xxmi_placeholder')}
+                  value={formatWindowsPath(xxmiLauncherExe)}
+                  disabled={isSubmitting}
+                  onChange={(event) => {
+                    setXxmiLauncherExe(event.target.value);
+                    setServerError(null);
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  className="btn btn-neutral btn-sm join-item"
+                  onClick={() => {
+                    void open({
+                      directory: false,
+                      multiple: false,
+                      title: t('settings:games.form.validation.pick_exe_title'),
+                      filters: [
+                        {
+                          name: t('settings:games.executable_detection.file_filter'),
+                          extensions: ['exe'],
+                        },
+                      ],
+                    })
+                      .then((selected) => {
+                        if (typeof selected === 'string') {
+                          setXxmiLauncherExe(formatWindowsPath(selected));
+                          setServerError(null);
+                        }
+                      })
+                      .catch((err) => setServerError(formatAppError(err)));
+                  }}
+                >
+                  {t('settings:games.form.browse')}
+                </button>
+              </div>
+            )}
+          </div>
           <p className="text-sm text-base-content/70">
             {t('settings:games.executable_detection.setup_later')}
           </p>
+
+          <XxmiInstallCard
+            onInstalled={(launcherExe) => {
+              if (launcherExe) {
+                setXxmiLauncherExe(formatWindowsPath(launcherExe));
+                setLaunchMode('xxmi_managed');
+              }
+              void discovery.scan(numericType !== undefined ? [numericType] : []);
+            }}
+          />
 
           {/* Actions */}
           <button

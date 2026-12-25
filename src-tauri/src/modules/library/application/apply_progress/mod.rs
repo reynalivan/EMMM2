@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use crate::modules::collections::domain::collection::ApplyProgressSnapshot;
+use crate::modules::collections::api::domain::collection::ApplyProgressSnapshot;
 
 fn progress_store() -> &'static Mutex<HashMap<String, ApplyProgressSnapshot>> {
     static STORE: OnceLock<Mutex<HashMap<String, ApplyProgressSnapshot>>> = OnceLock::new();

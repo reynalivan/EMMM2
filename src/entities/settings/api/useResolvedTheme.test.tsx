@@ -13,7 +13,7 @@ vi.unmock('@tanstack/react-query');
 const mocks = vi.hoisted(() => ({ theme: 'dark' }));
 
 vi.mock('./useSettings', () => ({
-  useSettings: () => ({ settings: { theme: mocks.theme } }),
+  useSettingsValue: () => ({ settings: { theme: mocks.theme } }),
 }));
 
 const darkTheme: CustomTheme = {

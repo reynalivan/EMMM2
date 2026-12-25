@@ -251,8 +251,15 @@ pub async fn cancel_batch(db: &SqlitePool, batch_id: &str) -> Result<bool, sqlx:
     let mut tx = db.begin().await?;
     let batch = sqlx::query(
         "UPDATE import_batches SET status = 'cancelled'
-         WHERE id = ? AND status NOT IN ('committing', 'done', 'cancelled')",
+         WHERE id = ?
+           AND status NOT IN ('committing', 'done', 'cancelled')
+           AND NOT EXISTS (
+               SELECT 1 FROM import_jobs
+               WHERE batch_id = ?
+                 AND status IN ('committing', 'reconciling', 'metadata_pending', 'finalizing_metadata', 'partial', 'done')
+           )",
     )
+    .bind(batch_id)
     .bind(batch_id)
     .execute(&mut *tx)
     .await?;
@@ -283,17 +290,43 @@ pub async fn get_batch(
         return Ok(None);
     };
 
+    let items = load_batch_items(db, batch_id).await?;
+    Ok(Some(map_batch_row(row, items)?))
+}
+
+pub async fn get_latest_resumable_batch(
+    db: &SqlitePool,
+    game_id: &str,
+) -> Result<Option<ImportBatch>, sqlx::Error> {
+    let batch_sql = format!(
+        "SELECT {IMPORT_BATCH_COLUMNS}
+         FROM import_batches
+         WHERE game_id = ? AND status NOT IN ('done', 'cancelled')
+         ORDER BY updated_at DESC
+         LIMIT 1"
+    );
+    let Some(row) = sqlx::query(&batch_sql)
+        .bind(game_id)
+        .fetch_optional(db)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let batch_id: String = row.try_get("id")?;
+    let items = load_batch_items(db, &batch_id).await?;
+    Ok(Some(map_batch_row(row, items)?))
+}
+
+async fn load_batch_items(db: &SqlitePool, batch_id: &str) -> Result<Vec<ImportItem>, sqlx::Error> {
     let items_sql = format!(
         "SELECT {IMPORT_ITEM_COLUMNS} FROM import_jobs WHERE batch_id = ? ORDER BY source_order, root_order, id"
     );
     let item_rows = sqlx::query(&items_sql).bind(batch_id).fetch_all(db).await?;
-
     let mut items = Vec::with_capacity(item_rows.len());
     for item_row in item_rows {
         items.push(map_item_row(item_row)?);
     }
-
-    Ok(Some(map_batch_row(row, items)?))
+    Ok(items)
 }
 
 #[cfg(test)]
@@ -314,4 +347,3 @@ pub use analysis::*;
 pub use commit_recovery::*;
 pub use decisions::*;
 use mapping::*;
-

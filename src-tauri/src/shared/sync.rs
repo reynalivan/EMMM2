@@ -1,5 +1,13 @@
 use std::sync::{Mutex, MutexGuard};
 
+/// Joins a `spawn_blocking` result returning `Result<T, AppError>`, preserving
+/// `AppError::Io` when the blocking worker panics or is cancelled.
+pub fn join_blocking_io<T>(
+    res: Result<Result<T, crate::shared::errors::AppError>, tokio::task::JoinError>,
+) -> Result<T, crate::shared::errors::AppError> {
+    res.map_err(|error| crate::shared::errors::AppError::Io(error.to_string()))?
+}
+
 /// Locks `mutex`, recovering rather than panicking if it was poisoned.
 ///
 /// Every `Mutex` behind this helper guards plain in-memory state — settings,

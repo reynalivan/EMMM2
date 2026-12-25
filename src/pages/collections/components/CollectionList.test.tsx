@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '../../../tests/testing/test-utils';
+import { fireEvent, render, screen } from '../../../tests/testing/test-utils';
 import { CollectionList } from './CollectionList';
 import { buildCollectionWorkspaceRows, filterCollectionRowsBySafety } from '../types';
 import type { CollectionRuntimeSnapshot, CollectionSummary } from '@/entities/collection';
 import type { CollectionListRow } from '../types';
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: vi.fn() },
   useTranslation: () => ({
     t: (key: string, fallbackOrOptions?: string | { count?: number; mode?: string }) => {
       const labels: Record<string, string> = {};
@@ -201,6 +202,7 @@ describe('CollectionList', () => {
     expect(screen.getByText('202603251530')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Apply/i })).toBeInTheDocument();
     expect(screen.getByTitle('list.item.rename')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
     expect(screen.getByTitle('list.item.delete')).toBeInTheDocument();
   });
 
@@ -256,13 +258,14 @@ describe('CollectionList', () => {
       },
     ];
 
+    const onApply = vi.fn();
     render(
       <CollectionList
         rows={rows}
         selectedId="__current_runtime__"
         isLoading={false}
         onSelect={vi.fn()}
-        onApply={vi.fn()}
+        onApply={onApply}
         onDelete={vi.fn()}
         onRename={vi.fn()}
         onSave={vi.fn()}
@@ -276,5 +279,39 @@ describe('CollectionList', () => {
 
     expect(screen.getAllByText('list.item.active')).toHaveLength(1);
     expect(screen.getByText('list.item.modified')).toBeInTheDocument();
+    const resetButton = screen.getByRole('button', { name: /Reset/i });
+    fireEvent.click(resetButton);
+    expect(onApply).toHaveBeenCalledWith('stored-1', 'Saved baseline');
+  });
+
+  it('disables Save changes button when isSavingChanges is true', () => {
+    const rows: CollectionListRow[] = [
+      {
+        kind: 'stored_collection',
+        rowId: 'stored-1',
+        collection: createCollection({ id: 'stored-1', name: 'Saved baseline' }),
+      },
+    ];
+
+    render(
+      <CollectionList
+        rows={rows}
+        selectedId="stored-1"
+        isLoading={false}
+        onSelect={vi.fn()}
+        onApply={vi.fn()}
+        onDelete={vi.fn()}
+        onRename={vi.fn()}
+        onSave={vi.fn()}
+        onSaveChanges={vi.fn()}
+        activeCollectionId="stored-1"
+        runtimeStatus="modified"
+        isApplying={false}
+        isDeleting={false}
+        isSavingChanges
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: /Save changes/i })).toBeDisabled();
   });
 });

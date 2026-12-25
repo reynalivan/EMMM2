@@ -10,6 +10,11 @@ function asciiCaseFold(value: string): string {
   return result;
 }
 
+/** Normalizes backslashes to forward slashes and strips trailing slashes. */
+export function normalizePathSlashes(path: string): string {
+  return path.replace(/\\/g, '/').replace(/\/+$/, '');
+}
+
 /**
  * Trailing segment of a path, separator-agnostic. Returns the input unchanged
  * when it holds no segments, so callers can use it for display names directly.

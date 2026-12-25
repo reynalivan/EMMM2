@@ -12,6 +12,7 @@ pub enum GameType {
     Wwmi = 2,
     Zzmi = 3,
     Efmi = 4,
+    Himi = 5,
 }
 
 // serde_repr serializes this enum as its numeric discriminant, but the specta
@@ -80,6 +81,7 @@ impl fmt::Display for GameType {
             GameType::Wwmi => write!(f, "WWMI"),
             GameType::Zzmi => write!(f, "ZZMI"),
             GameType::Efmi => write!(f, "EFMI"),
+            GameType::Himi => write!(f, "HIMI"),
         }
     }
 }
@@ -94,6 +96,7 @@ impl FromStr for GameType {
             "WWMI" => Ok(GameType::Wwmi),
             "ZZMI" => Ok(GameType::Zzmi),
             "EFMI" => Ok(GameType::Efmi),
+            "HIMI" => Ok(GameType::Himi),
             _ => Err(format!("Unknown game type: {s}")),
         }
     }
@@ -102,12 +105,13 @@ impl FromStr for GameType {
 impl GameType {
     /// Every supported game, in discriminant order. The single roster — callers
     /// that need "all games" must iterate this rather than restate the list.
-    pub const ALL: [GameType; 5] = [
+    pub const ALL: [GameType; 6] = [
         GameType::Gimi,
         GameType::Srmi,
         GameType::Wwmi,
         GameType::Zzmi,
         GameType::Efmi,
+        GameType::Himi,
     ];
 
     pub fn display_name(&self) -> &'static str {
@@ -117,6 +121,7 @@ impl GameType {
             GameType::Wwmi => "WWMI",
             GameType::Zzmi => "ZZMI",
             GameType::Efmi => "EFMI",
+            GameType::Himi => "HIMI",
         }
     }
 
@@ -128,6 +133,7 @@ impl GameType {
             GameType::Wwmi => "wwmi",
             GameType::Zzmi => "zzmi",
             GameType::Efmi => "efmi",
+            GameType::Himi => "himi",
         }
     }
 
@@ -171,6 +177,53 @@ pub struct GameInfo {
     pub path: String,
     pub launcher_path: Option<String>,
     pub mods_path: String,
+}
+
+fn default_prelaunch_true() -> bool {
+    true
+}
+
+fn default_prelaunch_timeout_secs() -> u32 {
+    30
+}
+
+/// Optional per-game pre-launch utility hook executed before XXMI or standalone game binaries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct PreLaunchHookConfig {
+    pub enabled: bool,
+    pub executable_path: String,
+    #[serde(default)]
+    pub args: Option<String>,
+    #[serde(default)]
+    pub working_dir: Option<String>,
+    #[serde(default = "default_prelaunch_true")]
+    pub wait_for_exit: bool,
+    #[serde(default = "default_prelaunch_timeout_secs")]
+    pub timeout_secs: u32,
+    #[serde(default = "default_prelaunch_true")]
+    pub abort_launch_on_failure: bool,
+    #[serde(default)]
+    pub run_as_admin: bool,
+}
+
+impl PreLaunchHookConfig {
+    pub fn normalized(mut self) -> Self {
+        self.timeout_secs = self.timeout_secs.clamp(5, 120);
+        self.executable_path = self.executable_path.trim().to_string();
+        self.args = self
+            .args
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        self.working_dir = self
+            .working_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        self
+    }
 }
 
 /// Startup config status returned to frontend
@@ -218,7 +271,7 @@ pub struct GameObject {
     pub folder_path_key: String,
     pub status: ItemStatus,
     pub object_type: String,
-    pub randomizer_mode: Option<crate::modules::catalog::domain::objects::RandomizerMode>,
+    pub randomizer_mode: Option<crate::modules::catalog::api::domain::objects::RandomizerMode>,
     pub sub_category: Option<String>,
     pub tags: String,
     pub metadata: String,

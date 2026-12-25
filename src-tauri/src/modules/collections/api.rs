@@ -1,5 +1,7 @@
+pub(crate) use super::adapters::sqlite;
 pub(crate) use super::adapters::tauri::tauri::acquire_current_snapshot_lease;
 pub use super::application::*;
+pub(crate) use super::domain;
 
 #[cfg(any(debug_assertions, test))]
 pub mod testing {

@@ -1,5 +1,13 @@
 pub mod app;
+pub mod backup;
+pub mod elevation;
+pub mod external_tools;
 pub mod file_lock;
+pub mod frame_dump_inspector;
 pub mod game_detector;
+pub mod os_notice;
+pub mod runtime_config;
 pub mod telemetry;
 pub mod telemetry_exporter;
+pub mod tool_discovery;
+pub mod tray;

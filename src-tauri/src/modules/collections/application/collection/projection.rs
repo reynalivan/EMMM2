@@ -4,7 +4,7 @@ use crate::modules::collections::adapters::sqlite as collection;
 use crate::modules::collections::domain::collection::{
     Collection, CollectionMod, CollectionObject, ProjectedCollectionState,
 };
-use crate::modules::workspace::application::projected_state;
+use crate::modules::workspace::api::projected_state;
 use crate::shared::errors::CollectionError;
 use sqlx::SqlitePool;
 
@@ -28,10 +28,20 @@ pub(crate) async fn load_projected_collection_state(
 
     let mods = collection::get_mods(pool, &collection.id).await?;
     let objects = collection::get_objects(pool, &collection.id).await?;
-    let snapshot = projected_state::build_projected_state(&mods, &objects, mods_path);
-    if mods_path.is_some() {
-        return Ok(snapshot);
+    if let Some(mods_path) = mods_path.map(str::to_owned) {
+        let mods_clone = mods.clone();
+        let objects_clone = objects.clone();
+        return tokio::task::spawn_blocking(move || {
+            projected_state::build_projected_state(
+                &mods_clone,
+                &objects_clone,
+                Some(mods_path.as_str()),
+            )
+        })
+        .await
+        .map_err(|error| CollectionError::Io(error.to_string()));
     }
+    let snapshot = projected_state::build_projected_state(&mods, &objects, None);
 
     let signature = projected_state::signature_for_projected_state(&snapshot);
     let snapshot_json = projected_state::serialize_snapshot_json(&snapshot);

@@ -31,29 +31,19 @@ pub async fn preview_relocation_batch(
             "Select at least one folder to relocate".to_string(),
         ));
     }
-    let mods_root = crate::modules::games::adapters::sqlite::game::get_mod_path(db, &input.game_id)
+    let mods_root = crate::modules::games::api::sqlite::game::get_mod_path(db, &input.game_id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Game '{}'", input.game_id)))?;
-    let page = crate::modules::catalog::adapters::sqlite::object::get_filtered_objects(
-        db,
-        &crate::modules::catalog::domain::objects::ObjectFilter {
-            game_id: input.game_id.clone(),
-            search_query: None,
-            object_type: None,
-            meta_filters: None,
-            sort_by: None,
-            status_filter: None,
-        },
-    )
-    .await?;
+    let descriptors =
+        crate::modules::catalog::api::sqlite::object::get_runtime_descriptors(db, &input.game_id)
+            .await?;
     let category = input
         .current_object_id
         .as_ref()
-        .and_then(|id| page.objects.iter().find(|object| &object.id == id))
+        .and_then(|id| descriptors.iter().find(|object| &object.id == id))
         .and_then(|object| StableCategory::from_str(&object.object_type).ok())
         .unwrap_or(StableCategory::Other);
-    let existing = page
-        .objects
+    let existing = descriptors
         .into_iter()
         .filter(|object| input.current_object_id.as_ref() != Some(&object.id))
         .map(|object| {
@@ -63,7 +53,7 @@ pub async fn preview_relocation_batch(
                 .file_name()
                 .map(|value| value.to_string_lossy().into_owned())
                 .unwrap_or_else(|| object.name.clone());
-            crate::modules::catalog::application::match_engine::destination::ExistingDestination {
+            crate::modules::catalog::api::match_engine::destination::ExistingDestination {
                 object_id: object.id,
                 name: object.name,
                 folder_name,
@@ -83,8 +73,8 @@ pub async fn preview_relocation_batch(
                 .map(|value| value.to_string_lossy().into_owned())
                 .unwrap_or_else(|| source_path.clone());
             let suggestions =
-                crate::modules::catalog::application::match_engine::destination::resolve_destination_candidates(
-                    crate::modules::catalog::application::match_engine::destination::DestinationContext {
+                crate::modules::catalog::api::match_engine::destination::resolve_destination_candidates(
+                    crate::modules::catalog::api::match_engine::destination::DestinationContext {
                         source_name: &source_name,
                         category,
                         specific_target: None,
@@ -107,8 +97,8 @@ pub async fn preview_relocation_batch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::games::adapters::sqlite::game::{upsert_game, GameRow};
-    use crate::modules::games::domain::models::GameType;
+    use crate::modules::games::api::domain::models::GameType;
+    use crate::modules::games::api::sqlite::game::{upsert_game, GameRow};
     use crate::test_utils::init_test_db;
 
     #[tokio::test]
@@ -144,6 +134,7 @@ mod tests {
                 launch_mode: "standalone".into(),
                 xxmi_launcher_exe: None,
                 launch_args: None,
+                pre_launch_json: None,
             },
         )
         .await

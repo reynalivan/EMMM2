@@ -1,5 +1,8 @@
 pub mod grouping;
 pub mod hashing;
+pub mod ini_dds_refs;
+pub mod inspect;
+pub mod internal_assets;
 pub mod resolver;
 pub mod scanner;
 pub mod signals;
@@ -17,4 +20,11 @@ pub(super) fn size_ratio(left: u64, right: u64) -> f64 {
         return 1.0;
     }
     left.min(right) as f64 / max as f64
+}
+
+pub(super) fn volume_prefix(identity: &str) -> &str {
+    identity
+        .rsplit_once(':')
+        .map(|(prefix, _)| prefix)
+        .unwrap_or(identity)
 }

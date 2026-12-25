@@ -1,5 +1,5 @@
 use crate::modules::library::application::mods::core_ops::standardize_prefix;
-use crate::modules::workspace::application::scanner::watcher::WatcherState;
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::platform::fs::file_utils::FilesystemIdentityProof;
 use crate::platform::fs::guard::ValidatedPath;
 use crate::platform::fs::rename::PinnedDirectory;
@@ -104,10 +104,10 @@ pub async fn prepare_move_mods_to_object(
     params: MoveModsToObjectParams<'_>,
 ) -> Result<PreparedOrganizerMove, AppError> {
     let game_mod_path =
-        crate::modules::games::adapters::sqlite::game::get_mod_path(pool, params.game_id)
+        crate::modules::games::api::sqlite::game::get_mod_path(pool, params.game_id)
             .await?
             .ok_or_else(|| AppError::NotFound("Game not found".to_string()))?;
-    let target_obj = crate::modules::catalog::adapters::sqlite::object::get_game_object_by_id(
+    let target_obj = crate::modules::catalog::api::sqlite::object::get_game_object_by_id(
         pool,
         params.target_object_id,
     )
@@ -133,7 +133,23 @@ pub async fn prepare_move_mods_to_object(
     let target_proof = FilesystemIdentityProof::capture(&target_anchor)?;
     let mut renames = Vec::new();
     let mut primary_results = Vec::new();
-    let mut seen_sources = HashSet::new();
+    let mut seen_sources: HashSet<String> = params
+        .folder_paths
+        .iter()
+        .map(|folder| crate::shared::path_key::exact_location_key_for_path(folder))
+        .collect();
+    let preloaded_enabled_siblings = if params.status == Some("only-enable") {
+        crate::modules::library::adapters::sqlite::mods::get_enabled_duplicates(
+            pool,
+            params.target_object_id,
+            params.game_id,
+            None,
+        )
+        .await?
+    } else {
+        Vec::new()
+    };
+    let mut seen_destinations: HashSet<String> = HashSet::new();
 
     for folder in params.folder_paths {
         let current_path = folder.to_path_buf();
@@ -148,26 +164,38 @@ pub async fn prepare_move_mods_to_object(
             _ => folder_name.to_string(),
         };
         let new_path = target_base_path.join(target_name);
+        let current_key = crate::shared::path_key::exact_location_key_for_path(&current_path);
+        let new_key = crate::shared::path_key::exact_location_key_for_path(&new_path);
         let old_rel = relative_mod_path(&current_path, base_path);
         let new_rel = relative_mod_path(&new_path, base_path);
-        let target_mod_id =
+        let target_mod_id = if params.status == Some("only-enable") {
             crate::modules::library::adapters::sqlite::mods::get_mod_id_and_status_by_path(
                 pool,
                 &old_rel,
                 params.game_id,
             )
             .await?
-            .map(|(id, _, _)| id);
+            .map(|(id, _, _)| id)
+        } else {
+            None
+        };
         primary_results.push(new_rel.clone());
 
-        if current_path != new_path {
+        if !seen_destinations.insert(new_key.clone()) {
+            return Err(AppError::Validation(format!(
+                "Duplicate move destination: {}",
+                new_path.display()
+            )));
+        }
+
+        if current_key != new_key {
             if new_path.exists() {
                 return Err(AppError::Validation(format!(
                     "Destination already exists: {}",
                     new_path.display()
                 )));
             }
-            seen_sources.insert(current_path.clone());
+            seen_sources.insert(current_key);
             renames.push(PreparedOrganizerRename {
                 source_proof,
                 old_path: current_path,
@@ -179,22 +207,21 @@ pub async fn prepare_move_mods_to_object(
         }
 
         if params.status == Some("only-enable") {
-            let siblings = crate::modules::library::adapters::sqlite::mods::get_enabled_duplicates(
-                pool,
-                params.target_object_id,
-                params.game_id,
-                target_mod_id.as_deref(),
-            )
-            .await?;
-            for (_, sibling_rel, _) in siblings {
+            for (sibling_id, sibling_rel, _) in &preloaded_enabled_siblings {
+                if target_mod_id.as_deref() == Some(sibling_id.as_str()) {
+                    continue;
+                }
                 let sibling_path = sibling_rel.resolve(base_path);
                 let Some(sibling_name) = sibling_path.file_name().and_then(|value| value.to_str())
                 else {
                     continue;
                 };
-                if crate::modules::workspace::domain::normalizer::is_disabled_folder(sibling_name)
-                    || sibling_name.starts_with('.')
-                    || !seen_sources.insert(sibling_path.clone())
+                let sibling_key =
+                    crate::shared::path_key::exact_location_key_for_path(&sibling_path);
+                if crate::modules::workspace::api::domain::normalizer::is_disabled_folder(
+                    sibling_name,
+                ) || sibling_name.starts_with('.')
+                    || !seen_sources.insert(sibling_key)
                 {
                     continue;
                 }
@@ -202,12 +229,14 @@ pub async fn prepare_move_mods_to_object(
                     .parent()
                     .unwrap_or(&target_obj_path)
                     .join(standardize_prefix(sibling_name, false));
-                if disabled_path.exists() {
+                let disabled_key =
+                    crate::shared::path_key::exact_location_key_for_path(&disabled_path);
+                if disabled_path.exists() || !seen_destinations.insert(disabled_key) {
                     continue;
                 }
                 renames.push(PreparedOrganizerRename {
                     source_proof: FilesystemIdentityProof::capture(&sibling_path)?,
-                    old_rel: sibling_rel.into_stored(),
+                    old_rel: sibling_rel.as_stored().to_string(),
                     new_rel: relative_mod_path(&disabled_path, base_path),
                     old_path: sibling_path,
                     new_path: disabled_path,
@@ -302,7 +331,7 @@ pub async fn execute_prepared_move(
         .renames
         .iter()
         .map(
-            |rename| crate::modules::workspace::domain::workspace::WorkspacePathRewrite {
+            |rename| crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite {
                 old_path: rename.old_rel.clone(),
                 new_path: rename.new_rel.clone(),
             },
@@ -313,7 +342,7 @@ pub async fn execute_prepared_move(
             crate::modules::library::application::mods::bulk::BulkResult::with_collection_impact(
                 prepared.primary_results.clone(),
                 Vec::new(),
-                crate::modules::collections::domain::collection::CollectionReferenceImpact::default(
+                crate::modules::collections::api::domain::collection::CollectionReferenceImpact::default(
                 ),
                 path_rewrites,
             ),

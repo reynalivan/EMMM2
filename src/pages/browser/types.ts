@@ -2,21 +2,16 @@
 // Epic 44: Browser Feature — Shared TypeScript types
 // ──────────────────────────────────────────────────────────────────────────────
 
-import type { BrowserDownloadDto } from '@/shared/api/tauri/bindings.gen';
+import type { BrowserDownloadItem, DownloadStatus } from '@/entities/browser';
 
-export type DownloadStatus =
-  'requested' | 'in_progress' | 'paused' | 'finished' | 'failed' | 'canceled' | 'imported';
-
-// ponytail: derived from codegen so a Rust schema change breaks the build here
-// instead of drifting silently. Only `status` is narrowed — the DTO types it as
-// the raw `String` the backend serializes.
-export type BrowserDownloadItem = Omit<BrowserDownloadDto, 'status'> & { status: DownloadStatus };
+export type { BrowserDownloadItem, DownloadStatus };
 
 // Runtime download progress event
 export interface DownloadProgressEvent {
   id: string;
   bytes_received: number;
   bytes_total: number | null;
+  disk_bytes_written?: number | null;
   eta?: string | null;
 }
 
@@ -43,6 +38,7 @@ export interface DownloadConfirmationRequest {
   content_disposition?: string | null;
   bytes_total?: number | null;
   risk_level?: 'blocked' | 'warning' | null;
+  warning_reason?: 'html_challenge' | 'risky_file' | null;
 }
 
 /** A native browser download is resolving its safe display information. */

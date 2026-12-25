@@ -3,7 +3,7 @@
 use sqlx::{SqliteConnection, SqlitePool};
 
 use super::mapping::row_to_collection;
-use crate::modules::collections::domain::collection::Collection;
+use crate::modules::collections::domain::collection::{Collection, CollectionSwapLockMode};
 use crate::shared::errors::CollectionError;
 use crate::shared::path_key::canonical_name_key;
 
@@ -25,8 +25,8 @@ pub async fn list_for_game(
 ) -> Result<Vec<Collection>, CollectionError> {
     let rows = sqlx::query(
         r#"SELECT c.id, c.game_id, c.name, c.name_key, c.is_safe,
-                  0 AS is_draft, c.signature, c.display_mod_count,
-                  c.created_at, c.updated_at
+                  0 AS is_draft, c.signature, c.display_mod_count, c.sync_ini_preferences,
+                  c.swaplock_mode, c.is_locked, c.created_at, c.updated_at
         FROM collections c
         LEFT JOIN collection_runtime_state runtime ON runtime.game_id = c.game_id
         WHERE c.game_id = ?
@@ -49,8 +49,8 @@ pub async fn get_by_id(pool: &SqlitePool, id: &str) -> Result<Option<Collection>
                       WHERE runtime.game_id = c.game_id
                         AND runtime.draft_collection_id = c.id
                   ) AS is_draft,
-                  c.snapshot_json, c.signature, c.display_mod_count,
-                  c.created_at, c.updated_at
+                  c.snapshot_json, c.signature, c.display_mod_count, c.sync_ini_preferences,
+                  c.swaplock_mode, c.is_locked, c.created_at, c.updated_at
         FROM collections c
         WHERE c.id = ?"#,
     )
@@ -72,8 +72,8 @@ pub async fn get_by_id_tx(
                       WHERE runtime.game_id = c.game_id
                         AND runtime.draft_collection_id = c.id
                   ) AS is_draft,
-                  c.snapshot_json, c.signature, c.display_mod_count,
-                  c.created_at, c.updated_at
+                  c.snapshot_json, c.signature, c.display_mod_count, c.sync_ini_preferences,
+                  c.swaplock_mode, c.is_locked, c.created_at, c.updated_at
         FROM collections c
         WHERE c.id = ?"#,
     )
@@ -336,7 +336,7 @@ pub async fn rename(
     let rename_outcome = sqlx::query(
         r#"UPDATE collections
         SET name = ?, name_key = ?, updated_at = CURRENT_TIMESTAMP
-        WHERE id = ? AND NOT EXISTS (
+        WHERE id = ? AND is_locked = 0 AND NOT EXISTS (
             SELECT 1 FROM collections duplicate
             WHERE duplicate.game_id = ?
               AND duplicate.name_key = ?
@@ -353,10 +353,16 @@ pub async fn rename(
     .await?;
 
     if rename_outcome.rows_affected() == 0 {
-        if get_by_id(pool, &collection.id).await?.is_none() {
+        let Some(existing) = get_by_id(pool, &collection.id).await? else {
             return Err(CollectionError::NotFound {
                 id: collection.id.clone(),
             });
+        };
+        if existing.is_locked {
+            return Err(CollectionError::Validation(format!(
+                "Collection '{}' is locked; unlock it before editing or deleting",
+                existing.name
+            )));
         }
         return Err(CollectionError::DuplicateName {
             name: name.to_string(),
@@ -364,4 +370,83 @@ pub async fn rename(
     }
 
     Ok(())
+}
+
+async fn ensure_unlocked_rows_affected(
+    pool: &SqlitePool,
+    collection_id: &str,
+    rows_affected: u64,
+) -> Result<(), CollectionError> {
+    if rows_affected == 0 {
+        if let Some(existing) = get_by_id(pool, collection_id).await? {
+            if existing.is_locked {
+                return Err(CollectionError::Validation(format!(
+                    "Collection '{}' is locked; unlock it before editing or deleting",
+                    existing.name
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub async fn update_sync_ini_preferences(
+    pool: &SqlitePool,
+    collection_id: &str,
+    enabled: bool,
+) -> Result<(), CollectionError> {
+    let result = sqlx::query(
+        "UPDATE collections SET sync_ini_preferences = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND is_locked = 0",
+    )
+    .bind(if enabled { 1i64 } else { 0i64 })
+    .bind(collection_id)
+    .execute(pool)
+    .await?;
+    ensure_unlocked_rows_affected(pool, collection_id, result.rows_affected()).await
+}
+
+pub async fn update_swaplock_mode(
+    pool: &SqlitePool,
+    collection_id: &str,
+    mode: CollectionSwapLockMode,
+) -> Result<(), CollectionError> {
+    let result = sqlx::query(
+        "UPDATE collections SET swaplock_mode = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND is_locked = 0",
+    )
+    .bind(mode.as_str())
+    .bind(collection_id)
+    .execute(pool)
+    .await?;
+    ensure_unlocked_rows_affected(pool, collection_id, result.rows_affected()).await
+}
+
+pub async fn set_locked(
+    pool: &SqlitePool,
+    collection_id: &str,
+    is_locked: bool,
+) -> Result<(), CollectionError> {
+    sqlx::query(
+        "UPDATE collections SET is_locked = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+    )
+    .bind(if is_locked { 1i64 } else { 0i64 })
+    .bind(collection_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn list_collection_preset_diff_entries(
+    pool: &SqlitePool,
+    collection_id: &str,
+) -> Result<Vec<(String, String)>, CollectionError> {
+    let rows = sqlx::query_as::<_, (String, String)>(
+        r#"SELECT cm.mod_path_key, COALESCE(m.actual_name, cm.mod_path) AS mod_name
+           FROM collection_mods cm
+           LEFT JOIN mods m ON m.id = cm.mod_id
+           WHERE cm.collection_id = ?"#,
+    )
+    .bind(collection_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
 }

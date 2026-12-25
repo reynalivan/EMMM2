@@ -15,11 +15,12 @@ use crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::
 use crate::modules::reconciliation::application::disk_reconcile::types::{
     DiskReconcilePhase, DiskReconcileProgress, DiskReconcileReason,
 };
-use crate::modules::workspace::application::scanner::watcher::{
+use crate::modules::workspace::api::scanner::watcher::{
     ModWatchEvent, WatcherSession, WatcherState, WatcherSuppressor,
 };
 
 use super::state::DiskReconcileState;
+use crate::shared::errors::AppError;
 
 /// Once a batch touches this many distinct top-level roots, a complete pass
 /// avoids a near-full scoped projection while keeping the decision tied to
@@ -160,10 +161,62 @@ fn estimate_eta_ms(
     Some(estimated.min(u64::MAX as u128) as u64)
 }
 
+#[derive(Debug)]
+pub(crate) struct ReconcileCancellation {
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
+    handles: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+}
+
+impl ReconcileCancellation {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            handles: Mutex::new(Vec::new()),
+        })
+    }
+
+    pub(crate) async fn run_blocking<T: Send + 'static>(
+        self: &Arc<Self>,
+        work: impl FnOnce(&std::sync::atomic::AtomicBool) -> T + Send + 'static,
+    ) -> Result<T, AppError> {
+        let cancel = Arc::clone(&self.cancelled);
+        if cancel.load(Ordering::Acquire) {
+            return Err(crate::shared::errors::AppError::Cancelled);
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let handle = tokio::task::spawn_blocking(move || {
+            let _ = tx.send(work(&cancel));
+        });
+        {
+            let mut handles = crate::shared::sync::lock(&self.handles);
+            handles.retain(|existing| !existing.is_finished());
+            handles.push(handle);
+        }
+        let value = rx
+            .await
+            .map_err(|_| crate::shared::errors::AppError::Cancelled)?;
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(crate::shared::errors::AppError::Cancelled);
+        }
+        Ok(value)
+    }
+
+    pub(crate) async fn cancel_and_wait(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        let handles = {
+            let mut guard = crate::shared::sync::lock(&self.handles);
+            std::mem::take(&mut *guard)
+        };
+        for handle in handles {
+            let _ = handle.await;
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct DiskReconcileContext<'a> {
     pub pool: &'a sqlx::SqlitePool,
-    pub config: &'a crate::modules::settings::application::config::ConfigService,
+    pub config: &'a crate::modules::settings::api::config::ConfigService,
     pub state: &'a DiskReconcileState,
     pub watcher_suppressor: Arc<WatcherSuppressor>,
     pub operation_lock: &'a crate::platform::fs::operation_lock::OperationLock,
@@ -187,6 +240,7 @@ pub struct DiskReconcileRequest {
     pub(super) defer_overlay_sync: bool,
     pub(super) precomputed_discovery: Option<DiskScopedDiscovery>,
     pub(super) initial_recovery_generation: Option<u64>,
+    pub(super) cancellation: Option<Arc<ReconcileCancellation>>,
 }
 
 fn watcher_path_root_key(mods_path: &Path, changed_path: &str) -> Option<String> {
@@ -298,6 +352,7 @@ impl DiskReconcileRequest {
             defer_overlay_sync: false,
             precomputed_discovery: None,
             initial_recovery_generation: None,
+            cancellation: None,
         }
     }
 
@@ -319,6 +374,7 @@ impl DiskReconcileRequest {
             defer_overlay_sync: false,
             precomputed_discovery: None,
             initial_recovery_generation: None,
+            cancellation: None,
         }
     }
 
@@ -346,6 +402,7 @@ impl DiskReconcileRequest {
             defer_overlay_sync: true,
             precomputed_discovery: None,
             initial_recovery_generation: None,
+            cancellation: None,
         }
     }
 
@@ -364,6 +421,7 @@ impl DiskReconcileRequest {
             defer_overlay_sync: false,
             precomputed_discovery: None,
             initial_recovery_generation: None,
+            cancellation: None,
         }
     }
 
@@ -411,12 +469,17 @@ impl DiskReconcileRequest {
         self.precomputed_discovery = Some(discovery);
         self
     }
+
+    pub(crate) fn with_cancellation(mut self, cancellation: Arc<ReconcileCancellation>) -> Self {
+        self.cancellation = Some(cancellation);
+        self
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{estimate_eta_ms, DiskReconcileRequest};
-    use crate::modules::workspace::application::scanner::watcher::ModWatchEvent;
+    use crate::modules::workspace::api::scanner::watcher::ModWatchEvent;
 
     fn modified(path: &std::path::Path) -> ModWatchEvent {
         ModWatchEvent::Modified(path.to_string_lossy().into_owned())

@@ -37,7 +37,7 @@ export function workspaceExplorerSelectionCount(
   return Math.max(0, selection.totalMatching - selection.excludedPaths.size);
 }
 
-export function assertWorkspaceExplorerBulkSelectionWithinLimit(
+function assertWorkspaceExplorerBulkSelectionWithinLimit(
   selection: WorkspaceExplorerSelectionModel,
 ): void {
   if (workspaceExplorerSelectionCount(selection) > WORKSPACE_EXPLORER_BULK_SELECTION_LIMIT) {

@@ -17,36 +17,28 @@ import { toast } from '@/shared/ui/toast';
 import {
   applyWorkspacePathRewrites,
   buildRuntimeMutationDescriptor,
-  formatCollectionReferenceImpact,
+  consumePatchedToggleRewritesHandled,
+  migrateThumbnailQueries,
   openRenameConfirmationDialog,
   workspaceKeys,
 } from '@/features/workspace-runtime/@x/file-watcher';
-import { reconcileModViewerExternalReviews } from '@/features/mod-runtime/@x/file-watcher';
+import { OPEN_RECONCILE_WARNINGS_EVENT } from '@/shared/lib/committedMutationWarning';
+import { setBoundedMapEntry } from '../utils/boundedMap';
 import { joinModPath } from '../utils/pathUtils';
 
-export const AUTO_OPEN_REPORT_MAX_GAMES = 32;
-export const RECONCILE_WARNING_DEDUPE_MS = 30_000;
-export const autoOpenedRenameReportByGame = new Map<string, string>();
-export const lastReconcileWarningByGame = new Map<string, { key: string; at: number }>();
+const AUTO_OPEN_REPORT_MAX_GAMES = 32;
+const RECONCILE_WARNING_DEDUPE_MS = 60_000;
+const autoOpenedRenameReportByGame = new Map<string, string>();
+const lastReconcileWarningByGame = new Map<string, { key: string; at: number }>();
 
-export function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number) {
-  if (map.has(key)) {
-    map.delete(key);
-  }
-  while (map.size >= maxEntries) {
-    const oldestKey = map.keys().next().value as K | undefined;
-    if (oldestKey === undefined) {
-      break;
-    }
-    map.delete(oldestKey);
-  }
-  map.set(key, value);
-}
-
-export function maybeShowReconcileWarning(result: DiskReconcileResult) {
+function maybeShowReconcileWarning(result: DiskReconcileResult) {
+  const warnings = result.warnings ?? [];
+  useAppStore.getState().setDiskReconcileWarnings?.(result.game_id, warnings);
   const warning =
-    result.warnings.find((entry) => entry.kind === 'AuthorityPending') ??
-    result.warnings.find((entry) => entry.kind === 'RuntimeEffectsPending');
+    warnings.find((entry) => entry.kind === 'SafeModeBreach') ??
+    warnings.find((entry) => entry.kind === 'AuthorityPending') ??
+    warnings.find((entry) => entry.kind === 'RuntimeEffectsPending') ??
+    warnings.find((entry) => entry.kind === 'IniEncodingFallback');
   if (!warning) {
     lastReconcileWarningByGame.delete(result.game_id);
     return;
@@ -65,20 +57,31 @@ export function maybeShowReconcileWarning(result: DiskReconcileResult) {
     { key: warningKey, at: now },
     AUTO_OPEN_REPORT_MAX_GAMES,
   );
+  const safeModeBreach = warning.kind === 'SafeModeBreach';
   const authorityPending = warning.kind === 'AuthorityPending';
-  const fallback = authorityPending
-    ? 'Disk changes were applied, but indexing validation is still pending.'
-    : 'Disk changes were applied, but runtime refresh is still pending.';
-  toast.warning(
-    i18next.t(
-      authorityPending
-        ? 'common:reconcile.authority_pending'
-        : 'common:reconcile.runtime_effects_pending',
-      {
-        defaultValue: fallback,
-      },
-    ) || fallback,
-  );
+  const iniFallback = warning.kind === 'IniEncodingFallback';
+  const key = safeModeBreach
+    ? 'common:reconcile.safe_mode_breach'
+    : authorityPending
+      ? 'common:reconcile.authority_pending'
+      : iniFallback
+        ? 'common:reconcile.ini_encoding_fallback'
+        : 'common:reconcile.runtime_effects_pending';
+  const fallback = safeModeBreach
+    ? 'Unsafe or unclassified mods are currently enabled on disk while Safe Mode is active.'
+    : authorityPending
+      ? 'Disk changes were applied, but indexing validation is still pending.'
+      : iniFallback
+        ? `Some enabled INI files use fallback encoding and stay read-only: ${warning.message}`
+        : 'Disk changes were applied, but runtime refresh is still pending.';
+  const message = i18next.t(key, { details: warning.message, defaultValue: fallback }) || fallback;
+  const action = {
+    label: i18next.t('common:reconcile.view_issues', { defaultValue: 'View' }),
+    onClick: () => {
+      window.dispatchEvent(new CustomEvent(OPEN_RECONCILE_WARNINGS_EVENT));
+    },
+  };
+  toast.upsert(`reconcile-warning:${result.game_id}`, 'warning', message, 5000, action);
 }
 
 export interface DiskReconcileRefreshContext {
@@ -133,7 +136,7 @@ export function isSameRefreshTarget(
   );
 }
 
-export function pathsAreRelated(left: string, right: string): boolean {
+function pathsAreRelated(left: string, right: string): boolean {
   const leftKey = identityPathKey(left);
   const rightKey = identityPathKey(right);
   if (!leftKey || !rightKey) {
@@ -143,7 +146,7 @@ export function pathsAreRelated(left: string, right: string): boolean {
   return pathStartsWith(leftKey, rightKey) || pathStartsWith(rightKey, leftKey);
 }
 
-export function affectedModHealthRoots(
+function affectedModHealthRoots(
   result: DiskReconcileResult,
   modsPath: string | null | undefined,
 ): string[] {
@@ -158,17 +161,17 @@ export function affectedModHealthRoots(
     }
   };
 
-  result.changed_roots.forEach(add);
-  result.thumbnail_roots.forEach(add);
-  result.cleared_selection_paths.forEach(add);
-  result.path_updates.forEach((update) => {
+  result.changed_roots?.forEach(add);
+  result.thumbnail_roots?.forEach(add);
+  result.cleared_selection_paths?.forEach(add);
+  result.path_updates?.forEach((update) => {
     add(update.from);
     add(update.to);
   });
   return [...roots];
 }
 
-export function invalidateAffectedModHealthReports(
+function invalidateAffectedModHealthReports(
   queryClient: QueryClient,
   result: DiskReconcileResult,
   modsPath: string | null | undefined,
@@ -191,7 +194,7 @@ export function invalidateAffectedModHealthReports(
         return true;
       }
       if (roots.length === 0) {
-        return result.scan_scope !== 'None';
+        return result.scan_scope !== 'None' && result.scan_scope !== 'ThumbnailOnly';
       }
       return roots.some((root) => pathsAreRelated(root, folderPath));
     },
@@ -199,7 +202,7 @@ export function invalidateAffectedModHealthReports(
   });
 }
 
-export function invalidateAffectedThumbnails(
+function invalidateAffectedThumbnails(
   queryClient: QueryClient,
   result: DiskReconcileResult,
   modsPath: string | null | undefined,
@@ -223,17 +226,27 @@ export function invalidateAffectedThumbnails(
   }
   void queryClient.invalidateQueries({
     predicate: (query) => {
-      const [domain, folderPath, gameId] = query.queryKey;
-      if (domain !== 'thumbnails') {
-        return false;
+      const [domain, scopeOrPath, folderOrGameId, queryGameId] = query.queryKey;
+      if (domain === 'thumbnails') {
+        if (typeof folderOrGameId === 'string' && folderOrGameId !== result.game_id) {
+          return false;
+        }
+        if (typeof scopeOrPath !== 'string') {
+          return true;
+        }
+        return roots.some((root) => pathsAreRelated(root, scopeOrPath));
       }
-      if (typeof gameId === 'string' && gameId !== result.game_id) {
-        return false;
+      if (
+        domain === 'details' &&
+        scopeOrPath === 'preview-images' &&
+        typeof folderOrGameId === 'string'
+      ) {
+        if (typeof queryGameId === 'string' && queryGameId !== result.game_id) {
+          return false;
+        }
+        return roots.some((root) => pathsAreRelated(root, folderOrGameId));
       }
-      if (typeof folderPath !== 'string') {
-        return true;
-      }
-      return roots.some((root) => pathsAreRelated(root, folderPath));
+      return false;
     },
     refetchType: 'active',
   });
@@ -308,7 +321,6 @@ export function applyDiskReconcileResult(
       buildRuntimeMutationDescriptor([
         'objectStructure',
         'folderMetadataPreview',
-        'thumbnailOnly',
         'collectionsCatalog',
         'dashboardKeybindings',
         'conflictsOnly',
@@ -322,16 +334,23 @@ export function applyDiskReconcileResult(
       refetchType: 'active',
     });
   }
-  applyWorkspacePathRewrites(buildDiskReconcilePathRewrites(result, activeGame), 'disk_reconcile');
+  const pathRewrites = buildDiskReconcilePathRewrites(result, activeGame);
+  const handledToggleRewrites =
+    result.reason === 'InternalMutation' &&
+    !result.objects_changed &&
+    !result.runtime_file_changed &&
+    pathRewrites.length > 0 &&
+    consumePatchedToggleRewritesHandled(result.game_id, pathRewrites);
+  applyWorkspacePathRewrites(pathRewrites, 'disk_reconcile');
+  migrateThumbnailQueries(queryClient, pathRewrites);
   clearStaleSelections(result, activeGame);
-  publishDiskReconcileRefresh(queryClient, result, isPreviewAffected(result, activeGame));
-  invalidateAffectedThumbnails(queryClient, result, activeGame?.mod_path);
-  void reconcileModViewerExternalReviews(
-    result,
+  publishDiskReconcileRefresh(
     queryClient,
-    activeGame?.mod_path,
-    formatCollectionReferenceImpact(result.collection_reference_impact),
+    result,
+    isPreviewAffected(result, activeGame),
+    handledToggleRewrites,
   );
+  invalidateAffectedThumbnails(queryClient, result, activeGame?.mod_path);
 
   maybeShowExternalChangeToast(result);
   return true;

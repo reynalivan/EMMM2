@@ -57,9 +57,9 @@ export const demoDashboardPayload: DashboardPayload = {
     },
   ],
   object_mod_counts: [
-    { object_name: 'Nekomata', thumbnail_path: null, count: 18 },
-    { object_name: 'Lumina Square', thumbnail_path: null, count: 12 },
-    { object_name: 'Trailblazer', thumbnail_path: null, count: 9 },
+    { object_name: 'Nekomata', thumbnail_path: null, folder_path: null, count: 18 },
+    { object_name: 'Lumina Square', thumbnail_path: null, folder_path: null, count: 12 },
+    { object_name: 'Trailblazer', thumbnail_path: null, folder_path: null, count: 9 },
   ],
 };
 
@@ -149,9 +149,9 @@ export const demoDashboardGateway = {
         ],
         recent_mods: demoDashboardPayload.recent_mods.filter((mod) => mod.game_id === gameId),
         object_mod_counts: [
-          { object_name: 'Nekomata', thumbnail_path: null, count: 18 },
-          { object_name: 'Lumina Square', thumbnail_path: null, count: 12 },
-          { object_name: 'Anby', thumbnail_path: null, count: 9 },
+          { object_name: 'Nekomata', thumbnail_path: null, folder_path: null, count: 18 },
+          { object_name: 'Lumina Square', thumbnail_path: null, folder_path: null, count: 12 },
+          { object_name: 'Anby', thumbnail_path: null, folder_path: null, count: 9 },
         ],
       };
     }
@@ -178,9 +178,9 @@ export const demoDashboardGateway = {
         ],
         recent_mods: demoDashboardPayload.recent_mods.filter((mod) => mod.game_id === gameId),
         object_mod_counts: [
-          { object_name: 'Trailblazer', thumbnail_path: null, count: 13 },
-          { object_name: 'March 7th', thumbnail_path: null, count: 8 },
-          { object_name: 'Kafka', thumbnail_path: null, count: 6 },
+          { object_name: 'Trailblazer', thumbnail_path: null, folder_path: null, count: 13 },
+          { object_name: 'March 7th', thumbnail_path: null, folder_path: null, count: 8 },
+          { object_name: 'Kafka', thumbnail_path: null, folder_path: null, count: 6 },
         ],
       };
     }

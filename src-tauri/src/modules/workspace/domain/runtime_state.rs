@@ -67,8 +67,11 @@ pub struct CollectionRuntimeSnapshot {
     #[specta(type = f64)]
     pub missing_count: usize,
     pub last_changes: Option<LastChangesSnapshot>,
-    pub current_mods: Vec<crate::modules::collections::domain::collection::CollectionMod>,
-    pub current_objects: Vec<crate::modules::collections::domain::collection::CollectionObject>,
-    pub current_tree_nodes: Vec<crate::modules::collections::domain::collection::PreviewTreeNode>,
-    pub projected_state: crate::modules::collections::domain::collection::ProjectedCollectionState,
+    pub current_mods: Vec<crate::modules::collections::api::domain::collection::CollectionMod>,
+    pub current_objects:
+        Vec<crate::modules::collections::api::domain::collection::CollectionObject>,
+    pub current_tree_nodes:
+        Vec<crate::modules::collections::api::domain::collection::PreviewTreeNode>,
+    pub projected_state:
+        crate::modules::collections::api::domain::collection::ProjectedCollectionState,
 }

@@ -7,12 +7,12 @@ use super::rollback::{
     reconcile_after_mutation_failure, rollback_applied, with_rollback_error, AppliedRename,
 };
 use crate::modules::collections::application::apply::apply_pipeline::ApplyContext;
-use crate::modules::library::application::mods::core_ops::ToggleRenamePlan;
-use crate::modules::mutation::application::workspace_mutation::engine::{
+use crate::modules::library::api::mods::core_ops::ToggleRenamePlan;
+use crate::modules::mutation::api::workspace_mutation::engine::{
     plan_runtime_toggles, RuntimeRenamePlan, RuntimeToggleBatchRequest, RuntimeToggleOperation,
 };
 use crate::modules::mutation::journal::PlannedStep;
-use crate::modules::workspace::domain::workspace::WorkspacePathRewrite;
+use crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite;
 use crate::platform::fs::file_utils::{FilesystemIdentityProof, FilesystemNamespaceProof};
 use crate::platform::fs::rename::PinnedDirectory;
 use crate::platform::fs::retry::{blocking_error, RetryBudget};
@@ -59,18 +59,12 @@ pub async fn prepare(ctx: &mut ApplyContext) -> Result<Vec<PlannedStep>, Collect
         folder_path: target.folder_path,
         target_enabled: false,
     }));
-    source_root
-        .validate(&ctx.mods_path)
-        .map_err(|error| CollectionError::Io(error.to_string()))?;
     let mut mod_plans = plan_runtime_toggles(&RuntimeToggleBatchRequest {
         mods_path: ctx.mods_path.clone(),
         operations,
     })
     .map_err(|failure| failure.error)?;
     let mut object_plans = load_object_plans(ctx).await?;
-    source_root
-        .validate(&ctx.mods_path)
-        .map_err(|error| CollectionError::Io(error.to_string()))?;
     let paths = mod_plans
         .iter()
         .flat_map(|plan| [plan.old_path().to_path_buf(), plan.new_path().to_path_buf()])
@@ -168,7 +162,7 @@ async fn apply_mod_plans(
                 planned_count,
                 applied,
                 prepared.namespace_proof.clone(),
-                crate::modules::mutation::application::workspace_mutation::engine::classify_rename_failure_with_identity(
+                crate::modules::mutation::api::workspace_mutation::engine::classify_rename_failure_with_identity(
                     plan.old_path(),
                     plan.expected_identity(),
                     error,
@@ -370,13 +364,13 @@ async fn reconcile_renamed_workspace(
             .await);
         }
     };
-    let reconcile = crate::modules::reconciliation::application::disk_reconcile::reconcile::reconcile_disk_projection(
-        crate::modules::reconciliation::application::disk_reconcile::reconcile::ReconcileDiskProjectionRequest {
+    let reconcile = crate::modules::reconciliation::api::disk_reconcile::reconcile::reconcile_disk_projection(
+        crate::modules::reconciliation::api::disk_reconcile::reconcile::ReconcileDiskProjectionRequest {
             pool: &ctx.pool,
             game_id: &ctx.game_id,
             mods_path: &ctx.mods_path,
             safe_mode_keywords: &ctx.settings.safety.keywords,
-            reason: &crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason::InternalMutation,
+            reason: &crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileReason::InternalMutation,
             changed_paths,
             force_full: false,
             watcher_events: None,
@@ -398,7 +392,7 @@ async fn reconcile_renamed_workspace(
                 outcome.scan_scope,
                 usize::from(
                     outcome.scan_scope
-                        == crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileScanScope::Full
+                        == crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileScanScope::Full
                 )
             );
             Ok(())
@@ -431,9 +425,8 @@ async fn rename_with_hook(
     ctx: &mut ApplyContext,
     before_reconcile: impl FnOnce(),
 ) -> Result<(), CollectionError> {
-    let _guard = crate::modules::workspace::application::scanner::watcher::SuppressionGuard::new(
-        &ctx.suppressor,
-    );
+    let _guard =
+        crate::modules::workspace::api::scanner::watcher::SuppressionGuard::new(&ctx.suppressor);
     let prepared = ctx.prepared_renames.take().ok_or_else(|| {
         CollectionError::Validation("Collection renames were not prepared".to_string())
     })?;
@@ -660,7 +653,7 @@ async fn load_object_plans(ctx: &ApplyContext) -> Result<Vec<ToggleRenamePlan>, 
         .collect::<HashSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    let rows = crate::modules::catalog::adapters::sqlite::object::get_game_objects_by_ids(
+    let rows = crate::modules::catalog::api::sqlite::object::get_game_objects_by_ids(
         &ctx.pool,
         &ctx.game_id,
         &object_ids,
@@ -680,11 +673,23 @@ async fn load_object_plans(ctx: &ApplyContext) -> Result<Vec<ToggleRenamePlan>, 
         }
         let folder_path = std::path::PathBuf::from(&current.folder_path);
         let current_path = if folder_path.is_absolute() {
+            if !folder_path.starts_with(&ctx.mods_path)
+                || folder_path
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                return Err(CollectionError::Validation(format!(
+                    "Object path '{}' escapes game mods root",
+                    current.folder_path
+                )));
+            }
             folder_path
         } else {
+            crate::platform::fs::guard::validate_relative_path(&current.folder_path)
+                .map_err(|error| CollectionError::Validation(error.to_string()))?;
             ctx.mods_path.join(folder_path)
         };
-        let Some(plan) = crate::modules::library::application::mods::core_ops::plan_toggle_rename(
+        let Some(plan) = crate::modules::library::api::mods::core_ops::plan_toggle_rename(
             &current_path,
             target.is_enabled,
         )

@@ -10,7 +10,6 @@ vi.mock('@/shared/ui/toast', () => ({
 const source: MetadataDraftValues = {
   actual_name: 'Mod A',
   author: 'Original author',
-  version: '1.0',
   description: 'Original\nmultiline description',
 };
 

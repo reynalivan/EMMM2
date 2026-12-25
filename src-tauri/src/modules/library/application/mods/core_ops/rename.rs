@@ -4,9 +4,9 @@
 use super::naming::{
     find_existing_sibling_case_insensitive, rename_conflict_error, validate_folder_base_name,
 };
-use crate::modules::collections::domain::collection::CollectionReferenceImpact;
-use crate::modules::settings::application::config::ConfigService;
-use crate::modules::workspace::application::scanner::watcher::WatcherState;
+use crate::modules::collections::api::domain::collection::CollectionReferenceImpact;
+use crate::modules::settings::api::config::ConfigService;
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::platform::fs::guard::ValidatedPath;
 use crate::shared::errors::AppError;
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,12 @@ pub struct RenameResult {
     pub new_path: String,
     pub new_name: String,
     pub collection_impact: CollectionReferenceImpact,
-    pub sync_warning: Option<crate::modules::reconciliation::application::disk_reconcile::types::CommittedMutationSyncWarning>,
+    pub sync_warning: Option<
+        crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarning,
+    >,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub history_id: Option<String>,
 }
 
 pub async fn rename_mod_folder_inner(
@@ -45,7 +50,8 @@ pub async fn rename_mod_folder_inner(
         .to_string();
 
     let new_folder_name =
-        if crate::modules::workspace::domain::normalizer::is_disabled_folder(&old_folder_name) {
+        if crate::modules::workspace::api::domain::normalizer::is_disabled_folder(&old_folder_name)
+        {
             format!("{}{}", crate::DISABLED_PREFIX, new_name)
         } else {
             new_name.clone()
@@ -55,8 +61,9 @@ pub async fn rename_mod_folder_inner(
     if let Some(existing_path) =
         find_existing_sibling_case_insensitive(parent, &new_folder_name, path)
     {
-        let base_name =
-            crate::modules::workspace::domain::normalizer::normalize_display_name(&old_folder_name);
+        let base_name = crate::modules::workspace::api::domain::normalizer::normalize_display_name(
+            &old_folder_name,
+        );
         return Err(rename_conflict_error(&new_path, &existing_path, &base_name));
     }
 
@@ -107,6 +114,7 @@ pub async fn rename_mod_folder_inner(
         new_name,
         collection_impact: CollectionReferenceImpact::default(),
         sync_warning: None,
+        history_id: None,
     })
 }
 
@@ -135,7 +143,9 @@ pub(crate) fn validate_rename_path_length(
     {
         use std::os::windows::ffi::OsStrExt;
         let target_folder_name =
-            if crate::modules::workspace::domain::normalizer::is_disabled_folder(old_folder_name) {
+            if crate::modules::workspace::api::domain::normalizer::is_disabled_folder(
+                old_folder_name,
+            ) {
                 format!("{}{}", crate::DISABLED_PREFIX, new_name)
             } else {
                 new_name.to_string()

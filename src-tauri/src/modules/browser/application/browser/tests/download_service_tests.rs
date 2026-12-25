@@ -512,3 +512,84 @@ async fn rename_and_open_reject_blocked_executable_extensions() {
 
     assert!(open_download_file(&db, &exe_id).await.is_err());
 }
+
+#[tokio::test]
+async fn list_downloads_flags_missing_files_for_finished_rows_only() {
+    let db = init_test_db().await.pool;
+    let dir = tempfile::tempdir().unwrap();
+    let existing = dir.path().join("present.zip");
+    std::fs::write(&existing, b"PK\x03\x04ok").unwrap();
+    let vanished = dir.path().join("lost.zip");
+
+    let present_id = create_download(
+        &db,
+        "game-1",
+        None,
+        "present.zip",
+        "https://example.test/present.zip",
+        &existing.to_string_lossy(),
+    )
+    .await
+    .unwrap();
+    update_status(&db, &present_id, "finished", Some(8), Some(8), None, None)
+        .await
+        .unwrap();
+
+    let vanished_id = create_download(
+        &db,
+        "game-1",
+        None,
+        "lost.zip",
+        "https://example.test/lost.zip",
+        &vanished.to_string_lossy(),
+    )
+    .await
+    .unwrap();
+    update_status(&db, &vanished_id, "finished", Some(8), Some(8), None, None)
+        .await
+        .unwrap();
+
+    let rows = list_downloads(&db, "game-1").await.unwrap();
+    let present = rows.iter().find(|r| r.id == present_id).unwrap();
+    let vanished_row = rows.iter().find(|r| r.id == vanished_id).unwrap();
+    assert!(!present.file_missing);
+    assert!(vanished_row.file_missing);
+}
+
+#[test]
+fn recognizes_expired_and_token_errors_for_source_refresh() {
+    assert!(is_expired_or_token_error(Some("download.link_expired")));
+    assert!(is_expired_or_token_error(Some(
+        "Download failed: download.access_denied"
+    )));
+    assert!(is_expired_or_token_error(Some("download.html_challenge")));
+    assert!(!is_expired_or_token_error(Some("download.timeout")));
+    assert!(!is_expired_or_token_error(None));
+}
+
+#[tokio::test]
+async fn prune_download_cache_lru_noop_when_unlimited_and_measures_files() {
+    let db = init_test_db().await.pool;
+    let dir = tempfile::tempdir().unwrap();
+    let present = dir.path().join("archive.zip");
+    std::fs::write(&present, b"1234567890").unwrap();
+    let id = create_download(
+        &db,
+        "game-1",
+        None,
+        "archive.zip",
+        "https://example.test/archive.zip",
+        &present.to_string_lossy(),
+    )
+    .await
+    .unwrap();
+    update_status(&db, &id, "finished", Some(10), Some(10), None, None)
+        .await
+        .unwrap();
+
+    let result = prune_download_cache_lru(&db).await.unwrap();
+    assert_eq!(result.deleted_count, 0);
+    assert_eq!(result.reclaimed_bytes, 0.0);
+    assert_eq!(result.total_bytes_remaining, 10.0);
+    assert!(present.exists());
+}

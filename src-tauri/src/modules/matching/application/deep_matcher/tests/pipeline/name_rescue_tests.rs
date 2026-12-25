@@ -3,9 +3,7 @@ use crate::modules::matching::application::deep_matcher::state::master_db::Maste
 use crate::modules::matching::application::deep_matcher::{
     Confidence, DbEntry, MatchStatus, Reason,
 };
-use crate::modules::workspace::application::scanner::core::walker::{
-    scan_folder_content, ModCandidate,
-};
+use crate::modules::workspace::api::scanner::core::walker::{scan_folder_content, ModCandidate};
 use std::path::PathBuf;
 use tempfile::TempDir;
 
@@ -318,4 +316,86 @@ fn test_case_8_cross_word_boundary() {
         .reasons
         .iter()
         .any(|r| matches!(r, Reason::SubstringName { .. })));
+}
+
+#[test]
+fn test_root_folder_rescue_skips_taxonomy_and_handles_unicode_safely() {
+    let db = MasterDb::new(vec![
+        DbEntry {
+            name: "Character".to_string(),
+            aliases: vec![],
+            object_type: "Character".to_string(),
+            entry_kind: crate::modules::matching::application::deep_matcher::EntryKind::Taxonomy,
+            custom_skins: vec![],
+            thumbnail_path: None,
+            metadata: None,
+            hash_db: Default::default(),
+            runtime_targets: vec![],
+        },
+        DbEntry {
+            name: "雷電将軍".to_string(),
+            aliases: vec![],
+            object_type: "Character".to_string(),
+            entry_kind: Default::default(),
+            custom_skins: vec![],
+            thumbnail_path: None,
+            metadata: None,
+            hash_db: Default::default(),
+            runtime_targets: vec![],
+        },
+    ]);
+
+    let taxonomy_signals =
+        crate::modules::matching::application::deep_matcher::analysis::content::FolderSignals {
+            folder_name_normalized: "character".to_string(),
+            ..Default::default()
+        };
+    let tax_result = super::apply_root_folder_rescue(&db, &taxonomy_signals);
+    assert!(
+        tax_result.candidates_topk.is_empty(),
+        "Taxonomy entries must be skipped during root folder rescue"
+    );
+
+    let unicode_signals =
+        crate::modules::matching::application::deep_matcher::analysis::content::FolderSignals {
+            folder_name_normalized:
+                crate::modules::workspace::api::domain::normalizer::normalize_for_matching_default(
+                    "Mod 雷電将軍 Skin",
+                ),
+            ..Default::default()
+        };
+    let uni_result = super::apply_root_folder_rescue(&db, &unicode_signals);
+    assert_eq!(
+        uni_result.best.map(|c| c.name),
+        Some("雷電将軍".to_string())
+    );
+    assert!(
+        super::best_windowed_similarity("prefix雷電将軍漢字suffix", "雷電将軍漢字") > 0.99,
+        "UTF-8 char-window similarity should handle multi-byte characters"
+    );
+}
+
+#[test]
+fn substring_overlaps_blocks_short_interior_noise_while_keeping_valid_names() {
+    assert!(!super::substring_overlaps("clorinde", "clorinde", "ind"));
+    assert!(!super::substring_overlaps(
+        "raiden shogun",
+        "raidenshogun",
+        "rai"
+    ));
+    assert!(!super::substring_overlaps("hu tao", "hutao", "hut"));
+    assert!(!super::substring_overlaps("ayaka", "ayaka", "ai"));
+
+    assert!(super::substring_overlaps(
+        "kamisato ayaka",
+        "kamisatoayaka",
+        "ayaka"
+    ));
+    assert!(super::substring_overlaps(
+        "arataki itto",
+        "aratakiitto",
+        "itto"
+    ));
+    assert!(super::substring_overlaps("yae miko", "yaemiko", "yae"));
+    assert!(super::substring_overlaps("ayaka", "ayaka", "ayakaswimsuit"));
 }

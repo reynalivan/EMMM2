@@ -3,10 +3,12 @@ import { useCallback } from 'react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { useTranslation } from 'react-i18next';
 import { commands } from '../../../shared/api/tauri/bindings';
+import type { ExternalCodeEditor } from '@/shared/api/tauri/bindings.gen';
 import { usePasteThumbnail, useUpdateModThumbnail } from '../hooks/useFolderMutations';
 import { useActiveGame } from '@/entities/game';
 import { toast } from '@/shared/ui/toast';
 import type { WorkspaceExplorerNode } from '@/entities/workspace';
+import { readClipboardRasterImage } from '@/shared/lib/imageClipboard';
 
 export function useModContextMenuActions(folder: WorkspaceExplorerNode) {
   const { t } = useTranslation(['grid', 'preview', 'common']);
@@ -39,28 +41,15 @@ export function useModContextMenuActions(folder: WorkspaceExplorerNode) {
     }
 
     try {
-      const items = await navigator.clipboard.read();
-      let imageBytes: number[] | null = null;
-
-      for (const item of items) {
-        const imageType = item.types.find((type) => type.startsWith('image/'));
-        if (!imageType) {
-          continue;
-        }
-
-        const blob = await item.getType(imageType);
-        imageBytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
-        break;
-      }
-
-      if (!imageBytes) {
+      const pasted = await readClipboardRasterImage();
+      if (!pasted) {
         toast.warning(t('preview:gallery.no_image_in_clipboard'));
         return;
       }
 
       await pasteThumbnail.mutateAsync({
         folderPath,
-        imageData: imageBytes,
+        imageData: pasted.bytes,
         gameId,
       });
       toast.success(t('preview:gallery.thumbnail_pasted'));
@@ -97,8 +86,24 @@ export function useModContextMenuActions(folder: WorkspaceExplorerNode) {
     }
   }, [activeGame?.id, folder.path, t, updateModThumbnail]);
 
+  const openCodeEditor = useCallback(
+    async (editor: ExternalCodeEditor) => {
+      if (!activeGame?.id) {
+        return;
+      }
+
+      try {
+        await commands.openInCodeEditor(activeGame.id, folder.path, editor);
+      } catch (error) {
+        toast.error(t('grid:context.open_code_editor_failed', { error: formatAppError(error) }));
+      }
+    },
+    [activeGame, folder.path, t],
+  );
+
   return {
     openExplorer,
+    openCodeEditor,
     pasteThumbnailFromClipboard,
     importThumbnail,
   };

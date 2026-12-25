@@ -5,6 +5,17 @@ import type { KeyBindSectionGroup } from '../utils/previewPanelUtils';
 
 const commandMocks = vi.hoisted(() => ({
   openIniInEditor: vi.fn().mockResolvedValue(undefined),
+  listIniBackups: vi.fn().mockResolvedValue([]),
+  diffIniBackup: vi.fn().mockResolvedValue({
+    file_name: 'config.ini',
+    backup_name: 'config.ini.bak',
+    generation: 0,
+    live_hash: 'live-hash-1',
+    backup_hash: 'hash-bak',
+    truncated: false,
+    lines: [],
+  }),
+  restoreIniBackup: vi.fn().mockResolvedValue({ sync_warning: null }),
 }));
 
 vi.mock('../../../shared/api/tauri/bindings', () => ({
@@ -102,7 +113,7 @@ describe('IniEditorSection', () => {
   it('keeps sticky editor actions below the measured preview header', () => {
     render(<IniEditorSection {...defaultProps} editorDirty />);
 
-    expect(screen.getByText('INI Editor').parentElement).toHaveClass(
+    expect(screen.getByText('Keybinds').parentElement).toHaveClass(
       'sticky',
       'top-[calc(var(--workspace-topbar-height)+var(--preview-header-height))]',
     );
@@ -305,7 +316,7 @@ describe('IniEditorSection', () => {
 
     // Component renders without error
     await waitFor(() => {
-      expect(screen.getByText('INI Editor')).toBeInTheDocument();
+      expect(screen.getByText('Keybinds')).toBeInTheDocument();
     });
   });
 
@@ -357,5 +368,219 @@ describe('IniEditorSection', () => {
     await waitFor(() => {
       expect(onDiscardMock).toHaveBeenCalled();
     });
+  });
+
+  it('omits the removed 3DMigoto syntax guide and inspect code controls', () => {
+    render(<IniEditorSection {...defaultProps} />);
+
+    expect(screen.queryByTestId('ini-syntax-guide')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '3DMigoto syntax guide' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Inspect code/i })).not.toBeInTheDocument();
+  });
+
+  it('lists rotating INI backups and restores a selected generation', async () => {
+    commandMocks.listIniBackups.mockResolvedValueOnce([
+      {
+        backup_name: 'config.ini.bak',
+        generation: 0,
+        size_bytes: 128,
+        modified_unix_ms: 1700000000000,
+        diff_preview: '- key = K\n+ key = J',
+        backup_hash: 'hash-bak',
+      },
+    ]);
+    const onBackupRestored = vi.fn();
+
+    render(<IniEditorSection {...defaultProps} onBackupRestored={onBackupRestored} />);
+    expect(screen.queryByRole('button', { name: 'INI backups' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'INI backups' }));
+
+    expect(await screen.findByText('config.ini.bak')).toBeInTheDocument();
+    expect(commandMocks.listIniBackups).toHaveBeenCalledWith(
+      'game-1',
+      'E:/Mods/TestMod',
+      'config.ini',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    await waitFor(() => {
+      expect(commandMocks.restoreIniBackup).toHaveBeenCalledWith(
+        'game-1',
+        'E:/Mods/TestMod',
+        'config.ini',
+        0,
+        'source-1',
+      );
+      expect(onBackupRestored).toHaveBeenCalled();
+    });
+  });
+
+  it('renders read-only RawFallback notice with external editor action and hides no_sections', () => {
+    render(
+      <IniEditorSection
+        {...defaultProps}
+        sections={[]}
+        rawFallbackFiles={['Citlali.ini']}
+        openSectionIds={new Set()}
+        draftByField={{}}
+        fieldErrors={{}}
+        conflictingKeys={new Set()}
+        editorDirty={false}
+        isSaving={false}
+        onToggleSection={vi.fn()}
+        onFieldChange={vi.fn()}
+        onSave={vi.fn()}
+        onDiscard={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('ini-raw-fallback-notice')).toBeInTheDocument();
+    expect(screen.queryByText('No key binding sections detected.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Citlali.ini' }));
+    expect(commandMocks.openIniInEditor).toHaveBeenCalledWith(
+      'game-1',
+      'E:/Mods/TestMod',
+      'Citlali.ini',
+    );
+  });
+
+  it('renders human-readable keycap hint for opaque VK tokens in read-only mode', () => {
+    render(
+      <IniEditorSection
+        {...defaultProps}
+        sections={[
+          {
+            id: 'config.ini',
+            fileName: 'config.ini',
+            rangeLabel: 'lines 1-5',
+            sections: [
+              {
+                sectionName: 'KeySwap',
+                fields: [
+                  {
+                    id: 'field-vk',
+                    fileName: 'config.ini',
+                    sectionName: 'KeySwap',
+                    lineIdx: 2,
+                    label: 'key',
+                    prefix: 'key',
+                    value: 'VK_PRIOR',
+                    sourceHash: 'hash-vk',
+                  },
+                ],
+              },
+            ],
+          },
+        ]}
+        openSectionIds={new Set(['config.ini'])}
+      />,
+    );
+
+    expect(screen.getByText('Page Up')).toBeInTheDocument();
+    expect(screen.getByTitle(/VK_PRIOR/)).toBeInTheDocument();
+  });
+
+  it('opens backup diff modal and passes live_hash to restoreIniBackup', async () => {
+    commandMocks.listIniBackups.mockResolvedValueOnce([
+      {
+        backup_name: 'config.ini.bak',
+        generation: 0,
+        size_bytes: 128,
+        modified_unix_ms: 1700000000000,
+        diff_preview: '- key = K\n+ key = J',
+        backup_hash: 'hash-bak',
+      },
+    ]);
+    commandMocks.diffIniBackup.mockResolvedValueOnce({
+      file_name: 'config.ini',
+      backup_name: 'config.ini.bak',
+      generation: 0,
+      live_hash: 'live-sha-42',
+      backup_hash: 'hash-bak',
+      truncated: false,
+      lines: [
+        { kind: 'removed', line_no_live: 1, line_no_backup: null, content: 'key = J' },
+        { kind: 'added', line_no_live: null, line_no_backup: 1, content: 'key = K' },
+      ],
+    });
+    const onBackupRestored = vi.fn();
+
+    render(<IniEditorSection {...defaultProps} onBackupRestored={onBackupRestored} />);
+    expect(screen.queryByRole('button', { name: 'INI backups' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'INI backups' }));
+    expect(await screen.findByText('config.ini.bak')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Diff' }));
+    expect(await screen.findByTestId('ini-backup-diff-modal')).toBeInTheDocument();
+    expect(screen.getByText('key = J')).toBeInTheDocument();
+    expect(screen.getByText('key = K')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore This Backup' }));
+    await waitFor(() => {
+      expect(commandMocks.restoreIniBackup).toHaveBeenCalledWith(
+        'game-1',
+        'E:/Mods/TestMod',
+        'config.ini',
+        0,
+        'live-sha-42',
+      );
+      expect(onBackupRestored).toHaveBeenCalled();
+    });
+  });
+
+  it('surfaces cross-mod active binding conflict tooltip when another enabled mod shares the key', () => {
+    render(
+      <IniEditorSection
+        {...defaultProps}
+        crossModConflicts={new Map([['K', ['OtherMod · Jacket']]])}
+        openSectionIds={new Set(['config.ini'])}
+      />,
+    );
+
+    const kbdEl = screen.getByText('K').closest('kbd');
+    expect(kbdEl?.className).not.toContain('text-warning');
+    expect(kbdEl?.className).toContain('text-base-content/85');
+    expect(
+      document.querySelector('[data-tip="Also used by active mod(s): OtherMod · Jacket"]'),
+    ).not.toBeNull();
+  });
+
+  it('opens quick key capture on 1-click from read-only keycap', () => {
+    const onFieldChange = vi.fn();
+    render(
+      <IniEditorSection
+        {...defaultProps}
+        onFieldChange={onFieldChange}
+        openSectionIds={new Set(['config.ini'])}
+      />,
+    );
+
+    const kbdButton = screen.getByRole('button', { name: 'K' });
+    fireEvent.click(kbdButton);
+
+    expect(screen.getByText('Press Key Combination...')).toBeInTheDocument();
+  });
+
+  it('closes advanced keybind modal and non-dirty edit mode when activePath changes', () => {
+    const { rerender } = render(
+      <IniEditorSection {...defaultProps} openSectionIds={new Set(['config.ini'])} />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByText('Close')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /auto_detect|Edit/i }));
+
+    rerender(
+      <IniEditorSection
+        {...defaultProps}
+        activePath="E:/Mods/OtherMod"
+        openSectionIds={new Set(['config.ini'])}
+      />,
+    );
+
+    expect(screen.queryByText('Press Key Combination...')).not.toBeInTheDocument();
+    expect(screen.getByText('Edit')).toBeInTheDocument();
   });
 });

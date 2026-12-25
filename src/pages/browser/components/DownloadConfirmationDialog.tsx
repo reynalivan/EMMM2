@@ -50,6 +50,24 @@ export function DownloadConfirmationDialog({
         if (event.key === 'Escape') {
           event.preventDefault();
           if (!isSubmitting) onReject();
+          return;
+        }
+        if (event.key === 'Tab') {
+          const focusables = Array.from(
+            event.currentTarget.querySelectorAll<HTMLElement>(
+              'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+            ),
+          );
+          if (focusables.length === 0) return;
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+          }
         }
       }}
       onCancel={(event) => {
@@ -150,7 +168,9 @@ export function DownloadConfirmationDialog({
         {request.risk_level === 'warning' && (
           <p className="mt-3 flex gap-2 rounded-box border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-base-content/80">
             <AlertTriangle size={16} className="shrink-0 text-warning" aria-hidden />
-            {t('downloads.confirmation.risky_file_warning')}
+            {request.warning_reason === 'html_challenge' || /html/i.test(request.mime_type ?? '')
+              ? t('downloads.confirmation.html_challenge_warning')
+              : t('downloads.confirmation.risky_file_warning')}
           </p>
         )}
 

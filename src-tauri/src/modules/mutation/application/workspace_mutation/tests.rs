@@ -2,10 +2,8 @@ use super::import_commit::{
     finalize_ready_to_move_archives, fingerprint_matches, rollback_move_journal,
     validate_processed_target, MoveJournalEntry,
 };
-use crate::modules::catalog::application::match_engine::inspection::{
-    inspect_source, InspectionRequest,
-};
-use crate::modules::ingestion::application::import_batch::types::{
+use crate::modules::catalog::api::match_engine::inspection::{inspect_source, InspectionRequest};
+use crate::modules::ingestion::api::import_batch::types::{
     ImportBatchStatus, ImportFlow, ImportSourceKind, TargetMode,
 };
 use crate::test_utils::{init_test_db, insert_test_game, TestGameFixture};
@@ -235,7 +233,7 @@ async fn ready_to_move_archive_failure_stays_resumable_until_processed_move_succ
         &TestGameFixture {
             id: "gimi",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },
@@ -245,9 +243,9 @@ async fn ready_to_move_archive_failure_stays_resumable_until_processed_move_succ
     let root = tempfile::tempdir().unwrap();
     let archive = root.path().join("Ayaka.zip");
     std::fs::write(&archive, b"archive").unwrap();
-    crate::modules::ingestion::adapters::sqlite::import_batch::create_batch(
+    crate::modules::ingestion::api::sqlite::import_batch::create_batch(
         &context.pool,
-        &crate::modules::ingestion::adapters::sqlite::import_batch::CreateImportBatchRecord {
+        &crate::modules::ingestion::api::sqlite::import_batch::CreateImportBatchRecord {
             id: "batch-archive".to_string(),
             game_id: "gimi".to_string(),
             flow: ImportFlow::ReadyToMove,
@@ -257,7 +255,7 @@ async fn ready_to_move_archive_failure_stays_resumable_until_processed_move_succ
             source_archive_path: None,
         },
         &[
-            crate::modules::ingestion::adapters::sqlite::import_batch::NewImportItemRecord {
+            crate::modules::ingestion::api::sqlite::import_batch::NewImportItemRecord {
                 id: "item-archive".to_string(),
                 source_kind: ImportSourceKind::ReadyToMove,
                 source_path: archive.to_string_lossy().into_owned(),
@@ -282,17 +280,17 @@ async fn ready_to_move_archive_failure_stays_resumable_until_processed_move_succ
     .unwrap();
     std::fs::write(root.path().join("Processed"), b"blocks directory creation").unwrap();
 
-    let error = finalize_ready_to_move_archives(&context.pool, "batch-archive")
+    let error = finalize_ready_to_move_archives(&context.pool, None, "batch-archive")
         .await
         .unwrap_err();
-    crate::modules::ingestion::adapters::sqlite::import_batch::mark_ready_to_move_archive_pending(
+    crate::modules::ingestion::api::sqlite::import_batch::mark_ready_to_move_archive_pending(
         &context.pool,
         "batch-archive",
         &error.to_string(),
     )
     .await
     .unwrap();
-    let pending = crate::modules::ingestion::adapters::sqlite::import_batch::get_batch(
+    let pending = crate::modules::ingestion::api::sqlite::import_batch::get_batch(
         &context.pool,
         "batch-archive",
     )
@@ -304,17 +302,17 @@ async fn ready_to_move_archive_failure_stays_resumable_until_processed_move_succ
     assert!(archive.exists());
 
     std::fs::remove_file(root.path().join("Processed")).unwrap();
-    finalize_ready_to_move_archives(&context.pool, "batch-archive")
+    finalize_ready_to_move_archives(&context.pool, None, "batch-archive")
         .await
         .unwrap();
-    crate::modules::ingestion::adapters::sqlite::import_batch::complete_ready_to_move_archive_pending(
+    crate::modules::ingestion::api::sqlite::import_batch::complete_ready_to_move_archive_pending(
         &context.pool,
         "batch-archive",
     )
     .await
     .unwrap();
     assert_eq!(
-        crate::modules::ingestion::adapters::sqlite::import_batch::finish_batch_from_items(
+        crate::modules::ingestion::api::sqlite::import_batch::finish_batch_from_items(
             &context.pool,
             "batch-archive",
         )
@@ -336,7 +334,7 @@ async fn ready_to_move_archive_failure_stays_resumable_until_processed_move_succ
         Some(root.path().join("Processed/Ayaka.zip"))
     );
     assert!(history.1.is_some());
-    finalize_ready_to_move_archives(&context.pool, "batch-archive")
+    finalize_ready_to_move_archives(&context.pool, None, "batch-archive")
         .await
         .expect("processed finalization must be idempotent after a crash/retry");
 }
@@ -349,7 +347,7 @@ async fn ready_to_move_folder_pack_is_retained_in_processed_with_history() {
         &TestGameFixture {
             id: "gimi",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },
@@ -359,9 +357,9 @@ async fn ready_to_move_folder_pack_is_retained_in_processed_with_history() {
     let root = tempfile::tempdir().unwrap();
     let pack = root.path().join("Character Pack");
     std::fs::create_dir(&pack).unwrap();
-    crate::modules::ingestion::adapters::sqlite::import_batch::create_batch(
+    crate::modules::ingestion::api::sqlite::import_batch::create_batch(
         &context.pool,
-        &crate::modules::ingestion::adapters::sqlite::import_batch::CreateImportBatchRecord {
+        &crate::modules::ingestion::api::sqlite::import_batch::CreateImportBatchRecord {
             id: "batch-pack".to_string(),
             game_id: "gimi".to_string(),
             flow: ImportFlow::ReadyToMove,
@@ -371,7 +369,7 @@ async fn ready_to_move_folder_pack_is_retained_in_processed_with_history() {
             source_archive_path: None,
         },
         &[
-            crate::modules::ingestion::adapters::sqlite::import_batch::NewImportItemRecord {
+            crate::modules::ingestion::api::sqlite::import_batch::NewImportItemRecord {
                 id: "item-pack".to_string(),
                 source_kind: ImportSourceKind::ReadyToMove,
                 source_path: pack.to_string_lossy().into_owned(),
@@ -396,7 +394,7 @@ async fn ready_to_move_folder_pack_is_retained_in_processed_with_history() {
     .await
     .unwrap();
 
-    finalize_ready_to_move_archives(&context.pool, "batch-pack")
+    finalize_ready_to_move_archives(&context.pool, None, "batch-pack")
         .await
         .unwrap();
 
@@ -421,7 +419,7 @@ async fn ready_to_move_finalization_recovers_a_crash_after_the_source_move() {
         &TestGameFixture {
             id: "gimi",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/Genshin",
             mods_path: Some("C:/Games/Genshin/Mods"),
         },
@@ -434,9 +432,9 @@ async fn ready_to_move_finalization_recovers_a_crash_after_the_source_move() {
     let target = processed.join("Crash Pack");
     std::fs::create_dir(&source).unwrap();
     std::fs::create_dir(&processed).unwrap();
-    crate::modules::ingestion::adapters::sqlite::import_batch::create_batch(
+    crate::modules::ingestion::api::sqlite::import_batch::create_batch(
         &context.pool,
-        &crate::modules::ingestion::adapters::sqlite::import_batch::CreateImportBatchRecord {
+        &crate::modules::ingestion::api::sqlite::import_batch::CreateImportBatchRecord {
             id: "batch-crash".to_string(),
             game_id: "gimi".to_string(),
             flow: ImportFlow::ReadyToMove,
@@ -446,7 +444,7 @@ async fn ready_to_move_finalization_recovers_a_crash_after_the_source_move() {
             source_archive_path: None,
         },
         &[
-            crate::modules::ingestion::adapters::sqlite::import_batch::NewImportItemRecord {
+            crate::modules::ingestion::api::sqlite::import_batch::NewImportItemRecord {
                 id: "item-crash".to_string(),
                 source_kind: ImportSourceKind::ReadyToMove,
                 source_path: source.to_string_lossy().into_owned(),
@@ -466,7 +464,7 @@ async fn ready_to_move_finalization_recovers_a_crash_after_the_source_move() {
         .execute(&context.pool)
         .await
         .unwrap();
-    crate::modules::ingestion::adapters::sqlite::import_batch::plan_mod_inbox_source_processing(
+    crate::modules::ingestion::api::sqlite::import_batch::plan_mod_inbox_source_processing(
         &context.pool,
         "batch-crash",
         &source.to_string_lossy(),
@@ -476,7 +474,7 @@ async fn ready_to_move_finalization_recovers_a_crash_after_the_source_move() {
     .unwrap();
     std::fs::rename(&source, &target).unwrap();
 
-    finalize_ready_to_move_archives(&context.pool, "batch-crash")
+    finalize_ready_to_move_archives(&context.pool, None, "batch-crash")
         .await
         .unwrap();
 
@@ -488,4 +486,101 @@ async fn ready_to_move_finalization_recovers_a_crash_after_the_source_move() {
             .await
             .unwrap();
     assert!(completed.is_some());
+}
+
+#[tokio::test]
+async fn ready_to_move_finalization_moves_mixed_done_skipped_and_keeps_all_skipped() {
+    let context = init_test_db().await;
+    insert_test_game(
+        &context.pool,
+        &TestGameFixture {
+            id: "gimi",
+            name: "Genshin",
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
+            path: "C:/Games/Genshin",
+            mods_path: Some("C:/Games/Genshin/Mods"),
+        },
+    )
+    .await
+    .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let mixed_pack = root.path().join("Mixed.zip");
+    let skipped_pack = root.path().join("AllSkipped.zip");
+    std::fs::write(&mixed_pack, b"zip-mixed").unwrap();
+    std::fs::write(&skipped_pack, b"zip-skip").unwrap();
+
+    crate::modules::ingestion::api::sqlite::import_batch::create_batch(
+        &context.pool,
+        &crate::modules::ingestion::api::sqlite::import_batch::CreateImportBatchRecord {
+            id: "batch-mixed-skip".to_string(),
+            game_id: "gimi".to_string(),
+            flow: ImportFlow::ReadyToMove,
+            target_mode: TargetMode::Auto,
+            target_object_id: None,
+            target_subpath: None,
+            source_archive_path: None,
+        },
+        &[
+            crate::modules::ingestion::api::sqlite::import_batch::NewImportItemRecord {
+                id: "item-done".to_string(),
+                source_kind: ImportSourceKind::ReadyToMove,
+                source_path: mixed_pack.to_string_lossy().into_owned(),
+                staging_path: Some(
+                    root.path()
+                        .join("staged/done")
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+                planned_name: "DISABLED DoneMod".to_string(),
+            },
+            crate::modules::ingestion::api::sqlite::import_batch::NewImportItemRecord {
+                id: "item-skip".to_string(),
+                source_kind: ImportSourceKind::ReadyToMove,
+                source_path: mixed_pack.to_string_lossy().into_owned(),
+                staging_path: Some(
+                    root.path()
+                        .join("staged/skip")
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+                planned_name: "DISABLED SkipMod".to_string(),
+            },
+            crate::modules::ingestion::api::sqlite::import_batch::NewImportItemRecord {
+                id: "item-only-skip".to_string(),
+                source_kind: ImportSourceKind::ReadyToMove,
+                source_path: skipped_pack.to_string_lossy().into_owned(),
+                staging_path: Some(
+                    root.path()
+                        .join("staged/only-skip")
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+                planned_name: "DISABLED OnlySkip".to_string(),
+            },
+        ],
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE import_jobs SET status = 'done', result = 'done' WHERE id = 'item-done'")
+        .execute(&context.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE import_jobs SET status = 'skipped' WHERE id IN ('item-skip', 'item-only-skip')",
+    )
+    .execute(&context.pool)
+    .await
+    .unwrap();
+
+    finalize_ready_to_move_archives(&context.pool, None, "batch-mixed-skip")
+        .await
+        .unwrap();
+
+    assert!(!mixed_pack.exists());
+    assert!(root.path().join("Processed/Mixed.zip").is_file());
+    assert!(
+        skipped_pack.exists(),
+        "source whose items were all skipped must remain in Mod Inbox"
+    );
+    assert!(!root.path().join("Processed/AllSkipped.zip").exists());
 }

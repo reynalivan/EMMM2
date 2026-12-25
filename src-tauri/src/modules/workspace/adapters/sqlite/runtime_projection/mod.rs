@@ -210,6 +210,7 @@ pub async fn refresh_projection_for_object_ids_tx(
     Ok(())
 }
 
+#[allow(dead_code)]
 pub async fn refresh_object_projection(
     pool: &SqlitePool,
     game_id: &str,

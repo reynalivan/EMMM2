@@ -21,7 +21,6 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock('@/app/store', () => ({
   useAppStore: { getState: () => ({ activeGameId: 'game' }) },
 }));
-vi.mock('@/shared/lib/i18n', () => ({ default: { t: (key: string) => key } }));
 vi.mock('@/shared/i18n/config', () => ({ default: { t: (key: string) => key } }));
 vi.mock('@/features/workspace-runtime/state/workspaceDialogs', () => ({
   openWorkspaceFileInUseDialog: (data: NonNullable<typeof mocks.data>) => {

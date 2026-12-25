@@ -1,13 +1,13 @@
 use super::emit_reconcile_result_for_current_session;
 use super::prewarm::prewarm_inactive_games;
-use crate::modules::reconciliation::application::disk_reconcile::orchestrator::{
+use crate::modules::reconciliation::api::disk_reconcile::orchestrator::{
     ActivationAuthority, DiskReconcileState, InitialRecoveryOutcome,
 };
-use crate::modules::reconciliation::application::disk_reconcile::types::{
+use crate::modules::reconciliation::api::disk_reconcile::types::{
     DiskReconcileResult, DiskReconcileStatus, GameActivationPhase, GameActivationStatus,
     OnboardingIndexingBackgroundPhase,
 };
-use crate::modules::system::application::telemetry::{
+use crate::modules::system::api::telemetry::{
     TelemetryErrorCode, TelemetryEvent, TelemetryOperation, TelemetryOutcome, TelemetrySink,
 };
 use crate::modules::workspace::application::scanner::watcher::lifecycle::{
@@ -23,7 +23,7 @@ pub(super) fn enqueue_telemetry(
     events: impl IntoIterator<Item = TelemetryEvent>,
 ) {
     if !app
-        .state::<crate::modules::settings::application::config::ConfigService>()
+        .state::<crate::modules::settings::api::config::ConfigService>()
         .get_settings()
         .diagnostics
         .telemetry_enabled
@@ -61,7 +61,7 @@ fn settle_pending_onboarding_indexing_after_activation(
         OnboardingIndexingBackgroundPhase::NeedsAttention
     };
     let sessions = app.state::<
-        crate::modules::reconciliation::application::disk_reconcile::onboarding_session::OnboardingIndexingSessionStore,
+        crate::modules::reconciliation::api::disk_reconcile::onboarding_session::OnboardingIndexingSessionStore,
     >();
     let Some(status) = sessions.set_background_phase_for_game(game_id, phase) else {
         return;
@@ -75,7 +75,7 @@ fn settle_pending_onboarding_indexing_after_activation(
     let pool = pool.clone();
     let game_id = game_id.to_string();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = crate::modules::reconciliation::application::disk_reconcile::onboarding_recovery::remove_pending_game_id(
+        if let Err(error) = crate::modules::reconciliation::api::disk_reconcile::onboarding_recovery::remove_pending_game_id(
             &pool,
             &game_id,
         )
@@ -157,7 +157,8 @@ pub(crate) fn publish_activation_outcome(
     let pool = app.state::<sqlx::SqlitePool>();
     authority
         .with_current(|| {
-            if !state.initial_recovery_generation_is_current(game_id, activation.recovery_generation)
+            if !state
+                .initial_recovery_generation_is_current(game_id, activation.recovery_generation)
             {
                 return RecoveredActivationPublication::Superseded;
             }
@@ -181,7 +182,8 @@ pub(crate) fn publish_activation_outcome(
             if !activation_publication_allowed(result, validate_ready) {
                 return RecoveredActivationPublication::Retry;
             }
-            if !state.initial_recovery_generation_is_current(game_id, activation.recovery_generation)
+            if !state
+                .initial_recovery_generation_is_current(game_id, activation.recovery_generation)
             {
                 return RecoveredActivationPublication::Superseded;
             }

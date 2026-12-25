@@ -9,6 +9,9 @@
     "clear_all": "清除",
     "filter_category": "类别：{{category}}",
     "filter_status": "状态：{{status}}",
+    "filter_has_updates": "有可用更新",
+    "filter_no_previews": "无预览图",
+    "backfill_previews_link": "补全预览",
     "filter_meta": "{{label}}：{{value}}",
     "click_to_clear": "点击清除",
     "click_to_remove": "点击移除"
@@ -19,6 +22,8 @@
     "status_all": "全部",
     "status_active": "已启用",
     "status_disabled": "已禁用",
+    "has_updates": "有可用更新",
+    "no_previews": "无预览图",
     "all_types": "所有类型",
     "clear_filter": "清除 {{label}}",
     "clear_meta": "清除",
@@ -48,11 +53,14 @@
     "resolve": "解决",
     "disabled_overlay": "已禁用",
     "conflict_tooltip": "命名冲突：同时存在启用和禁用的版本",
+    "hash_conflict_tooltip": "活动冲突：与其他已启用模组共享着色器/资源哈希",
     "matched_alias": "别名：{{alias}}",
     "badge_existing": "现有",
     "badge_edited": "已编辑",
     "status_unmatched": "未匹配",
-    "empty_folder": "空文件夹"
+    "empty_folder": "空文件夹",
+    "updates_available_one": "有 {{count}} 个模组更新可用",
+    "updates_available_other": "有 {{count}} 个模组更新可用"
   },
   "context": {
     "edit_meta": "编辑元数据",
@@ -61,29 +69,14 @@
     "pin_top": "固定到顶部",
     "enable": "启用",
     "disable": "禁用",
+    "disable_all_mods": "禁用此文件夹中的所有 Mod",
+    "single_select_on": "单选模式：开",
+    "single_select_off": "单选模式：关",
+    "run_tool": "运行工具",
+    "run_tool_started": "已启动 {{name}}",
     "move_category": "移动类别...",
     "sync_db": "与数据库同步",
     "syncing": "正在同步...",
-    "sync": {
-      "title": "同步数据库",
-      "subtitle": "将您的文件与识别的游戏数据匹配",
-      "search_placeholder": "搜索角色、武器...",
-      "reset_match": "重置为原始匹配",
-      "edit_manually": "手动编辑",
-      "apply_match": "应用匹配",
-      "apply_edited": "应用编辑",
-      "comparison_header": "字段比较（点击新值进行编辑）",
-      "no_match_found": "在数据库中未找到 {{name}} 的匹配项。",
-      "no_match_hint": "您可以改为手动编辑元数据。",
-      "matching_name": "正在匹配 {{name}}...",
-      "toast": {
-        "complete": "同步完成：已整理 {{moved}} 个，跳过 {{skipped}} 个，重复 {{duplicates}} 个",
-        "collisions": "目标位置已存在 {{count}} 个文件夹",
-        "details": "详情",
-        "destination_exists": "目标已存在：{{dest}}。请重命名文件夹或跳过。",
-        "commit_failed": "提交失败：{{error}}"
-      }
-    },
     "delete_object": "删除对象",
     "open_explorer": "在资源管理器中打开",
     "favorite": "收藏",
@@ -140,13 +133,15 @@
       "remove": "移除",
       "url_placeholder": "图片 URL",
       "use_url": "添加",
+      "invalid_url": "请输入有效的 HTTPS 图片 URL。",
       "no_clipboard_image": "剪贴板中没有图片。",
       "file_error": "无法选择图片：{{error}}",
       "paste_error": "无法粘贴图片：{{error}}"
     },
     "success_message": "成功创建 \"{{name}}\"。",
     "error_message": "创建对象失败：{{error}}",
-    "submit": "创建对象"
+    "submit": "创建对象",
+    "error_generic": "创建对象失败。"
   },
   "edit_modal": {
     "title": "编辑对象",
@@ -192,6 +187,10 @@
       "delete_title": "删除缩略图",
       "selected": "已选择的缩略图",
       "will_delete": "保存时将删除此缩略图。"
+    },
+    "error_message": "更新对象失败：{{error}}",
+    "validation": {
+      "path_invalid": "文件夹路径无效。"
     }
   },
   "delete_dialog": {
@@ -202,16 +201,8 @@
     "message_object": "删除 \"{{name}}\"？该文件夹及其内容将被移至回收站。",
     "title_mods": "将模组移至回收站？",
     "message_mods": "\"{{name}}\" 仍包含 {{count}} 个已安装的模组。删除此对象也将永久删除其下的所有模组。",
-    "confirm_mods": "删除 {{count}} 个模组"
-  },
-  "auto_organize": {
-    "toast_none": "在所选对象中未找到模组文件夹。",
-    "toast_success": "已自动整理 {{count}} 个模组。",
-    "toast_failed": "整理 {{count}} 个模组失败。",
-    "toast_error": "自动整理失败：{{error}}",
-    "dialog_title": "自动整理不匹配项？",
-    "dialog_message": "您确定要让系统自动整理 {{count}} 个文件夹吗？这将把它们移动到最匹配的对象中。",
-    "confirm": "自动整理"
+    "confirm_mods": "删除 {{count}} 个模组",
+    "success_bulk": "已删除 {{name}}"
   },
   "classify_match": {
     "toast_none": "请至少选择一个要分类和匹配的对象。"
@@ -230,6 +221,9 @@
     "enabled_other": "已启用 {{count}} 个对象",
     "disabled_one": "已禁用 {{count}} 个对象",
     "disabled_other": "已禁用 {{count}} 个对象",
+    "disabled_mods_one": "已禁用文件夹中的 {{count}} 个 Mod",
+    "disabled_mods_other": "已禁用文件夹中的 {{count}} 个 Mod",
+    "no_enabled_mods": "此文件夹中没有可禁用的已启用 Mod",
     "mark_safe": "已将 {{count}} 个对象标记为安全",
     "mark_unsafe": "已将 {{count}} 个对象标记为不安全",
     "tags_added": "已为 {{items}} 添加 {{count}} 个标签",
@@ -244,17 +238,6 @@
     "remove_description": "选择要从所选对象中移除的标签。",
     "empty": "没有可移除的标签。"
   },
-  "drop_confirm": {
-    "validating": "正在验证文件夹目标...",
-    "validating_description": "正在检查 {{folderName}} 的最佳对象匹配。",
-    "skip_validation": "跳过验证",
-    "title": "移动文件夹？",
-    "description": "将此文件夹移动到 {{targetName}}？",
-    "match_score": "匹配分数：{{score}}%",
-    "suggested_target": "建议目标",
-    "move_anyway": "仍然移动",
-    "move_to": "移动到 {{targetName}}"
-  },
   "auto_setup_modal": {
     "toast_partial": "已添加 {{successCount}} 个文件夹，{{failedCount}} 个失败。",
     "toast_success": "已成功添加 {{count}} 个文件夹。",
@@ -268,9 +251,5 @@
     "no_results": "没有对象匹配“{{query}}”。",
     "no_thumbnail": "没有缩略图",
     "add_selected": "添加所选项"
-  },
-  "folder_tooltip": {
-    "preview_alt": "文件夹预览",
-    "contents": "内容"
   }
 }

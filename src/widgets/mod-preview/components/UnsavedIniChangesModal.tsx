@@ -18,6 +18,7 @@ export interface MetadataChange {
 interface UnsavedIniChangesModalProps {
   open: boolean;
   isSaving: boolean;
+  hasValidationErrors?: boolean;
   modName?: string;
   categoryName?: string;
   changedIniFields?: IniChange[];
@@ -30,6 +31,7 @@ interface UnsavedIniChangesModalProps {
 export default function UnsavedIniChangesModal({
   open,
   isSaving,
+  hasValidationErrors = false,
   modName,
   categoryName,
   changedIniFields,
@@ -46,9 +48,23 @@ export default function UnsavedIniChangesModal({
   useDialogSync(dialogRef, open);
 
   const hasChanges = iniFields.length > 0 || metadataFields.length > 0;
+  const handleSafeCancel = () => {
+    if (!isSaving) {
+      onCancel();
+    }
+  };
 
   return (
-    <dialog ref={dialogRef} className="modal modal-bottom sm:modal-middle" onClose={onCancel}>
+    <dialog
+      ref={dialogRef}
+      className="modal modal-bottom sm:modal-middle"
+      onCancel={(event) => {
+        if (isSaving) {
+          event.preventDefault();
+        }
+      }}
+      onClose={handleSafeCancel}
+    >
       <div className="modal-box w-full max-w-lg border border-base-content/10 bg-base-100 p-5 shadow-none">
         <h3 className="text-base font-semibold text-base-content">{t('modals.unsaved.title')}</h3>
         <p className="mt-2 text-sm text-base-content/70">
@@ -123,19 +139,23 @@ export default function UnsavedIniChangesModal({
         )}
 
         <div className="modal-action mt-5">
-          <button className="btn btn-sm btn-ghost" onClick={onCancel} disabled={isSaving}>
+          <button className="btn btn-sm btn-ghost" onClick={handleSafeCancel} disabled={isSaving}>
             {t('common:actions.cancel')}
           </button>
           <button className="btn btn-sm btn-warning" onClick={onDiscard} disabled={isSaving}>
             {t('common:actions.discard')}
           </button>
-          <button className="btn btn-sm btn-primary" onClick={onSave} disabled={isSaving}>
+          <button
+            className="btn btn-sm btn-primary"
+            onClick={onSave}
+            disabled={isSaving || hasValidationErrors}
+          >
             {isSaving ? t('modals.unsaved.saving') : t('common:actions.save')}
           </button>
         </div>
       </div>
       <form method="dialog" className="modal-backdrop">
-        <button onClick={onCancel} disabled={isSaving}>
+        <button onClick={handleSafeCancel} disabled={isSaving}>
           {t('common:actions.close')}
         </button>
       </form>

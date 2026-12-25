@@ -1,61 +1,123 @@
 +==========================================================================+
 | READ THIS FIRST                                                          |
-| THIS ZIP CONTAINS DOWNLOAD LINKS AND INFORMATION ONLY.                   |
+| THIS ZIP CONTAINS DOWNLOAD LINKS, CHANGELOG & INFORMATION ONLY.          |
 | IT DOES NOT CONTAIN THE EMMM APPLICATION OR WINDOWS INSTALLER.           |
 +==========================================================================+
 
-EMMM — 3DMigoto Mod Manager for Windows
-=======================================
+EMMM v3.0.0 — 3DMigoto Mods Studio for Windows
+==============================================
 
-EMMM is an open-source desktop mod manager for GIMI, SRMI, ZZMI, WWMI, EFMI, and other supported 3DMigoto setups. It works with the mod folders you already have, including libraries spread across multiple locations. You do not need to reorganize everything into a manager-specific folder layout.
+EMMM is a free, open-source Windows desktop studio for GIMI, SRMI, ZZMI, WWMI,
+and EFMI mod libraries. Download, organize, customize in 3D, optimize storage,
+and switch outfits in one local app — while keeping your own folders on disk.
 
 +-- OFFICIAL LINKS --------------------------------------------------------+
-🏠  HOMEPAGE / PROJECT & SCREENSHOTS: https://github.com/reynalivan/EMMM2
-⬇️   WINDOWS DOWNLOAD PAGE: https://github.com/reynalivan/EMMM2/releases
-☕  SUPPORT DEVELOPMENT: https://ko-fi.com/reynalivan
+Website & Landing Page : https://reynalivan.github.io/EMMM2/
+GitHub Repository      : https://github.com/reynalivan/EMMM2
+Windows Downloads      : https://github.com/reynalivan/EMMM2/releases
+Support Development    : https://ko-fi.com/reynalivan
 +--------------------------------------------------------------------------+
 
-This GameBanana ZIP contains this README only. It has no installer, game files, or mods. Check the Releases page for a published Windows build. If no release is listed yet, the repository README has instructions for building EMMM from source.
+This GameBanana ZIP contains this README only. It does not bundle an installer,
+game files, mods, or catalog packs. Check the Releases page for the latest
+published Windows build, or build directly from source using the repo README.
 
-What EMMM does
---------------
+Note: The optional catalog-pack.zip is no longer bundled on GameBanana.
+To use catalog-assisted matching, manage packs directly inside EMMM under
+Settings > Extensions > Catalog Assets.
 
-• Smart Classification: Bring folders or .zip, .7z, and .rar downloads into Mod Inbox. EMMM finds mod roots inside nested archives and suggests destinations using available INI hashes, installed catalog records, aliases, and folder names. Review uncertain matches before import.
+What's New in v3.0.0 (2026-12-25)
+---------------------------------
 
-• Flexible libraries: Browse your existing folder structure across multiple locations. Open nested folders, use breadcrumbs, and keep working with folders created outside EMMM.
+• Local AI Assistant Bridge (MCP):
+  Built-in stdio MCP server (`emmm.exe --mcp-stdio` and standalone `emmm-mcp`)
+  with 159 tools (68 read-only + 91 guarded mutations: 84 workspace + 7 INI
+  cleanup), Windows user-only Named Pipe ACLs, unified cross-process audit log
+  (`mcp-audit.jsonl`), `dry_run` / `confirm=true` guardrails, concurrent
+  JSON-RPC dispatch, theme JSON import, and an in-app Settings setup guide for
+  Claude Desktop, Cursor, Antigravity, and Codex.
 
-• Mod controls: Enable or disable individual mods, use “Enable Only This” to compare alternatives in a group, or apply bulk actions. Pin and star favorites for quick access.
+• Optional AI Match Helper:
+  Double-check uncertain mod folders with your own OpenAI-compatible local or
+  hosted endpoint. Off by default; API keys stay encrypted in the Windows
+  Credential Vault.
 
-• Search and filters: Find mods by name, category, and available metadata. Switch between grid and list views.
+• Storage Optimizer, Tooling & Recovery:
+  Expanded Storage Optimizer with Check Larger Mods visual treemap and
+  transparent in-place compression, hardened Cold Storage (.zst) archive and
+  restore flows, daily profile/database snapshots, tooling rollbacks (mod merge,
+  auto-variant, glossy skin, body shape, texture backups, safe INI repair),
+  duplicate resolution, and empty mod folder cleanup.
 
-• Images and metadata: EMMM detects images in mod folders. Choose a preview, paste a thumbnail from the clipboard, and edit metadata in the app.
+• Mods Studio & 3D Viewer Upgrades:
+  Live Tan & Skin controls (fair to deep tan, Undertone, Smooth to Oil gloss,
+  contour), separate Wet & Cloth finishes (Off to Soaked droplets, Matte /
+  Satin / Latex / Metallic, auto-cluster stocking materials), 3D Body Shape
+  deform with anti-clip smoothing, multi-layer Recolor, Mod Doctor (4K -> 2K),
+  and 3D Lighting Studio presets + Batch 3D Cover Generator.
+  (Mods Studio 3D editing currently supports GIMI, SRMI, ZZMI, and HIMI.)
 
-• Keybinds and in-game display: Inspect INI files and search detected keybinds from active mods. For supported runtime matches, the optional KeyViewer overlay shows bindings and status in game; F7 toggles it.
+• Automation, KeyViewer & In-Game Overlay:
+  KeyViewer HUD (`F7`) `card_image` renderer cache and paging fixes, updated
+  Floating Mod Window (`Alt+W`) layout and XInput gamepad config, plus hardened
+  hotkey and deferred-reload diagnostics.
 
-• Collections and Safe Mode: Save setups, preview changes before applying one, and switch collections while the game is in the foreground. Shift+F5 and Ctrl+F5 cycle collections; F5 toggles Safe Mode for mods you marked Safe.
+• UI, Performance & Full 5-Locale Parity:
+  Skeleton states and fluid virtualized layouts for 10,000+ mods, custom JSON
+  themes, upgraded Splash & Welcome motion, and 100% locale parity across
+  English (EN), Indonesian (ID), Simplified Chinese (ZH), Korean (KO), and
+  Japanese (JA).
 
-• Live folder tracking: Changes to relevant folders, INI files, metadata, and images made in File Explorer are reconciled with EMMM's library view.
+• Security & Governance:
+  Reviewed Windows RustSec dependency audit policy, GPL-3.0 license, Privacy
+  Policy, Terms of Use, and SignPath open-source signing policy docs.
 
-• Storage Optimizer: Review duplicate file groups and choose what to keep, ignore, move to trash, or hardlink.
-
-• Optional catalog data: A separately installed catalog pack can supply known identities, hashes, metadata, images, and reviewed KeyViewer targets. Matching suggestions still need your review.
+Previous Release: v2.0.0 (2026-10-17)
+-------------------------------------
+• Initial EMMM 2.0 rebuild: flexible multi-location mod libraries, Smart Import
+  (ZIP/7z/RAR), Discover & Built-in Browser, Collections & Safe Mode (F5),
+  KeyViewer HUD (F7), live file watcher, and Storage Optimizer duplicates.
 
 Install EMMM
 ------------
 
-1. Open the Windows releases link above and choose a published EMMM release.
-2. Download the Windows installer listed in that release and run it. This README-only ZIP is not the installer.
-3. Open EMMM and use setup to detect a supported XXMI installation or add your game and mod-folder paths manually.
-4. Point EMMM at your existing mod library. Add another location if your mods are spread across folders.
-5. If you want catalog-assisted matching, open Settings > Catalog Assets, choose a separate catalog-pack.zip, review it, and install it. Do not place the catalog ZIP in your Mods folder.
-6. Bring new downloads into Mod Inbox and review EMMM's classification suggestions before importing.
+1. Open the Windows Downloads link above and pick the latest published release.
+2. Download the Windows `.msi` installer and verify it against `SHA256SUMS.txt`:
+   Get-FileHash .\EMMM_*.msi -Algorithm SHA256
+3. Launch EMMM and run Auto-Detect for XXMI Launcher, or map your game and
+   Mods folder paths manually.
+4. Keep your existing folder structure — EMMM uses the native `DISABLED ` prefix
+   on disk and sends removed mods to the Windows Recycle Bin.
+5. (Optional) Manage catalog packs under Settings > Extensions > Catalog Assets.
 
-Your files
-----------
+Security & SmartScreen Notice
+-----------------------------
 
-The normal Remove Mod action sends the mod folder to the OS Recycle Bin instead of immediately deleting it permanently. Keep a separate backup of your mod library before large imports or reorganizations.
+Current installers are unsigned while free open-source code signing via
+SignPath Foundation is pending approval. Verify downloads against
+`SHA256SUMS.txt` on each GitHub Release, or build from source.
+EMMM is always free; any paid download offer is unauthorized.
 
-Independence
-------------
+Credits & Open-Source Acknowledgements
+--------------------------------------
 
-EMMM and its optional catalog are independent third-party projects. They are not affiliated with, endorsed by, or sponsored by any game, game developer, publisher, or platform. EMMM does not include game content or mods.
+Full notices are available in THIRD_PARTY_NOTICES.md in the repository:
+• 3Dmigoto (bo3b/3Dmigoto) & XXMI Launcher (SpectrumQT/XXMI-Launcher)
+• tree-sitter-migoto (lupomikti/tree-sitter-migoto, MIT)
+• LeoTools (leotorrez/LeoTools, MPL-2.0)
+• GI-Model-Importer (SilentNightSound/GI-Model-Importer, GPL-3.0)
+• AnimeStudio (Escartem/AnimeStudio, MIT)
+• XXMI-Menu-Maker (XingNian-www/XXMI-Menu-Maker, MIT)
+• QuickImportXXMI (Seris0/QuickImportXXMI, MIT)
+• 3dmigoto-merger (Satan-23333/3dmigoto-merger, GPL-3.0)
+• Blender-StellarToon (festivities/Blender-StellarToon, GPL-3.0)
+• blender-3dmigoto-importer (Lonelyplanet2005/blender-3dmigoto-importer, MIT)
+
+Independence & Credits
+----------------------
+
+EMMM is an independent third-party project. It is not affiliated with, endorsed
+by, or sponsored by any game, game developer, publisher, or platform mentioned.
+EMMM does not bundle or redistribute games, mods, or catalog packs.
+Featured demo screenshot mod: Afterlife Riff Hu Tao by Dasbirb
+(https://gamebanana.com/mods/562439).

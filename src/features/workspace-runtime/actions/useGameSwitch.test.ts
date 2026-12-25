@@ -58,5 +58,11 @@ describe('useGameSwitch', () => {
     });
 
     expect(publishRuntimeDescriptor).toHaveBeenCalledTimes(1);
+    expect(publishRuntimeDescriptor).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      'active',
+      { gameId: 'game-b' },
+    );
   });
 });

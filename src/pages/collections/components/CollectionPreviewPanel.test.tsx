@@ -1,4 +1,4 @@
-import { render, screen } from '../../../tests/testing/test-utils';
+import { fireEvent, render, screen } from '../../../tests/testing/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CollectionPreview } from '@/entities/collection';
 import { CollectionPreviewPanel } from './CollectionPreviewPanel';
@@ -6,6 +6,7 @@ import { CollectionPreviewPanel } from './CollectionPreviewPanel';
 const mockUseCollectionPreview = vi.fn();
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: vi.fn() },
   useTranslation: () => ({
     t: (key: string, fallback?: string | { count: number }) =>
       typeof fallback === 'string' ? fallback : key,
@@ -90,5 +91,22 @@ describe('CollectionPreviewPanel', () => {
     );
     expect(screen.getByRole('alert')).toHaveTextContent('Disk projection unavailable');
     expect(screen.getByRole('button', { name: 'common:actions.retry' })).toBeInTheDocument();
+  });
+
+  it('exposes INI & Keys menu to update collection SwapLock policy', () => {
+    const onChangeSwapLockMode = vi.fn();
+    render(
+      <CollectionPreviewPanel
+        source={{ kind: 'stored_collection', collectionId: 'collection-1' }}
+        gameId="game-1"
+        runtimeSnapshot={undefined}
+        onChangeSwapLockMode={onChangeSwapLockMode}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Variants & Keys|ini_keys_menu/i }));
+    const select = screen.getByLabelText('Auto-SwapLock on Apply');
+    fireEvent.change(select, { target: { value: 'lock_gameplay' } });
+    expect(onChangeSwapLockMode).toHaveBeenCalledWith('collection-1', 'lock_gameplay');
   });
 });

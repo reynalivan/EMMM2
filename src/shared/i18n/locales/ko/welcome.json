@@ -1,0 +1,45 @@
+{
+  "title": "모드 라이브러리 설정",
+  "subtitle": "3DMigoto 게임의 모드를 관리하세요",
+  "demo": {
+    "aria_label": "예시 모드 작업 공간",
+    "pause": "데모 일시 중지",
+    "resume": "데모 다시 재생",
+    "classify": {
+      "title": "모드가 들어갈 위치 찾기",
+      "description": "새 모드를 가져오기 전에 추천된 대상 폴더를 확인하세요."
+    },
+    "organize": {
+      "title": "모드를 폴더로 이동하기",
+      "description": "기존 모드를 원하는 폴더로 이동하세요."
+    },
+    "toggle": {
+      "title": "모드 켜기 또는 끄기",
+      "description": "모드를 끄면 폴더 이름 앞에 DISABLED 접두사가 붙습니다. 다시 켜면 접두사가 제거됩니다."
+    },
+    "preset": {
+      "title": "저장된 구성 전환하기",
+      "description": "저장된 구성을 적용하기 전에 어떤 모드가 변경되는지 미리 확인하세요."
+    },
+    "keyviewer": {
+      "title": "게임 내에서 모드 단축키 보기",
+      "description": "F6 키로 예시 모드의 의상을 전환합니다. 지원되는 구성에서는 기본적으로 F7 키로 KeyViewer를 열어 모드의 단축키를 확인할 수 있습니다."
+    },
+    "review_match": "추천 항목",
+    "import_confirmed": "가져옴",
+    "enabled": "활성화됨",
+    "disabled": "비활성화됨",
+    "review_changes": "미리보기",
+    "preset_active": "활성",
+    "will_disable": "비활성화 예정",
+    "will_enable": "활성화 예정",
+    "game_preview": "게임 미리보기",
+    "cycle_outfit": "의상 전환",
+    "unsorted_folder": "미분류",
+    "destination_folder": "Aster",
+    "disabled_prefix": "DISABLED ",
+    "preset_title": "{{name}} 세트",
+    "keyviewer_title": "KeyViewer",
+    "key_f6": "F6"
+  }
+}

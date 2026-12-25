@@ -5,13 +5,7 @@
     "resolution_desc": "Select the mod you want to keep active, or ignore the warning to allow this specific combination.",
     "incoming": "Incoming",
     "keep_selected": "Enable Only Selected",
-    "ignore_warning": "Ignore Warning",
-    "toast": {
-      "resolved": "Conflict resolved: only selected mod is enabled.",
-      "ignored": "Conflict ignored for this combination.",
-      "resolve_failed": "Resolution failed: {{error}}",
-      "ignore_failed": "Failed to ignore: {{error}}"
-    }
+    "ignore_warning": "Ignore Warning"
   },
   "conflict_manager": {
     "title": "Folder name conflicts",
@@ -56,6 +50,7 @@
     "next": "Next",
     "file_count_one": "{{count}} file",
     "file_count_other": "{{count}} files",
+    "identical_content": "Identical content",
     "loading": "Loading folder details...",
     "details_unavailable": "Folder details unavailable",
     "read_only_until_resolved": "This folder cannot be opened or changed until the naming conflict is resolved.",
@@ -172,7 +167,10 @@
     "reviewed": "Reviewed",
     "groups": "Rename groups",
     "progress": "{{completed}} of {{total}} reviewed",
-    "kind": { "Object": "Object folder", "Mod": "Mod folder" },
+    "kind": {
+      "Object": "Object folder",
+      "Mod": "Mod folder"
+    },
     "reason": {
       "MissingIdentity": "Filesystem identity was unavailable, so the app cannot prove whether this is a rename or separate delete and add.",
       "AmbiguousIdentity": "More than one folder shares the stored identity. Select the exact previous and current path."
@@ -188,8 +186,8 @@
     "ready": "All groups are ready to apply.",
     "review_all": "Choose an action for every group.",
     "apply": "Apply all decisions",
-    "resolved": "External folder changes reconciled.",
-    "resolve_failed": "Failed to reconcile external folder changes: {{error}}",
+    "resolved": "External folder changes synced.",
+    "resolve_failed": "Failed to sync external folder changes: {{error}}",
     "candidates_truncated_notice": "Too many candidate folders were detected in this group, so matching as a rename is disabled. Treat these as separate delete and add changes.",
     "duplicate_previous_path": "Each Rename decision must select a different previous path.",
     "close": "Close"

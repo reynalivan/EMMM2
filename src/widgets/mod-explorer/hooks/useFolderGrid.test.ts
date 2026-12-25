@@ -15,10 +15,6 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(() => Promise.resolve(vi.fn())),
 }));
 
-vi.mock('./folderCache', () => ({
-  folderKeys: { all: [] },
-}));
-
 vi.mock('@/features/mod-runtime', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/features/mod-runtime')>()),
   useActiveConflicts: () => ({ data: [] }),
@@ -759,13 +755,15 @@ describe('useFolderGrid array bounds (TC-14)', () => {
     });
   });
 
-  it('loads the previous breadcrumb folder with a separate paged query', () => {
+  it('loads the previous breadcrumb folder only when opened and forwards sibling search queries', async () => {
     useAppStore.setState({
       currentPath: ['SkinSelectImpact', 'Aglaea'],
       explorerSubPath: 'SkinSelectImpact/Aglaea',
     });
 
-    renderHook(() => useFolderGrid({ current: null }), { wrapper: createWrapper });
+    const { result } = renderHook(() => useFolderGrid({ current: null }), {
+      wrapper: createWrapper,
+    });
 
     expect(mockUseWorkspaceExplorerPages).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -775,7 +773,33 @@ describe('useFolderGrid array bounds (TC-14)', () => {
         sort_order: 'asc',
         safety_filter: 'all',
       }),
+      { enabled: false },
+    );
+
+    act(() => {
+      result.current.setIsPreviousFolderMenuOpen(true);
+    });
+
+    expect(mockUseWorkspaceExplorerPages).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        explorer_sub_path: 'SkinSelectImpact',
+        search_query: null,
+      }),
       { enabled: true },
     );
+
+    act(() => {
+      result.current.setPreviousFolderSearch('Castorice');
+    });
+
+    await waitFor(() => {
+      expect(mockUseWorkspaceExplorerPages).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          explorer_sub_path: 'SkinSelectImpact',
+          search_query: 'Castorice',
+        }),
+        { enabled: true },
+      );
+    });
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react';
-import { FolderPlus, X } from 'lucide-react';
+import { FolderPlus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useDialogSync } from '@/shared/lib/hooks/useDialogSync';
 
@@ -21,12 +21,14 @@ export default function CreateFolderDialog({
   const { t } = useTranslation(['grid', 'common']);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [folderName, setFolderName] = useState('');
+  const [hasEdited, setHasEdited] = useState(false);
 
   useDialogSync(dialogRef, open);
 
   useEffect(() => {
     if (open) {
       setFolderName('');
+      setHasEdited(false);
     }
   }, [open]);
 
@@ -85,17 +87,7 @@ export default function CreateFolderDialog({
       onClick={handleBackdropClick}
     >
       <div className="modal-box w-11/12 max-w-sm border border-base-content/10 bg-base-100 shadow-none">
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm btn-square absolute right-3 top-3"
-          onClick={handleClose}
-          disabled={isCreating}
-          aria-label={t('common:actions.close')}
-        >
-          <X size={16} />
-        </button>
-
-        <div className="flex items-center gap-3 pr-8">
+        <div className="flex items-center gap-3">
           <div className="rounded-md bg-base-200 p-2 text-base-content/70">
             <FolderPlus size={18} aria-hidden="true" />
           </div>
@@ -116,16 +108,21 @@ export default function CreateFolderDialog({
             </span>
             <input
               type="text"
-              className={`input input-bordered w-full ${validationMessage ? 'input-error' : ''}`}
+              className={`input input-bordered w-full ${hasEdited && validationMessage ? 'input-error' : ''}`}
               value={folderName}
-              onChange={(event) => setFolderName(event.target.value)}
+              onChange={(event) => {
+                setHasEdited(true);
+                setFolderName(event.target.value);
+              }}
               placeholder={t('modals.create_folder_name_placeholder')}
               autoFocus
               disabled={isCreating}
-              aria-describedby={validationMessage ? 'create-folder-validation' : undefined}
+              aria-describedby={
+                hasEdited && validationMessage ? 'create-folder-validation' : undefined
+              }
             />
           </label>
-          {validationMessage && (
+          {hasEdited && validationMessage && (
             <p id="create-folder-validation" className="mt-2 text-xs text-error">
               {validationMessage}
             </p>

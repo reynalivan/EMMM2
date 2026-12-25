@@ -5,7 +5,7 @@
 use crate::modules::library::application::ini::document::{self as ini_document, IniDocument};
 use crate::modules::library::application::ini::write as ini_write;
 use crate::modules::library::application::mods::preview_image;
-use crate::modules::workspace::application::scanner::core::thumbnail;
+use crate::modules::workspace::api::scanner::core::thumbnail;
 use crate::shared::errors::{AppError, MetadataError};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,63 @@ pub struct IniLineUpdate {
 const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_THUMBNAIL_DIMENSION: u32 = 2_048;
 const MAX_THUMBNAIL_DECODE_BYTES: u64 = 32 * 1024 * 1024;
+
+pub(crate) fn is_network_or_device_path(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+
+    path.components().any(|component| {
+        matches!(
+            component,
+            Component::Prefix(prefix)
+                if matches!(
+                    prefix.kind(),
+                    Prefix::UNC(..) | Prefix::VerbatimUNC(..) | Prefix::DeviceNS(..)
+                )
+        )
+    })
+}
+
+pub(crate) use crate::platform::images::has_supported_image_extension;
+
+pub(crate) fn validate_thumbnail_source_path(source_path: &str) -> Result<PathBuf, AppError> {
+    let source_path_obj = Path::new(source_path);
+    if is_network_or_device_path(source_path_obj) {
+        return Err(AppError::Validation(
+            "Network and device paths are not permitted for thumbnail imports".into(),
+        ));
+    }
+    if !source_path_obj.is_absolute() {
+        return Err(AppError::Validation(
+            "Thumbnail source path must be an absolute local file path".into(),
+        ));
+    }
+
+    if !has_supported_image_extension(source_path_obj) {
+        return Err(AppError::Validation(
+            "Thumbnail source must be a supported image file (png, jpg, jpeg, webp, gif)".into(),
+        ));
+    }
+
+    let canonical = source_path_obj.canonicalize().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            AppError::NotFound(format!("Source file does not exist: {source_path}"))
+        } else {
+            AppError::Io(error.to_string())
+        }
+    })?;
+    if is_network_or_device_path(&canonical) {
+        return Err(AppError::Validation(
+            "Network and device paths are not permitted for thumbnail imports".into(),
+        ));
+    }
+    if !canonical.is_file() {
+        return Err(AppError::NotFound(format!(
+            "Source file does not exist: {source_path}"
+        )));
+    }
+
+    Ok(canonical)
+}
 
 pub(crate) fn read_bounded_image_bytes(path: &Path) -> Result<Vec<u8>, AppError> {
     use std::io::Read;
@@ -67,23 +124,16 @@ pub fn ensure_image_file_size(path: &Path) -> Result<(), AppError> {
 /// Keeping this here makes clipboard and object-creation imports share the same
 /// size limit, decoder validation, and durable PNG representation.
 pub fn normalize_thumbnail_png(image_data: &[u8]) -> Result<Vec<u8>, AppError> {
-    use image::{ImageFormat, ImageReader, Limits};
+    use image::ImageFormat;
     use std::io::Cursor;
 
     ensure_image_size(image_data)?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_THUMBNAIL_DIMENSION);
-    limits.max_image_height = Some(MAX_THUMBNAIL_DIMENSION);
-    limits.max_alloc = Some(MAX_THUMBNAIL_DECODE_BYTES);
-    let mut reader = ImageReader::new(Cursor::new(image_data))
-        .with_guessed_format()
-        .map_err(|error| {
-            AppError::Metadata(MetadataError::Validation(format!(
-                "Invalid image data: {error}"
-            )))
-        })?;
-    reader.limits(limits);
-    let image = reader.decode().map_err(|error| {
+    let image = crate::platform::images::decode_bounded_image_from_bytes_with_limits(
+        image_data,
+        MAX_THUMBNAIL_DIMENSION,
+        MAX_THUMBNAIL_DECODE_BYTES,
+    )
+    .map_err(|error| {
         AppError::Metadata(MetadataError::Validation(format!(
             "Invalid image data: {error}"
         )))
@@ -95,7 +145,7 @@ pub fn normalize_thumbnail_png(image_data: &[u8]) -> Result<Vec<u8>, AppError> {
     Ok(encoded)
 }
 
-fn validate_ini_filename(file_name: &str) -> Result<(), AppError> {
+pub(crate) fn validate_ini_filename(file_name: &str) -> Result<(), AppError> {
     if file_name.trim().is_empty() {
         return Err(AppError::Metadata(MetadataError::Validation(
             "INI filename cannot be empty".to_string(),
@@ -136,18 +186,30 @@ fn validate_ini_filename(file_name: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn resolve_ini_path(mod_root: &Path, file_name: &str) -> Result<PathBuf, AppError> {
+fn resolve_ini_path_with_canonical_root(
+    mod_root: &Path,
+    canonical_root: &Path,
+    file_name: &str,
+) -> Result<PathBuf, AppError> {
     validate_ini_filename(file_name)?;
 
     let target = mod_root.join(file_name);
-    if !target.is_file() {
-        return Err(AppError::Metadata(MetadataError::NotFound(format!(
-            "INI file not found: {}",
-            target.display()
-        ))));
+    let metadata = std::fs::symlink_metadata(&target).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            AppError::Metadata(MetadataError::NotFound(format!(
+                "INI file not found: {}",
+                target.display()
+            )))
+        } else {
+            AppError::Io(error.to_string())
+        }
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(AppError::Metadata(MetadataError::Security(
+            "INI target must be a regular non-linked file".to_string(),
+        )));
     }
 
-    let canonical_root = mod_root.canonicalize()?;
     let canonical_target = target.canonicalize()?;
     if !canonical_target.starts_with(canonical_root) {
         return Err(AppError::Metadata(MetadataError::Security(
@@ -156,6 +218,11 @@ fn resolve_ini_path(mod_root: &Path, file_name: &str) -> Result<PathBuf, AppErro
     }
 
     Ok(canonical_target)
+}
+
+pub(crate) fn resolve_ini_path(mod_root: &Path, file_name: &str) -> Result<PathBuf, AppError> {
+    let canonical_root = mod_root.canonicalize()?;
+    resolve_ini_path_with_canonical_root(mod_root, &canonical_root, file_name)
 }
 
 pub fn resolve_image_path(mod_root: &Path, image_path: &str) -> Result<PathBuf, AppError> {
@@ -216,10 +283,13 @@ pub struct IniDocumentEntry {
 }
 
 pub fn read_mod_ini_documents_inner(mod_root: &Path) -> Result<Vec<IniDocumentEntry>, AppError> {
+    let canonical_root = mod_root.canonicalize()?;
     list_mod_ini_files_inner(mod_root)?
         .into_par_iter()
         .map(|file| {
-            let document = read_mod_ini_inner(mod_root, &file.filename)?;
+            let ini_path =
+                resolve_ini_path_with_canonical_root(mod_root, &canonical_root, &file.filename)?;
+            let document = ini_document::read_ini_document(&ini_path)?;
             Ok(IniDocumentEntry {
                 filename: file.filename,
                 document,
@@ -256,7 +326,14 @@ pub async fn write_mod_ini_locked_inner(
     expected_source_hash: &str,
     line_updates: Vec<IniLineUpdate>,
 ) -> Result<(), AppError> {
-    write_mod_ini_inner(mod_root, file_name, expected_source_hash, line_updates)
+    let mod_root = mod_root.to_path_buf();
+    let file_name = file_name.to_string();
+    let expected_source_hash = expected_source_hash.to_string();
+    tokio::task::spawn_blocking(move || {
+        write_mod_ini_inner(&mod_root, &file_name, &expected_source_hash, line_updates)
+    })
+    .await
+    .map_err(|error| AppError::Io(error.to_string()))?
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -293,7 +370,7 @@ pub fn set_mod_preview_image_hidden_inner(
     hidden: bool,
 ) -> Result<(), AppError> {
     let image = resolve_image_path(mod_root, image_path)?;
-    if !thumbnail::is_image_file(&image) {
+    if !has_supported_image_extension(&image) {
         return Err(AppError::Validation(
             "Only preview images have visibility settings".to_string(),
         ));
@@ -305,12 +382,12 @@ pub fn set_mod_preview_image_hidden_inner(
     Ok(())
 }
 
-pub fn save_mod_preview_image_inner(
+pub fn save_encoded_mod_preview_image_inner(
     mod_root: &Path,
     object_name: &str,
-    image_data: &[u8],
+    encoded_webp: &[u8],
 ) -> Result<String, AppError> {
-    let saved = preview_image::save_preview_image(mod_root, object_name, image_data)?;
+    let saved = preview_image::save_encoded_preview_webp(mod_root, object_name, encoded_webp)?;
     Ok(saved.to_string_lossy().to_string())
 }
 

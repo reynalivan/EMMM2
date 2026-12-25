@@ -88,9 +88,9 @@ describe('DownloadManagerPanel', () => {
   it('renders downloads correctly', () => {
     render(<DownloadManagerPanel layout="docked" />);
     expect(screen.getByText('mod_pack.zip')).toBeInTheDocument();
-    expect(screen.getByText('Ready')).toBeInTheDocument();
+    expect(screen.getByText('Downloaded')).toBeInTheDocument();
     expect(screen.getByText('downloading.rar')).toBeInTheDocument();
-    expect(screen.getByText('Downloading')).toBeInTheDocument();
+    expect(screen.getByText('Downloading 50%')).toBeInTheDocument();
   });
 
   it('does not show any checkboxes', () => {
@@ -129,9 +129,10 @@ describe('DownloadManagerPanel', () => {
 
     render(<DownloadManagerPanel layout="docked" />);
 
-    expect(screen.getByText('Queue position: #1')).toBeInTheDocument();
-    const progress = screen.getByRole('progressbar');
-    expect(progress).not.toHaveAttribute('value');
+    expect(screen.getByText('Queued #1')).toBeInTheDocument();
+    expect(screen.getByText('Downloading')).toBeInTheDocument();
+    const progressBars = screen.getAllByRole('progressbar');
+    expect(progressBars[0]).not.toHaveAttribute('value');
   });
 
   it('refreshes the list and retries terminal failed downloads', () => {
@@ -158,7 +159,7 @@ describe('DownloadManagerPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh downloads' }));
     expect(refreshDownloads).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Download this file again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(retryDownload).toHaveBeenCalledWith('dl-failed');
   });
 
@@ -167,44 +168,57 @@ describe('DownloadManagerPanel', () => {
 
     const panel = screen.getByRole('complementary', { name: 'Downloads' });
     expect(panel).not.toHaveClass('fixed');
-    expect(panel).toHaveClass('w-[400px]');
+    expect(panel).toHaveClass('w-[380px]');
   });
 
-  it('keeps file actions behind the row menu and sends delete to the recycle-bin path', async () => {
+  it('exposes inline open, folder, mod inbox, and remove actions for finished downloads', async () => {
     render(<DownloadManagerPanel layout="docked" />);
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Download actions' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'mod_pack.zip' }));
+    expect(openDownloadFile).toHaveBeenCalledWith('dl-1');
 
-    expect(screen.getByRole('menuitem', { name: 'Open file' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Open in File Explorer' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Rename file' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Remove from list' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show in folder' }));
+    expect(openDownloadLocation).toHaveBeenCalledWith('dl-1');
 
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete file' }));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Delete file' }));
-    expect(deleteDownload).toHaveBeenCalledWith({ id: 'dl-1', deleteFile: true });
+    expect(screen.getByRole('button', { name: 'Open Mod Inbox' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Download actions' })[0]);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from list' }));
-    expect(deleteDownload).toHaveBeenCalledWith({ id: 'dl-1', deleteFile: false });
-
-    fireEvent.click(screen.getAllByRole('button', { name: 'Download actions' })[0]);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename file' }));
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'renamed.zip' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from list' }));
     await waitFor(() => {
-      expect(renameDownload).toHaveBeenCalledWith({ id: 'dl-1', filename: 'renamed.zip' });
+      expect(deleteDownload).toHaveBeenCalledWith({ id: 'dl-1', deleteFile: false });
     });
   });
 
-  it('renders the row action menu in a viewport overlay so scroll containers cannot clip it', () => {
-    render(<DownloadManagerPanel layout="docked" />);
+  it('gates onClearFinished by hasClearable', () => {
+    const clearFinishedDownloads = vi.fn();
+    const clearableDownloads: BrowserDownloadItem[] = [
+      { ...mockDownloads[0], status: 'failed', error_msg: 'network error' },
+      mockDownloads[1],
+    ];
+    vi.mocked(useDownloadsModule.useDownloads).mockReturnValue({
+      downloads: [mockDownloads[1]],
+      deleteDownload,
+      cancelDownload,
+      retryDownload,
+      clearFinishedDownloads,
+      refreshDownloads,
+      isRefreshing: false,
+    } as never);
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Download actions' })[0]);
+    const { rerender } = render(<DownloadManagerPanel layout="docked" />);
+    expect(screen.queryByRole('button', { name: 'Clear finished' })).not.toBeInTheDocument();
 
-    const menu = screen.getByRole('menu', { name: 'Download actions' });
-    expect(menu.parentElement).toBe(document.body);
-    expect(menu).toHaveClass('fixed');
+    vi.mocked(useDownloadsModule.useDownloads).mockReturnValue({
+      downloads: clearableDownloads,
+      deleteDownload,
+      cancelDownload,
+      retryDownload,
+      clearFinishedDownloads,
+      refreshDownloads,
+      isRefreshing: false,
+    } as never);
+
+    rerender(<DownloadManagerPanel layout="docked" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear finished' }));
+    expect(clearFinishedDownloads).toHaveBeenCalledWith(clearableDownloads);
   });
 });

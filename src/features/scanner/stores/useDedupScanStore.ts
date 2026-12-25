@@ -15,6 +15,8 @@ interface DedupScanStore {
   gameId: string | null;
   generation: number;
   scanId: string | null;
+  startedAtMs: number | null;
+  lastDurationMs: number | null;
   progress: DedupScanProgress;
   startScan: (gameId: string) => ScanSession | null;
   applyEvent: (session: ScanSession, event: DupScanEvent) => boolean;
@@ -25,6 +27,8 @@ export const useDedupScanStore = create<DedupScanStore>((set, get) => ({
   gameId: null,
   generation: 0,
   scanId: null,
+  startedAtMs: null,
+  lastDurationMs: null,
   progress: IDLE_DEDUP_SCAN_PROGRESS,
 
   startScan: (gameId) => {
@@ -34,6 +38,8 @@ export const useDedupScanStore = create<DedupScanStore>((set, get) => ({
     set({
       ...session,
       scanId: null,
+      startedAtMs: Date.now(),
+      lastDurationMs: null,
       progress: { ...IDLE_DEDUP_SCAN_PROGRESS, isScanning: true },
     });
     return session;
@@ -48,8 +54,14 @@ export const useDedupScanStore = create<DedupScanStore>((set, get) => ({
     } else if (event.event !== 'started' && event.event !== 'failed') {
       return false;
     }
+    const isFinished = event.event === 'finished';
+    const nextDurationMs =
+      isFinished && current.startedAtMs !== null
+        ? Math.max(0, Date.now() - current.startedAtMs)
+        : current.lastDurationMs;
     set({
       scanId: event.data.scanId,
+      lastDurationMs: nextDurationMs,
       progress: reduceDedupProgress(current.progress, event),
     });
     return true;

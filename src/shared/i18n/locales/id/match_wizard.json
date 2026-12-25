@@ -1,55 +1,52 @@
 {
+  "title": "Wizard Pencocokan",
+  "review_title": "Tinjau import",
   "importing": "Mengimpor mod…",
   "result": {
     "success": "Import selesai",
     "partial": "Import perlu ditinjau",
-    "review_remaining": "Tinjau yang tersisa"
+    "review_remaining": "Tinjau yang tersisa",
+    "imported_one": "{{count}} mod diimpor",
+    "imported_other": "{{count}} mod diimpor",
+    "skipped": "{{count}} dilewati",
+    "collisions": "{{count}} nama bentrok",
+    "pending": "{{count}} masih diproses",
+    "failed": "{{count}} gagal"
   },
-  "title": "Wizard Pencocokan",
-  "review_title": "Tinjau kecocokan",
-  "review_summary": "{{count}} mod · {{ready}} diproses · {{skipped}} dilewati · {{errors}} error",
   "search_placeholder": "Cari mod sumber…",
   "no_filtered_items": "Tidak ada item import yang cocok dengan filter ini.",
-  "resume_import": "Lanjutkan import ({{count}} item)",
-  "classification_title": "Atur objek mod yang sudah ada",
-  "classification_no_move": "Cari objek di katalog, atau atur jenisnya sendiri. Folder mod tetap di tempatnya.",
-  "classification_disable_after_apply": "Nonaktifkan folder setelah diterapkan",
-  "classification_disable_help": "Aktifkan hanya jika Anda ingin menonaktifkan mod setelah pengaturan selesai.",
-  "classification_after_category": "Pilih objek dari katalog, atau atur jenisnya sendiri.",
-  "classification_match_objects": "Cari objek di katalog",
-  "classification_apply": "Terapkan perubahan",
-  "classification_apply_selected": "Terapkan perubahan ({{count}})",
-  "classification_confidence_tier": "{{score}}% cocok · {{tier}}",
-  "classification_no_catalog_match": "Tidak menemukan objek yang cocok. Coba nama lain atau atur jenisnya sendiri.",
-  "classification_applied": "{{count}} klasifikasi diterapkan dan {{mods}} child mod diperbarui.",
+  "resume_import_one": "Lanjutkan impor ({{count}} mod)",
+  "resume_import_other": "Lanjutkan impor ({{count}} mod)",
+  "classification_title": "Cocokkan folder mod yang ada",
+  "classification_no_move": "Pilih karakter atau atur jenisnya sendiri. Folder mod tidak dipindahkan.",
+  "classification_disable_after_apply": "Nonaktifkan folder setelah disimpan",
+  "classification_disable_help": "Aktifkan hanya jika ingin menonaktifkan mod ini setelah pencocokan.",
+  "classification_apply": "Simpan perubahan",
+  "classification_apply_selected": "Simpan perubahan ({{count}})",
+  "classification_confidence_tier": "{{tier}} · {{score}}%",
+  "classification_no_catalog_match": "Tidak ketemu. Coba nama lain atau atur jenisnya sendiri.",
+  "classification_applied": "{{count}} folder berhasil dicocokkan ({{mods}} mod diperbarui).",
   "classification_select": "Pilih",
-  "classification_select_row": "Pilih {{name}} untuk menerapkan perubahan",
-  "classification_select_high_confidence": "Pilih semua saran dengan kecocokan tinggi",
-  "classification_ignore_suggestion": "Abaikan saran ini",
-  "classification_manual": "Atur jenis sendiri",
-  "classification_use_catalog": "Kembali ke pencarian katalog",
-  "classification_subcategory": "Detail tambahan",
-  "classification_why_suggested": "Mengapa ini disarankan?",
-  "classification_object_type": "Jenis objek",
-  "classification_catalog_search_label": "Cari di katalog",
-  "classification_catalog_search_placeholder": "Cari karakter, senjata, atau alias",
-  "classification_catalog_manual_hint": "Tidak ada di katalog?",
-  "classification_footer_pending": "Pilih objek atau atur jenisnya untuk melanjutkan.",
-  "classification_footer_ready_one": "1 objek siap diterapkan.",
-  "classification_footer_ready_other": "{{count}} objek siap diterapkan.",
+  "classification_select_row": "Pilih {{name}} untuk disimpan",
+  "classification_select_high_confidence": "Pilih yang paling cocok",
+  "classification_ignore_suggestion": "Abaikan",
+  "classification_manual": "Atur manual",
+  "classification_use_catalog": "Kembali cari",
+  "classification_subcategory": "Detail jenis",
+  "classification_why_suggested": "Kenapa?",
+  "classification_object_type": "Jenis mod",
+  "classification_catalog_search_label": "Cari karakter atau senjata",
+  "classification_catalog_search_placeholder": "Cari karakter atau senjata…",
+  "classification_catalog_manual_hint": "Tidak ada?",
+  "classification_footer_pending": "Pilih karakter atau atur jenisnya untuk lanjut.",
+  "classification_footer_ready_one": "1 folder siap disimpan.",
+  "classification_footer_ready_other": "{{count}} folder siap disimpan.",
   "library_preflight": {
     "title": "{{count}} identifikasi ditemukan",
     "summary": "{{high}} confidence tinggi · {{medium}} confidence sedang",
     "later": "Ingatkan dalam 24 jam",
     "review": "Tinjau {{count}}",
     "refresh_failed": "Object Library sudah diperbarui, tetapi hasil pencocokan import gagal diperbarui: {{error}}"
-  },
-  "batch_summary": "{{count}} item · {{flow}}",
-  "flows": {
-    "auto_import": "Import otomatis",
-    "specific_import": "Import ke tujuan terpilih",
-    "browser": "Import browser",
-    "ready_to_move": "Siap dipindahkan"
   },
   "analyzing": "Memeriksa sumber dan menyusun bukti kategori…",
   "checking_library": "Memeriksa kesiapan Object Library…",
@@ -66,10 +63,15 @@
   },
   "summary": {
     "label": "Status batch",
-    "items": "{{count}} mod",
-    "needs_review": "{{count}} perlu ditinjau",
+    "single_needs_review": "1 mod perlu konfirmasi Anda",
+    "items_one": "{{count}} mod",
+    "items_other": "{{count}} mod",
+    "needs_review_one": "{{count}} perlu ditinjau",
+    "needs_review_other": "{{count}} perlu ditinjau",
     "ready": "{{count}} siap",
     "skipped": "{{count}} dilewati",
+    "errors_one": "{{count}} masalah",
+    "errors_other": "{{count}} masalah",
     "completed": "{{count}} selesai"
   },
   "bulk": {
@@ -78,17 +80,17 @@
   },
   "filters": {
     "all": "Semua",
-    "high": "Tinggi",
-    "medium": "Sedang",
-    "low": "Rendah",
+    "high": "Cocok",
+    "medium": "Cek",
+    "low": "Kurang yakin",
     "no_match": "Tidak cocok",
-    "errors": "Error"
+    "errors": "Masalah"
   },
   "sort": {
-    "label": "Urutkan pencocokan import",
-    "review": "Perlu ditinjau dulu",
-    "confidence_desc": "Confidence tertinggi",
-    "name": "Nama sumber"
+    "label": "Urutkan mod",
+    "review": "Perlu dicek dulu",
+    "confidence_desc": "Paling cocok dulu",
+    "name": "Nama mod"
   },
   "selection": {
     "all": "Pilih semua",
@@ -118,7 +120,7 @@
     "category": "Kategori",
     "subcategory": "Subkategori",
     "optional": "Opsional",
-    "canonical": "Objek canonical",
+    "canonical": "Cocok dengan katalog",
     "manual_target": "Pilih manual",
     "selected_target": "Tujuan terpilih",
     "decision": "Keputusan",
@@ -132,29 +134,28 @@
     "unknown": "Belum diklasifikasikan"
   },
   "confidence": {
-    "high": "Tinggi",
-    "medium": "Sedang",
-    "low": "Rendah",
+    "high": "Cocok",
+    "medium": "Cek",
+    "low": "Kurang yakin",
     "no_match": "Tidak cocok"
   },
-  "confidence_value": "{{value}}% · {{label}}",
+  "confidence_value": "{{label}} · {{value}}%",
   "decisions": {
     "pending": "Menunggu",
     "confirm": "Dikonfirmasi",
     "keep_specific_target": "Pakai tujuan",
     "reallocate": "Alokasikan ulang",
-    "create_canonical": "Buat canonical",
+    "create_canonical": "Buat entri baru",
     "keep_separate": "Simpan terpisah",
     "skip": "Dilewati"
   },
-  "destination_hint": "Pilih tujuan yang disarankan atau pilih tujuan yang sudah ada secara manual.",
   "columns": {
     "source": "Mod sumber",
     "category": "Kategori",
-    "canonical": "Objek canonical",
-    "destination": "Tujuan",
+    "canonical": "Cocok dengan katalog",
+    "destination": "Simpan ke",
     "confidence": "Confidence / bukti",
-    "decision": "Keputusan",
+    "decision": "Aksi",
     "actions": "Aksi"
   },
   "actions": {
@@ -165,27 +166,33 @@
     "save_name": "Simpan nama",
     "use_target": "Pakai tujuan ini",
     "skip": "Lewati",
-    "proceed": "Proses",
+    "proceed": "Import",
     "keep_separate": "Simpan terpisah sebagai {{name}}",
-    "set_proceed": "Atur Proses",
-    "set_skip": "Atur Lewati",
+    "set_proceed": "Import terpilih",
+    "set_skip": "Lewati terpilih",
+    "skip_failed": "Lewati {{count}} gagal",
     "view_destination": "Lihat tujuan",
-    "retry": "Ulangi saran",
+    "retry": "Muat ulang saran",
     "resume": "Lanjutkan import",
-    "open": "Buka di Explorer",
+    "open": "Buka lokasi file",
     "more": "Aksi lainnya",
-    "import": "Import {{count}} item"
+    "import_none": "Import",
+    "import_one": "Impor {{count}} mod",
+    "import_other": "Impor {{count}} mod"
   },
   "footer": {
-    "finished": "Batch ini sudah selesai.",
-    "resolve_first": "{{count}} perlu keputusan",
-    "ready": "{{count}} siap di-import",
-    "recovery": "{{count}} perlu pemulihan metadata",
-    "no_items": "Tidak ada item untuk di-import"
+    "finished": "Selesai.",
+    "resolve_first_one": "Pilih Impor atau Lewati untuk {{count}} mod",
+    "resolve_first_other": "Pilih Impor atau Lewati untuk {{count}} mod",
+    "ready_one": "{{count}} mod siap diimpor",
+    "ready_other": "{{count}} mod siap diimpor",
+    "recovery_one": "{{count}} mod perlu perbaikan",
+    "recovery_other": "{{count}} mod perlu perbaikan",
+    "no_items": "Tidak ada mod yang diimpor",
+    "relink_collections": "Perbarui Koleksi tersimpan",
+    "relink_collections_hint": "Tautkan ulang koleksi yang tidak terkunci dari mod lama ke pembaruan yang diimpor"
   },
-  "choose_existing": "Pilih tujuan yang sudah ada…",
-  "specific_warning": "target tidak cukup cocok; perlu konfirmasi eksplisit",
-  "no_match": "Tidak ada canonical match",
+  "no_match": "Tidak cocok dengan katalog",
   "no_destination": "Belum ada tujuan",
   "target_comparison": {
     "already_installed": "Sudah terpasang: semua file sumber memiliki isi yang sama.",
@@ -194,16 +201,16 @@
     "incomplete": "Target yang ada tidak dapat diverifikasi sepenuhnya. Target tidak akan digabung; pilih tujuan lain atau simpan import ini terpisah."
   },
   "review_reasons": {
-    "identity_needs_confirmation": "Identitas karakter memerlukan keputusan eksplisit.",
-    "identity_no_match": "Tidak ditemukan identitas karakter yang cukup andal. Pilih tujuan secara manual untuk melanjutkan.",
-    "package_bundle": "Root paket mungkin saling bergantung dan tetap disatukan.",
-    "incomplete_inspection": "Pemeriksaan paket belum lengkap; tinjau bukti sumber.",
-    "utility_requires_destination": "Paket utilitas memerlukan tujuan eksplisit.",
-    "patch_requires_review": "Patch teridentifikasi tetapi tidak dapat dipasang oleh Mod Inbox.",
-    "foreign_game_package": "Paket ini tampaknya milik game lain.",
-    "target_has_additional_files": "Target yang cocok memiliki file tambahan.",
-    "target_name_conflict": "Target dengan nama sama memiliki konten berbeda.",
-    "target_comparison_incomplete": "Target yang ada tidak dapat dibandingkan dengan aman. Pilih tujuan lain atau simpan import ini terpisah."
+    "identity_needs_confirmation": "Silakan pastikan karakter tujuan untuk mod ini.",
+    "identity_no_match": "Karakter untuk mod ini belum dikenali. Pilih manual untuk melanjutkan.",
+    "package_bundle": "Folder-folder ini mungkin saling terkait, jadi disimpan bersama.",
+    "incomplete_inspection": "Pemeriksaan paket belum selesai. Cek detail filenya.",
+    "utility_requires_destination": "Pilih lokasi simpan untuk mod utilitas ini.",
+    "patch_requires_review": "Patch tidak dapat dipasang otomatis lewat Mod Inbox.",
+    "foreign_game_package": "Mod ini tampaknya milik game lain.",
+    "target_has_additional_files": "Folder tujuan sudah memiliki file tambahan.",
+    "target_name_conflict": "Sudah ada mod dengan nama sama namun isinya berbeda.",
+    "target_comparison_incomplete": "Tidak bisa membandingkan dengan mod yang sudah ada. Pilih folder lain atau simpan terpisah."
   },
   "content_kind": {
     "skin": "Mod skin",
@@ -216,6 +223,12 @@
     "single": "Paket tunggal",
     "composite": "Paket komposit",
     "bundle": "Bundel"
+  },
+  "framework": {
+    "shared": "Framework Bersama",
+    "shared_hint": "Dirujuk oleh mod terpasang — biarkan aktif sebagai pustaka bersama",
+    "candidate": "Kandidat Framework",
+    "candidate_hint": "Berisi namespace/global INI bersama tanpa aset mandiri"
   },
   "diagnostics": {
     "root_too_deep": "Root mod lebih dalam daripada batas pencarian. Buka folder pembungkus lalu coba lagi.",
@@ -231,14 +244,14 @@
     "ini_decode_incomplete": "Sebagian file INI tidak dapat didekode sepenuhnya. Konfirmasi paket secara manual."
   },
   "evidence": "Bukti",
-  "evidence_none": "Tidak ada bukti kecocokan",
-  "match_column": "Kecocokan",
-  "import_as_column": "Sumber",
+  "import_as_column": "Mod",
   "review": {
-    "required": "Tinjau",
-    "fix_source": "Perbaiki sumber",
-    "details": "Detail ({{count}})",
-    "duplicate": "Duplikat"
+    "required": "Cek",
+    "fix_source": "Perlu perbaikan",
+    "details": "Lihat detail ({{count}})",
+    "duplicate": "Duplikat",
+    "more": "+{{count}} lainnya",
+    "less": "Sembunyikan"
   },
   "source": {
     "identified": "Teridentifikasi sebagai {{name}} · {{score}}%",
@@ -247,48 +260,31 @@
     "duplicate_of": "Duplikat dari {{name}}; item ini akan dilewati",
     "edit_name": "Ubah nama folder hasil impor",
     "destination_preview": "Akan ditempatkan di: {{destination}}/{{name}}",
-    "source_unchanged": "Archive atau folder sumber tidak akan diubah"
+    "source_unchanged": "Archive atau folder sumber tidak akan diubah",
+    "open_folder": "Buka folder"
   },
   "match_methods": {
-    "canonical_identity": "Canonical",
-    "exact_name": "Nama sama",
-    "exact_alias": "Alias sama",
-    "name_substring": "Nama memuat",
-    "alias_substring": "Alias memuat",
-    "token_substring": "Token nama",
-    "fuzzy_name": "Nama mirip",
-    "no_name_match": "Nama tidak cocok"
+    "canonical_identity": "cocok tepat",
+    "exact_name": "nama sama",
+    "exact_alias": "alias sama",
+    "name_substring": "dari nama",
+    "alias_substring": "dari alias",
+    "token_substring": "dari nama",
+    "fuzzy_name": "nama mirip",
+    "no_name_match": "tidak cocok"
   },
   "match_tooltip": {
-    "manual": "Dipilih secara manual",
+    "manual": "Dipilih oleh Anda",
     "category_warning": "Tipe tujuan berbeda dari tipe sumber yang terdeteksi",
     "score": "Skor kecocokan"
-  },
-  "evidence_sources": {
-    "deep_matcher": "Analisis konten",
-    "manual": "Tujuan manual",
-    "other": "Sinyal kecocokan"
-  },
-  "evidence_messages": {
-    "hash_overlap": "{{overlap}} hash sama ({{unique}} unik)",
-    "alias": "Alias '{{value}}' cocok persis",
-    "name": "Nama memuat '{{value}}'",
-    "similarity": "Kemiripan nama {{percent}}%",
-    "deep_name": "'{{value}}' ditemukan pada nama file atau folder",
-    "ini_section": "'{{value}}' ditemukan pada bagian INI",
-    "ini_content": "'{{value}}' ditemukan pada isi INI",
-    "ai_score": "Relevansi AI {{percent}}%",
-    "conflict": "{{count}} sinyal kuat bertentangan",
-    "substring": "'{{value}}' ditemukan di {{source}}",
-    "folder_name": "Nama folder memuat '{{value}}'",
-    "fuzzy_name": "Nama folder menyerupai '{{value}}' ({{percent}}%)",
-    "manual_selected": "'{{name}}' dipilih secara manual"
   },
   "result_summary": "Dipindah {{moved}}, dialokasikan ulang {{reallocated}}, dibuat {{created}}, dilewati {{skipped}}, bentrok {{collisions}}, metadata tertunda {{pending}}, gagal {{failed}}.",
   "errors": {
     "archive": {
       "dictionary_too_large": "Arsip ini memakai dictionary kompresi yang terlalu besar untuk diekstrak dengan aman. Kompres ulang dengan pengaturan standar, atau ekstrak manual lalu import foldernya.",
-      "unsupported_compression": "Arsip ini memakai pengaturan kompresi yang tidak didukung. Kompres ulang sebagai ZIP, 7Z, atau RAR standar, atau ekstrak manual lalu import foldernya."
+      "unsupported_compression": "Arsip ini memakai pengaturan kompresi yang tidak didukung. Kompres ulang sebagai ZIP, 7Z, atau RAR standar, atau ekstrak manual lalu import foldernya.",
+      "password_required": "Arsip ini memerlukan kata sandi.",
+      "password_incorrect": "Kata sandi arsip salah."
     },
     "launch": "Wizard Pencocokan tidak dapat dibuka: {{error}}",
     "update": "Item tidak dapat diperbarui: {{error}}",

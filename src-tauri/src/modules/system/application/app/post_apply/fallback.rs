@@ -4,7 +4,12 @@ use super::*;
 pub(super) struct FallbackCandidate {
     pub(super) mod_path: ModFolderPath,
     pub(super) sentinels: Vec<matcher::RuntimeSentinel>,
-    pub(super) keybinds: Vec<crate::modules::library::application::ini::document::KeyBinding>,
+    pub(super) keybinds: Vec<crate::modules::library::api::ini::document::KeyBinding>,
+    pub(super) cycle_summaries: BTreeMap<String, String>,
+    pub(super) control_labels: BTreeMap<String, String>,
+    pub(super) has_lock_guard: bool,
+    pub(super) has_builtin_hud: bool,
+    pub(super) help_key: Option<String>,
 }
 
 #[derive(Debug)]
@@ -12,6 +17,7 @@ pub(super) struct FallbackPanel {
     pub(super) name: String,
     pub(super) sentinels: Vec<matcher::RuntimeSentinel>,
     pub(super) sources: Vec<generator::SourceKeyBinding>,
+    pub(super) matched_mod_paths: Vec<ModFolderPath>,
 }
 
 pub(super) fn fallback_sentinels(
@@ -88,7 +94,7 @@ pub(super) fn group_fallback_panels(
         if candidate.keybinds.is_empty() {
             diagnostics.missing_keybinds += 1;
         }
-        !candidate.sentinels.is_empty()
+        !candidate.sentinels.is_empty() && !candidate.keybinds.is_empty()
     });
 
     let mut parent: Vec<usize> = (0..candidates.len()).collect();
@@ -158,6 +164,11 @@ pub(super) fn group_fallback_panels(
             sources.push(generator::SourceKeyBinding {
                 mod_name: candidate.mod_path.folder_name().to_string(),
                 keybinds: candidate.keybinds.clone(),
+                cycle_summaries: candidate.cycle_summaries.clone(),
+                control_labels: candidate.control_labels.clone(),
+                has_lock_guard: candidate.has_lock_guard,
+                has_builtin_hud: candidate.has_builtin_hud,
+                help_key: candidate.help_key.clone(),
             });
         }
         sentinels.sort_by_key(|sentinel| sentinel.stable_key());
@@ -171,6 +182,7 @@ pub(super) fn group_fallback_panels(
             name: fallback_name(&paths),
             sentinels,
             sources,
+            matched_mod_paths: paths,
         });
     }
     panels.sort_by(|left, right| left.name.cmp(&right.name));

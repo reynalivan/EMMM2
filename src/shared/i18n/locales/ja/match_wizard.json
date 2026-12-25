@@ -1,0 +1,294 @@
+{
+  "title": "マッチウィザード",
+  "review_title": "一致内容を確認",
+  "importing": "Modをインポート中…",
+  "result": {
+    "success": "インポート完了",
+    "partial": "確認が必要なインポートがあります",
+    "review_remaining": "残りの項目を確認",
+    "imported_one": "Mod {{count}}件をインポートしました",
+    "imported_other": "Mod {{count}}件をインポートしました",
+    "skipped": "{{count}}件スキップ",
+    "collisions": "名前衝突 {{count}}件",
+    "pending": "{{count}}件を処理中",
+    "failed": "{{count}}件失敗"
+  },
+  "search_placeholder": "ソースModを検索…",
+  "no_filtered_items": "このフィルターに一致するインポート項目はありません。",
+  "resume_import_one": "インポートを再開 (Mod {{count}}件)",
+  "resume_import_other": "インポートを再開 (Mod {{count}}件)",
+  "classification_title": "既存のModオブジェクトを設定",
+  "classification_no_move": "カタログからオブジェクトを探すか、タイプを手動で設定してください。Modフォルダは移動しません。",
+  "classification_disable_after_apply": "適用後にフォルダを無効化",
+  "classification_disable_help": "これらのModを設定後に無効化したい場合のみオンにしてください。",
+  "classification_apply": "変更を適用",
+  "classification_apply_selected": "変更を適用 ({{count}})",
+  "classification_confidence_tier": "一致率 {{score}}% · {{tier}}",
+  "classification_no_catalog_match": "一致するオブジェクトが見つかりませんでした。別の名前を試すか、手動でタイプを設定してください。",
+  "classification_applied": "{{count}}件の分類を適用し、{{mods}}件の子Modを更新しました。",
+  "classification_select": "選択",
+  "classification_select_row": "変更を適用する対象として {{name}} を選択",
+  "classification_select_high_confidence": "一致度の高い候補をすべて選択",
+  "classification_ignore_suggestion": "この候補を無視",
+  "classification_manual": "手動でタイプを設定",
+  "classification_use_catalog": "カタログ検索に戻る",
+  "classification_subcategory": "詳細情報",
+  "classification_why_suggested": "この候補が提案された理由",
+  "classification_object_type": "オブジェクトタイプ",
+  "classification_catalog_search_label": "カタログを検索",
+  "classification_catalog_search_placeholder": "キャラクター、武器、または別名を検索",
+  "classification_catalog_manual_hint": "カタログに見つかりませんか？",
+  "classification_footer_pending": "続行するにはオブジェクトを選択するか、タイプを設定してください。",
+  "classification_footer_ready_one": "1件のオブジェクトを適用する準備ができています。",
+  "classification_footer_ready_other": "{{count}}件のオブジェクトを適用する準備ができています。",
+  "library_preflight": {
+    "title": "{{count}}件の識別候補が見つかりました",
+    "summary": "高信頼度: {{high}}件 · 中信頼度: {{medium}}件",
+    "later": "24時間後に通知",
+    "review": "{{count}}件を確認",
+    "refresh_failed": "オブジェクトライブラリは更新されましたが、インポート候補を更新できませんでした: {{error}}"
+  },
+  "analyzing": "ソースを解析し、カテゴリの根拠を構築しています…",
+  "checking_library": "オブジェクトライブラリの準備状況を確認しています…",
+  "refreshing_matches": "インポート候補を更新しています…",
+  "extraction": {
+    "progress": "展開中 {{current}}/{{total}}"
+  },
+  "archive_password": {
+    "title": "アーカイブのパスワードが必要です",
+    "description": "展開を再試行するにはアーカイブのパスワードを入力してください。パスワードはこの試行でのみ使用されます。",
+    "label": "アーカイブのパスワード",
+    "cancel": "インポートをキャンセル",
+    "retry": "展開を再試行"
+  },
+  "summary": {
+    "label": "バッチ状況",
+    "single_needs_review": "1件の確認が必要です",
+    "items_one": "Mod {{count}}件",
+    "items_other": "Mod {{count}}件",
+    "needs_review_one": "要確認 {{count}}件",
+    "needs_review_other": "要確認 {{count}}件",
+    "ready": "準備完了 {{count}}件",
+    "skipped": "スキップ {{count}}件",
+    "errors_one": "問題 {{count}}件",
+    "errors_other": "問題 {{count}}件",
+    "completed": "完了 {{count}}件"
+  },
+  "bulk": {
+    "title": "クイック確認",
+    "description": "高信頼度 {{high}}件 · 要確認 {{other}}件"
+  },
+  "filters": {
+    "all": "すべて",
+    "high": "高",
+    "medium": "中",
+    "low": "低",
+    "no_match": "一致なし",
+    "errors": "エラー"
+  },
+  "sort": {
+    "label": "インポート候補の並び替え",
+    "review": "要確認を先頭に",
+    "confidence_desc": "信頼度が高い順",
+    "name": "ソース名"
+  },
+  "selection": {
+    "all": "すべて選択",
+    "none": "選択解除",
+    "count": "{{count}}件選択中",
+    "item": "{{name}} を選択"
+  },
+  "destination": {
+    "search_hint": "インポート先を検索",
+    "search_placeholder": "名前、別名、タイプ、またはタグを検索…",
+    "potential": "候補の一致",
+    "all": "すべてのインポート先",
+    "no_results": "インポート先が見つかりませんでした。"
+  },
+  "source_preview": {
+    "summary": "{{folders}}フォルダ · {{files}}ファイル · {{size}}",
+    "unavailable": "ソースプレビューは利用できません。",
+    "more": "その他のファイル…"
+  },
+  "sections": {
+    "match": "分類と一致",
+    "destination": "インポート先",
+    "details": "詳細"
+  },
+  "fields": {
+    "planned_name": "予定名",
+    "category": "カテゴリ",
+    "subcategory": "サブカテゴリ",
+    "optional": "任意",
+    "canonical": "カタログ一致",
+    "manual_target": "手動で選択",
+    "selected_target": "選択されたターゲット",
+    "decision": "判定",
+    "result": "結果"
+  },
+  "categories": {
+    "Character": "キャラクター",
+    "Weapon": "武器",
+    "UI": "UI",
+    "Other": "その他",
+    "unknown": "未分類"
+  },
+  "confidence": {
+    "high": "高",
+    "medium": "中",
+    "low": "低",
+    "no_match": "一致なし"
+  },
+  "confidence_value": "{{value}}% · {{label}}",
+  "decisions": {
+    "pending": "保留中",
+    "confirm": "確認済み",
+    "keep_specific_target": "ターゲットを維持",
+    "reallocate": "再割り当て",
+    "create_canonical": "新しい項目を作成",
+    "keep_separate": "個別に保持",
+    "skip": "スキップ済み"
+  },
+  "columns": {
+    "source": "ソースMod",
+    "category": "カテゴリ",
+    "canonical": "カタログ一致",
+    "destination": "インポート先",
+    "confidence": "信頼度 / 根拠",
+    "decision": "判定",
+    "actions": "操作"
+  },
+  "actions": {
+    "confirm_high": "高信頼度の{{count}}件を承認",
+    "skip_medium_low": "信頼度の低い{{count}}件をスキップ",
+    "confirm": "カテゴリを確認",
+    "rename": "名前を編集",
+    "save_name": "名前を保存",
+    "use_target": "このターゲットを使用",
+    "skip": "スキップ",
+    "proceed": "続行",
+    "keep_separate": "「{{name}}」として個別に保持",
+    "set_proceed": "続行に設定",
+    "set_skip": "スキップに設定",
+    "skip_failed": "失敗した{{count}}件をスキップ",
+    "view_destination": "インポート先を表示",
+    "retry": "候補を再取得",
+    "resume": "インポートを再開",
+    "open": "エクスプローラーで開く",
+    "more": "その他の操作",
+    "import_none": "インポート",
+    "import_one": "Mod {{count}}件をインポート",
+    "import_other": "Mod {{count}}件をインポート"
+  },
+  "footer": {
+    "finished": "このバッチは完了しました。",
+    "resolve_first_one": "Mod {{count}}件のインポートまたはスキップを選択してください",
+    "resolve_first_other": "Mod {{count}}件のインポートまたはスキップを選択してください",
+    "ready_one": "Mod {{count}}件のインポート準備完了",
+    "ready_other": "Mod {{count}}件のインポート準備完了",
+    "recovery_one": "Mod {{count}}件の修復が必要",
+    "recovery_other": "Mod {{count}}件の修復が必要",
+    "no_items": "インポートする項目はありません",
+    "relink_collections": "コレクション参照を更新",
+    "relink_collections_hint": "置き換えられたModを参照しているロック解除済みコレクションを、インポートされた更新版へ再リンクします"
+  },
+  "no_match": "一致する項目なし",
+  "no_destination": "インポート先が未選択です",
+  "target_comparison": {
+    "already_installed": "インストール済み：すべてのソースファイルが同じ内容です。",
+    "target_has_additional_files": "ターゲットには追加ファイルが{{additional}}件含まれています。インポート前に確認してください。",
+    "same_name_different_content": "同名のターゲットの内容が異なります（変更: {{changed}}件、不足: {{missing}}件）。インポート前に確認してください。",
+    "incomplete": "既存のターゲットを完全に検証できませんでした。マージは行われません。別のインポート先を選択するか、このインポートを個別に保持してください。"
+  },
+  "review_reasons": {
+    "identity_needs_confirmation": "キャラクターの識別に明示的な判定が必要です。",
+    "identity_no_match": "信頼できるキャラクター識別が見つかりませんでした。続行するにはインポート先を手動で選択してください。",
+    "package_bundle": "パッケージルート同士が依存している可能性があるため、まとめて保持されます。",
+    "incomplete_inspection": "パッケージの検査が完了していません。ソースの根拠を確認してください。",
+    "utility_requires_destination": "ユーティリティパッケージには明示的なインポート先が必要です。",
+    "patch_requires_review": "パッチは識別されましたが、Mod受信箱からはインストールできません。",
+    "foreign_game_package": "このパッケージは別のゲーム向けのものと思われます。",
+    "target_has_additional_files": "一致するターゲットに追加ファイルがあります。",
+    "target_name_conflict": "同名のターゲットに異なる内容があります。",
+    "target_comparison_incomplete": "既存のターゲットを安全に比較できませんでした。別のインポート先を選択するか、このインポートを個別に保持してください。"
+  },
+  "content_kind": {
+    "skin": "スキンMod",
+    "patch": "パッチ",
+    "utility": "ユーティリティ",
+    "foreign_game": "他のゲーム",
+    "unknown": "不明なコンテンツ"
+  },
+  "package_shape": {
+    "single": "単一パッケージ",
+    "composite": "複合パッケージ",
+    "bundle": "バンドル"
+  },
+  "framework": {
+    "shared": "共有フレームワーク",
+    "shared_hint": "インストール済みModから参照されています — 共有ライブラリとして有効なままにしてください",
+    "candidate": "フレームワーク候補",
+    "candidate_hint": "独立したアセットを含まず、共有.ini名前空間／グローバル変数を含みます"
+  },
+  "diagnostics": {
+    "root_too_deep": "Modルートがサポートされている検索深度より深い階層にあります。ラッパーフォルダを解除してから再試行してください。",
+    "root_scan_limit": "ルートスキャンが項目数の上限に達しました。ソースを手動で確認してください。",
+    "archive_multipart": "このアーカイブには同じフォルダ内にすべての分割ボリュームが必要です。",
+    "nested_archive_unresolved": "入れ子のアーカイブを安全に開けませんでした。手動で展開してから再試行してください。",
+    "archive_password": "このアーカイブにはパスワードが必要です。",
+    "archive_compression_unsupported": "このアーカイブはサポートされていない圧縮方式を使用しています。再圧縮するか手動で展開してください。",
+    "archive_no_mod_root": "このアーカイブ内に実行可能なModルートが見つかりませんでした。",
+    "source_changed": "解析後にソースが変更されました。インポート前に項目を更新してください。",
+    "staging_failed": "ステージングが完了しませんでした。ソースを修正して再試行してください。",
+    "package_grouping_review": "パッケージルート同士が依存している可能性があるため、確認用にまとめて保持されます。",
+    "ini_decode_incomplete": "一部の.iniファイルを完全にデコードできませんでした。パッケージを手動で確認してください。"
+  },
+  "evidence": "根拠",
+  "import_as_column": "ソース",
+  "review": {
+    "required": "確認",
+    "fix_source": "ソースを修正",
+    "details": "詳細 ({{count}})",
+    "duplicate": "重複",
+    "more": "他 {{count}} 件",
+    "less": "折りたたむ"
+  },
+  "source": {
+    "identified": "{{name}} として識別 · {{score}}%",
+    "matching_by_name": "名前で照合中",
+    "identity_review_required": "インポート前に識別の確認が必要です",
+    "duplicate_of": "{{name}} の重複です。スキップされます",
+    "edit_name": "インポート後のフォルダ名を編集",
+    "destination_preview": "配置先: {{destination}}/{{name}}",
+    "source_unchanged": "元のアーカイブまたはフォルダは変更されません",
+    "open_folder": "フォルダを開く"
+  },
+  "match_methods": {
+    "canonical_identity": "完全一致",
+    "exact_name": "名前一致",
+    "exact_alias": "別名一致",
+    "name_substring": "名前から一致",
+    "alias_substring": "別名から一致",
+    "token_substring": "名前から一致",
+    "fuzzy_name": "類似名",
+    "no_name_match": "一致なし"
+  },
+  "match_tooltip": {
+    "manual": "手動で選択",
+    "category_warning": "インポート先のタイプが検出されたソースのタイプと異なります",
+    "score": "一致スコア"
+  },
+  "result_summary": "移動: {{moved}}、再割り当て: {{reallocated}}、作成: {{created}}、スキップ: {{skipped}}、競合: {{collisions}}、メタデータ保留: {{pending}}、失敗: {{failed}}。",
+  "errors": {
+    "archive": {
+      "dictionary_too_large": "このアーカイブは圧縮辞書が大きすぎて安全に展開できません。標準設定で再圧縮するか、手動で展開してフォルダをインポートしてください。",
+      "unsupported_compression": "このアーカイブはサポートされていない圧縮設定を使用しています。標準のZIP、7Z、またはRAR設定で再圧縮するか、手動で展開してフォルダをインポートしてください。",
+      "password_required": "このアーカイブにはパスワードが必要です。",
+      "password_incorrect": "アーカイブのパスワードが正しくありません。"
+    },
+    "launch": "マッチウィザードを開けませんでした: {{error}}",
+    "update": "項目を更新できませんでした: {{error}}",
+    "commit": "バッチをコミットできませんでした: {{error}}",
+    "metadata_pending": "ファイルは配置されています。メタデータを完了するにはインポートを再開してください。"
+  }
+}

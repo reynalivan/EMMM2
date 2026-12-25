@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::modules::catalog::domain::objects::ObjectSummary;
+use crate::modules::catalog::api::domain::objects::ObjectSummary;
 use crate::modules::workspace::domain::classifier::NodeType;
 use crate::modules::workspace::domain::workspace::{
     WorkspaceDisplayMode, WorkspaceNodeKind, WorkspaceReason, WorkspaceReasonCode,

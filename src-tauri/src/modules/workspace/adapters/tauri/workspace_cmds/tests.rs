@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn object_switch_rejects_listing_identity_replaced_during_game_lock_wait() {
-    use crate::modules::games::domain::models::GameType;
+    use crate::modules::games::api::domain::models::GameType;
     use crate::modules::workspace::domain::workspace::{
         WorkspaceSwitchOriginSurface, WorkspaceSwitchResolution, WorkspaceSwitchTarget,
         WorkspaceSwitchTargetKind,
@@ -61,7 +61,9 @@ async fn object_switch_rejects_listing_identity_replaced_during_game_lock_wait()
         .unwrap()
         .unwrap();
     let admission = coordinator.admit_intents("game", Some(1), request.intent_targets());
-    let state = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState::new();
+    let state =
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState::new(
+        );
     let blocker = state.game_lock("game").lock_owned().await;
     let held_original = root.join("Original Alice");
     std::fs::rename(&original, &held_original).unwrap();
@@ -94,7 +96,7 @@ async fn object_switch_rejects_listing_identity_replaced_during_game_lock_wait()
 
 #[tokio::test]
 async fn queued_object_batch_keeps_pre_wait_ownership_without_ui_proof() {
-    use crate::modules::games::domain::models::GameType;
+    use crate::modules::games::api::domain::models::GameType;
     use crate::test_utils::{
         insert_test_game, insert_test_object, TestGameFixture, TestObjectFixture,
     };
@@ -143,7 +145,10 @@ async fn queued_object_batch_keeps_pre_wait_ownership_without_ui_proof() {
         .unwrap();
     let coordinator = MutationCoordinator::unconfigured();
     let admission = coordinator.admit_intents("game", Some(1), request.intent_targets());
-    let state = std::sync::Arc::new(crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState::new());
+    let state = std::sync::Arc::new(
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState::new(
+        ),
+    );
     let blocker = state.game_lock("game").lock_owned().await;
     let waiting_state = std::sync::Arc::clone(&state);
     let waiting_config = std::sync::Arc::clone(&config);
@@ -249,7 +254,11 @@ fn storage_outcome_verifies_the_final_identity_after_chained_renames() {
     let middle = temp.path().join("Blue");
     let final_path = temp.path().join("DISABLED Blue Again");
     std::fs::create_dir(&first).unwrap();
-    let identity = crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&first).unwrap();
+    let identity =
+        crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
+            &first,
+        )
+        .unwrap();
     let scope = crate::modules::workspace::application::workspace::switch::WorkspaceMutationScope {
         renames: vec![
             crate::modules::workspace::application::workspace::switch::WorkspaceMutationRename {
@@ -278,7 +287,7 @@ fn storage_outcome_verifies_the_final_identity_after_chained_renames() {
     assert!(verify_switch_storage_outcome(&scope).is_err());
 }
 
-use crate::modules::reconciliation::application::disk_reconcile::orchestrator::InitialRecoveryReadiness;
+use crate::modules::reconciliation::api::disk_reconcile::orchestrator::InitialRecoveryReadiness;
 
 #[test]
 fn pending_recovery_maps_to_syncing_workspace_runtime() {
@@ -318,14 +327,14 @@ fn trusted_scope_accepts_identity_preserving_toggle_batches() {
                     old_path: old_path.clone(),
                     new_path: new_path.clone(),
                     identity_path: old_path.clone(),
-                    expected_identity: crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&old_path),
+                    expected_identity: crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(&old_path),
                 },
                 crate::modules::workspace::application::workspace::switch::WorkspaceMutationRename {
                     sequence: 1,
                     old_path: second_old_path.clone(),
                     new_path: second_new_path.clone(),
                     identity_path: second_old_path.clone(),
-                    expected_identity: crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&second_old_path),
+                    expected_identity: crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(&second_old_path),
                 },
             ],
             changed_paths: vec![
@@ -362,7 +371,7 @@ fn first_leaf_toggle_uses_storage_fast_path_without_watcher_authority() {
                 old_path: old_path.clone(),
                 new_path: new_path.clone(),
                 identity_path: old_path.clone(),
-                expected_identity: crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::filesystem_identity(&old_path),
+                expected_identity: crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(&old_path),
             }],
             changed_paths: vec![
                 old_path.to_string_lossy().into_owned(),

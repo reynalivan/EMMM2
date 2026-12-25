@@ -13,333 +13,34 @@
 
 use crate::shared::path_key::exact_location_key_for_path as rename_location_key;
 use crate::shared::sync::lock;
+#[cfg(test)]
 use notify::event::{ModifyKind, RenameMode};
 use notify::EventKind;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const TRUSTED_ECHO_TTL: Duration = Duration::from_secs(10);
+const SCOPED_ECHO_TAIL_TTL: Duration = Duration::from_millis(900);
 const MAX_EXPECTED_RENAME_EDGES: usize = 8192;
 
-type UnprovenRenameObserver = Arc<dyn Fn(&[PathBuf], bool) + Send + Sync>;
-
+mod rename_ledger;
 mod session;
 
-pub use session::WatcherSession;
+#[cfg(test)]
+use rename_ledger::expire_edges;
+use rename_ledger::{
+    expire_edges_with_flag, lineage_proof, lineage_proof_with_root, observed_paths_match_identity,
+    record_folded_rename, release_unproven, LineageProof, PendingRenameEcho, RenameEchoLedger,
+    RenameObservation, RepairLedger, UnprovenRenameObserver,
+};
+pub(crate) use rename_ledger::{
+    ExpectedRenameEcho, TrustedWatcherMutationEvidence, WatcherRepairEvidence,
+};
 pub(super) use session::WatcherBinding;
-
-#[derive(Clone, Debug)]
-pub(crate) struct ExpectedRenameEcho {
-    pub(crate) old_path: PathBuf,
-    pub(crate) new_path: PathBuf,
-    pub(crate) expected_identity: String,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct TrustedWatcherMutationEvidence {
-    id: u64,
-    game_id: String,
-    owner: WatcherSession,
-}
-
-struct PendingRenameEcho {
-    evidence_id: u64,
-    game_id: String,
-    owner: WatcherSession,
-    old_key: String,
-    new_key: String,
-    expected_identity: String,
-    old_path: PathBuf,
-    new_path: PathBuf,
-    committed: bool,
-    saw_old_path: bool,
-    saw_new_path: bool,
-    expires_at: Instant,
-    on_unproven: Option<UnprovenRenameObserver>,
-}
-
-impl PendingRenameEcho {
-    fn belongs_to(&self, evidence: &TrustedWatcherMutationEvidence) -> bool {
-        self.evidence_id == evidence.id
-            && self.game_id == evidence.game_id
-            && self.owner == evidence.owner
-    }
-
-    fn completed(&self) -> bool {
-        self.saw_old_path && self.saw_new_path
-    }
-}
-
-#[derive(Default)]
-struct RenameEchoLedger {
-    edges: Vec<PendingRenameEcho>,
-    expiry_worker_running: bool,
-}
-
-enum RenameObservation {
-    Both { old_key: String, new_key: String },
-    Old(String),
-    New(String),
-    Either(String),
-}
-
-impl RenameObservation {
-    fn from_event(kind: &EventKind, paths: &[PathBuf]) -> Option<Self> {
-        match kind {
-            EventKind::Modify(ModifyKind::Name(RenameMode::Both | RenameMode::Any))
-                if paths.len() == 2 =>
-            {
-                Some(Self::Both {
-                    old_key: rename_location_key(&paths[0]),
-                    new_key: rename_location_key(&paths[1]),
-                })
-            }
-            EventKind::Modify(ModifyKind::Name(RenameMode::From)) if paths.len() == 1 => {
-                Some(Self::Old(rename_location_key(&paths[0])))
-            }
-            EventKind::Modify(ModifyKind::Name(RenameMode::To)) if paths.len() == 1 => {
-                Some(Self::New(rename_location_key(&paths[0])))
-            }
-            EventKind::Modify(ModifyKind::Name(RenameMode::Any)) if paths.len() == 1 => {
-                Some(Self::Either(rename_location_key(&paths[0])))
-            }
-            _ => None,
-        }
-    }
-
-    fn matches(&self, edge: &PendingRenameEcho) -> bool {
-        if !self.matches_locations(edge) {
-            return false;
-        }
-        match self {
-            Self::Both { .. } => !edge.saw_old_path && !edge.saw_new_path,
-            Self::Old(_) => !edge.saw_old_path,
-            Self::New(_) => !edge.saw_new_path,
-            Self::Either(key) => {
-                (!edge.saw_old_path && edge.old_key == *key)
-                    || (!edge.saw_new_path && edge.new_key == *key)
-            }
-        }
-    }
-
-    fn matches_locations(&self, edge: &PendingRenameEcho) -> bool {
-        match self {
-            Self::Both { old_key, new_key } => edge.old_key == *old_key && edge.new_key == *new_key,
-            Self::Old(key) => edge.old_key == *key,
-            Self::New(key) => edge.new_key == *key,
-            Self::Either(key) => edge.old_key == *key || edge.new_key == *key,
-        }
-    }
-
-    fn record(self, edge: &mut PendingRenameEcho) {
-        match self {
-            Self::Both { .. } => {
-                edge.saw_old_path = true;
-                edge.saw_new_path = true;
-            }
-            Self::Old(_) => edge.saw_old_path = true,
-            Self::New(_) => edge.saw_new_path = true,
-            Self::Either(key) => {
-                edge.saw_old_path |= edge.old_key == key;
-                edge.saw_new_path |= edge.new_key == key;
-            }
-        }
-    }
-}
-
-#[derive(PartialEq, Eq)]
-enum LineageProof {
-    Verified,
-    Pending,
-    Unproven,
-}
-
-fn lineage_proof(edges: &[PendingRenameEcho], index: usize) -> LineageProof {
-    let first = &edges[index];
-    if first.owner.binding.root_identity.is_none()
-        || crate::platform::fs::file_utils::filesystem_identity(&first.owner.binding.root_path)
-            != first.owner.binding.root_identity
-    {
-        return LineageProof::Unproven;
-    }
-    let mut participants = vec![(first.expected_identity.as_str(), first.old_path.clone())];
-    let mut planned = false;
-    let mut checked_locations = HashSet::new();
-    for edge in edges
-        .iter()
-        .skip(index)
-        .filter(|edge| edge.game_id == first.game_id && edge.owner == first.owner)
-    {
-        let participant = participants
-            .iter()
-            .position(|(identity, _)| *identity == edge.expected_identity);
-        if let Some(participant) = participant {
-            if rename_location_key(&participants[participant].1) != edge.old_key {
-                return LineageProof::Unproven;
-            }
-        } else if participants
-            .iter()
-            .any(|(_, endpoint)| endpoint.starts_with(&edge.old_path))
-        {
-            participants.push((edge.expected_identity.as_str(), edge.old_path.clone()));
-        } else {
-            continue;
-        }
-        planned |= !edge.committed;
-        for (key, path) in [
-            (&edge.old_key, &edge.old_path),
-            (&edge.new_key, &edge.new_path),
-        ] {
-            if !checked_locations.insert((edge.expected_identity.as_str(), key)) {
-                continue;
-            }
-            match path.try_exists() {
-                Ok(false) => {}
-                Ok(true)
-                    if crate::platform::fs::file_utils::filesystem_identity(path).as_deref()
-                        == Some(edge.expected_identity.as_str()) => {}
-                _ => return LineageProof::Unproven,
-            }
-        }
-        // A proven parent move changes the location of its tracked descendants,
-        // without changing their filesystem identities.
-        for (_, endpoint) in &mut participants {
-            if let Ok(suffix) = endpoint.strip_prefix(&edge.old_path) {
-                *endpoint = edge.new_path.join(suffix);
-            }
-        }
-    }
-    if planned {
-        return LineageProof::Pending;
-    }
-    if participants.iter().all(|(identity, endpoint)| {
-        crate::platform::fs::file_utils::filesystem_identity(endpoint).as_deref() == Some(*identity)
-    }) {
-        LineageProof::Verified
-    } else {
-        LineageProof::Unproven
-    }
-}
-
-fn observed_paths_match_identity(paths: &[PathBuf], expected_identity: &str) -> bool {
-    paths.iter().all(|path| match path.try_exists() {
-        Ok(false) => true,
-        Ok(true) => {
-            crate::platform::fs::file_utils::filesystem_identity(path).as_deref()
-                == Some(expected_identity)
-        }
-        Err(_) => false,
-    })
-}
-
-// The debouncer folds successive renames into original -> final, including
-// A -> A. Pending chains retain the same deferred proof as individual echoes.
-fn record_folded_rename(
-    edges: &mut [PendingRenameEcho],
-    game_id: &str,
-    owner: &WatcherSession,
-    observation: &RenameObservation,
-    paths: &[PathBuf],
-    observer: &UnprovenRenameObserver,
-) -> bool {
-    let RenameObservation::Both { old_key, new_key } = observation else {
-        return false;
-    };
-    for start in 0..edges.len() {
-        let first = &edges[start];
-        if first.game_id != game_id
-            || first.owner != *owner
-            || first.old_key != *old_key
-            || !observed_paths_match_identity(paths, &first.expected_identity)
-        {
-            continue;
-        }
-        let proof = lineage_proof(edges, start);
-        if proof == LineageProof::Unproven {
-            continue;
-        }
-        let mut endpoint = old_key.as_str();
-        let mut chain = Vec::new();
-        let mut covered = 0;
-        for (index, edge) in edges.iter().enumerate().skip(start) {
-            if edge.expected_identity != first.expected_identity {
-                continue;
-            }
-            if edge.game_id != game_id || edge.owner != *owner || edge.old_key != endpoint {
-                break;
-            }
-            chain.push(index);
-            endpoint = &edge.new_key;
-            if endpoint == new_key {
-                covered = chain.len();
-            }
-        }
-        if covered < 2 {
-            continue;
-        }
-        for index in chain.into_iter().take(covered) {
-            edges[index].saw_old_path = true;
-            edges[index].saw_new_path = true;
-            edges[index].on_unproven =
-                (proof == LineageProof::Pending).then(|| Arc::clone(observer));
-        }
-        return true;
-    }
-    false
-}
-
-fn release_unproven(
-    edges: Vec<PendingRenameEcho>,
-    repair: &Mutex<RepairLedger>,
-    coverage_lost: bool,
-) {
-    for edge in edges {
-        let unresolved = !edge.committed || !edge.completed() || edge.on_unproven.is_some();
-        if unresolved {
-            let mut ledger = lock(repair);
-            if ledger.owner.as_ref() == Some(&edge.owner) {
-                ledger.dropped_generation = ledger.dropped_generation.saturating_add(1);
-            }
-            drop(ledger);
-            if let Some(observer) = edge.on_unproven {
-                observer(&[edge.old_path, edge.new_path], coverage_lost);
-            }
-            edge.owner.request_work();
-        }
-    }
-}
-
-fn expire_edges(ledger: &Mutex<RenameEchoLedger>, repair: &Mutex<RepairLedger>) {
-    let now = Instant::now();
-    let mut ledger = lock(ledger);
-    let mut expired = Vec::new();
-    let mut index = 0;
-    while index < ledger.edges.len() {
-        if ledger.edges[index].expires_at <= now {
-            expired.push(ledger.edges.remove(index));
-        } else {
-            index += 1;
-        }
-    }
-    drop(ledger);
-    release_unproven(expired, repair, true);
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct WatcherRepairEvidence {
-    owner: WatcherSession,
-    through_generation: u64,
-}
-
-#[derive(Default)]
-struct RepairLedger {
-    owner: Option<WatcherSession>,
-    dropped_generation: u64,
-    repaired_generation: u64,
-}
+pub use session::WatcherSession;
 
 pub struct WatcherSuppressor {
     guard_depth: AtomicUsize,
@@ -349,6 +50,9 @@ pub struct WatcherSuppressor {
     /// Duplicate registrations are folded so bulk mutations do not make every
     /// watcher event scan the same path repeatedly.
     scoped: Mutex<HashMap<String, usize>>,
+    scoped_count: AtomicUsize,
+    scoped_tails: Mutex<HashMap<String, Vec<(WatcherSession, Instant)>>>,
+    has_expected_echoes: Arc<AtomicBool>,
     expected_rename_echoes: Arc<Mutex<RenameEchoLedger>>,
 }
 
@@ -359,6 +63,9 @@ impl WatcherSuppressor {
             next_evidence_id: AtomicU64::new(0),
             repair: Arc::new(Mutex::new(RepairLedger::default())),
             scoped: Mutex::new(HashMap::new()),
+            scoped_count: AtomicUsize::new(0),
+            scoped_tails: Mutex::new(HashMap::new()),
+            has_expected_echoes: Arc::new(AtomicBool::new(false)),
             expected_rename_echoes: Arc::new(Mutex::new(RenameEchoLedger::default())),
         }
     }
@@ -376,6 +83,13 @@ impl WatcherSuppressor {
 
     pub(crate) fn invalidate_session(&self, session: &WatcherSession) {
         self.invalidate_rename_echoes(session);
+        {
+            let mut tails = lock(&self.scoped_tails);
+            tails.retain(|_, owners| {
+                owners.retain(|(owner, _)| owner != session);
+                !owners.is_empty()
+            });
+        }
         let mut repair = lock(&self.repair);
         if repair.owner.as_ref() == Some(session) {
             *repair = RepairLedger::default();
@@ -436,11 +150,12 @@ impl WatcherSuppressor {
                 minimal_keys.push(key);
             }
         }
-        {
+        if !minimal_keys.is_empty() {
             let mut scoped = lock(&self.scoped);
             for key in &minimal_keys {
                 *scoped.entry(key.clone()).or_insert(0) += 1;
             }
+            self.scoped_count.store(scoped.len(), Ordering::Release);
         }
         PathSuppressionGuard {
             suppressor: self.clone(),
@@ -450,12 +165,137 @@ impl WatcherSuppressor {
 
     /// Whether an event path falls under a live scoped registration.
     pub fn is_path_suppressed(&self, path: &Path) -> bool {
+        if self.scoped_count.load(Ordering::Acquire) == 0 {
+            return false;
+        }
         let key = crate::shared::path_key::canonical_path_key_for_path(path);
         let scoped = lock(&self.scoped);
-        scoped.keys().any(|root| {
-            key.len() >= root.len()
-                && key.starts_with(root.as_str())
-                && (key.len() == root.len() || key.as_bytes()[root.len()] == b'/')
+        let matched = crate::shared::path_key::key_and_ancestors(&key)
+            .any(|candidate| scoped.contains_key(candidate));
+        matched
+    }
+
+    pub(crate) fn commit_scoped_echoes(
+        &self,
+        owner: &WatcherSession,
+        paths: impl IntoIterator<Item = impl AsRef<Path>>,
+    ) {
+        let now = Instant::now();
+        let expires_at = now + SCOPED_ECHO_TAIL_TTL;
+        let keys: Vec<String> = paths
+            .into_iter()
+            .map(|path| crate::shared::path_key::canonical_path_key_for_path(path.as_ref()))
+            .collect();
+        self.record_scoped_tail_keys(owner, &keys, now, expires_at);
+    }
+
+    fn record_scoped_tail_keys(
+        &self,
+        owner: &WatcherSession,
+        keys: &[String],
+        now: Instant,
+        expires_at: Instant,
+    ) {
+        if keys.is_empty() {
+            return;
+        }
+        let mut tails = lock(&self.scoped_tails);
+        tails.retain(|_, owners| {
+            owners.retain(|(_, expiry)| *expiry > now);
+            !owners.is_empty()
+        });
+        let mut total_entries: usize = tails.values().map(Vec::len).sum();
+        for key in keys {
+            if let Some(owners) = tails.get_mut(key) {
+                if let Some((_, existing_expiry)) = owners
+                    .iter_mut()
+                    .find(|(entry_owner, _)| entry_owner == owner)
+                {
+                    *existing_expiry = expires_at;
+                } else {
+                    owners.push((owner.clone(), expires_at));
+                    total_entries += 1;
+                }
+            } else {
+                tails.insert(key.clone(), vec![(owner.clone(), expires_at)]);
+                total_entries += 1;
+            }
+        }
+        if total_entries > MAX_EXPECTED_RENAME_EDGES {
+            let to_evict = total_entries - MAX_EXPECTED_RENAME_EDGES;
+            let mut ranked: Vec<(Instant, String, usize)> = tails
+                .iter()
+                .map(|(root, owners)| {
+                    let oldest = owners
+                        .iter()
+                        .map(|(_, expiry)| *expiry)
+                        .min()
+                        .unwrap_or(now);
+                    (oldest, root.clone(), owners.len())
+                })
+                .collect();
+            ranked.sort_unstable_by_key(|(oldest, _, _)| *oldest);
+            let mut evicted = 0usize;
+            for (_, root, len) in ranked {
+                if evicted >= to_evict {
+                    break;
+                }
+                if tails.remove(&root).is_some() {
+                    evicted = evicted.saturating_add(len);
+                }
+            }
+        }
+    }
+
+    fn matches_committed_scoped_tail(&self, owner: &WatcherSession, key: &str) -> bool {
+        let tails = lock(&self.scoped_tails);
+        if tails.is_empty() {
+            return false;
+        }
+        let now = Instant::now();
+        crate::shared::path_key::key_and_ancestors(key).any(|candidate| {
+            tails.get(candidate).is_some_and(|owners| {
+                owners
+                    .iter()
+                    .any(|(entry_owner, expires_at)| entry_owner == owner && *expires_at > now)
+            })
+        })
+    }
+
+    pub(crate) fn is_scoped_echo_suppressed(&self, owner: &WatcherSession, path: &Path) -> bool {
+        if self.is_path_suppressed(path) {
+            return true;
+        }
+        if lock(&self.scoped_tails).is_empty() {
+            return false;
+        }
+        let key = crate::shared::path_key::canonical_path_key_for_path(path);
+        self.matches_committed_scoped_tail(owner, &key)
+    }
+
+    pub(crate) fn are_all_paths_committed_scoped_echo(
+        &self,
+        owner: &WatcherSession,
+        paths: &[PathBuf],
+    ) -> bool {
+        if paths.is_empty() {
+            return false;
+        }
+        let tails = lock(&self.scoped_tails);
+        if tails.is_empty() {
+            return false;
+        }
+        let now = Instant::now();
+        paths.iter().all(|path| {
+            let key = crate::shared::path_key::canonical_path_key_for_path(path);
+            let matched = crate::shared::path_key::key_and_ancestors(&key).any(|candidate| {
+                tails.get(candidate).is_some_and(|owners| {
+                    owners
+                        .iter()
+                        .any(|(entry_owner, expires_at)| entry_owner == owner && *expires_at > now)
+                })
+            });
+            matched
         })
     }
 
@@ -469,7 +309,11 @@ impl WatcherSuppressor {
             .next_evidence_id
             .fetch_add(1, Ordering::AcqRel)
             .wrapping_add(1);
-        expire_edges(&self.expected_rename_echoes, &self.repair);
+        expire_edges_with_flag(
+            &self.expected_rename_echoes,
+            &self.repair,
+            Some(&self.has_expected_echoes),
+        );
         let expires_at = Instant::now() + TRUSTED_ECHO_TTL;
         let mut ledger = lock(&self.expected_rename_echoes);
         let mut overflow = Vec::new();
@@ -496,15 +340,18 @@ impl WatcherSuppressor {
             }
         }
         if !overflow.is_empty() {
-            let mut index = 0;
-            while index < ledger.edges.len() {
-                if ledger.edges[index].owner == *owner {
-                    overflow.push(ledger.edges.remove(index));
+            let mut kept = Vec::with_capacity(ledger.edges.len());
+            for edge in ledger.edges.drain(..) {
+                if edge.owner == *owner {
+                    overflow.push(edge);
                 } else {
-                    index += 1;
+                    kept.push(edge);
                 }
             }
+            ledger.edges = kept;
         }
+        self.has_expected_echoes
+            .store(!ledger.edges.is_empty(), Ordering::Release);
         let spawn_expiry = !ledger.expiry_worker_running && !ledger.edges.is_empty();
         if spawn_expiry {
             ledger.expiry_worker_running = true;
@@ -514,6 +361,7 @@ impl WatcherSuppressor {
         if spawn_expiry {
             let ledger = Arc::clone(&self.expected_rename_echoes);
             let repair = Arc::clone(&self.repair);
+            let has_expected_echoes = Arc::clone(&self.has_expected_echoes);
             if let Ok(runtime) = tokio::runtime::Handle::try_current() {
                 runtime.spawn(async move {
                     loop {
@@ -529,7 +377,7 @@ impl WatcherSuppressor {
                             break;
                         };
                         tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
-                        expire_edges(&ledger, &repair);
+                        expire_edges_with_flag(&ledger, &repair, Some(&has_expected_echoes));
                     }
                 });
             } else {
@@ -596,16 +444,22 @@ impl WatcherSuppressor {
         remove: impl Fn(&PendingRenameEcho) -> bool,
         coverage_lost: bool,
     ) {
+        if !self.has_expected_echoes.load(Ordering::Acquire) {
+            return;
+        }
         let mut ledger = lock(&self.expected_rename_echoes);
         let mut removed = Vec::new();
-        let mut index = 0;
-        while index < ledger.edges.len() {
-            if remove(&ledger.edges[index]) {
-                removed.push(ledger.edges.remove(index));
+        let mut kept = Vec::with_capacity(ledger.edges.len());
+        for edge in ledger.edges.drain(..) {
+            if remove(&edge) {
+                removed.push(edge);
             } else {
-                index += 1;
+                kept.push(edge);
             }
         }
+        ledger.edges = kept;
+        self.has_expected_echoes
+            .store(!ledger.edges.is_empty(), Ordering::Release);
         drop(ledger);
         release_unproven(removed, &self.repair, coverage_lost);
         self.settle_deferred_echoes();
@@ -616,8 +470,16 @@ impl WatcherSuppressor {
         &self,
         evidence: &TrustedWatcherMutationEvidence,
     ) -> bool {
-        expire_edges(&self.expected_rename_echoes, &self.repair);
+        expire_edges_with_flag(
+            &self.expected_rename_echoes,
+            &self.repair,
+            Some(&self.has_expected_echoes),
+        );
         let mut ledger = lock(&self.expected_rename_echoes);
+        let root_matches = evidence.owner.binding.root_identity.is_some()
+            && crate::platform::fs::file_utils::filesystem_identity(
+                &evidence.owner.binding.root_path,
+            ) == evidence.owner.binding.root_identity;
         let mut found = false;
         for edge in &mut ledger.edges {
             if edge.belongs_to(evidence) {
@@ -626,12 +488,16 @@ impl WatcherSuppressor {
             }
         }
         let verified = found
+            && root_matches
             && ledger
                 .edges
                 .iter()
                 .enumerate()
                 .filter(|(_, edge)| edge.belongs_to(evidence))
-                .all(|(index, _)| lineage_proof(&ledger.edges, index) == LineageProof::Verified);
+                .all(|(index, _)| {
+                    lineage_proof_with_root(&ledger.edges, index, Some(root_matches))
+                        == LineageProof::Verified
+                });
         if !verified {
             drop(ledger);
             self.discard_expected_rename_echoes(evidence);
@@ -643,6 +509,9 @@ impl WatcherSuppressor {
     }
 
     fn settle_deferred_echoes(&self) {
+        if !self.has_expected_echoes.load(Ordering::Acquire) {
+            return;
+        }
         let mut ledger = lock(&self.expected_rename_echoes);
         let mut failed_callbacks = Vec::new();
         for index in 0..ledger.edges.len() {
@@ -735,6 +604,8 @@ impl WatcherSuppressor {
                 || unresolved_identities
                     .contains(&(edge.game_id.clone(), edge.expected_identity.clone()))
         });
+        self.has_expected_echoes
+            .store(!ledger.edges.is_empty(), Ordering::Release);
     }
 
     /// Holds early authority observations until their operation supplies disk proof.
@@ -768,17 +639,37 @@ impl WatcherSuppressor {
         kind: &EventKind,
         paths: &[PathBuf],
     ) -> bool {
-        expire_edges(&self.expected_rename_echoes, &self.repair);
+        if !self.has_expected_echoes.load(Ordering::Acquire) {
+            return false;
+        }
+        expire_edges_with_flag(
+            &self.expected_rename_echoes,
+            &self.repair,
+            Some(&self.has_expected_echoes),
+        );
+        if !self.has_expected_echoes.load(Ordering::Acquire) {
+            return false;
+        }
         let Some(observation) = RenameObservation::from_event(kind, paths) else {
             return false;
         };
         let ledger = lock(&self.expected_rename_echoes);
+        if ledger.edges.is_empty() {
+            return false;
+        }
+        let root_matches = owner.binding.root_identity.is_some()
+            && crate::platform::fs::file_utils::filesystem_identity(&owner.binding.root_path)
+                == owner.binding.root_identity;
+        if !root_matches {
+            return false;
+        }
         ledger.edges.iter().enumerate().any(|(index, edge)| {
             edge.owner == *owner
                 && game_id.is_none_or(|game_id| edge.game_id == game_id)
                 && observation.matches_locations(edge)
                 && observed_paths_match_identity(paths, &edge.expected_identity)
-                && lineage_proof(&ledger.edges, index) == LineageProof::Verified
+                && lineage_proof_with_root(&ledger.edges, index, Some(root_matches))
+                    == LineageProof::Verified
         })
     }
 
@@ -801,7 +692,17 @@ impl WatcherSuppressor {
         paths: &[PathBuf],
         on_unproven: Option<UnprovenRenameObserver>,
     ) -> bool {
-        expire_edges(&self.expected_rename_echoes, &self.repair);
+        if !self.has_expected_echoes.load(Ordering::Acquire) {
+            return false;
+        }
+        expire_edges_with_flag(
+            &self.expected_rename_echoes,
+            &self.repair,
+            Some(&self.has_expected_echoes),
+        );
+        if !self.has_expected_echoes.load(Ordering::Acquire) {
+            return false;
+        }
         let Some(observation) = RenameObservation::from_event(kind, paths) else {
             return false;
         };
@@ -864,6 +765,7 @@ impl WatcherSuppressor {
                 scoped.remove(key);
             }
         }
+        self.scoped_count.store(scoped.len(), Ordering::Release);
     }
 
     fn wake_after_suppression(&self) {

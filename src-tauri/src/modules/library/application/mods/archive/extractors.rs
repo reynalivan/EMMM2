@@ -15,6 +15,18 @@ use std::sync::Arc;
 use std::time::Instant;
 use tauri::ipc::Channel;
 
+pub(crate) fn normalize_entry_mode(raw_mode: u32, is_dir_name: bool) -> u32 {
+    if (raw_mode & 0o170000) == 0 {
+        if is_dir_name {
+            0o040755
+        } else {
+            0o100644
+        }
+    } else {
+        raw_mode
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn extract_to_dir_with_budget(
     archive_path: &Path,
@@ -24,6 +36,7 @@ pub(super) fn extract_to_dir_with_budget(
     cancel_token: Option<Arc<AtomicBool>>,
     on_progress: Option<&Channel<ExtractionEvent>>,
     budget: &mut ExtractionBudget,
+    prefetched_zip_cd: Option<&super::zip_metadata::ZipCentralDirectory>,
 ) -> Result<usize, AppError> {
     if is_cancelled(&cancel_token) {
         return Err(AppError::Cancelled);
@@ -31,14 +44,15 @@ pub(super) fn extract_to_dir_with_budget(
     reject_multi_volume_archive(archive_path)?;
     validate_archive_signature(archive_path, format)?;
 
-    let zip_cd = if format == ArchiveFormat::Zip {
+    let owned_zip_cd = if format == ArchiveFormat::Zip && prefetched_zip_cd.is_none() {
         Some(super::zip_metadata::read_zip_central_directory(
             archive_path,
-            usize::MAX,
+            budget.max_entries(),
         )?)
     } else {
         None
     };
+    let zip_cd = prefetched_zip_cd.or(owned_zip_cd.as_ref());
     let total_files = zip_cd
         .as_ref()
         .map(|cd| cd.entries.iter().filter(|entry| !entry.is_dir_name).count())
@@ -78,28 +92,36 @@ pub(super) fn extract_to_dir_with_budget(
                     ));
                 }
                 let (name, effective_mode, announced_size) = if let Some(cd) = zip_cd.as_ref() {
-                    let cd_entry = cd
-                        .entries
-                        .get(entry_idx)
-                        .ok_or_else(|| AppError::Validation("ZIP archive is corrupt".to_string()))?;
+                    let cd_entry = cd.entries.get(entry_idx).ok_or_else(|| {
+                        AppError::Validation("ZIP archive is corrupt".to_string())
+                    })?;
                     entry_idx += 1;
-                    let raw_mode = stat.st_mode as u32;
-                    let mode = if (raw_mode & 0o170000) == 0 {
-                        if cd_entry.is_dir_name {
-                            0o040755
-                        } else {
-                            0o100644
-                        }
-                    } else {
-                        raw_mode
-                    };
+                    let mode = normalize_entry_mode(stat.st_mode as u32, cd_entry.is_dir_name);
                     let size = (stat.st_size.max(0) as u64).max(cd_entry.uncompressed_size);
                     (cd_entry.name.clone(), mode, size)
                 } else {
-                    (name, stat.st_mode.into(), stat.st_size.max(0) as u64)
+                    let is_dir = name.ends_with('/') || name.ends_with('\\');
+                    let mode = normalize_entry_mode(stat.st_mode as u32, is_dir);
+                    (name, mode, stat.st_size.max(0) as u64)
                 };
                 let kind = validate_entry_type(effective_mode, stat.st_nlink.max(0) as u64)?;
                 let relative_path = validate_entry_path(Path::new(""), &name, kind)?;
+                if kind == EntryKind::File
+                    && crate::shared::payload_security::is_ignorable_mod_helper_script(
+                        &relative_path,
+                    )
+                {
+                    budget.start_entry(announced_size)?;
+                    log::info!("Skipping bundled helper script in mod archive: {name}");
+                    current = Some(OpenEntry {
+                        name,
+                        output_path: root.join(relative_path),
+                        file: None,
+                        kind,
+                        skipped: true,
+                    });
+                    continue;
+                }
                 output_paths.register(&relative_path, kind)?;
                 let output_path = root.join(relative_path);
                 budget.start_entry(announced_size)?;
@@ -132,6 +154,7 @@ pub(super) fn extract_to_dir_with_budget(
                     output_path,
                     file,
                     kind,
+                    skipped: false,
                 });
             }
             ArchiveContents::DataChunk(chunk) => {
@@ -144,6 +167,9 @@ pub(super) fn extract_to_dir_with_budget(
                     ));
                 }
                 budget.consume_chunk(chunk.len(), &cancel_token)?;
+                if entry.skipped {
+                    continue;
+                }
                 entry
                     .file
                     .as_mut()
@@ -215,6 +241,7 @@ struct OpenEntry {
     output_path: PathBuf,
     file: Option<fs::File>,
     kind: EntryKind,
+    skipped: bool,
 }
 
 pub(super) fn unpack_nested_archives(
@@ -269,7 +296,14 @@ pub(super) fn unpack_nested_archives(
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        let sub_dest = dir.join(stem);
+        if stem.is_empty() || stem.starts_with('.') {
+            return Err(AppError::Security(format!(
+                "Unsafe nested archive directory name: {:?}",
+                path.file_name().unwrap_or_default()
+            )));
+        }
+        validate_entry_path(Path::new(""), &stem, EntryKind::Directory)?;
+        let sub_dest = dir.join(&stem);
         if sub_dest.exists() {
             return Err(AppError::Validation(format!(
                 "nested_archive_destination_collision: nested archive '{}' conflicts with existing folder '{}'",
@@ -286,6 +320,7 @@ pub(super) fn unpack_nested_archives(
             cancel_token.clone(),
             None,
             budget,
+            None,
         ) {
             Ok(extracted) => extracted,
             Err(error) => {

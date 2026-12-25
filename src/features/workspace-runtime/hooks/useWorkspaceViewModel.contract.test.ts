@@ -36,6 +36,7 @@ describe('workspace structure and preview query contract', () => {
       meta_filters: { element: ['Pyro'] },
       sort_by: 'name',
       status_filter: 1,
+      has_updates_only: null,
     });
   });
 
@@ -61,6 +62,7 @@ describe('workspace structure and preview query contract', () => {
         meta_filters: { element: ['Pyro'] },
         sort_by: 'name',
         status_filter: 1,
+        has_updates_only: null,
       },
       selected_object_folder_path: 'Objects/Diluc',
       explorer_sub_path: 'Objects/Diluc/Variants',
@@ -76,6 +78,7 @@ describe('workspace structure and preview query contract', () => {
         meta_filters: { element: ['Pyro'] },
         sort_by: 'name',
         status_filter: 1,
+        has_updates_only: null,
       },
       'Objects/Diluc',
       'Objects/Diluc/Variants',
@@ -102,6 +105,7 @@ describe('workspace structure and preview query contract', () => {
         meta_filters: { element: ['Pyro'] },
         sort_by: 'name',
         status_filter: 1,
+        has_updates_only: null,
       },
       'Objects/Diluc',
       'Objects/Diluc/Variants',
@@ -361,5 +365,18 @@ describe('workspace structure and preview query contract', () => {
         selection,
       }),
     ).toBe(false);
+  });
+
+  it('maps objectHasUpdatesOnly into ObjectFilter.has_updates_only', () => {
+    const filter = buildWorkspaceViewModelFilter({
+      gameId: 'game-1',
+      selectedObjectType: null,
+      objectMetaFilters: null,
+      objectSortBy: 'name',
+      objectStatusFilter: 'all',
+      objectHasUpdatesOnly: true,
+    });
+
+    expect(filter.has_updates_only).toBe(true);
   });
 });

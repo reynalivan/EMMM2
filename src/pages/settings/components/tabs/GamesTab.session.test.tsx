@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@/tests/testing/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   AppSettings,
@@ -170,22 +170,8 @@ describe('GamesTab editor session ownership', () => {
         screen.queryByRole('button', { name: 'grid:banners.source_confirm_empty_btn' }),
       ).toBeNull();
       expect(screen.queryByRole('status')).toBeNull();
-      if (classification === 'Matching') {
-        expect(commands.applyGameModsDirectory).toHaveBeenCalledExactlyOnceWith({
-          game_id: gameA.id,
-          candidate_path: replacementPath,
-          expected_fingerprint: 'replacement-v1',
-          confirm_empty: false,
-          different_confirmation_game_name: null,
-        });
-        expect(fixture.saveSettings).toHaveBeenCalledWith(
-          expect.objectContaining({
-            games: [expect.objectContaining({ id: gameA.id, mod_path: replacementPath }), gameB],
-          }),
-        );
-      } else {
-        expect(commands.applyGameModsDirectory).not.toHaveBeenCalled();
-      }
+      expect(commands.applyGameModsDirectory).not.toHaveBeenCalled();
+      expect(fixture.saveSettings).not.toHaveBeenCalled();
     },
   );
 });

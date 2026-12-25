@@ -3,7 +3,8 @@
 //! Searches mod folders for preview images using a priority system:
 //! 1. `preview_custom.*` file in root
 //! 2. `preview*` file in root
-//! 3. Any image file up to depth 3 (fallback when no root `preview*`)
+//! 3. Community cover filenames in root (`cover.*`, `.jasm_cover.*`, `icon.*`, `预览.*`)
+//! 4. Any image file up to depth 3 (fallback when no prioritized root image exists)
 //!
 //! # Covers: Epic 2 §B.4
 
@@ -23,28 +24,50 @@ pub use crate::platform::images::IMAGE_EXTENSIONS;
 /// 3. Any image file within depth 3
 ///
 /// Returns `None` if no suitable image is found.
-pub fn find_thumbnail(mod_path: &Path) -> Option<PathBuf> {
-    if !mod_path.exists() || !mod_path.is_dir() {
-        return None;
-    }
-
-    list_preview_images(mod_path)
-        .into_iter()
+pub fn pick_best_thumbnail(mod_path: &Path, images: &[PathBuf]) -> Option<PathBuf> {
+    images
+        .iter()
         .min_by(|left, right| {
             thumbnail_priority(mod_path, left)
                 .cmp(&thumbnail_priority(mod_path, right))
                 .then_with(|| left.cmp(right))
         })
+        .cloned()
 }
 
-fn thumbnail_priority(root: &Path, path: &Path) -> (u8, u8) {
+pub fn find_thumbnail(mod_path: &Path) -> Option<PathBuf> {
+    if !mod_path.exists() || !mod_path.is_dir() {
+        return None;
+    }
+
+    let images = list_preview_images(mod_path);
+    pick_best_thumbnail(mod_path, &images)
+}
+
+fn community_cover_priority(root: &Path, path: &Path) -> u8 {
+    if path.parent() != Some(root) {
+        return 3;
+    }
     let stem = path
         .file_stem()
         .unwrap_or_default()
         .to_string_lossy()
         .to_lowercase();
-    if path.parent() != Some(root) || !stem.starts_with("preview") {
-        return (2, 0);
+    if stem == "preview_custom" {
+        0
+    } else if stem.starts_with("preview") {
+        1
+    } else if matches!(stem.as_str(), "cover" | ".jasm_cover" | "icon" | "预览") {
+        2
+    } else {
+        3
+    }
+}
+
+fn thumbnail_priority(root: &Path, path: &Path) -> (u8, u8) {
+    let tier = community_cover_priority(root, path);
+    if tier >= 3 {
+        return (3, 0);
     }
     let weight = match path
         .extension()
@@ -59,7 +82,7 @@ fn thumbnail_priority(root: &Path, path: &Path) -> (u8, u8) {
         "gif" => 3,
         _ => 4,
     };
-    (u8::from(stem != "preview_custom"), weight)
+    (tier, weight)
 }
 
 /// List preview images for gallery rendering with deterministic ordering.
@@ -97,8 +120,8 @@ pub fn list_all_preview_images(mod_path: &Path) -> Vec<PathBuf> {
     let mut root_files: Vec<PathBuf> = match std::fs::read_dir(mod_path) {
         Ok(read_dir) => read_dir
             .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|ft| ft.is_file()))
             .map(|entry| entry.path())
-            .filter(|path| path.is_file())
             .filter(|path| is_image_file(path))
             .collect(),
         Err(_) => Vec::new(),
@@ -108,17 +131,14 @@ pub fn list_all_preview_images(mod_path: &Path) -> Vec<PathBuf> {
 
     let mut custom: Vec<PathBuf> = Vec::new();
     let mut preview: Vec<PathBuf> = Vec::new();
+    let mut community: Vec<PathBuf> = Vec::new();
 
     for file in root_files {
-        let stem = file
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-
-        if stem == "preview_custom" {
-            custom.push(file);
-        } else if stem.starts_with("preview") {
-            preview.push(file);
+        match community_cover_priority(mod_path, &file) {
+            0 => custom.push(file),
+            1 => preview.push(file),
+            2 => community.push(file),
+            _ => {}
         }
     }
 
@@ -126,16 +146,24 @@ pub fn list_all_preview_images(mod_path: &Path) -> Vec<PathBuf> {
         let mut ordered = Vec::new();
         ordered.extend(custom);
         ordered.extend(preview);
+        ordered.extend(community);
         return ordered;
     }
 
+    if !community.is_empty() {
+        return community;
+    }
+
+    const MAX_PREVIEW_SCAN_ENTRIES: usize = 4_096;
     let mut fallback: Vec<PathBuf> = WalkDir::new(mod_path)
         .max_depth(3)
         .follow_links(false)
         .into_iter()
+        .take(MAX_PREVIEW_SCAN_ENTRIES)
         .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
         .map(|e| e.into_path())
-        .filter(|path| path.is_file() && is_image_file(path))
+        .filter(|path| is_image_file(path))
         .collect();
     fallback.sort();
     fallback
@@ -143,10 +171,7 @@ pub fn list_all_preview_images(mod_path: &Path) -> Vec<PathBuf> {
 
 /// Check if a file has an image extension.
 pub fn is_image_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| IMAGE_EXTENSIONS.contains(&e.to_lowercase().as_str()))
-        .unwrap_or(false)
+    crate::platform::images::has_supported_image_extension(path)
 }
 
 #[cfg(test)]

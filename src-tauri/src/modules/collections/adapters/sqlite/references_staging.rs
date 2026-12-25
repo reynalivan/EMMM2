@@ -197,6 +197,7 @@ pub async fn rebind_object_references(
     Ok(())
 }
 
+#[allow(dead_code)]
 pub async fn rebind_mod_references(
     conn: &mut SqliteConnection,
     game_id: &str,
@@ -205,24 +206,55 @@ pub async fn rebind_mod_references(
     mod_id: &str,
     object_id: &str,
 ) -> Result<(), CollectionError> {
-    sqlx::query(
-        r#"UPDATE collection_mods
-           SET mod_id = ?, object_id = ?
-           WHERE (mod_path_key = ? OR mod_path_key = ?)
-             AND (mod_id IS NOT ? OR object_id IS NOT ?)
-             AND EXISTS (
-                 SELECT 1 FROM collections c
-                 WHERE c.id = collection_mods.collection_id AND c.game_id = ?
-             )"#,
+    rebind_mod_references_batch(
+        conn,
+        game_id,
+        &[(
+            exact_path_key.to_string(),
+            logical_path_key.to_string(),
+            mod_id.to_string(),
+            object_id.to_string(),
+        )],
     )
-    .bind(mod_id)
-    .bind(object_id)
-    .bind(exact_path_key)
-    .bind(logical_path_key)
-    .bind(mod_id)
-    .bind(object_id)
-    .bind(game_id)
-    .execute(&mut *conn)
-    .await?;
+    .await
+}
+
+/// Batched rebind of `collection_mods` rows for a game in chunks of 150 entries,
+/// preserving exact `EXISTS (SELECT 1 FROM collections ...)` scoping.
+pub async fn rebind_mod_references_batch(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+    entries: &[(String, String, String, String)],
+) -> Result<(), CollectionError> {
+    const CHUNK_SIZE: usize = 150;
+    for chunk in entries.chunks(CHUNK_SIZE) {
+        if chunk.is_empty() {
+            continue;
+        }
+        let mut builder =
+            sqlx::QueryBuilder::new("WITH rebinds(exact_key, logical_key, mod_id, object_id) AS (");
+        builder.push_values(
+            chunk,
+            |mut b, (exact_key, logical_key, mod_id, object_id)| {
+                b.push_bind(exact_key)
+                    .push_bind(logical_key)
+                    .push_bind(mod_id)
+                    .push_bind(object_id);
+            },
+        );
+        builder.push(
+            ") UPDATE collection_mods \
+             SET mod_id = (SELECT r.mod_id FROM rebinds r WHERE collection_mods.mod_path_key = r.exact_key OR collection_mods.mod_path_key = r.logical_key LIMIT 1), \
+                 object_id = (SELECT r.object_id FROM rebinds r WHERE collection_mods.mod_path_key = r.exact_key OR collection_mods.mod_path_key = r.logical_key LIMIT 1) \
+             WHERE EXISTS (SELECT 1 FROM collections c WHERE c.id = collection_mods.collection_id AND c.game_id = ",
+        );
+        builder.push_bind(game_id);
+        builder.push(
+            ") AND EXISTS (SELECT 1 FROM rebinds r \
+               WHERE (collection_mods.mod_path_key = r.exact_key OR collection_mods.mod_path_key = r.logical_key) \
+                 AND (collection_mods.mod_id IS NOT r.mod_id OR collection_mods.object_id IS NOT r.object_id))",
+        );
+        builder.build().execute(&mut *conn).await?;
+    }
     Ok(())
 }

@@ -82,7 +82,11 @@ describe('usePreviewPanelState', () => {
     await act(async () => vi.advanceTimersByTimeAsync(2500));
     expect(mutation.mutateAsync).toHaveBeenCalledWith({
       folderPath: destination,
-      update: { ...metadata, description: 'QA pending toggle' },
+      update: {
+        actual_name: metadata.actual_name,
+        author: metadata.author,
+        description: 'QA pending toggle',
+      },
     });
     expect(result.current.metadataDirty).toBe(false);
     setPreview(destination, false, 'another-container-id');
@@ -251,5 +255,58 @@ describe('usePreviewPanelState', () => {
     });
   });
 
-  // Covers: TC-6.2-01 (Gallery image list from usePreviewImages)
+  // Covers: TC-6.2-01 (Gallery image list and clamping when images shrink)
+  it('clamps currentImageIndex instead of resetting to 0 when images shrink', () => {
+    const useWorkspaceViewModelMock = workspaceQueryMock();
+    useWorkspaceViewModelMock.mockReturnValue({
+      data: {
+        preview: {
+          selected_path: 'E:/Mods/Test',
+          selected_node: null,
+          is_flat_mod_root: false,
+          display_title: 'Test Mod',
+          display_subtitle: null,
+          mod_info_summary: null,
+          ini_summary: { file_count: 0, file_names: [] },
+          image_summary: { image_count: 4, primary_image_path: 'E:/Mods/Test/a.png' },
+          warning_summary: { state: 'none', messages: [] },
+        },
+      },
+    });
+    const usePreviewImagesMock = previewDataMocks().usePreviewImages as ReturnType<typeof vi.fn>;
+    usePreviewImagesMock.mockReturnValue({
+      data: [
+        { path: 'E:/Mods/Test/a.png', is_hidden: false },
+        { path: 'E:/Mods/Test/b.png', is_hidden: false },
+        { path: 'E:/Mods/Test/c.png', is_hidden: false },
+        { path: 'E:/Mods/Test/d.png', is_hidden: false },
+      ],
+      isFetching: false,
+      dataUpdatedAt: 1,
+    });
+
+    const { result, rerender } = renderHook(() => usePreviewPanelState());
+    act(() => result.current.setCurrentImageIndex(2));
+    expect(result.current.currentImageIndex).toBe(2);
+
+    usePreviewImagesMock.mockReturnValue({
+      data: [
+        { path: 'E:/Mods/Test/a.png', is_hidden: false },
+        { path: 'E:/Mods/Test/b.png', is_hidden: false },
+        { path: 'E:/Mods/Test/d.png', is_hidden: false },
+      ],
+      isFetching: false,
+      dataUpdatedAt: 2,
+    });
+    rerender();
+    expect(result.current.currentImageIndex).toBe(2);
+
+    usePreviewImagesMock.mockReturnValue({
+      data: [{ path: 'E:/Mods/Test/a.png', is_hidden: false }],
+      isFetching: false,
+      dataUpdatedAt: 3,
+    });
+    rerender();
+    expect(result.current.currentImageIndex).toBe(0);
+  });
 });

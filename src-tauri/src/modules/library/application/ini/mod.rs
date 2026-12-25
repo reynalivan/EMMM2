@@ -1,3 +1,14 @@
+pub mod components;
+pub mod cycles;
 pub mod document;
-mod encoding;
+pub mod encoding;
+pub mod keybind_scope;
+pub mod merge;
+pub mod mod_preferences;
+pub mod persist_stash;
+pub mod rekey;
+pub mod skin_inference;
+pub mod swaplock;
+pub mod syntax;
+pub mod user_ini;
 pub mod write;

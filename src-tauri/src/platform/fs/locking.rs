@@ -99,10 +99,16 @@ fn collect_resources(path: &Path) -> std::io::Result<LockResources> {
         ));
     }
     if metadata.is_file() {
+        let mut pins = Vec::new();
+        let mut partial = false;
+        match pin_resource(path) {
+            Ok(pin) => pins.push(pin),
+            Err(_) => partial = true,
+        }
         return Ok(LockResources {
             files: vec![path.to_path_buf()],
-            partial: false,
-            _pins: vec![pin_resource(path)?],
+            partial,
+            _pins: pins,
         });
     }
     let mut result = LockResources {
@@ -163,32 +169,177 @@ fn collect_resources(path: &Path) -> std::io::Result<LockResources> {
                     directories.push(entry.path());
                 }
             } else if metadata.is_file() {
-                match pin_resource(&entry.path()) {
-                    Ok(pin) => {
-                        result._pins.push(pin);
-                        result.files.push(entry.path());
-                    }
-                    Err(_) => {
-                        result.partial = true;
-                    }
+                let file_path = entry.path();
+                match pin_resource(&file_path) {
+                    Ok(pin) => result._pins.push(pin),
+                    Err(_) => result.partial = true,
                 }
+                result.files.push(file_path);
             }
         }
     }
     Ok(result)
 }
 
+const OPEN_HANDLE_PROBE_LIMIT: usize = 16;
+const OPEN_HANDLE_PROBE_THREADS: usize = 8;
+
+/// Probe files and directories for exclusive open handles using non-blocking
+/// Windows share-mode checks. Skips reparse points and stops at `limit`.
+#[cfg(target_os = "windows")]
+pub(crate) fn probe_open_handles(
+    root: &Path,
+    limit: usize,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Vec<PathBuf> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    if limit == 0 || !root.exists() {
+        return Vec::new();
+    }
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    let mut visited = 0usize;
+    while let Some(current) = stack.pop() {
+        if cancel.load(Ordering::Relaxed) || visited >= MAX_DIRECTORIES {
+            break;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&current) else {
+            continue;
+        };
+        if is_reparse(&meta) {
+            continue;
+        }
+        visited += 1;
+        if meta.is_dir() {
+            dirs.push(current.clone());
+            if let Ok(entries) = std::fs::read_dir(&current) {
+                for entry in entries.flatten() {
+                    if files.len() >= MAX_FILES {
+                        break;
+                    }
+                    let path = entry.path();
+                    let Ok(emeta) = std::fs::symlink_metadata(&path) else {
+                        continue;
+                    };
+                    if is_reparse(&emeta) {
+                        continue;
+                    }
+                    if emeta.is_dir() {
+                        stack.push(path);
+                    } else if emeta.is_file() {
+                        files.push(path);
+                    }
+                }
+            }
+        } else if meta.is_file() {
+            files.push(current);
+        }
+    }
+    files.append(&mut dirs);
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, OPEN_HANDLE_PROBE_THREADS);
+    let chunk_size = files.len().div_ceil(threads).max(1);
+    let found = AtomicUsize::new(0);
+    let mut held: Vec<(usize, PathBuf)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = files
+            .chunks(chunk_size)
+            .enumerate()
+            .map(|(chunk_idx, chunk)| {
+                let found = &found;
+                scope.spawn(move || {
+                    let mut local = Vec::new();
+                    for (offset, p) in chunk.iter().enumerate() {
+                        if cancel.load(Ordering::Relaxed) || found.load(Ordering::Relaxed) >= limit
+                        {
+                            break;
+                        }
+                        if path_has_open_handle(p) {
+                            found.fetch_add(1, Ordering::Relaxed);
+                            local.push((chunk_idx * chunk_size + offset, p.clone()));
+                        }
+                    }
+                    local
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_default())
+            .collect()
+    });
+    held.sort_by_key(|(idx, _)| *idx);
+    held.truncate(limit);
+    held.into_iter().map(|(_, p)| p).collect()
+}
+
+#[cfg(target_os = "windows")]
+fn path_has_open_handle(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+    {
+        Ok(_) => false,
+        Err(error) => matches!(error.raw_os_error(), Some(32 | 33)),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn probe_open_handles(
+    _root: &Path,
+    _limit: usize,
+    _cancel: &std::sync::atomic::AtomicBool,
+) -> Vec<PathBuf> {
+    Vec::new()
+}
+
 pub(crate) fn discover_lock_processes(path: &Path) -> LockDiscovery {
     #[cfg(target_os = "windows")]
     {
-        match collect_resources(path) {
+        let mut discovery = match collect_resources(path) {
             Ok(resources) => windows::discover(resources),
             Err(error) => LockDiscovery {
                 status: "failed",
                 message: Some(error.to_string()),
                 processes: Vec::new(),
             },
+        };
+        if discovery.processes.is_empty() {
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let held = probe_open_handles(path, OPEN_HANDLE_PROBE_LIMIT, &cancel);
+            if !held.is_empty() {
+                let sample = held
+                    .iter()
+                    .take(4)
+                    .map(|p| {
+                        p.strip_prefix(path)
+                            .unwrap_or(p)
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let suffix = if held.len() > 4 {
+                    format!(" (+{} more)", held.len() - 4)
+                } else {
+                    String::new()
+                };
+                discovery.message = Some(format!(
+                    "Open handles detected on: {sample}{suffix}. Close apps or Explorer windows using these paths."
+                ));
+            }
         }
+        discovery
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -297,5 +448,50 @@ mod tests {
         let resources = collect_resources(temp.path()).unwrap();
         assert!(resources.files.len() <= MAX_FILES);
         assert!(resources.partial);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn probe_open_handles_reports_held_file_and_dir_with_limit_and_cancel() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::sync::atomic::AtomicBool;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Mods");
+        let sub = root.join("Skin");
+        let idle = root.join("Idle");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&idle).unwrap();
+        let f1 = sub.join("a.ini");
+        let f2 = sub.join("b.ini");
+        std::fs::write(&f1, b"1").unwrap();
+        std::fs::write(&f2, b"2").unwrap();
+
+        let cancel = AtomicBool::new(false);
+        assert!(probe_open_handles(&root, 8, &cancel).is_empty());
+
+        let h1 = std::fs::File::open(&f1).unwrap();
+        let h2 = std::fs::File::open(&f2).unwrap();
+        let found = probe_open_handles(&root, 8, &cancel);
+        assert!(found.contains(&f1) && found.contains(&f2), "{found:?}");
+        assert_eq!(probe_open_handles(&root, 1, &cancel).len(), 1);
+
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(probe_open_handles(&root, 8, &cancel).is_empty());
+        cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+        drop(h1);
+        drop(h2);
+
+        let dir_handle = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&idle)
+            .unwrap();
+        let dir_found = probe_open_handles(&root, 8, &cancel);
+        assert!(dir_found.contains(&idle), "{dir_found:?}");
+        drop(dir_handle);
+
+        assert!(probe_open_handles(&root, 8, &cancel).is_empty());
     }
 }

@@ -108,7 +108,7 @@ export function addRecordAlias(
   record.aliases.add(canonical);
 }
 
-export function deleteSwitchRecord(key: string): void {
+function deleteSwitchRecord(key: string): void {
   const record = switchRecords.get(key);
   if (record) removeRecordAliases(key, record);
   switchRecords.delete(key);
@@ -156,7 +156,7 @@ export function getPendingSnapshotVersion(): number {
   return pendingSnapshotVersion;
 }
 
-export function scopedPendingKey(gameId: string, key: string): string {
+function scopedPendingKey(gameId: string, key: string): string {
   return `${gameId}:${key}`;
 }
 

@@ -1,6 +1,6 @@
 use std::path::{Component, Path, PathBuf};
 
-use crate::modules::library::application::mods::info_json::{read_info_json, ModInfo};
+use crate::modules::library::api::mods::info_json::{read_info_json, ModInfo};
 use crate::modules::workspace::application::explorer::listing::{
     build_mod_folder_from_path, enrich_mod_folder_for_game, find_disabled_ancestor,
 };
@@ -8,27 +8,32 @@ use crate::modules::workspace::application::workspace_read_model::common::{
     build_folder_warning, build_inactive_warning,
 };
 use crate::modules::workspace::application::workspace_read_model::explorer_mapper::map_workspace_node;
-use crate::modules::workspace::application::workspace_read_model::selection::resolve_existing_dir;
+use crate::modules::workspace::application::workspace_read_model::selection::{
+    resolve_existing_dir, resolve_existing_dir_under,
+};
 use crate::modules::workspace::domain::workspace::{
-    WorkspaceDisplayMode, WorkspaceExplorerNode, WorkspaceModInfoSummary, WorkspaceNode,
-    WorkspacePreview, WorkspacePreviewContextStatus, WorkspacePreviewInput,
-    WorkspacePreviewSelection, WorkspaceSelectionReconciliationReason,
-    WorkspaceSelectionReconciliationStatus, WorkspaceWarning, WorkspaceWarningState,
-    WorkspaceWarningSummary,
+    WorkspaceExplorerNode, WorkspaceModInfoSummary, WorkspaceNode, WorkspacePreview,
+    WorkspacePreviewContextStatus, WorkspacePreviewInput, WorkspacePreviewSelection,
+    WorkspaceSelectionReconciliationReason, WorkspaceSelectionReconciliationStatus,
+    WorkspaceWarning, WorkspaceWarningState, WorkspaceWarningSummary,
 };
 use crate::shared::errors::AppError;
 use crate::shared::path_key::{path_starts_with_key, strip_path_prefix_preserve_display};
 
-fn load_preview_mod_info_summary(node: &WorkspaceExplorerNode) -> WorkspaceModInfoSummary {
-    let fallback = ModInfo::from_folder_name(&node.display_name);
-    let info = read_info_json(Path::new(&node.path))
+fn load_preview_mod_info_summary_fields(
+    node_path: &str,
+    display_name: &str,
+    has_info_json: bool,
+) -> WorkspaceModInfoSummary {
+    let fallback = ModInfo::from_folder_name(display_name);
+    let info = read_info_json(Path::new(node_path))
         .ok()
         .flatten()
         .unwrap_or(fallback);
 
     WorkspaceModInfoSummary {
         actual_name: if info.actual_name.trim().is_empty() {
-            node.display_name.clone()
+            display_name.to_string()
         } else {
             info.actual_name
         },
@@ -37,7 +42,7 @@ fn load_preview_mod_info_summary(node: &WorkspaceExplorerNode) -> WorkspaceModIn
         description: info.description,
         is_safe: info.is_safe,
         is_favorite: info.is_favorite,
-        has_info_json: node.has_info_json,
+        has_info_json,
     }
 }
 
@@ -187,31 +192,22 @@ fn is_direct_child(path: &Path, parent: &Path) -> bool {
     path.parent().is_some_and(|candidate| candidate == parent)
 }
 
-async fn build_preview_node(
-    pool: &sqlx::SqlitePool,
-    game_id: &str,
-    mods_path: &str,
-    path: PathBuf,
-    sub_path: Option<String>,
-    ancestor_disabled_by: Option<&str>,
-) -> Result<Option<WorkspaceExplorerNode>, AppError> {
-    let folder =
-        tokio::task::spawn_blocking(move || build_mod_folder_from_path(&path, sub_path.as_deref()))
-            .await?;
-    let Some(mut folder) = folder else {
-        return Ok(None);
-    };
-    enrich_mod_folder_for_game(pool, game_id, mods_path, &mut folder).await?;
-    Ok(Some(map_workspace_node(folder, ancestor_disabled_by)))
-}
-
-fn preview_from_node(node: WorkspaceExplorerNode, is_flat_mod_root: bool) -> WorkspacePreview {
-    let mod_info_summary = load_preview_mod_info_summary(&node);
+async fn preview_from_node(
+    node: WorkspaceExplorerNode,
+    is_flat_mod_root: bool,
+) -> Result<WorkspacePreview, AppError> {
+    let node_path = node.path.clone();
+    let display_name = node.display_name.clone();
+    let has_info_json = node.has_info_json;
+    let warning_summary = build_warning_summary(Some(&node));
+    let mod_info_summary = tokio::task::spawn_blocking(move || {
+        load_preview_mod_info_summary_fields(&node_path, &display_name, has_info_json)
+    })
+    .await?;
     let display_title = Some(mod_info_summary.actual_name.clone());
     let display_subtitle = build_display_subtitle(&mod_info_summary);
-    let warning_summary = build_warning_summary(Some(&node));
 
-    WorkspacePreview {
+    Ok(WorkspacePreview {
         selected_path: Some(node.path.clone()),
         selected_node: Some(WorkspaceNode::Explorer(node)),
         is_flat_mod_root,
@@ -221,7 +217,170 @@ fn preview_from_node(node: WorkspaceExplorerNode, is_flat_mod_root: bool) -> Wor
         ini_summary: None,
         image_summary: None,
         warning_summary,
+    })
+}
+
+#[allow(clippy::large_enum_variant)]
+enum SelectedPreviewTargetDisk {
+    None,
+    MatchSelf,
+    ResolvedChild(crate::modules::workspace::application::explorer::types::ModFolder),
+}
+
+struct PreviewDiskResolution {
+    context_stale: bool,
+    ancestor: Option<(String, String)>,
+    self_node_disk: Option<crate::modules::workspace::application::explorer::types::ModFolder>,
+    self_is_mod: bool,
+    selected_target: SelectedPreviewTargetDisk,
+}
+
+fn resolve_preview_disk_state(
+    mods_path: &str,
+    explorer_sub_path: Option<&str>,
+    requested_selection: Option<&str>,
+) -> Result<PreviewDiskResolution, AppError> {
+    let root = Path::new(mods_path);
+    let Ok(canonical_root) = root.canonicalize() else {
+        return Ok(PreviewDiskResolution {
+            context_stale: true,
+            ancestor: None,
+            self_node_disk: None,
+            self_is_mod: false,
+            selected_target: SelectedPreviewTargetDisk::None,
+        });
+    };
+    if !canonical_root.is_dir() {
+        return Ok(PreviewDiskResolution {
+            context_stale: true,
+            ancestor: None,
+            self_node_disk: None,
+            self_is_mod: false,
+            selected_target: SelectedPreviewTargetDisk::None,
+        });
     }
+    let requested_context = checked_relative_context(root, explorer_sub_path)?;
+    let Some(canonical_context) = canonical_path_within(&requested_context, &canonical_root)?
+    else {
+        return Ok(PreviewDiskResolution {
+            context_stale: true,
+            ancestor: None,
+            self_node_disk: None,
+            self_is_mod: false,
+            selected_target: SelectedPreviewTargetDisk::None,
+        });
+    };
+    if !canonical_context.is_dir() {
+        return Ok(PreviewDiskResolution {
+            context_stale: true,
+            ancestor: None,
+            self_node_disk: None,
+            self_is_mod: false,
+            selected_target: SelectedPreviewTargetDisk::None,
+        });
+    }
+
+    let root_lossy = root.to_string_lossy().to_string();
+    let context_sub_path =
+        strip_path_prefix_preserve_display(&requested_context.to_string_lossy(), &root_lossy, None);
+    let ancestor = context_sub_path
+        .as_deref()
+        .and_then(|path| find_disabled_ancestor(&root_lossy, path));
+    let self_node_disk = if canonical_context == canonical_root {
+        None
+    } else {
+        build_mod_folder_from_path(&requested_context, context_sub_path.as_deref())
+    };
+    let self_is_mod = self_node_disk.as_ref().is_some_and(|folder| {
+        matches!(
+            folder.node_type.as_str(),
+            "FlatModRoot" | "ModPackRoot" | "VariantContainer"
+        )
+    });
+
+    let selected_target = match requested_selection {
+        None => SelectedPreviewTargetDisk::MatchSelf,
+        Some(selected_path) => {
+            let selected = Path::new(selected_path);
+            if !selected.is_absolute() {
+                return Err(AppError::Security(
+                    "Preview selected path must be absolute".to_string(),
+                ));
+            }
+            if !path_starts_with_key(selected_path, mods_path, None) {
+                return Err(AppError::Security(
+                    "Preview selected path resolves outside of mods_path".to_string(),
+                ));
+            }
+            let relative_selected =
+                strip_path_prefix_preserve_display(selected_path, &root_lossy, None);
+            let selected_on_disk = resolve_existing_dir(selected).or_else(|| {
+                relative_selected
+                    .as_deref()
+                    .and_then(|rel| resolve_existing_dir_under(root, rel))
+            });
+            let canonical_selected = selected_on_disk
+                .as_deref()
+                .map(|path| canonical_path_within(path, &canonical_root))
+                .transpose()?
+                .flatten();
+            let selected_is_existing_file =
+                selected.is_file() && canonical_path_within(selected, &canonical_root)?.is_some();
+
+            if canonical_selected.is_none()
+                && self_is_mod
+                && selected_is_existing_file
+                && path_starts_with_key(selected_path, &requested_context.to_string_lossy(), None)
+            {
+                SelectedPreviewTargetDisk::MatchSelf
+            } else if let Some(canonical_selected) = canonical_selected {
+                if canonical_selected.is_dir()
+                    && is_direct_child(&canonical_selected, &canonical_context)
+                {
+                    let disk_path =
+                        selected_on_disk.expect("canonical selected path has a disk path");
+                    let selected_sub_path = strip_path_prefix_preserve_display(
+                        &disk_path.to_string_lossy(),
+                        &root_lossy,
+                        None,
+                    );
+                    match build_mod_folder_from_path(&disk_path, selected_sub_path.as_deref()) {
+                        Some(disk_folder) => {
+                            if self_is_mod
+                                && disk_folder.node_type
+                                    != crate::modules::workspace::domain::classifier::NodeType::ContainerFolder.as_str()
+                            {
+                                SelectedPreviewTargetDisk::MatchSelf
+                            } else {
+                                SelectedPreviewTargetDisk::ResolvedChild(disk_folder)
+                            }
+                        }
+                        None => SelectedPreviewTargetDisk::None,
+                    }
+                } else if self_is_mod
+                    && path_starts_with_key(
+                        &canonical_selected.to_string_lossy(),
+                        &canonical_context.to_string_lossy(),
+                        None,
+                    )
+                {
+                    SelectedPreviewTargetDisk::MatchSelf
+                } else {
+                    SelectedPreviewTargetDisk::None
+                }
+            } else {
+                SelectedPreviewTargetDisk::None
+            }
+        }
+    };
+
+    Ok(PreviewDiskResolution {
+        context_stale: false,
+        ancestor,
+        self_node_disk,
+        self_is_mod,
+        selected_target,
+    })
 }
 
 /// Builds one preview directly from disk. It deliberately avoids the explorer
@@ -237,146 +396,47 @@ pub(crate) async fn read_preview(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToString::to_string);
-    let root = Path::new(mods_path);
-    let Ok(canonical_root) = root.canonicalize() else {
-        return Ok(PreviewRead {
-            context_status: WorkspacePreviewContextStatus::ContextStale,
-            preview: empty_workspace_preview(),
-            selection: unchanged_preview_selection(requested_selection),
-        });
-    };
-    if !canonical_root.is_dir() {
-        return Ok(PreviewRead {
-            context_status: WorkspacePreviewContextStatus::ContextStale,
-            preview: empty_workspace_preview(),
-            selection: unchanged_preview_selection(requested_selection),
-        });
-    }
-    let requested_context = checked_relative_context(root, input.explorer_sub_path.as_deref())?;
-    let Some(canonical_context) = canonical_path_within(&requested_context, &canonical_root)?
-    else {
-        return Ok(PreviewRead {
-            context_status: WorkspacePreviewContextStatus::ContextStale,
-            preview: empty_workspace_preview(),
-            selection: unchanged_preview_selection(requested_selection),
-        });
-    };
-    if !canonical_context.is_dir() {
-        return Ok(PreviewRead {
-            context_status: WorkspacePreviewContextStatus::ContextStale,
-            preview: empty_workspace_preview(),
-            selection: unchanged_preview_selection(requested_selection),
-        });
-    }
-    let context_sub_path = strip_path_prefix_preserve_display(
-        &requested_context.to_string_lossy(),
-        &root.to_string_lossy(),
-        None,
-    );
-    let ancestor = context_sub_path
-        .as_deref()
-        .and_then(|path| find_disabled_ancestor(&root.to_string_lossy(), path));
-    let ancestor_disabled_by = ancestor.as_ref().map(|(name, _)| name.as_str());
-    // The mods root is navigation-only. Treating it as a candidate mod would
-    // classify every direct child on each preview click, which recreates the
-    // listing-sized read this endpoint exists to avoid.
-    let self_node = if canonical_context == canonical_root {
-        None
-    } else {
-        build_preview_node(
-            pool,
-            &input.game_id,
-            &root.to_string_lossy(),
-            requested_context.clone(),
-            context_sub_path.clone(),
-            ancestor_disabled_by,
+    let mods_path_owned = mods_path.to_string();
+    let explorer_sub_path = input.explorer_sub_path.clone();
+    let requested_selection_clone = requested_selection.clone();
+    let disk = tokio::task::spawn_blocking(move || {
+        resolve_preview_disk_state(
+            &mods_path_owned,
+            explorer_sub_path.as_deref(),
+            requested_selection_clone.as_deref(),
         )
-        .await?
-    };
-    let self_is_mod = self_node.as_ref().is_some_and(|node| {
-        matches!(
-            node.node_type.as_str(),
-            "FlatModRoot" | "ModPackRoot" | "VariantContainer"
-        )
-    });
-    let self_is_flat_mod = self_node
-        .as_ref()
-        .is_some_and(|node| node.display_mode == WorkspaceDisplayMode::FlatMod || self_is_mod);
+    })
+    .await??;
 
+    if disk.context_stale {
+        return Ok(PreviewRead {
+            context_status: WorkspacePreviewContextStatus::ContextStale,
+            preview: empty_workspace_preview(),
+            selection: unchanged_preview_selection(requested_selection),
+        });
+    }
+
+    let ancestor_disabled_by = disk.ancestor.as_ref().map(|(name, _)| name.as_str());
     let selected_path = requested_selection.as_deref();
-    let target_node = match selected_path {
-        None => self_node,
-        Some(selected_path) => {
-            let selected = Path::new(selected_path);
-            if !selected.is_absolute() {
-                return Err(AppError::Security(
-                    "Preview selected path must be absolute".to_string(),
-                ));
-            }
-            if !path_starts_with_key(selected_path, mods_path, None) {
-                return Err(AppError::Security(
-                    "Preview selected path resolves outside of mods_path".to_string(),
-                ));
-            }
-            let selected_on_disk = resolve_existing_dir(selected);
-            let canonical_selected = selected_on_disk
-                .as_deref()
-                .map(|path| canonical_path_within(path, &canonical_root))
-                .transpose()?
-                .flatten();
-            let selected_is_existing_file =
-                selected.is_file() && canonical_path_within(selected, &canonical_root)?.is_some();
-            if canonical_selected.is_none()
-                && self_is_mod
-                && selected_is_existing_file
-                && path_starts_with_key(selected_path, &requested_context.to_string_lossy(), None)
-            {
-                self_node
-            } else if let Some(canonical_selected) = canonical_selected {
-                if canonical_selected.is_dir()
-                    && is_direct_child(&canonical_selected, &canonical_context)
-                {
-                    let selected_sub_path = strip_path_prefix_preserve_display(
-                        &selected_on_disk
-                            .as_ref()
-                            .expect("canonical selected path has a disk path")
-                            .to_string_lossy(),
-                        &root.to_string_lossy(),
-                        None,
-                    );
-                    let selected_node = build_preview_node(
-                        pool,
-                        &input.game_id,
-                        &root.to_string_lossy(),
-                        selected_on_disk.expect("canonical selected path has a disk path"),
-                        selected_sub_path,
-                        ancestor_disabled_by,
-                    )
-                    .await?;
-                    if self_is_mod
-                        && selected_node.as_ref().is_some_and(|node| {
-                            node.node_type
-                                != crate::modules::workspace::domain::classifier::NodeType::ContainerFolder.as_str()
-                        })
-                    {
-                        self_node
-                    } else {
-                        selected_node
-                    }
-                } else if self_is_mod
-                    && path_starts_with_key(
-                        &canonical_selected.to_string_lossy(),
-                        &canonical_context.to_string_lossy(),
-                        None,
-                    )
-                {
-                    self_node
-                } else {
-                    None
-                }
+    let self_is_flat_mod = disk.self_node_disk.as_ref().is_some_and(|folder| {
+        folder.node_type
+            == crate::modules::workspace::domain::classifier::NodeType::FlatModRoot.as_str()
+            || disk.self_is_mod
+    });
+
+    let target_node = match disk.selected_target {
+        SelectedPreviewTargetDisk::None => None,
+        SelectedPreviewTargetDisk::MatchSelf => {
+            if let Some(mut folder) = disk.self_node_disk {
+                enrich_mod_folder_for_game(pool, &input.game_id, mods_path, &mut folder).await?;
+                Some(map_workspace_node(folder, ancestor_disabled_by))
             } else {
                 None
             }
+        }
+        SelectedPreviewTargetDisk::ResolvedChild(mut disk_folder) => {
+            enrich_mod_folder_for_game(pool, &input.game_id, mods_path, &mut disk_folder).await?;
+            Some(map_workspace_node(disk_folder, ancestor_disabled_by))
         }
     };
 
@@ -394,7 +454,7 @@ pub(crate) async fn read_preview(
             selection: cleared_preview_selection(requested_selection),
         });
     };
-    let preview = preview_from_node(target_node, self_is_flat_mod);
+    let preview = preview_from_node(target_node, self_is_flat_mod).await?;
     Ok(PreviewRead {
         context_status: WorkspacePreviewContextStatus::Ready,
         selection: resolved_preview_selection(requested_selection, preview.selected_path.clone()),

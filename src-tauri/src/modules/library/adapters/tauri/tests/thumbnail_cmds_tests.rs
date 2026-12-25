@@ -1,252 +1,206 @@
-use crate::modules::workspace::application::explorer::listing::list_mod_folders_inner;
+use crate::modules::games::api::domain::models::{GameType, LaunchMode};
+use crate::modules::settings::api::config::{ConfigService, GameConfig};
+use crate::platform::fs::guard::{validate_mod_target_path, validate_path};
+use crate::platform::images::thumbnail_cache::ThumbnailCache;
 use std::fs;
 use tempfile::TempDir;
 
-#[tokio::test]
-async fn test_list_mod_folders_basic() {
-    let tmp = TempDir::new().unwrap();
-    let mods = tmp.path().join("Mods");
-    fs::create_dir(&mods).unwrap();
-    fs::create_dir(mods.join("Raiden")).unwrap();
-    fs::create_dir(mods.join("DISABLED Ayaka")).unwrap();
-    fs::create_dir(mods.join("Albedo")).unwrap();
-
-    let result = list_mod_folders_inner(mods.to_string_lossy().to_string(), None).await;
-    assert!(result.is_ok());
-
-    let folders = result.unwrap().children;
-    assert_eq!(folders.len(), 3);
-
-    // Sorted alphabetically by display_name
-    assert_eq!(folders[0].name, "Albedo");
-    assert!(folders[0].is_enabled);
-    assert!(folders[0].is_directory);
-
-    assert_eq!(folders[1].name, "Ayaka");
-    assert!(!folders[1].is_enabled);
-    assert_eq!(folders[1].folder_name, "DISABLED Ayaka");
-
-    assert_eq!(folders[2].name, "Raiden");
-    assert!(folders[2].is_enabled);
+async fn setup_config_with_game(root: &std::path::Path) -> ConfigService {
+    let pool = crate::test_utils::init_test_db().await.pool;
+    let config = ConfigService::new_for_test_async(pool).await;
+    let mut settings = config.get_settings();
+    settings.games.push(GameConfig {
+        id: "game-thumb".to_string(),
+        name: "Test Game".to_string(),
+        game_type: GameType::Gimi,
+        instance_path: root.parent().unwrap_or(root).to_path_buf(),
+        mod_path: root.to_path_buf(),
+        ready_to_move_path: None,
+        launch_mode: LaunchMode::Standalone,
+        game_exe: Some(root.join("game.exe")),
+        loader_exe: None,
+        xxmi_launcher_exe: None,
+        launch_args: None,
+        warnings: Vec::new(),
+        pre_launch: None,
+    });
+    config.save_settings(settings).unwrap();
+    config
 }
 
-#[tokio::test]
-async fn test_list_mod_folders_skips_files_and_hidden() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn get_mod_thumbnail_resolves_cached_webp_within_game_root() {
     let tmp = TempDir::new().unwrap();
-    let mods = tmp.path().join("Mods");
-    fs::create_dir(&mods).unwrap();
-    fs::create_dir(mods.join("ValidMod")).unwrap();
-    fs::create_dir(mods.join(".hidden")).unwrap();
-    fs::write(mods.join("readme.txt"), "hello").unwrap();
+    let app_data = tmp.path().join("app_data");
+    ThumbnailCache::init(&app_data);
+    let mods_root = tmp.path().join("Mods");
+    let mod_dir = mods_root.join("Raiden");
+    fs::create_dir_all(&mod_dir).unwrap();
 
-    let result = list_mod_folders_inner(mods.to_string_lossy().to_string(), None).await;
-    let folders = result.unwrap().children;
-    assert_eq!(folders.len(), 1);
-    assert_eq!(folders[0].name, "ValidMod");
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(8, 8)
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .unwrap();
+    fs::write(mod_dir.join("preview.png"), encoded.into_inner()).unwrap();
+
+    let config = setup_config_with_game(&mods_root).await;
+    let validated = validate_path(&config, "game-thumb", &mod_dir.to_string_lossy()).unwrap();
+    let resolved = ThumbnailCache::resolve(&validated.to_string_lossy())
+        .await
+        .expect("resolve thumbnail")
+        .expect("webp thumbnail generated");
+
+    assert!(resolved.ends_with(".webp"));
+    assert!(std::path::Path::new(&resolved).is_file());
 }
 
-#[tokio::test]
-async fn test_list_mod_folders_nonexistent_path() {
-    let result = list_mod_folders_inner("C:\\nonexistent\\fake\\path".to_string(), None).await;
-    // Base path validation still returns Err
-    assert!(result.is_err());
-    assert!(result.unwrap_err().to_string().contains("does not exist"));
-}
-
-#[tokio::test]
-async fn test_list_mod_folders_empty_dir() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn delete_mod_thumbnail_rejects_mods_root_and_hides_mod_preview() {
     let tmp = TempDir::new().unwrap();
-    let mods = tmp.path().join("Mods");
-    fs::create_dir(&mods).unwrap();
+    let mods_root = tmp.path().join("Mods");
+    let mod_dir = mods_root.join("Ayaka");
+    fs::create_dir_all(&mod_dir).unwrap();
+    fs::write(mod_dir.join("preview.png"), b"png").unwrap();
 
-    let result = list_mod_folders_inner(mods.to_string_lossy().to_string(), None).await;
-    assert!(result.is_ok());
-    assert_eq!(result.unwrap().children.len(), 0);
-}
+    let config = setup_config_with_game(&mods_root).await;
+    assert!(
+        validate_mod_target_path(&config, "game-thumb", &mods_root.to_string_lossy()).is_err(),
+        "mutating thumbnail commands must never target the configured Mods root"
+    );
 
-// Covers: TC-4.1-01 (Deep Navigation)
-#[tokio::test]
-async fn test_list_mod_folders_deep_navigation() {
-    let tmp = TempDir::new().unwrap();
-    let mods = tmp.path().join("Mods");
-    let raiden = mods.join("Raiden");
-    let set1 = raiden.join("Set1");
-    fs::create_dir_all(&set1).unwrap();
-    fs::create_dir(raiden.join("Set2")).unwrap();
-
-    let result = list_mod_folders_inner(
-        mods.to_string_lossy().to_string(),
-        Some("Raiden".to_string()),
+    let validated =
+        validate_mod_target_path(&config, "game-thumb", &mod_dir.to_string_lossy()).unwrap();
+    let found =
+        crate::modules::workspace::api::scanner::core::thumbnail::find_thumbnail(&validated)
+            .expect("preview image discovered");
+    crate::modules::library::application::mods::preview_image::remove_preview_image(
+        &validated, &found,
     )
-    .await;
-    assert!(result.is_ok());
-
-    let folders = result.unwrap().children;
-    assert_eq!(folders.len(), 2);
-    assert_eq!(folders[0].name, "Set1");
-    assert_eq!(folders[1].name, "Set2");
+    .unwrap();
+    assert!(
+        crate::modules::workspace::api::scanner::core::thumbnail::find_thumbnail(&validated)
+            .is_none()
+    );
 }
 
-// Covers: TC-4.1-01 (Deep Navigation — invalid sub_path)
-#[tokio::test]
-async fn test_list_mod_folders_invalid_subpath() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn get_mod_thumbnail_falls_back_to_object_or_ini_hash_without_writing_to_mod_folder() {
     let tmp = TempDir::new().unwrap();
-    let mods = tmp.path().join("Mods");
-    fs::create_dir(&mods).unwrap();
-
-    let result = list_mod_folders_inner(
-        mods.to_string_lossy().to_string(),
-        Some("NonExistent".to_string()),
+    let app_data = tmp.path().join("app_data");
+    ThumbnailCache::init(&app_data);
+    let mods_root = tmp.path().join("Mods");
+    let mod_dir = mods_root.join("Amber").join("NoPreviewSkin");
+    fs::create_dir_all(&mod_dir).unwrap();
+    fs::write(
+        mod_dir.join("amber.ini"),
+        "[TextureOverrideBody]\nhash = deadbeef\n",
     )
-    .await;
-    // With Filesystem Truth design, missing subpaths just return empty Ok vectors
-    assert!(result.is_ok());
-    assert_eq!(result.unwrap().children.len(), 0);
-}
+    .unwrap();
 
-// Covers: TC-4.2-02 (thumbnail resolved lazily via get_mod_thumbnail)
-#[tokio::test]
-async fn test_list_mod_folders_thumbnail_deferred() {
-    let tmp = TempDir::new().unwrap();
-    let mods = tmp.path().join("Mods");
-    let mod_folder = mods.join("Raiden");
-    fs::create_dir_all(&mod_folder).unwrap();
-    fs::write(mod_folder.join("preview.png"), "fake png data").unwrap();
+    let catalog_portrait = tmp.path().join("pack").join("amber_portrait.png");
+    fs::create_dir_all(catalog_portrait.parent().unwrap()).unwrap();
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(8, 8)
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .unwrap();
+    fs::write(&catalog_portrait, encoded.into_inner()).unwrap();
 
-    let result = list_mod_folders_inner(mods.to_string_lossy().to_string(), None).await;
-    let folders = result.unwrap().children;
-    assert_eq!(folders.len(), 1);
-    assert!(folders[0].thumbnail_path.is_none());
-}
+    let db_json = serde_json::json!({
+        "entries": [
+            {
+                "name": "Amber",
+                "object_type": "Character",
+                "thumbnail_path": catalog_portrait.to_string_lossy(),
+                "hash_db": { "Default": ["deadbeef"] }
+            }
+        ]
+    })
+    .to_string();
+    let master_db =
+        crate::modules::matching::api::deep_matcher::MasterDb::from_json(&db_json).unwrap();
 
-// Covers: DI-4.03 (info.json detection)
-#[tokio::test]
-async fn test_list_mod_folders_info_json_detection() {
-    let tmp = TempDir::new().unwrap();
-    let mods = tmp.path().join("Mods");
-    let with_info = mods.join("WithInfo");
-    let without_info = mods.join("NoInfo");
-    fs::create_dir_all(&with_info).unwrap();
-    fs::create_dir_all(&without_info).unwrap();
-    fs::write(with_info.join("info.json"), "{}").unwrap();
+    let hash_resolved = super::match_ini_hash_portrait(&mod_dir, &master_db)
+        .expect("ini hash resolves catalog portrait");
+    assert_eq!(hash_resolved, catalog_portrait.to_string_lossy());
+    assert!(!mod_dir.join("preview.png").exists());
+    assert!(!mod_dir.join("preview_custom.png").exists());
 
-    let result = list_mod_folders_inner(mods.to_string_lossy().to_string(), None).await;
-    let folders = result.unwrap().children;
-    assert_eq!(folders.len(), 2);
+    // Now populate an explicit local preview and verify local file takes priority via ThumbnailCache
+    let pool = crate::test_utils::init_test_db().await.pool;
+    let config = ConfigService::new_for_test_async(pool.clone()).await;
+    let mut settings = config.get_settings();
+    settings.games.push(GameConfig {
+        id: "game-thumb".to_string(),
+        name: "Test Game".to_string(),
+        game_type: GameType::Gimi,
+        instance_path: tmp.path().to_path_buf(),
+        mod_path: mods_root.clone(),
+        ready_to_move_path: None,
+        launch_mode: LaunchMode::Standalone,
+        game_exe: Some(tmp.path().join("game.exe")),
+        loader_exe: None,
+        xxmi_launcher_exe: None,
+        launch_args: None,
+        warnings: Vec::new(),
+        pre_launch: None,
+    });
+    config.save_settings(settings).unwrap();
 
-    let info_folder = folders.iter().find(|f| f.name == "NoInfo").unwrap();
-    assert!(!info_folder.has_info_json);
-
-    let no_info_folder = folders.iter().find(|f| f.name == "WithInfo").unwrap();
-    assert!(no_info_folder.has_info_json);
-}
-
-// Covers: TC-4.1-02 (modified_at is populated)
-#[tokio::test]
-async fn test_list_mod_folders_has_modified_at() {
-    let tmp = TempDir::new().unwrap();
-    let mods = tmp.path().join("Mods");
-    fs::create_dir_all(mods.join("TestMod")).unwrap();
-
-    let result = list_mod_folders_inner(mods.to_string_lossy().to_string(), None).await;
-    let folders = result.unwrap().children;
-    assert_eq!(folders.len(), 1);
-    assert!(folders[0].modified_at > 0);
-}
-
-// Covers: TC-11-05 (Aggressive prefix parsing traps)
-#[tokio::test]
-async fn test_list_mod_folders_double_disabled() {
-    let tmp = TempDir::new().unwrap();
-    let mods = tmp.path().join("Mods");
-    fs::create_dir_all(&mods).unwrap();
-    fs::create_dir(mods.join("DISABLED DISABLED Skin")).unwrap();
-
-    let result = list_mod_folders_inner(mods.to_string_lossy().to_string(), None).await;
-    assert!(result.is_ok());
-
-    let folders = result.unwrap().children;
-    assert_eq!(folders.len(), 1);
-
-    // Should be disabled. Display strips ALL prefixes: display and path keys
-    // share one identity rule (normalize_display_name), and identity must be
-    // stable across toggles — "DISABLED DISABLED Skin" and "DISABLED Skin"
-    // are the same folder, one toggle apart.
-    assert!(!folders[0].is_enabled);
-    assert_eq!(folders[0].name, "Skin");
-    assert_eq!(folders[0].folder_name, "DISABLED DISABLED Skin");
-}
-
-// Covers: TC-11-11 (Malformed explicit metadata handling)
-#[tokio::test]
-async fn test_list_mod_folders_malformed_info_json() {
-    let tmp = TempDir::new().unwrap();
-    let mods = tmp.path().join("Mods");
-    let mod_folder = mods.join("CorruptInfoMod");
-    fs::create_dir_all(&mod_folder).unwrap();
-
-    // Write malformed JSON (trailing comma, missing bracket, etc.)
-    fs::write(mod_folder.join("info.json"), "{\"name\": \"Corrupt\", ").unwrap();
-
-    let result = list_mod_folders_inner(mods.to_string_lossy().to_string(), None).await;
-    assert!(result.is_ok());
-
-    let folders = result.unwrap().children;
-    assert_eq!(folders.len(), 1);
-
-    // Ensure it doesn't hard crash and still lists the folder
-    assert_eq!(folders[0].name, "CorruptInfoMod");
-    // Depending on Serde parsing, either it parses nothing or defaults to `has_info_json = true` but bad metadata
-    // In current implementation `analyze_mod_metadata` will return default metadata if it fails to parse.
-}
-
-#[tokio::test]
-async fn test_get_filtered_objects_unsafe() {
-    use crate::modules::catalog::adapters::sqlite::object::get_filtered_objects;
-    use crate::modules::catalog::domain::objects::ObjectFilter;
-
-    let test_db = crate::test_utils::init_test_db().await;
-    let pool = &test_db.pool;
-
-    // Insert a dummy game and object
     crate::test_utils::insert_test_game(
-        pool,
+        &pool,
         &crate::test_utils::TestGameFixture {
-            id: "test_game",
-            name: "Test",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
-            path: "/",
-            mods_path: Some("/mods"),
+            id: "game-thumb",
+            name: "Test Game",
+            game_type: GameType::Gimi,
+            path: &tmp.path().to_string_lossy(),
+            mods_path: Some(&mods_root.to_string_lossy()),
         },
     )
     .await
     .unwrap();
-
-    crate::test_utils::insert_test_object(
-        pool,
-        &crate::test_utils::TestObjectFixture {
-            id: "obj1",
-            game_id: "test_game",
-            name: "Object 1",
-            folder_path: "Obj1",
-            object_type: "Character",
-        },
+    let mods_root_str = mods_root.to_string_lossy().into_owned();
+    let object_key = crate::shared::path_key::folder_path_key("Amber", Some(&mods_root_str));
+    let mod_key =
+        crate::shared::path_key::folder_path_key("Amber/NoPreviewSkin", Some(&mods_root_str));
+    sqlx::query(
+        "INSERT INTO objects (id, game_id, name, folder_path, folder_path_key, object_type, thumbnail_path) VALUES ('obj-amber', 'game-thumb', 'Amber', 'Amber', ?, 'Character', ?)",
     )
+    .bind(&object_key)
+    .bind(catalog_portrait.to_string_lossy().as_ref())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO mods (id, game_id, object_id, actual_name, folder_path, folder_path_key, status) VALUES ('m-1', 'game-thumb', 'obj-amber', 'NoPreviewSkin', 'Amber/NoPreviewSkin', ?, 1)",
+    )
+    .bind(&mod_key)
+    .execute(&pool)
     .await
     .unwrap();
 
-    let filter = ObjectFilter {
-        game_id: "test_game".to_string(),
-        ..Default::default()
-    };
+    let db_fallback = super::resolve_thumbnail_with_catalog_fallback(
+        None,
+        &pool,
+        &config,
+        "game-thumb",
+        &mod_dir,
+    )
+    .await
+    .unwrap()
+    .expect("object portrait fallback returned");
+    assert_eq!(db_fallback, catalog_portrait.to_string_lossy());
 
-    let result = get_filtered_objects(pool, &filter).await;
-    match result {
-        Ok(page) => {
-            assert!(!page.objects.is_empty());
-        }
-        Err(e) => {
-            panic!("SQL Error: {:?}", e);
-        }
-    }
+    fs::copy(&catalog_portrait, mod_dir.join("preview.png")).unwrap();
+    ThumbnailCache::invalidate_folder(&mod_dir.to_string_lossy());
+    let local_override = super::resolve_thumbnail_with_catalog_fallback(
+        None,
+        &pool,
+        &config,
+        "game-thumb",
+        &mod_dir,
+    )
+    .await
+    .unwrap()
+    .expect("local preview overrides catalog fallback");
+    assert!(local_override.ends_with(".webp"));
 }

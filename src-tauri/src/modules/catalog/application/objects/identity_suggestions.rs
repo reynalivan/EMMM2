@@ -12,15 +12,11 @@ use tauri::{AppHandle, Manager};
 
 use crate::modules::{
     catalog::application::match_engine::{
-        canonical_match::{
-            match_canonical_objects_with_prepared_content, prepare_canonical_match_db,
-        },
+        canonical_match::match_canonical_objects_with_prepared_content,
         inspection::{inspect_source_with_content, InspectionRequest},
     },
-    ingestion::application::import_batch::types::{
-        ConfidenceTier, ImportMatchStatus, MatchEvidence,
-    },
-    workspace::application::scanner::master_db::{self, asset_pack::CatalogPack},
+    ingestion::application::import_batch::types::{ImportMatchStatus, MatchEvidence},
+    workspace::application::scanner::master_db,
 };
 use crate::shared::errors::AppError;
 
@@ -159,40 +155,42 @@ pub async fn status(
     pool: &SqlitePool,
     game_id: &str,
 ) -> Result<ObjectIdentitySuggestionStatus, AppError> {
-    let game_type = crate::modules::games::adapters::sqlite::game::get_game_type(pool, game_id)
+    let game_type = crate::modules::games::api::sqlite::game::get_game_type(pool, game_id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Game '{game_id}'")))?;
-    let app_data_dir = app.path().app_data_dir()?;
-    let pack = match CatalogPack::load(&app_data_dir) {
-        Ok(pack) => pack,
-        Err(error) if error.to_string().contains("not installed") => {
-            return Ok(empty_status("catalog_missing"));
-        }
-        Err(error) => {
-            let mut result = empty_status("error");
-            result.message = Some(error.to_string());
-            return Ok(result);
-        }
+    let (master_db, pack_identity) =
+        match master_db::get_cached_with_pack_info(app, game_type as i32).await {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                let mut result = empty_status("error");
+                result.message = Some(error.to_string());
+                return Ok(result);
+            }
+        };
+    let Some(pack) = pack_identity else {
+        return Ok(empty_status("catalog_missing"));
     };
-    let entries = pack.entries_for(game_type as i32)?;
-    if entries.is_empty() {
+    if master_db.entries.is_empty() {
         let mut result = empty_status("unsupported");
-        result.catalog_id = Some(pack.id().to_string());
-        result.catalog_version = Some(pack.version().to_string());
+        result.catalog_id = Some(pack.id);
+        result.catalog_version = Some(pack.version);
         return Ok(result);
     }
-    let suggested_count =
-        count_active_suggestions(pool, game_id, pack.id(), pack.version()).await?;
+    let suggested_count = count_active_suggestions(pool, game_id, &pack.id, &pack.version).await?;
     let job = app
         .state::<IdentitySuggestionState>()
         .inner()
         .status(game_id)
         .await;
-    let has_keyviewer_targets = !pack.keyviewer_entries_for(game_type as i32)?.is_empty();
+    let has_keyviewer_targets = master_db.entries.iter().any(|entry| {
+        entry.runtime_targets.iter().any(
+            crate::modules::matching::api::deep_matcher::models::types::RuntimeTarget::is_resource_target,
+        )
+    });
     Ok(ObjectIdentitySuggestionStatus {
         state: job.as_ref().map_or("ready", |job| job.state).to_string(),
-        catalog_id: Some(pack.id().to_string()),
-        catalog_version: Some(pack.version().to_string()),
+        catalog_id: Some(pack.id),
+        catalog_version: Some(pack.version),
         suggested_count: suggested_count.max(0) as u64,
         checked_count: job.as_ref().map_or(0, |job| job.checked_count),
         total_count: job.as_ref().map_or(0, |job| job.total_count),
@@ -219,22 +217,10 @@ pub async fn list(
         });
     };
     let limit = limit.clamp(1, 100);
-    let total: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM object_identity_checks checks JOIN objects object ON object.id = checks.object_id
-         WHERE checks.game_id = ? AND checks.catalog_id = ? AND checks.catalog_version = ?
-           AND checks.matcher_revision = ? AND checks.object_revision = object.updated_at
-           AND checks.candidate_entry_key IS NOT NULL
-           AND checks.match_status = 'auto_matched' AND checks.confidence_percentage >= 75
-           AND object.matched_entry_key IS NULL
-           AND NOT EXISTS (SELECT 1 FROM object_runtime_projection projection
-             WHERE projection.game_id = object.game_id AND projection.object_id = object.id
-               AND projection.has_naming_conflict = 1)
-           AND NOT EXISTS (SELECT 1 FROM object_identity_dismissals dismissals
-             WHERE dismissals.game_id = checks.game_id AND dismissals.object_id = checks.object_id
-               AND dismissals.catalog_id = checks.catalog_id AND dismissals.candidate_entry_key = checks.candidate_entry_key)",
-    )
-    .bind(game_id).bind(&catalog_id).bind(&catalog_version).bind(MATCHER_REVISION)
-    .fetch_one(pool).await?;
+    let mut tx = pool.begin().await?;
+    let total = count_active_suggestions_exec(&mut *tx, game_id, &catalog_id, &catalog_version)
+        .await?
+        .max(0) as u64;
     let rows = sqlx::query(
         "SELECT checks.object_id, object.name AS object_name, checks.candidate_entry_key,
                 checks.candidate_name, checks.confidence_percentage, checks.evidence_json, checks.thumbnail_path
@@ -242,8 +228,9 @@ pub async fn list(
          WHERE checks.game_id = ? AND checks.catalog_id = ? AND checks.catalog_version = ?
            AND checks.matcher_revision = ? AND checks.object_revision = object.updated_at
            AND checks.candidate_entry_key IS NOT NULL
-           AND checks.match_status = 'auto_matched' AND checks.confidence_percentage >= 75
+           AND checks.match_status = 'auto_matched'
            AND object.matched_entry_key IS NULL
+           AND COALESCE(object.matched_source, '') != 'classification_wizard_custom'
            AND NOT EXISTS (SELECT 1 FROM object_runtime_projection projection
              WHERE projection.game_id = object.game_id AND projection.object_id = object.id
                AND projection.has_naming_conflict = 1)
@@ -253,7 +240,8 @@ pub async fn list(
          ORDER BY checks.confidence_percentage DESC, object.name COLLATE NOCASE ASC LIMIT ? OFFSET ?",
     )
     .bind(game_id).bind(&catalog_id).bind(&catalog_version).bind(MATCHER_REVISION)
-    .bind(i64::from(limit)).bind(i64::from(offset)).fetch_all(pool).await?;
+    .bind(i64::from(limit)).bind(i64::from(offset)).fetch_all(&mut *tx).await?;
+    tx.commit().await?;
     let items = rows
         .into_iter()
         .map(|row| {
@@ -271,6 +259,7 @@ pub async fn list(
             })
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    let total = total as i64;
     let total = total.max(0) as u64;
     let next_offset =
         (u64::from(offset) + (items.len() as u64) < total).then_some(offset + items.len() as u32);
@@ -326,78 +315,121 @@ async fn run(
     changed_roots: Option<Vec<String>>,
 ) -> Result<(), AppError> {
     let pool = app.state::<SqlitePool>().inner().clone();
-    let game_type = crate::modules::games::adapters::sqlite::game::get_game_type(&pool, game_id)
+    let game_type = crate::modules::games::api::sqlite::game::get_game_type(&pool, game_id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Game '{game_id}'")))?;
-    let master_db = master_db::get_cached(app, game_type as i32).await?;
+    let (master_db, canonical_db, pack_identity) =
+        master_db::get_cached_with_pack_and_canonical(app, game_type as i32).await?;
+    let Some(pack) = pack_identity else {
+        state
+            .update(game_id, generation, |job| job.state = "ready")
+            .await;
+        return Ok(());
+    };
     if master_db.entries.is_empty() {
         state
             .update(game_id, generation, |job| job.state = "ready")
             .await;
         return Ok(());
     }
-    let mods_root = crate::modules::games::adapters::sqlite::game::get_mod_path(&pool, game_id)
+    let mods_root = crate::modules::games::api::sqlite::game::get_mod_path(&pool, game_id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Game '{game_id}' mods directory")))?;
     let resource_dir = app.path().resource_dir()?;
+    let schema = crate::modules::games::api::game::schema_loader::load_schema(
+        &resource_dir,
+        game_type as i32,
+    );
     let filters = master_db::ini_filters(Some(&resource_dir), game_type as i32);
-    let app_data_dir = app.path().app_data_dir()?;
-    let pack = CatalogPack::load(&app_data_dir)?;
-    let canonical_db = prepare_canonical_match_db(&master_db);
+    let thumbnails_by_key = master_db
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            entry.thumbnail_path.as_ref().map(|thumb| {
+                (
+                    crate::modules::workspace::api::scanner::sync::helpers::canonical_entry_key(
+                        &entry.name,
+                    ),
+                    thumb.clone(),
+                )
+            })
+        })
+        .collect::<HashMap<_, _>>();
     let roots = changed_roots
         .unwrap_or_default()
         .into_iter()
         .filter(|root| !root.trim().is_empty())
         .map(|root| crate::shared::path_key::folder_path_key(&root, None))
         .collect::<std::collections::BTreeSet<_>>();
-    let mut query = QueryBuilder::<Sqlite>::new(
+    const BASE_SELECT: &str =
         "SELECT objects.id, objects.name, objects.folder_path, objects.updated_at
          FROM objects
          LEFT JOIN object_identity_checks cached
            ON cached.game_id = objects.game_id AND cached.object_id = objects.id
-         WHERE objects.game_id = ",
-    );
-    query.push_bind(game_id);
-    query.push(
-        " AND objects.matched_entry_key IS NULL
+         WHERE objects.game_id = ";
+    const BASE_FILTERS: &str = " AND objects.matched_entry_key IS NULL
           AND COALESCE(objects.matched_source, '') != 'classification_wizard_custom'
           AND NOT EXISTS (SELECT 1 FROM object_runtime_projection projection
             WHERE projection.game_id = objects.game_id AND projection.object_id = objects.id
-              AND projection.has_naming_conflict = 1)",
-    );
-    if roots.is_empty() {
+              AND projection.has_naming_conflict = 1)";
+    let row_to_candidate = |row: sqlx::sqlite::SqliteRow| -> Result<CandidateObject, sqlx::Error> {
+        Ok(CandidateObject {
+            id: row.try_get("id")?,
+            name: row.try_get("name")?,
+            folder_path: row.try_get("folder_path")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    };
+    let objects = if roots.is_empty() {
         // A full run (first install, retry, or a coalesced watcher burst)
         // needs only cache misses. A known changed root is inspected even if
         // SQLite's object revision did not change for an implementation file.
+        let mut query = QueryBuilder::<Sqlite>::new(BASE_SELECT);
+        query.push_bind(game_id);
+        query.push(BASE_FILTERS);
         query.push(" AND (cached.object_revision IS NULL OR cached.object_revision != objects.updated_at OR cached.catalog_id != ");
-        query.push_bind(pack.id());
+        query.push_bind(&pack.id);
         query.push(" OR cached.catalog_version != ");
-        query.push_bind(pack.version());
+        query.push_bind(&pack.version);
         query.push(" OR cached.matcher_revision != ");
         query.push_bind(MATCHER_REVISION);
         query.push(")");
+        query
+            .build()
+            .fetch_all(&pool)
+            .await?
+            .into_iter()
+            .map(row_to_candidate)
+            .collect::<Result<Vec<_>, sqlx::Error>>()?
     } else {
-        query.push(" AND folder_path_key IN (");
-        {
-            let mut separated = query.separated(", ");
-            for root in roots {
-                separated.push_bind(root);
+        // Keep room for game_id below SQLite's common 999 bind-variable limit.
+        const ROOT_KEY_CHUNK_SIZE: usize = 900;
+        let root_keys: Vec<String> = roots.into_iter().collect();
+        let mut objects = Vec::new();
+        for chunk in root_keys.chunks(ROOT_KEY_CHUNK_SIZE) {
+            let mut query = QueryBuilder::<Sqlite>::new(BASE_SELECT);
+            query.push_bind(game_id);
+            query.push(BASE_FILTERS);
+            query.push(" AND folder_path_key IN (");
+            {
+                let mut separated = query.separated(", ");
+                for root in chunk {
+                    separated.push_bind(root);
+                }
             }
+            query.push(")");
+            objects.extend(
+                query
+                    .build()
+                    .fetch_all(&pool)
+                    .await?
+                    .into_iter()
+                    .map(row_to_candidate)
+                    .collect::<Result<Vec<_>, sqlx::Error>>()?,
+            );
         }
-        query.push(")");
-    }
-    let rows = query.build().fetch_all(&pool).await?;
-    let objects = rows
-        .into_iter()
-        .map(|row| {
-            Ok(CandidateObject {
-                id: row.try_get("id")?,
-                name: row.try_get("name")?,
-                folder_path: row.try_get("folder_path")?,
-                updated_at: row.try_get("updated_at")?,
-            })
-        })
-        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        objects
+    };
     state
         .update(game_id, generation, |job| {
             job.total_count = objects.len() as u64
@@ -408,38 +440,43 @@ async fn run(
             return Ok(());
         }
         let source = Path::new(&mods_root).join(&object.folder_path);
-        let result = inspect_source_with_content(&InspectionRequest {
-            source_path: source.clone(),
-            planned_name: Some(object.name.clone()),
-            match_extensions: Vec::new(),
+        let source_for_worker = source.clone();
+        let object_name = object.name.clone();
+        let match_extensions = schema.match_extensions.clone();
+        let worker_db = Arc::clone(&canonical_db);
+        let worker_filters = filters.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            inspect_source_with_content(&InspectionRequest {
+                source_path: source_for_worker.clone(),
+                planned_name: Some(object_name.clone()),
+                match_extensions,
+            })
+            .map(|inspected| {
+                let suggestions = match_canonical_objects_with_prepared_content(
+                    &source_for_worker,
+                    &object_name,
+                    &worker_db,
+                    &worker_filters,
+                    &inspected.content,
+                );
+                (
+                    inspected.inspection.fingerprint,
+                    suggestions.into_iter().next(),
+                )
+            })
         })
-        .map(|inspected| {
-            let suggestions = match_canonical_objects_with_prepared_content(
-                &source,
-                &object.name,
-                &canonical_db,
-                &filters,
-                &inspected.content,
-            );
-            (
-                inspected.inspection.fingerprint,
-                suggestions.into_iter().next(),
-            )
-        });
+        .await
+        .map_err(|error| AppError::Internal(format!("Identity suggestion task failed: {error}")))?;
         match result {
             Ok((fingerprint, suggestion)) => {
                 if !state.is_current(game_id, generation).await {
                     return Ok(());
                 }
-                let accepted = suggestion.filter(|candidate| {
-                    candidate.confidence_tier == ConfidenceTier::High
-                        && candidate.match_status == ImportMatchStatus::AutoMatched
-                });
+                let accepted = suggestion
+                    .filter(|candidate| candidate.match_status == ImportMatchStatus::AutoMatched);
                 let (entry_key, entry_name, confidence, match_status, evidence, thumbnail_path) =
                     if let Some(candidate) = accepted {
-                        let thumbnail_path = master_db.entries.iter().find(|entry| {
-                        crate::modules::workspace::application::scanner::sync::helpers::canonical_entry_key(&entry.name) == candidate.entry_key
-                    }).and_then(|entry| entry.thumbnail_path.clone());
+                        let thumbnail_path = thumbnails_by_key.get(&candidate.entry_key).cloned();
                         (
                             Some(candidate.entry_key),
                             Some(candidate.name),
@@ -456,7 +493,7 @@ async fn run(
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                      ON CONFLICT(game_id, object_id) DO UPDATE SET object_revision = excluded.object_revision, source_fingerprint = excluded.source_fingerprint, catalog_id = excluded.catalog_id, catalog_version = excluded.catalog_version, matcher_revision = excluded.matcher_revision, candidate_entry_key = excluded.candidate_entry_key, candidate_name = excluded.candidate_name, confidence_percentage = excluded.confidence_percentage, match_status = excluded.match_status, evidence_json = excluded.evidence_json, thumbnail_path = excluded.thumbnail_path, checked_at = CURRENT_TIMESTAMP",
                 ).bind(game_id).bind(&object.id).bind(&object.updated_at).bind(serde_json::to_string(&fingerprint)?)
-                    .bind(pack.id()).bind(pack.version()).bind(MATCHER_REVISION).bind(entry_key).bind(entry_name).bind(confidence).bind(match_status).bind(evidence).bind(thumbnail_path)
+                    .bind(&pack.id).bind(&pack.version).bind(MATCHER_REVISION).bind(entry_key).bind(entry_name).bind(confidence).bind(match_status).bind(evidence).bind(thumbnail_path)
                     .execute(&pool).await?;
             }
             Err(error) => {
@@ -496,6 +533,18 @@ async fn count_active_suggestions(
     catalog_id: &str,
     catalog_version: &str,
 ) -> Result<i64, AppError> {
+    count_active_suggestions_exec(pool, game_id, catalog_id, catalog_version).await
+}
+
+async fn count_active_suggestions_exec<'c, E>(
+    executor: E,
+    game_id: &str,
+    catalog_id: &str,
+    catalog_version: &str,
+) -> Result<i64, AppError>
+where
+    E: sqlx::Executor<'c, Database = Sqlite>,
+{
     let count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM object_identity_checks checks
          JOIN objects object ON object.id = checks.object_id
@@ -506,8 +555,8 @@ async fn count_active_suggestions(
            AND checks.object_revision = object.updated_at
            AND checks.candidate_entry_key IS NOT NULL
            AND checks.match_status = 'auto_matched'
-           AND checks.confidence_percentage >= 75
            AND object.matched_entry_key IS NULL
+           AND COALESCE(object.matched_source, '') != 'classification_wizard_custom'
            AND NOT EXISTS (SELECT 1 FROM object_runtime_projection projection
              WHERE projection.game_id = object.game_id AND projection.object_id = object.id
                AND projection.has_naming_conflict = 1)
@@ -523,7 +572,7 @@ async fn count_active_suggestions(
     .bind(catalog_id)
     .bind(catalog_version)
     .bind(MATCHER_REVISION)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await?;
     Ok(count)
 }

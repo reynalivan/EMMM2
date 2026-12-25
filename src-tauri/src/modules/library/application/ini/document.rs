@@ -8,28 +8,91 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-pub use super::encoding::{decode_ini_bytes, IniEncoding, LineTerminator};
-use super::encoding::{decode_ini_source, source_fingerprint, split_lines_preserving_terminators};
+pub use super::encoding::{decode_ini_bytes, decode_ini_source, IniEncoding, LineTerminator};
+use super::encoding::{source_fingerprint, split_lines_preserving_terminators};
 
 static SECTION_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*\[([^\]]+)\]\s*$").expect("valid section regex"));
+    LazyLock::new(|| Regex::new(r"^\s*\[([^\]]+)\]\s*(?:[;#].*)?$").expect("valid section regex"));
 static VARIABLE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)^\s*(?:(global|persist|local)\s+)?(\$[A-Za-z_][A-Za-z0-9_\.]*)\s*=\s*([^;#\r\n]+)",
+        r"(?i)^\s*((?:(?:global|persist|local)\s+)*)(\$[A-Za-z_][A-Za-z0-9_\.]*)\s*=\s*([^;#\r\n]+)",
     )
     .expect("valid variable regex")
 });
-static KEY_BACK_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\s*(key|back)\s*=\s*([^;#\r\n]+)").expect("valid key regex")
-});
+static KEY_BACK_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^\s*(key|back)\s*=\s*([^\r\n]+)").expect("valid key regex"));
+
+fn strip_inline_comment_preserving_semicolon_key(raw: &str) -> &str {
+    super::syntax::strip_key_rhs_comment(raw)
+}
 static KEY_SECTION_PROPERTY_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^\s*(type|condition)\s*=\s*([^;#\r\n]+)")
         .expect("valid Key section property regex")
 });
 
-/// Refuse to build an editable model for files this large — the editor holds
-/// the whole document in memory and round-trips it on save.
-const MAX_INI_BYTES: u64 = 2 * 1024 * 1024;
+/// Internal helper INI written by EMMM2 when live readback is enabled for a mod.
+pub const LIVE_STATE_HELPER_INI: &str = ".emmm_live_state.ini";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParsedIniVarLine {
+    pub qualifier: Option<String>,
+    pub is_global: bool,
+    pub is_persisted: bool,
+    pub is_local: bool,
+    pub var_name: String,
+    pub value: String,
+}
+
+/// Parses `$var = value` lines with arbitrary qualifier combinations (`global persist`,
+/// `persist global`, `global`, `persist`, `local`, or bare `$var`).
+pub(crate) fn parse_ini_var_line(line: &str) -> Option<ParsedIniVarLine> {
+    let caps = VARIABLE_RE.captures(line)?;
+    let raw_qualifiers = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+    let mut is_global = false;
+    let mut is_persisted = false;
+    let mut is_local = false;
+
+    for token in raw_qualifiers.split_whitespace() {
+        if token.eq_ignore_ascii_case("global") {
+            is_global = true;
+        } else if token.eq_ignore_ascii_case("persist") {
+            is_persisted = true;
+        } else if token.eq_ignore_ascii_case("local") {
+            is_local = true;
+        }
+    }
+
+    let mut ordered_qualifiers = Vec::new();
+    if is_global {
+        ordered_qualifiers.push("global");
+    }
+    if is_persisted {
+        ordered_qualifiers.push("persist");
+    }
+    if is_local {
+        ordered_qualifiers.push("local");
+    }
+    let qualifier = (!ordered_qualifiers.is_empty()).then(|| ordered_qualifiers.join(" "));
+
+    Some(ParsedIniVarLine {
+        qualifier,
+        is_global,
+        is_persisted,
+        is_local,
+        var_name: caps[2].trim().to_string(),
+        value: caps[3].trim().to_string(),
+    })
+}
+
+/// Maximum `.ini` bytes read when constructing an editable document or scanning a folder.
+pub(crate) const MAX_INI_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Parses a `[SectionName]` header line, allowing trailing `;` comments and whitespace.
+pub(crate) fn parse_ini_section_name(line: &str) -> Option<&str> {
+    let trimmed = line.trim();
+    let name = trimmed.strip_prefix('[')?.split_once(']')?.0.trim();
+    (!name.is_empty()).then_some(name)
+}
 
 /// 3DMigoto keybind sections are named `[Key…]`.
 const KEY_SECTION_PREFIX: &str = "key";
@@ -85,6 +148,13 @@ pub struct IniDocument {
 }
 
 pub fn list_ini_files(mod_path: &Path) -> Result<Vec<PathBuf>, AppError> {
+    let (_, entries) = list_ini_dirs_and_files(mod_path)?;
+    Ok(entries)
+}
+
+/// Traverses a mod directory once (skipping hidden/disabled subdirs) and
+/// returns both all visited directories and all active runtime `.ini` files.
+pub fn list_ini_dirs_and_files(mod_path: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), AppError> {
     if !mod_path.exists() || !mod_path.is_dir() {
         return Err(AppError::Internal(format!(
             "Invalid mod path: {}",
@@ -92,8 +162,9 @@ pub fn list_ini_files(mod_path: &Path) -> Result<Vec<PathBuf>, AppError> {
         )));
     }
 
+    let mut dirs = vec![mod_path.to_path_buf()];
     let mut entries = Vec::new();
-    collect_ini_files(mod_path, mod_path, &mut entries)?;
+    collect_ini_dirs_and_files(mod_path, mod_path, &mut dirs, &mut entries)?;
 
     entries.sort_by_cached_key(|path| {
         path.strip_prefix(mod_path)
@@ -103,12 +174,13 @@ pub fn list_ini_files(mod_path: &Path) -> Result<Vec<PathBuf>, AppError> {
             .to_ascii_lowercase()
     });
 
-    Ok(entries)
+    Ok((dirs, entries))
 }
 
-fn collect_ini_files(
+fn collect_ini_dirs_and_files(
     root: &Path,
     directory: &Path,
+    dirs: &mut Vec<PathBuf>,
     output: &mut Vec<PathBuf>,
 ) -> Result<(), AppError> {
     for entry in fs::read_dir(directory)? {
@@ -124,12 +196,14 @@ fn collect_ini_files(
 
         if file_type.is_dir() {
             let name = entry.file_name();
-            if crate::modules::workspace::domain::normalizer::is_disabled_folder(
-                &name.to_string_lossy(),
-            ) {
+            let name_str = name.to_string_lossy();
+            if name_str.starts_with('.')
+                || crate::modules::workspace::api::domain::normalizer::is_disabled_folder(&name_str)
+            {
                 continue;
             }
-            collect_ini_files(root, &path, output)?;
+            dirs.push(path.clone());
+            collect_ini_dirs_and_files(root, &path, dirs, output)?;
             continue;
         }
 
@@ -141,11 +215,19 @@ fn collect_ini_files(
             .extension()
             .and_then(|extension| extension.to_str())
             .is_some_and(|extension| extension.eq_ignore_ascii_case("ini"));
-        let is_desktop_ini = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case("desktop.ini"));
-        if is_ini && !is_desktop_ini && path.starts_with(root) {
+        let file_name = path.file_name().and_then(|name| name.to_str());
+        let is_hidden_or_helper = file_name.is_some_and(|name| {
+            name.starts_with('.') || name.eq_ignore_ascii_case(LIVE_STATE_HELPER_INI)
+        });
+        let is_desktop_ini = file_name.is_some_and(|name| name.eq_ignore_ascii_case("desktop.ini"));
+        let is_disabled_file = file_name
+            .is_some_and(crate::modules::workspace::api::domain::normalizer::is_disabled_folder);
+        if is_ini
+            && !is_hidden_or_helper
+            && !is_desktop_ini
+            && !is_disabled_file
+            && path.starts_with(root)
+        {
             output.push(path);
         }
     }
@@ -195,11 +277,11 @@ fn parse_structured(raw_lines: &[String]) -> Option<(Vec<IniVariable>, Vec<KeyBi
             }
         }
 
-        if let Some(caps) = VARIABLE_RE.captures(line) {
+        if let Some(parsed) = parse_ini_var_line(line) {
             variables.push(IniVariable {
-                qualifier: caps.get(1).map(|value| value.as_str().to_ascii_lowercase()),
-                name: caps[2].trim().to_string(),
-                value: caps[3].trim().to_string(),
+                qualifier: parsed.qualifier,
+                name: parsed.var_name,
+                value: parsed.value,
                 line_idx: idx,
             });
             continue;
@@ -210,7 +292,10 @@ fn parse_structured(raw_lines: &[String]) -> Option<(Vec<IniVariable>, Vec<KeyBi
         };
 
         if let Some(caps) = KEY_SECTION_PROPERTY_RE.captures(line) {
-            let value = caps[2].trim().to_string();
+            let value = super::syntax::strip_3dmigoto_comment(&caps[2]).to_string();
+            if value.is_empty() {
+                continue;
+            }
             if caps[1].eq_ignore_ascii_case("type") {
                 section_binding_type = Some(value.clone());
                 for binding in &mut key_bindings[section_binding_start..] {
@@ -253,7 +338,10 @@ fn parse_structured(raw_lines: &[String]) -> Option<(Vec<IniVariable>, Vec<KeyBi
             });
         let entry = &mut key_bindings[entry_index];
 
-        let value = caps[2].trim().to_string();
+        let value = strip_inline_comment_preserving_semicolon_key(&caps[2]).to_string();
+        if value.is_empty() {
+            continue;
+        }
         if is_key {
             entry.key = Some(value);
             entry.key_line_idx = Some(idx);
@@ -270,7 +358,12 @@ fn parse_structured(raw_lines: &[String]) -> Option<(Vec<IniVariable>, Vec<KeyBi
 pub const MAX_PARSEABLE_INI_BYTES: u64 = MAX_INI_BYTES;
 
 pub fn read_ini_document(file_path: &Path) -> Result<IniDocument, AppError> {
-    let meta = fs::metadata(file_path)?;
+    let meta = fs::symlink_metadata(file_path)?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(AppError::Validation(
+            "INI target must be a regular non-linked file".to_string(),
+        ));
+    }
     if meta.len() > MAX_INI_BYTES {
         return Err(AppError::Validation(
             "INI file is too large to edit safely (>2MB). Please use an external editor."
@@ -280,6 +373,21 @@ pub fn read_ini_document(file_path: &Path) -> Result<IniDocument, AppError> {
 
     let bytes = fs::read(file_path)?;
     Ok(parse_ini_document(file_path, &bytes))
+}
+
+/// Parses key bindings directly from raw lines (used for read-only views even
+/// when a non-UTF8 comment triggers `IniReadMode::RawFallback` for safe writes).
+pub fn parse_key_bindings_from_lines(raw_lines: &[String]) -> Vec<KeyBinding> {
+    parse_structured(raw_lines)
+        .map(|(_, key_bindings)| key_bindings)
+        .unwrap_or_default()
+}
+
+/// Parses key bindings directly from already-decoded INI text so callers
+/// like KeyViewer harvest avoid double decoding and redundant source hashing.
+pub fn parse_key_bindings_from_decoded(text: &str, _clean: bool) -> Vec<KeyBinding> {
+    let (raw_lines, _) = split_lines_preserving_terminators(text);
+    parse_key_bindings_from_lines(&raw_lines)
 }
 
 /// Parses bytes already in hand.

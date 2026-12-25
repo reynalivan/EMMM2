@@ -1,3 +1,5 @@
+'use no memo';
+
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { cn } from '@/shared/lib/utils';

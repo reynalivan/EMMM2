@@ -1,9 +1,14 @@
-import { AlertTriangle, CheckCircle2, Loader2, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Eye, EyeOff, Loader2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatAppError } from '../../../shared/lib/appError';
 import { commands, type FolderNameConflictCandidate } from '../../../shared/api/tauri/bindings';
 import { notifyCommittedMutationSyncWarning } from '../../../shared/lib/committedMutationWarning';
+import {
+  DIAGNOSTICS_IGNORED_EVENT,
+  readIgnoredCategories,
+  toggleIgnoredCategory,
+} from '@/shared/lib/diagnosticsIgnore';
 import { useAppStore } from '@/app/store';
 import { toast } from '@/shared/ui/toast';
 import { closeWorkspaceDialog } from '@/features/workspace-runtime';
@@ -28,8 +33,25 @@ import {
 
 const EMPTY_GROUPS: never[] = [];
 export default function FolderConflictManager() {
-  const { t } = useTranslation('folder_grid');
+  const { t } = useTranslation(['folder_grid', 'settings']);
   const activeGameId = useAppStore((state) => state.activeGameId);
+  const [categoryIgnored, setCategoryIgnored] = useState(() =>
+    readIgnoredCategories(activeGameId).has('folder_conflicts'),
+  );
+  useEffect(() => {
+    setCategoryIgnored(readIgnoredCategories(activeGameId).has('folder_conflicts'));
+  }, [activeGameId]);
+  useEffect(() => {
+    if (!activeGameId || typeof window === 'undefined') return;
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ gameId?: string }>).detail;
+      if (!detail?.gameId || detail.gameId === activeGameId) {
+        setCategoryIgnored(readIgnoredCategories(activeGameId).has('folder_conflicts'));
+      }
+    };
+    window.addEventListener(DIAGNOSTICS_IGNORED_EVENT, onChanged);
+    return () => window.removeEventListener(DIAGNOSTICS_IGNORED_EVENT, onChanged);
+  }, [activeGameId]);
   const dialogState = useWorkspaceRuntimeSelector((state) => state.dialogState);
   const requestedGroupId = dialogState.kind === 'folderConflicts' ? dialogState.groupId : undefined;
   const conflictsByGame = useAppStore((state) => state.folderConflictsByGame);
@@ -79,6 +101,18 @@ export default function FolderConflictManager() {
     error: detailsError,
     retry: retryDetails,
   } = useFolderConflictDetails(activeGameId, selected, isDialogOpen);
+  const duplicateFingerprints = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const detail of Object.values(details)) {
+      if (!detail.content_fingerprint) continue;
+      counts.set(detail.content_fingerprint, (counts.get(detail.content_fingerprint) ?? 0) + 1);
+    }
+    const matching = new Set<string>();
+    for (const [fingerprint, count] of counts) {
+      if (count >= 2) matching.add(fingerprint);
+    }
+    return matching;
+  }, [details]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -404,14 +438,11 @@ export default function FolderConflictManager() {
             {!resolvedExternally && !loadingDetails && !detailsError && selected && (
               <div className="flex min-h-0 flex-1 flex-col">
                 <div className="mb-4">
-                  <h3 className="mb-1 font-semibold text-base-content">
+                  <h3 className="mb-0.5 font-semibold text-base-content">
                     {t('conflict_manager.this_conflict')}
                   </h3>
-                  <p className="text-sm font-medium text-base-content/80">
+                  <p className="text-xs text-base-content/65">
                     {t('conflict_manager.keep_name_instruction')}
-                  </p>
-                  <p className="text-xs text-base-content/50">
-                    {t('conflict_manager.remaining_instruction')}
                   </p>
                 </div>
 
@@ -421,6 +452,10 @@ export default function FolderConflictManager() {
                       key={candidate.path}
                       candidate={candidate}
                       detail={details[candidate.path]}
+                      isContentDuplicate={Boolean(
+                        details[candidate.path]?.content_fingerprint &&
+                        duplicateFingerprints.has(details[candidate.path]!.content_fingerprint!),
+                      )}
                       isKeep={candidate.path === keepPath}
                       action={actions[candidate.path] ?? 'rename'}
                       value={drafts[candidate.path] ?? candidate.base_name}
@@ -465,14 +500,38 @@ export default function FolderConflictManager() {
 
                 {!isComplete && (
                   <div className="mt-auto flex flex-col gap-3 border-t border-base-content/10 pt-4 sm:flex-row sm:items-center sm:justify-between">
-                    <p className="text-xs text-base-content/50">
-                      {t('conflict_manager.action_summary', {
-                        renameCount: renameCandidates.length,
-                        trashCount: trashCandidates.length,
-                      })}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-3">
+                      {activeGameId && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs gap-1 text-base-content/65"
+                          onClick={() => {
+                            const next = toggleIgnoredCategory(activeGameId, 'folder_conflicts');
+                            setCategoryIgnored(next);
+                          }}
+                        >
+                          {categoryIgnored ? (
+                            <>
+                              <Eye size={12} aria-hidden="true" />
+                              {t('settings:diagnostics.actions.unignore')}
+                            </>
+                          ) : (
+                            <>
+                              <EyeOff size={12} aria-hidden="true" />
+                              {t('settings:diagnostics.actions.ignore')}
+                            </>
+                          )}
+                        </button>
+                      )}
+                      <p className="text-xs text-base-content/50">
+                        {t('conflict_manager.action_summary', {
+                          renameCount: renameCandidates.length,
+                          trashCount: trashCandidates.length,
+                        })}
+                      </p>
+                    </div>
                     <button
-                      className="btn btn-warning btn-sm shrink-0"
+                      className="btn btn-primary btn-sm shrink-0"
                       disabled={submitting || !selected || actionCount === 0 || hasValidationErrors}
                       onClick={applySelectedActions}
                     >

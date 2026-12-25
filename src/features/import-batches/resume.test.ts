@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ImportBatch } from '../../shared/api/tauri/bindings.gen';
-import { needsSourceAnalysis, selectLatestResumableBatch } from './resume';
+import { needsSourceAnalysis } from './resume';
 
 function batch(
   id: string,
@@ -62,15 +62,6 @@ function batch(
 }
 
 describe('persisted import batch recovery', () => {
-  it('selects the latest non-terminal batch for the active game', () => {
-    expect(
-      selectLatestResumableBatch(
-        [batch('done', 'done', 'done'), batch('partial', 'partial', 'partial')],
-        'gimi',
-      )?.id,
-    ).toBe('partial');
-  });
-
   it('re-analyzes interrupted source staging but not committed recovery', () => {
     expect(needsSourceAnalysis(batch('staging', 'partial', 'failed'))).toBe(true);
     expect(needsSourceAnalysis(batch('commit', 'partial', 'partial'))).toBe(false);

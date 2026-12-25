@@ -9,6 +9,9 @@
     "clear_all": "Clear",
     "filter_category": "Category: {{category}}",
     "filter_status": "Status: {{status}}",
+    "filter_has_updates": "Has Updates",
+    "filter_no_previews": "No Previews",
+    "backfill_previews_link": "Backfill",
     "filter_meta": "{{label}}: {{value}}",
     "click_to_clear": "click to clear",
     "click_to_remove": "click to remove"
@@ -19,6 +22,8 @@
     "status_all": "All",
     "status_active": "Enabled",
     "status_disabled": "Disabled",
+    "has_updates": "Has Updates",
+    "no_previews": "No Previews",
     "all_types": "All Types",
     "clear_filter": "Clear {{label}}",
     "clear_meta": "Clear",
@@ -48,11 +53,14 @@
     "resolve": "Resolve",
     "disabled_overlay": "Disabled",
     "conflict_tooltip": "Naming conflict: both enabled and disabled versions exist",
+    "hash_conflict_tooltip": "Active conflict: shares shader/resource hashes with another enabled mod",
     "matched_alias": "Alias: {{alias}}",
     "badge_existing": "Existing",
     "badge_edited": "Edited",
     "status_unmatched": "Unmatched",
-    "empty_folder": "Empty folder"
+    "empty_folder": "Empty folder",
+    "updates_available_one": "{{count}} mod update available",
+    "updates_available_other": "{{count}} mod updates available"
   },
   "context": {
     "edit_meta": "Edit Metadata",
@@ -61,29 +69,14 @@
     "pin_top": "Pin to Top",
     "enable": "Enable",
     "disable": "Disable",
+    "disable_all_mods": "Disable All Mods in Folder",
+    "single_select_on": "Single-Select: On",
+    "single_select_off": "Single-Select: Off",
+    "run_tool": "Run Tool",
+    "run_tool_started": "Started {{name}}",
     "move_category": "Move Category...",
     "sync_db": "Sync with DB",
     "syncing": "Syncing...",
-    "sync": {
-      "title": "Sync with Database",
-      "subtitle": "Match your files with identified game data",
-      "search_placeholder": "Search characters, weapons...",
-      "reset_match": "Reset to original match",
-      "edit_manually": "Edit Manually",
-      "apply_match": "Apply Match",
-      "apply_edited": "Apply Edited",
-      "comparison_header": "Field Comparison (click new value to edit)",
-      "no_match_found": "No match found for {{name}} in the database.",
-      "no_match_hint": "You can edit metadata manually instead.",
-      "matching_name": "Matching {{name}}...",
-      "toast": {
-        "complete": "Sync complete: {{moved}} organized, {{skipped}} skipped, {{duplicates}} duplicate",
-        "collisions": "{{count}} folder already exists at the destination",
-        "details": "Details",
-        "destination_exists": "Destination exists: {{dest}}. Please rename the folder or skip it.",
-        "commit_failed": "Commit failed: {{error}}"
-      }
-    },
     "delete_object": "Delete Object",
     "open_explorer": "Open in Explorer",
     "favorite": "Favorite",
@@ -131,7 +124,7 @@
       "name_too_long": "Name must have at most 255 characters.",
       "object_type_required": "Select an object type."
     },
-    "metadata": "Metadata",
+    "metadata": "Details",
     "thumbnail": {
       "label": "Thumbnail",
       "alt": "Selected thumbnail",
@@ -140,13 +133,15 @@
       "remove": "Remove",
       "url_placeholder": "Image URL",
       "use_url": "Add",
+      "invalid_url": "Enter a valid HTTPS image URL.",
       "no_clipboard_image": "No image found in the clipboard.",
       "file_error": "Could not select image: {{error}}",
       "paste_error": "Could not paste image: {{error}}"
     },
     "success_message": "Created \"{{name}}\" successfully.",
     "error_message": "Failed to create object: {{error}}",
-    "submit": "Create Object"
+    "submit": "Create Object",
+    "error_generic": "Failed to create object."
   },
   "edit_modal": {
     "title": "Edit Object",
@@ -192,6 +187,10 @@
       "delete_title": "Delete thumbnail",
       "selected": "Selected thumbnail",
       "will_delete": "This thumbnail will be removed when you save."
+    },
+    "error_message": "Failed to update object: {{error}}",
+    "validation": {
+      "path_invalid": "Invalid folder path."
     }
   },
   "bulk_tags": {
@@ -202,17 +201,6 @@
     "add_submit": "Add Tags",
     "remove_description": "Select which tags to remove from the selected objects.",
     "empty": "No tags available to remove."
-  },
-  "drop_confirm": {
-    "validating": "Validating folder target...",
-    "validating_description": "Checking the best object match for {{folderName}}.",
-    "skip_validation": "Skip validation",
-    "title": "Move Folder?",
-    "description": "Move this folder to {{targetName}}?",
-    "match_score": "Match score: {{score}}%",
-    "suggested_target": "Suggested target",
-    "move_anyway": "Move Anyway",
-    "move_to": "Move to {{targetName}}"
   },
   "auto_setup_modal": {
     "toast_partial": "Added {{successCount}} folder(s). {{failedCount}} failed.",
@@ -228,10 +216,6 @@
     "no_thumbnail": "No thumbnail",
     "add_selected": "Add Selected"
   },
-  "folder_tooltip": {
-    "preview_alt": "Folder preview",
-    "contents": "Contents"
-  },
   "delete_dialog": {
     "title_folder": "Delete Folder?",
     "message_folder": "\"{{name}}\" contains {{count}} item{{suffix}}. This will move everything to trash.",
@@ -240,16 +224,8 @@
     "message_object": "Delete \"{{name}}\"? The folder and its contents will be moved to trash.",
     "title_mods": "Move Mods to Trash?",
     "message_mods": "\"{{name}}\" still contains {{count}} installed mod{{suffix}}. Deleting this object will also delete all of its mods permanently.",
-    "confirm_mods": "Delete {{count}} Mod{{suffix}}"
-  },
-  "auto_organize": {
-    "toast_none": "No mod folders found in the selected objects.",
-    "toast_success": "Auto-organized {{count}} mod(s).",
-    "toast_failed": "Failed to organize {{count}} mod(s).",
-    "toast_error": "Auto-organize failed: {{error}}",
-    "dialog_title": "Auto-Organize Mismatches?",
-    "dialog_message": "Are you sure you want to let the system auto-organize {{count}} folder(s)? This will move them to their best matched Object.",
-    "confirm": "Auto-Organize"
+    "confirm_mods": "Delete {{count}} Mod{{suffix}}",
+    "success_bulk": "Deleted {{name}}"
   },
   "classify_match": {
     "toast_none": "Select at least one object to classify and match."
@@ -268,6 +244,9 @@
     "enabled_other": "Enabled {{count}} objects",
     "disabled_one": "Disabled {{count}} object",
     "disabled_other": "Disabled {{count}} objects",
+    "disabled_mods_one": "Disabled {{count}} mod in folder",
+    "disabled_mods_other": "Disabled {{count}} mods in folder",
+    "no_enabled_mods": "No enabled mods to disable in this folder",
     "mark_safe": "Marked {{count}} objects as Safe",
     "mark_unsafe": "Marked {{count}} objects as Unsafe",
     "tags_added": "Added {{count}} tag(s) to {{items}}",

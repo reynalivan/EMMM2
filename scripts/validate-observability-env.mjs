@@ -54,7 +54,10 @@ export function validateUrl(name, expectedPath, env = process.env) {
 
 export function validateObservabilityEnv(env = process.env) {
   if (env.EMMM_REQUIRE_GRAFANA_OBSERVABILITY !== 'true') {
-    return { required: false, message: 'Grafana observability is optional; configuration validation skipped.' };
+    return {
+      required: false,
+      message: 'Grafana observability is optional; configuration validation skipped.',
+    };
   }
 
   const missing = requiredWhenEnabled.filter((name) => !(env[name] ?? '').trim());

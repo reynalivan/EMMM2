@@ -126,6 +126,80 @@ pub struct DupScanSignal {
     pub score: u8,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DupMemberContext {
+    pub folder_key: String,
+    pub mod_id: Option<String>,
+    pub collection_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum DupFileDiffStatus {
+    Identical,
+    Modified,
+    Unique,
+    MovedOrRenamed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DupInspectedMember {
+    pub folder_path: String,
+    pub display_name: String,
+    pub is_enabled: bool,
+    pub collection_names: Vec<String>,
+    #[specta(type = f64)]
+    pub total_size_bytes: u64,
+    #[specta(type = f64)]
+    pub file_count: u64,
+    #[specta(type = Option<f64>)]
+    pub modified_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DupInspectedFileDiff {
+    pub rel_path: String,
+    pub status: DupFileDiffStatus,
+    /// Ordered to match `DupGroupInspection.members`. `None` when absent in that member.
+    #[specta(type = Vec<Option<f64>>)]
+    pub member_sizes: Vec<Option<u64>>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DupGroupInspection {
+    pub group_id: String,
+    pub confidence_score: u8,
+    pub can_hardlink: bool,
+    pub hardlink_block_reason: Option<String>,
+    #[specta(type = f64)]
+    pub shared_exact_bytes: u64,
+    pub members: Vec<DupInspectedMember>,
+    pub files: Vec<DupInspectedFileDiff>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DupInternalAssetGroup {
+    pub group_id: String,
+    pub mod_id: Option<String>,
+    pub mod_display_name: String,
+    pub mod_folder_path: String,
+    pub is_safe: bool,
+    #[specta(type = f64)]
+    pub file_size_bytes: u64,
+    #[specta(type = f64)]
+    pub wasted_bytes: u64,
+    pub keeper_path: String,
+    pub duplicate_paths: Vec<String>,
+    pub can_hardlink: bool,
+    pub hardlink_block_reason: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::DupScanEvent;

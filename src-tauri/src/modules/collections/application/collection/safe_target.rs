@@ -30,7 +30,7 @@ pub(crate) async fn constrain_runtime_snapshot_safety(
         .map(|root| root.root_key.clone())
         .collect::<Vec<_>>();
     let mut conn = pool.acquire().await?;
-    let rows = crate::modules::library::adapters::sqlite::mods::get_rows_for_reconcile_scope(
+    let rows = crate::modules::library::api::sqlite::mods::get_rows_for_reconcile_scope(
         &mut conn,
         game_id,
         &keys,

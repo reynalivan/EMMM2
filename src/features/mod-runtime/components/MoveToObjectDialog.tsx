@@ -182,8 +182,8 @@ export default function MoveToObjectDialog({
       aria-describedby={`${dialogId}-description`}
       onClose={onClose}
     >
-      <div className="modal-box w-[min(94vw,72rem)] max-w-6xl overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-none">
-        <div className="border-b border-base-content/10 px-6 py-5">
+      <div className="modal-box flex max-h-[calc(100dvh-1.5rem)] w-[min(94vw,72rem)] max-w-6xl flex-col overflow-hidden border border-base-content/10 bg-base-100 p-0 shadow-none">
+        <div className="shrink-0 border-b border-base-content/10 px-6 py-4">
           <div className="flex items-start gap-3">
             <div className="mt-0.5 rounded-md bg-base-200 p-1.5 text-base-content/70">
               <MoveRight size={18} aria-hidden="true" />
@@ -232,39 +232,37 @@ export default function MoveToObjectDialog({
           onSelectTarget={setTargetSubpath}
         />
 
-        <div className="border-t border-base-content/10 bg-base-100 px-6 py-4">
-          <div className="flex flex-col gap-4">
-            <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-base-200/60 p-3">
+        <div className="shrink-0 border-t border-base-content/10 bg-base-100 px-6 py-3.5">
+          <div className="flex flex-col gap-3">
+            <label className="flex cursor-pointer items-center gap-2.5 text-sm">
               <input
                 type="checkbox"
-                className="checkbox checkbox-sm mt-0.5"
+                className="checkbox checkbox-sm"
                 aria-label={t('folder_grid:move.disable_after_move')}
                 checked={disableAfterMove}
                 onChange={(event) => setDisableAfterMove(event.target.checked)}
               />
-              <span className="text-sm">
-                <span className="block font-medium">
-                  {t('folder_grid:move.disable_after_move')}
-                </span>
-                <span className="mt-1 block text-xs text-base-content/55">
-                  {t('folder_grid:move.disable_after_move_hint')}
-                </span>
+              <span className="font-medium">{t('folder_grid:move.disable_after_move')}</span>
+              <span className="hidden text-xs text-base-content/55 sm:inline">
+                · {t('folder_grid:move.disable_after_move_hint')}
               </span>
             </label>
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0 text-xs text-base-content/60">
-                <span className="block font-medium text-base-content/80">
-                  {t('folder_grid:move.destination_label')}
-                </span>
-                <span className="block truncate" title={selectedLocation}>
-                  {selectedObjectId
-                    ? t('folder_grid:move.destination_summary', {
+                {selectedObjectId && (
+                  <>
+                    <span className="block font-medium text-base-content/80">
+                      {t('folder_grid:move.destination_label')}
+                    </span>
+                    <span className="block truncate" title={selectedLocation}>
+                      {t('folder_grid:move.destination_summary', {
                         count: targetModPaths.length,
                         location: selectedLocation,
-                      })
-                    : t('folder_grid:move.select_object_first')}
-                </span>
+                      })}
+                    </span>
+                  </>
+                )}
               </div>
 
               <div className="flex shrink-0 justify-end gap-2">
@@ -289,7 +287,7 @@ export default function MoveToObjectDialog({
           </div>
         </div>
       </div>
-      <form method="dialog" className="modal-backdrop bg-overlay-mask backdrop-blur-sm">
+      <form method="dialog" className="modal-backdrop">
         <button type="button" onClick={onClose}>
           {t('common:actions.close')}
         </button>

@@ -21,6 +21,18 @@ pub async fn browser_open_tab(
     Ok(browser_service::open_tab(app, db.inner().clone(), url, session_id).await?)
 }
 
+/// Open a strict GameBanana authentication tab (`gb-auth-*`) in the embedded browser.
+#[tauri::command]
+#[specta::specta]
+pub async fn browser_open_auth_tab(
+    url: String,
+    session_id: Option<String>,
+    app: AppHandle,
+    db: State<'_, SqlitePool>,
+) -> Result<String, AppError> {
+    Ok(browser_service::open_auth_tab(app, db.inner().clone(), url, session_id).await?)
+}
+
 /// Navigate an existing browser tab to a new URL.
 #[tauri::command]
 #[specta::specta]
@@ -68,6 +80,17 @@ pub fn browser_set_zoom(label: String, zoom: f64, app: AppHandle) -> Result<(), 
 #[specta::specta]
 pub fn browser_find_in_page(label: String, query: String, app: AppHandle) -> Result<(), AppError> {
     Ok(browser_service::find_in_page(app, &label, query)?)
+}
+
+/// Capture a freeze-frame JPEG data URL of a browser tab so overlays can render
+/// cleanly over the visible page on Windows without turning the browser blank.
+#[tauri::command]
+#[specta::specta]
+pub async fn browser_capture_tab_preview(
+    label: String,
+    app: AppHandle,
+) -> Result<Option<String>, AppError> {
+    Ok(browser_service::capture_tab_preview(app, &label).await?)
 }
 
 /// Return the persisted Discover ad-block setting (enabled by default).
@@ -370,4 +393,73 @@ pub async fn browser_open_download_location(
 #[specta::specta]
 pub async fn browser_clear_old_downloads(db: State<'_, SqlitePool>) -> Result<u64, AppError> {
     Ok(download_service::clear_old_downloads(db.inner()).await?)
+}
+
+/// Read the opt-in download cache limit in GiB (`0` = unlimited).
+#[tauri::command]
+#[specta::specta]
+pub async fn browser_get_max_cache_size_gb(db: State<'_, SqlitePool>) -> Result<u32, AppError> {
+    Ok(browser_service::get_max_cache_size_gb(db.inner()).await?)
+}
+
+/// Save the opt-in download cache limit in GiB (`0` = unlimited).
+#[tauri::command]
+#[specta::specta]
+pub async fn browser_set_max_cache_size_gb(
+    max_gb: u32,
+    db: State<'_, SqlitePool>,
+) -> Result<u32, AppError> {
+    Ok(browser_service::set_max_cache_size_gb(db.inner(), max_gb).await?)
+}
+
+/// Prune oldest completed download files until total size fits under the configured GiB cap.
+#[tauri::command]
+#[specta::specta]
+pub async fn browser_prune_download_cache(
+    db: State<'_, SqlitePool>,
+) -> Result<download_service::DownloadCachePruneResult, AppError> {
+    Ok(download_service::prune_download_cache_lru(db.inner()).await?)
+}
+
+/// Return whether all managed downloads are currently globally suspended.
+#[tauri::command]
+#[specta::specta]
+pub fn browser_get_downloads_suspended() -> Result<bool, AppError> {
+    Ok(download_handler::are_downloads_suspended())
+}
+
+/// Suspend or resume all managed downloads without clearing per-item manual pauses.
+#[tauri::command]
+#[specta::specta]
+pub fn browser_set_downloads_suspended(suspended: bool) -> Result<bool, AppError> {
+    Ok(download_handler::set_downloads_suspended(suspended))
+}
+
+/// Set the managed download bandwidth limit in bytes/sec (`0` = unlimited) and persist it.
+#[tauri::command]
+#[specta::specta]
+pub fn browser_set_download_bandwidth_limit(
+    bytes_per_second: f64,
+    config: State<'_, crate::modules::settings::api::config::ConfigService>,
+) -> Result<f64, AppError> {
+    if !bytes_per_second.is_finite() || bytes_per_second < 0.0 {
+        return Err(AppError::Validation(
+            "Bandwidth limit must be a non-negative finite number".to_string(),
+        ));
+    }
+    let clamped = bytes_per_second.round().min(u64::MAX as f64) as u64;
+    config.set_download_bandwidth_limit_bps(clamped)?;
+    download_handler::set_download_bandwidth_limit_bps(clamped);
+    Ok(clamped as f64)
+}
+
+/// Reorder a queued download before `before_id` (or to the front when `None`).
+#[tauri::command]
+#[specta::specta]
+pub async fn browser_reorder_queued_download(
+    id: String,
+    before_id: Option<String>,
+    db: State<'_, SqlitePool>,
+) -> Result<(), AppError> {
+    Ok(download_handler::reorder_queued_download(db.inner(), &id, before_id.as_deref()).await?)
 }

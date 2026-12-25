@@ -4,11 +4,12 @@ import type { ActiveKeyBinding } from '@/entities/settings';
 import type { GameConfig } from '@/entities/game';
 import { DashboardActivity } from './DashboardActivity';
 
+const mockModThumbnail = vi.fn((_props: Record<string, unknown>) => null);
 vi.mock('@/entities/mod', () => ({
-  ModThumbnail: () => null,
+  ModThumbnail: (props: Record<string, unknown>) => mockModThumbnail(props),
 }));
 
-const activeGame = { id: 'game-1' } as GameConfig;
+const activeGame = { id: 'game-1', mod_path: 'E:/Mods' } as GameConfig;
 
 const keybindings: ActiveKeyBinding[] = [
   {
@@ -78,5 +79,34 @@ describe('DashboardActivity active key mappings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getAllByText('Outfit Pack').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Blade Pack').length).toBeGreaterThan(0);
+  });
+
+  it('renders Objects with most mods once and resolves object folder thumbnails', () => {
+    mockModThumbnail.mockClear();
+    render(
+      <DashboardActivity
+        activeGame={activeGame}
+        keybindings={[]}
+        keybindingsLoading={false}
+        recentMods={[]}
+        objectModCounts={[
+          {
+            object_name: 'Mona',
+            thumbnail_path: null,
+            folder_path: 'Characters/Mona',
+            count: 182,
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getAllByRole('heading', { name: 'Objects with most mods' })).toHaveLength(1);
+    expect(screen.getByRole('heading', { name: 'Recently Added' })).toBeInTheDocument();
+    expect(mockModThumbnail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        gameId: 'game-1',
+        folderPath: 'E:/Mods/Characters/Mona',
+      }),
+    );
   });
 });

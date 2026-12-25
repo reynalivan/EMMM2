@@ -1,7 +1,6 @@
 {
   "title": "Siapkan library mod",
   "subtitle": "Kelola mod untuk game 3DMigoto",
-  "get_started": "Mulai Sekarang",
   "demo": {
     "aria_label": "Contoh workspace mod",
     "pause": "Jeda demo",

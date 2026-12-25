@@ -8,8 +8,8 @@ use crate::modules::automation::application::hotkeys::manager::{
 use crate::modules::automation::application::hotkeys::{
     HotkeyAction, HotkeyConfig, KeyViewerConfig,
 };
-use crate::modules::games::domain::models::{GameType, LaunchMode};
-use crate::modules::settings::application::config::{AppSettings, ConfigService, GameConfig};
+use crate::modules::games::api::domain::models::{GameType, LaunchMode};
+use crate::modules::settings::api::config::{AppSettings, ConfigService, GameConfig};
 use crate::shared::errors::AppError;
 use std::path::PathBuf;
 use tauri_plugin_global_shortcut::Shortcut;
@@ -280,6 +280,7 @@ fn game(id: &str, mods_path: PathBuf) -> GameConfig {
         xxmi_launcher_exe: None,
         launch_args: None,
         warnings: Vec::new(),
+        pre_launch: None,
     }
 }
 
@@ -423,4 +424,120 @@ fn press_context_rejects_a_replaced_mods_root() {
     std::fs::create_dir(&root).unwrap();
 
     assert!(context.validate(&settings).is_err());
+}
+
+#[test]
+fn preset_hotkeys_enforce_per_game_collisions_and_scope_to_active_game() {
+    use crate::modules::automation::application::hotkeys::manager::HotkeyTarget;
+    use crate::modules::automation::application::hotkeys::PresetHotkeyBinding;
+
+    let mut config = HotkeyConfig {
+        preset_shortcuts: vec![
+            PresetHotkeyBinding {
+                id: "b1".into(),
+                game_id: "gimi".into(),
+                collection_id: "col-a".into(),
+                shortcut: "F6".into(),
+                enabled: true,
+            },
+            PresetHotkeyBinding {
+                id: "b2".into(),
+                game_id: "srmi".into(),
+                collection_id: "col-b".into(),
+                shortcut: "F6".into(),
+                enabled: true,
+            },
+        ],
+        ..Default::default()
+    };
+    // Different games may reuse F6.
+    assert!(validate_binding_configuration(&config).is_ok());
+
+    let manager = HotkeyManager::new();
+    let lifecycle = manager.registration_lifecycle();
+    let mut sink = FakeShortcutSink::default();
+    manager
+        .update_bindings_for_game_with_sink(&lifecycle, &mut sink, &config, Some("gimi"))
+        .unwrap();
+    assert_eq!(
+        manager.lookup_target("F6"),
+        Some(HotkeyTarget::Preset {
+            game_id: "gimi".into(),
+            collection_id: "col-a".into(),
+        })
+    );
+
+    // Collision within same game is rejected.
+    config.preset_shortcuts.push(PresetHotkeyBinding {
+        id: "b3".into(),
+        game_id: "gimi".into(),
+        collection_id: "col-c".into(),
+        shortcut: "F6".into(),
+        enabled: true,
+    });
+    assert!(validate_binding_configuration(&config).is_err());
+}
+
+#[test]
+fn ingame_overlay_shortcut_respects_enabled_flag_and_rejects_conflicts() {
+    use crate::modules::automation::application::gamepad::OverlayConfig;
+    use crate::modules::automation::application::hotkeys::manager::HotkeyTarget;
+
+    let manager = HotkeyManager::new();
+    let lifecycle = manager.registration_lifecycle();
+    let mut sink = FakeShortcutSink::default();
+
+    let disabled_overlay = OverlayConfig {
+        enabled: false,
+        shortcut: "Alt+W".into(),
+        ..Default::default()
+    };
+    manager
+        .update_bindings_for_game_with_sink_and_overlay(
+            &lifecycle,
+            &mut sink,
+            &HotkeyConfig::default(),
+            None,
+            Some(&disabled_overlay),
+        )
+        .unwrap();
+    assert_eq!(manager.lookup_target("Alt+W"), None);
+
+    let enabled_overlay = OverlayConfig {
+        enabled: true,
+        shortcut: "Alt+W".into(),
+        ..Default::default()
+    };
+    let hotkeys_off = HotkeyConfig {
+        enabled: false,
+        ..Default::default()
+    };
+    manager
+        .update_bindings_for_game_with_sink_and_overlay(
+            &lifecycle,
+            &mut sink,
+            &hotkeys_off,
+            None,
+            Some(&enabled_overlay),
+        )
+        .unwrap();
+    assert_eq!(
+        manager.lookup_target("Alt+W"),
+        Some(HotkeyTarget::IngameOverlay)
+    );
+
+    let conflicting_overlay = OverlayConfig {
+        enabled: true,
+        shortcut: HotkeyConfig::default().toggle_overlay,
+        ..Default::default()
+    };
+    assert!(manager
+        .update_bindings_for_game_with_sink_and_overlay(
+            &lifecycle,
+            &mut sink,
+            &HotkeyConfig::default(),
+            None,
+            Some(&conflicting_overlay),
+        )
+        .is_err());
 }

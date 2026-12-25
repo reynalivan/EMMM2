@@ -14,6 +14,7 @@ const mockSetAutoClose = vi.fn();
 const mockUpdateThemeMutate = vi.fn();
 const mockUpdateLanguageMutate = vi.fn();
 const mockSetTelemetryEnabledMutate = vi.fn();
+const mockSetDisplayComfortMutate = vi.fn();
 const mockCheckForUpdate = vi.fn();
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -86,6 +87,10 @@ vi.mock('@/entities/settings', () => ({
     },
     setTelemetryEnabled: {
       mutate: mockSetTelemetryEnabledMutate,
+      isPending: false,
+    },
+    setDisplayComfort: {
+      mutate: mockSetDisplayComfortMutate,
       isPending: false,
     },
   }),
@@ -217,9 +222,7 @@ describe('GeneralTab (TC-04)', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /Privacy Policy/i }));
     });
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      'EMMM does not read or transmit website passwords',
-    );
+    expect(screen.getByRole('dialog')).toHaveTextContent('1. Local data and no account');
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
@@ -227,19 +230,50 @@ describe('GeneralTab (TC-04)', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /Terms of Use/i }));
     });
-    expect(screen.getByRole('dialog')).toHaveTextContent('independent third-party utility');
-  });
+    expect(screen.getByRole('dialog')).toHaveTextContent('1. Independent free software');
 
-  it('opens the Ko-fi support page from General settings', async () => {
-    await renderGeneralTab();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Open-Source Credits/i }));
+    });
+    const creditsDialog = screen.getByRole('dialog');
+    expect(creditsDialog).toHaveTextContent('tree-sitter-migoto');
+    expect(creditsDialog).toHaveTextContent('LeoTools');
+    expect(creditsDialog).toHaveTextContent('GI-Model-Importer');
+    expect(creditsDialog).toHaveTextContent('AnimeStudio');
+    expect(creditsDialog).toHaveTextContent('XXMI-Menu-Maker');
+    expect(creditsDialog).toHaveTextContent('QuickImportXXMI');
+    expect(creditsDialog).toHaveTextContent('3dmigoto-merger');
+    expect(creditsDialog).toHaveTextContent('Blender-StellarToon');
+    expect(creditsDialog).toHaveTextContent('blender-3dmigoto-importer');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Buy me a coffee' }));
-
+    vi.mocked(invoke).mockResolvedValueOnce(undefined);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /lupomikti\/tree-sitter-migoto/i }));
+    });
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith('browser_open_externally', {
-        url: 'https://ko-fi.com/reynalivan',
+        url: 'https://github.com/lupomikti/tree-sitter-migoto',
       }),
     );
+  });
+
+  it('imports a theme via the theme dropdown and keeps download template link inline', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({ id: 'imported-theme', label: 'Imported' });
+    await renderGeneralTab();
+
+    expect(screen.getByRole('button', { name: 'Download template' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Import theme' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Dark (Onyx)' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Buy me a coffee' })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Theme' }), {
+      target: { value: '__import_theme__' },
+    });
+
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('import_custom_theme'));
   });
 
   it('keeps application updates within System', async () => {

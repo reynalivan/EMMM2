@@ -6,7 +6,11 @@
     "title": "请先选择游戏",
     "description": "每个游戏都需要单独配置模组收件箱。"
   },
-  "tabs": { "ready": "待处理", "processed": "已处理" },
+  "tabs": {
+    "label": "收件箱状态",
+    "ready": "待处理",
+    "processed": "已处理"
+  },
   "actions": {
     "settings": "收件箱设置",
     "open_inbox": "打开收件箱",
@@ -18,7 +22,7 @@
     "cancel": "取消"
   },
   "missing": {
-    "title": "模组收件箱文件夹尚不存在。",
+    "title": "模组收件箱文件夹尚未创建",
     "description": "创建默认文件夹，或在设置中选择其他位置。"
   },
   "ready": {
@@ -27,6 +31,7 @@
     "review_selected": "检查所选项目（{{count}}）",
     "preparing_review": "正在准备检查…",
     "resume_review": "继续检查",
+    "in_review": "审核中",
     "size_unknown": "大小不可用",
     "empty_title": "收件箱为空",
     "empty_description": "添加到此处的文件夹和压缩包会自动显示。"

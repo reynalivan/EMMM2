@@ -18,6 +18,7 @@ const QUIET_CHIP_ACTIVE = {
   neutral:
     'border-base-content/20 text-base-content hover:border-base-content/30 hover:bg-base-300',
   primary: 'border-primary/25 text-primary hover:border-primary/35 hover:bg-base-300',
+  info: 'border-info/30 text-info hover:border-info/40 hover:bg-base-300',
   success: 'border-success/25 text-success hover:border-success/35 hover:bg-base-300',
   warning: 'border-warning/25 text-warning hover:border-warning/35 hover:bg-base-300',
 } as const;
@@ -31,6 +32,12 @@ interface FilterPanelProps {
   /** Status filter */
   statusFilter: 'all' | 'enabled' | 'disabled';
   onStatusFilterChange: (val: 'all' | 'enabled' | 'disabled') => void;
+  hasUpdatesOnly?: boolean;
+  onHasUpdatesOnlyChange?: (val: boolean) => void;
+  noPreviewsOnly?: boolean;
+  onNoPreviewsOnlyChange?: (val: boolean) => void;
+  noPreviewsCount?: number;
+  displayedCount?: number;
   /** Category filter (merged from CategorySelector) */
   categories?: CategoryDef[];
   selectedCategory: string | null;
@@ -47,6 +54,12 @@ export default function FilterPanel({
   onClearAll,
   statusFilter,
   onStatusFilterChange,
+  hasUpdatesOnly = false,
+  onHasUpdatesOnlyChange,
+  noPreviewsOnly = false,
+  onNoPreviewsOnlyChange,
+  noPreviewsCount,
+  displayedCount,
   categories = [],
   selectedCategory,
   onSelectCategory,
@@ -88,21 +101,28 @@ export default function FilterPanel({
   return (
     <div ref={panelRef} className="px-3 py-2 border-b border-base-300/20 space-y-3">
       {/* Section 1: Sort */}
-      <div className="flex items-center gap-2">
-        <span className="text-xs font-medium text-base-content/55">{t('filter.sort_label')}</span>
-        <div className="flex items-center gap-1">
-          {SORT_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              className={`${QUIET_CHIP_BASE} rounded-md ${
-                sortBy === opt.value ? QUIET_CHIP_ACTIVE.primary : QUIET_CHIP_IDLE
-              }`}
-              onClick={() => onSortChange(opt.value)}
-            >
-              {opt.label}
-            </button>
-          ))}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-medium text-base-content/55">{t('filter.sort_label')}</span>
+          <div className="flex items-center gap-1">
+            {SORT_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                className={`${QUIET_CHIP_BASE} rounded-md ${
+                  sortBy === opt.value ? QUIET_CHIP_ACTIVE.primary : QUIET_CHIP_IDLE
+                }`}
+                onClick={() => onSortChange(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
+        {displayedCount !== undefined && (
+          <span className="badge badge-xs badge-ghost font-mono tabular-nums text-base-content/60">
+            {displayedCount}
+          </span>
+        )}
       </div>
 
       {/* Section 2: Filter */}
@@ -113,7 +133,7 @@ export default function FilterPanel({
           </span>
 
           {/* Status chips */}
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             {(['all', 'enabled', 'disabled'] as const).map((status) => (
               <button
                 key={status}
@@ -135,6 +155,33 @@ export default function FilterPanel({
                     : t('filter.status_disabled')}
               </button>
             ))}
+            {onHasUpdatesOnlyChange && (
+              <button
+                type="button"
+                className={`${QUIET_CHIP_BASE} rounded-full ${
+                  hasUpdatesOnly ? QUIET_CHIP_ACTIVE.info : QUIET_CHIP_IDLE
+                }`}
+                aria-pressed={hasUpdatesOnly}
+                onClick={() => onHasUpdatesOnlyChange(!hasUpdatesOnly)}
+              >
+                {t('filter.has_updates')}
+              </button>
+            )}
+            {onNoPreviewsOnlyChange && (
+              <button
+                type="button"
+                className={`${QUIET_CHIP_BASE} rounded-full gap-1 ${
+                  noPreviewsOnly ? QUIET_CHIP_ACTIVE.warning : QUIET_CHIP_IDLE
+                }`}
+                aria-pressed={noPreviewsOnly}
+                onClick={() => onNoPreviewsOnlyChange(!noPreviewsOnly)}
+              >
+                <span>{t('filter.no_previews')}</span>
+                {noPreviewsCount !== undefined && (
+                  <span className="font-mono tabular-nums opacity-75">{noPreviewsCount}</span>
+                )}
+              </button>
+            )}
           </div>
         </div>
 

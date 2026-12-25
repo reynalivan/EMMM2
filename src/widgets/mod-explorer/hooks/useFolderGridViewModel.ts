@@ -1,11 +1,13 @@
 import { useMemo } from 'react';
-import { useActiveConflicts } from '@/features/mod-runtime';
+import { useActiveConflicts, useIgnoredActiveModConflictGroupKeys } from '@/features/mod-runtime';
+import { buildConflictModSetKey } from '@/features/conflict-report';
 import { useAppStore } from '@/app/store';
 import type { WorkspaceExplorerNode } from '@/entities/workspace';
 import type { FolderNameConflictGroup } from '@/shared/api/tauri/bindings';
 import { normalizeWorkspacePath } from '@/features/workspace-runtime';
 
 const EMPTY_FOLDER_CONFLICTS: FolderNameConflictGroup[] = [];
+const EMPTY_IGNORED_KEYS: string[] = [];
 
 interface UseFolderGridViewModelInput {
   sortedFolders: WorkspaceExplorerNode[];
@@ -18,7 +20,13 @@ export function useFolderGridViewModel({
   sourceUnavailableMessage,
   recoveryStatus,
 }: UseFolderGridViewModelInput) {
-  const { data: conflicts = [] } = useActiveConflicts();
+  const activeConflictsQuery = useActiveConflicts();
+  const conflicts = useMemo(() => activeConflictsQuery.data ?? [], [activeConflictsQuery.data]);
+  const ignoredGroupsQuery = useIgnoredActiveModConflictGroupKeys();
+  const ignoredGroupKeys = useMemo(
+    () => new Set(ignoredGroupsQuery.data ?? EMPTY_IGNORED_KEYS),
+    [ignoredGroupsQuery.data],
+  );
   const activePane = useAppStore((state) => state.activePane);
   const activeGameId = useAppStore((state) => state.activeGameId);
   const diskSourceUnavailableMessage = useAppStore((state) =>
@@ -45,6 +53,9 @@ export function useFolderGridViewModel({
       if (conflict.mod_paths.length <= 1) {
         continue;
       }
+      if (ignoredGroupKeys.has(buildConflictModSetKey(conflict.mod_paths))) {
+        continue;
+      }
       for (const path of conflict.mod_paths) {
         paths.add(normalizeWorkspacePath(path));
       }
@@ -55,7 +66,7 @@ export function useFolderGridViewModel({
       }
     }
     return paths;
-  }, [conflicts, folderNameConflicts]);
+  }, [conflicts, folderNameConflicts, ignoredGroupKeys]);
   const folderConflictScopes = useMemo(
     () =>
       folderNameConflicts.flatMap((group) => group.candidates.map((candidate) => candidate.path)),
@@ -82,6 +93,18 @@ export function useFolderGridViewModel({
     hasBlockingDiskReport;
 
   return {
+    activeGameId,
+    activeConflicts: conflicts,
+    refetchConflicts: async () => {
+      if (!activeConflictsQuery.refetch) return conflicts;
+      const result = await activeConflictsQuery.refetch();
+      if (result.error) throw result.error;
+      return result.data ?? [];
+    },
+    ignoredGroupKeys,
+    isIgnoredGroupsLoading: Boolean(ignoredGroupsQuery.isLoading),
+    ignoredGroupsError: ignoredGroupsQuery.error,
+    onRetryIgnoredGroups: () => void ignoredGroupsQuery.refetch?.(),
     visibleFolders: sortedFolders,
     conflictPathSet,
     folderConflictScopes,

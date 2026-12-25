@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DiskReconcileResult } from '../../../shared/api/tauri/bindings';
 import { toast } from '@/shared/ui/toast';
-import { maybeShowExternalChangeToast } from './reconcileToast';
+import { maybeShowExternalChangeToast, resetExternalChangeToastState } from './reconcileToast';
 
 vi.mock('@/shared/ui/toast', () => ({
-  toast: { info: vi.fn() },
+  toast: { info: vi.fn(), upsert: vi.fn() },
 }));
 
 function manualResult(): DiskReconcileResult {
@@ -44,11 +44,38 @@ function manualResult(): DiskReconcileResult {
 }
 
 describe('maybeShowExternalChangeToast', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetExternalChangeToastState();
+  });
 
   it('does not duplicate the terminal status toast for a manual full reconcile', () => {
     maybeShowExternalChangeToast(manualResult());
 
-    expect(toast.info).not.toHaveBeenCalled();
+    expect(toast.upsert).not.toHaveBeenCalled();
+  });
+
+  it('coalesces rapid watcher batches in place with accumulated counts', () => {
+    const first = { ...manualResult(), reason: 'WatcherBatch' as const };
+    const second = {
+      ...manualResult(),
+      reason: 'WatcherBatch' as const,
+      change_summary: {
+        ...manualResult().change_summary,
+        mod_changes: { added: 2, removed: 0, renamed: 0, modified: 0 },
+        mod_sample_names: ['Bob', 'Cara'],
+      },
+    };
+
+    maybeShowExternalChangeToast(first);
+    maybeShowExternalChangeToast(second);
+
+    expect(toast.upsert).toHaveBeenCalledTimes(2);
+    expect(toast.upsert).toHaveBeenLastCalledWith(
+      'watcher-external-changes:game-1',
+      'info',
+      expect.stringContaining('3'),
+      5000,
+    );
   });
 });

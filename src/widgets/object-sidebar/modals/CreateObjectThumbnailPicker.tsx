@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { ImageIcon, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { formatAppError } from '@/shared/lib/appError';
+import { readClipboardRasterImage } from '@/shared/lib/imageClipboard';
 import { toast } from '@/shared/ui/toast';
 
 export type PendingThumbnail =
@@ -22,14 +23,25 @@ export function CreateObjectThumbnailPicker({
 }: CreateObjectThumbnailPickerProps) {
   const { t } = useTranslation(['objects']);
   const [thumbnailUrl, setThumbnailUrl] = useState('');
+  const [failedPreviewSrc, setFailedPreviewSrc] = useState<string | null>(null);
+  const blobUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const nextBlobUrl = thumbnail?.kind === 'clipboard' ? thumbnail.previewSrc : null;
+    if (blobUrlRef.current && blobUrlRef.current !== nextBlobUrl) {
+      URL.revokeObjectURL(blobUrlRef.current);
+    }
+    blobUrlRef.current = nextBlobUrl;
+  }, [thumbnail]);
 
   useEffect(
     () => () => {
-      if (thumbnail?.kind === 'clipboard') {
-        URL.revokeObjectURL(thumbnail.previewSrc);
+      if (blobUrlRef.current) {
+        URL.revokeObjectURL(blobUrlRef.current);
+        blobUrlRef.current = null;
       }
     },
-    [thumbnail],
+    [],
   );
 
   const selectThumbnailFile = async () => {
@@ -52,29 +64,35 @@ export function CreateObjectThumbnailPicker({
 
   const pasteThumbnail = async () => {
     try {
-      const clipboardItems = await navigator.clipboard.read();
-      for (const item of clipboardItems) {
-        const imageType = item.types.find((type) => type.startsWith('image/'));
-        if (!imageType) continue;
-        const image = await item.getType(imageType);
-        onChange({
-          kind: 'clipboard',
-          image_data: Array.from(new Uint8Array(await image.arrayBuffer())),
-          previewSrc: URL.createObjectURL(image),
-        });
+      const pasted = await readClipboardRasterImage();
+      if (!pasted) {
+        toast.warning(t('create_modal.thumbnail.no_clipboard_image'));
         return;
       }
-      toast.warning(t('create_modal.thumbnail.no_clipboard_image'));
+      onChange({
+        kind: 'clipboard',
+        image_data: pasted.bytes,
+        previewSrc: URL.createObjectURL(pasted.blob),
+      });
     } catch (error) {
       toast.error(t('create_modal.thumbnail.paste_error', { error: formatAppError(error) }));
     }
   };
 
   const useThumbnailUrl = () => {
-    const url = thumbnailUrl.trim();
-    if (!url) return;
-    onChange({ kind: 'url', url, previewSrc: url });
-    setThumbnailUrl('');
+    const rawUrl = thumbnailUrl.trim();
+    if (!rawUrl) return;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:') {
+        toast.warning(t('create_modal.thumbnail.invalid_url'));
+        return;
+      }
+      onChange({ kind: 'url', url: parsed.toString(), previewSrc: parsed.toString() });
+      setThumbnailUrl('');
+    } catch {
+      toast.warning(t('create_modal.thumbnail.invalid_url'));
+    }
   };
 
   return (
@@ -84,11 +102,12 @@ export function CreateObjectThumbnailPicker({
       </label>
       <div className="flex items-center gap-3 rounded-box border border-base-300 bg-base-200/30 p-3">
         <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-box bg-base-300">
-          {thumbnail ? (
+          {thumbnail && failedPreviewSrc !== thumbnail.previewSrc ? (
             <img
               src={thumbnail.previewSrc}
               alt={t('create_modal.thumbnail.alt')}
               className="h-full w-full object-cover"
+              onError={() => setFailedPreviewSrc(thumbnail.previewSrc)}
             />
           ) : (
             <ImageIcon className="opacity-40" size={28} aria-hidden="true" />

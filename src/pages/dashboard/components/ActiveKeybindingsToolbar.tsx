@@ -1,6 +1,7 @@
 import type { RefObject } from 'react';
-import { Keyboard, Search, Settings, X } from 'lucide-react';
+import { ChevronsDownUp, ChevronsUpDown, Keyboard, Search, Settings, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import type { KeyViewerRuntimeDiagnostics } from '@/shared/api/tauri/bindings.gen';
 
 export const ALL_CLASSIFICATIONS = '__all__';
 export const UNCLASSIFIED_CLASSIFICATION = '__unclassified__';
@@ -14,11 +15,16 @@ interface ActiveKeybindingsToolbarProps {
   classificationFilter: string;
   onClassificationChange: (value: string) => void;
   classifications: string[];
+  showClassificationFilter?: boolean;
   hasActiveFilter: boolean;
   onClearFilters: () => void;
   overlayHotkey: string;
   keyviewerEnabled: boolean;
   keyviewerDisabled: boolean;
+  keyviewerRuntime?: KeyViewerRuntimeDiagnostics;
+  groupCount?: number;
+  allGroupsCollapsed?: boolean;
+  onToggleAllGroups?: () => void;
   onToggleKeyviewer: (enabled: boolean) => void;
   onOpenKeyviewerSettings: () => void;
 }
@@ -32,15 +38,37 @@ export function ActiveKeybindingsToolbar({
   classificationFilter,
   onClassificationChange,
   classifications,
+  showClassificationFilter = true,
   hasActiveFilter,
   onClearFilters,
   overlayHotkey,
   keyviewerEnabled,
   keyviewerDisabled,
+  keyviewerRuntime,
+  groupCount = 0,
+  allGroupsCollapsed = false,
+  onToggleAllGroups,
   onToggleKeyviewer,
   onOpenKeyviewerSettings,
 }: ActiveKeybindingsToolbarProps) {
   const { t } = useTranslation(['dashboard']);
+  const reloadStatusLabel =
+    keyviewerEnabled && keyviewerRuntime?.reload === 'manual'
+      ? t('keys.keyviewer_status_reload', {
+          binding: keyviewerRuntime.reload_binding ?? 'F10',
+        })
+      : null;
+  const statusDot = !keyviewerEnabled
+    ? null
+    : reloadStatusLabel
+      ? null
+      : keyviewerRuntime?.publication === 'published' ||
+          keyviewerRuntime?.publication === 'unchanged'
+        ? { color: 'bg-success', label: t('keys.keyviewer_status_ready') }
+        : keyviewerRuntime
+          ? { color: 'bg-base-content/30', label: t('keys.keyviewer_status_pending') }
+          : null;
+  const CollapseIcon = allGroupsCollapsed ? ChevronsUpDown : ChevronsDownUp;
 
   return (
     <div
@@ -64,22 +92,24 @@ export function ActiveKeybindingsToolbar({
           className="min-w-0 grow"
         />
       </label>
-      <label className="select select-sm w-full shrink-0 sm:w-40">
-        <span className="sr-only">{t('keys.filter_label')}</span>
-        <select
-          value={classificationFilter}
-          onChange={(event) => onClassificationChange(event.target.value)}
-          aria-label={t('keys.filter_label')}
-        >
-          <option value={ALL_CLASSIFICATIONS}>{t('keys.filter_all')}</option>
-          {classifications.map((classification) => (
-            <option key={classification} value={classification}>
-              {classification}
-            </option>
-          ))}
-          <option value={UNCLASSIFIED_CLASSIFICATION}>{t('keys.filter_unclassified')}</option>
-        </select>
-      </label>
+      {showClassificationFilter && (
+        <label className="select select-sm w-full shrink-0 sm:w-40">
+          <span className="sr-only">{t('keys.filter_label')}</span>
+          <select
+            value={classificationFilter}
+            onChange={(event) => onClassificationChange(event.target.value)}
+            aria-label={t('keys.filter_label')}
+          >
+            <option value={ALL_CLASSIFICATIONS}>{t('keys.filter_all')}</option>
+            {classifications.map((classification) => (
+              <option key={classification} value={classification}>
+                {classification}
+              </option>
+            ))}
+            <option value={UNCLASSIFIED_CLASSIFICATION}>{t('keys.filter_unclassified')}</option>
+          </select>
+        </label>
+      )}
       {hasActiveFilter && (
         <button
           type="button"
@@ -91,9 +121,32 @@ export function ActiveKeybindingsToolbar({
           {t('keys.clear_filters')}
         </button>
       )}
+      {onToggleAllGroups && groupCount > 1 && (
+        <button
+          type="button"
+          className="btn btn-ghost btn-xs btn-square shrink-0"
+          aria-label={t(allGroupsCollapsed ? 'keys.expand_all' : 'keys.collapse_all')}
+          title={t(allGroupsCollapsed ? 'keys.expand_all' : 'keys.collapse_all')}
+          onClick={onToggleAllGroups}
+        >
+          <CollapseIcon size={14} aria-hidden="true" />
+        </button>
+      )}
       <div className="flex shrink-0 items-center gap-2 rounded-md border border-base-content/10 bg-base-100 px-2 py-1">
-        <span className="text-xs text-base-content/60">{t('keys.keyviewer_hint')}</span>
+        <span className="text-xs text-base-content/60" title={t('keys.keyviewer_hint')}>
+          {t('keys.overlay_short')}
+        </span>
         <kbd className="kbd kbd-xs font-mono">{overlayHotkey}</kbd>
+        {reloadStatusLabel ? (
+          <span className="badge badge-warning badge-xs">{reloadStatusLabel}</span>
+        ) : statusDot ? (
+          <span
+            className={`size-2 shrink-0 rounded-full ${statusDot.color}`}
+            role="img"
+            aria-label={statusDot.label}
+            title={statusDot.label}
+          />
+        ) : null}
         <input
           type="checkbox"
           className="toggle toggle-xs toggle-primary"

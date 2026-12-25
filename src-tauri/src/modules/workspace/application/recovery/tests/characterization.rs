@@ -11,7 +11,7 @@ async fn rollback_expectations_distinguish_clean_modified_and_unsaved_state() {
         create_empty_collection(&pool, id, name, is_unsaved).await;
     }
     let mut connection = pool.acquire().await.expect("acquire runtime connection");
-    crate::modules::collections::adapters::sqlite::runtime::set_active_tx(
+    crate::modules::collections::api::sqlite::runtime::set_active_tx(
         &mut connection,
         "g1",
         Some("clean"),

@@ -15,7 +15,30 @@ pub async fn open_tab(
     url: String,
     session_id: Option<String>,
 ) -> Result<String, BrowserError> {
-    open_child_webview(app, db, normalize_url(&url), session_id).await
+    open_child_webview_with_prefix(app, db, normalize_url(&url), session_id, "browser-tab").await
+}
+
+/// Open a strict GameBanana authentication tab (`gb-auth-*` prefix) where non-GameBanana
+/// main-frame navigations route to the OS default browser.
+pub async fn open_auth_tab(
+    app: AppHandle,
+    db: SqlitePool,
+    url: String,
+    session_id: Option<String>,
+) -> Result<String, BrowserError> {
+    let normalized = normalize_url(&url);
+    let parsed = tauri::Url::parse(&normalized)
+        .map_err(|error| BrowserError::InvalidUrl(format!("{normalized}: {error}")))?;
+    if super::navigation_policy::evaluate_navigation(
+        super::navigation_policy::BrowserNavigationMode::GameBananaStrict,
+        &parsed,
+    ) != super::navigation_policy::NavigationDecision::Allow
+    {
+        return Err(BrowserError::InvalidUrl(
+            "Auth tab only accepts GameBanana HTTPS pages".to_string(),
+        ));
+    }
+    open_child_webview_with_prefix(app, db, normalized, session_id, "gb-auth").await
 }
 
 /// Open a new browser tab as a child Webview of the main window.
@@ -24,12 +47,23 @@ pub async fn open_tab(
 /// - Blocks non-http(s) navigation via `on_navigation`.
 /// - Uses WebView2's native download operation on Windows so authenticated
 ///   downloads retain the browser profile; other platforms use the fallback.
-/// - Has NO IPC initialization script (remote pages are fully isolated).
+/// - Has NO IPC initialization script (non-Windows injects only a history-change
+///   title sync wrapper; remote pages stay isolated from Tauri IPC).
 pub async fn open_child_webview(
     app: AppHandle,
     db: SqlitePool,
     url: String,
     session_id: Option<String>,
+) -> Result<String, BrowserError> {
+    open_child_webview_with_prefix(app, db, url, session_id, "browser-tab").await
+}
+
+async fn open_child_webview_with_prefix(
+    app: AppHandle,
+    db: SqlitePool,
+    url: String,
+    session_id: Option<String>,
+    label_prefix: &str,
 ) -> Result<String, BrowserError> {
     validate_http_url(&url)?;
 
@@ -40,17 +74,18 @@ pub async fn open_child_webview(
 
     // Generate unique webview label for this tab
     let tab_id = uuid::Uuid::new_v4().to_string();
-    let label = format!("browser-tab-{}", &tab_id[..8]);
+    let label = format!("{label_prefix}-{}", &tab_id[..8]);
 
-    let game_id =
-        crate::modules::system::adapters::sqlite::settings::get_setting(&db, "active_game_id")
-            .await?
-            .ok_or_else(|| {
-                BrowserError::InvalidSetting("Discover requires an active game".to_string())
-            })?;
+    let game_id = crate::modules::system::api::sqlite::settings::get_setting(&db, "active_game_id")
+        .await?
+        .ok_or_else(|| {
+            BrowserError::InvalidSetting("Discover requires an active game".to_string())
+        })?;
     let downloads_root = get_downloads_root_for_game(&app, &db, &game_id).await;
     let history_db_for_load = db.clone();
     let history_db_for_title = db.clone();
+    let app_for_new_window = app.clone();
+    let label_for_new_window = label.clone();
 
     // The fallback downloader does not have WebView's authenticated request
     // context, so it is deliberately only installed where native WebView2
@@ -84,19 +119,32 @@ pub async fn open_child_webview(
         let app_handle = app.clone();
         let label = label.clone();
         move |nav_url: &tauri::Url| {
-            let scheme = nav_url.scheme();
-            let is_allowed = scheme == "http" || scheme == "https";
-            let is_download_navigation = crate::modules::browser::application::browser::download_handler::is_gamebanana_download_url(nav_url.as_str());
-            if is_allowed && !is_download_navigation {
-                let _ = app_handle.emit(
-                    "browser:url-changed",
-                    serde_json::json!({
-                        "label": label,
-                        "url": nav_url.to_string(),
-                    }),
-                );
+            let mode = if label.starts_with("gb-auth-") {
+                super::navigation_policy::BrowserNavigationMode::GameBananaStrict
+            } else {
+                super::navigation_policy::BrowserNavigationMode::General
+            };
+            let decision = super::navigation_policy::evaluate_navigation(mode, nav_url);
+            match decision {
+                super::navigation_policy::NavigationDecision::Allow => {
+                    let is_download_navigation = crate::modules::browser::application::browser::download_handler::is_gamebanana_download_url(nav_url.as_str());
+                    if !is_download_navigation {
+                        let _ = app_handle.emit(
+                            "browser:url-changed",
+                            serde_json::json!({
+                                "label": label,
+                                "url": nav_url.to_string(),
+                            }),
+                        );
+                    }
+                    true
+                }
+                super::navigation_policy::NavigationDecision::OpenExternal => {
+                    let _ = super::tabs::open_externally(app_handle.clone(), nav_url.to_string());
+                    false
+                }
+                super::navigation_policy::NavigationDecision::Block => false,
             }
-            is_allowed
         }
     })
     .on_page_load(move |webview: tauri::webview::Webview<_>, payload| {
@@ -109,23 +157,26 @@ pub async fn open_child_webview(
             if let Ok(url) = webview.url() {
                 let label = webview.label().to_string();
                 let url_str = url.to_string();
+                let is_auth_tab = label.starts_with("gb-auth-");
                 let is_download_navigation = crate::modules::browser::application::browser::download_handler::is_gamebanana_download_url(&url_str)
                     || crate::modules::browser::application::browser::download_handler::has_native_download_for_label(&label);
                 if !is_download_navigation {
-                    let history_db = history_db_for_load.clone();
-                    let history_url = url_str.clone();
-                    tauri::async_runtime::spawn(async move {
-                        if let Err(error) = super::metadata::record_history(
-                            &history_db,
-                            &history_url,
-                            None,
-                            None,
-                        )
-                        .await
-                        {
-                            log::debug!("Could not record Discover history: {error}");
-                        }
-                    });
+                    if !is_auth_tab {
+                        let history_db = history_db_for_load.clone();
+                        let history_url = url_str.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(error) = super::metadata::record_history(
+                                &history_db,
+                                &history_url,
+                                None,
+                                None,
+                            )
+                            .await
+                            {
+                                log::debug!("Could not record Discover history: {error}");
+                            }
+                        });
+                    }
                     let _ = webview.app_handle().emit(
                         "browser:url-changed",
                         serde_json::json!({
@@ -140,22 +191,25 @@ pub async fn open_child_webview(
     .on_document_title_changed(move |webview: tauri::webview::Webview<_>, title| {
         let label = webview.label().to_string();
         let url = webview.url().map(|u| u.to_string()).unwrap_or_default();
+        let is_auth_tab = label.starts_with("gb-auth-");
         let is_download_navigation = crate::modules::browser::application::browser::download_handler::is_gamebanana_download_url(&url)
             || crate::modules::browser::application::browser::download_handler::has_native_download_for_label(&label);
         if is_download_navigation {
             return;
         }
-        let history_db = history_db_for_title.clone();
-        let history_url = url.clone();
-        let history_title = title.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Err(error) =
-                super::metadata::update_history_metadata(&history_db, &history_url, &history_title)
-                    .await
-            {
-                log::debug!("Could not update Discover history title: {error}");
-            }
-        });
+        if !is_auth_tab {
+            let history_db = history_db_for_title.clone();
+            let history_url = url.clone();
+            let history_title = title.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) =
+                    super::metadata::update_history_metadata(&history_db, &history_url, &history_title)
+                        .await
+                {
+                    log::debug!("Could not update Discover history title: {error}");
+                }
+            });
+        }
         let _ = webview.app_handle().emit(
             "browser:url-changed",
             serde_json::json!({
@@ -164,14 +218,13 @@ pub async fn open_child_webview(
                 "title": title,
             }),
         );
-    })
-    .initialization_script(
+    });
+
+    #[cfg(not(target_os = "windows"))]
+    let webview_builder = webview_builder.initialization_script(
         r#"
         (function() {
             function sync() {
-                // Use a simple event emission if possible, or just wait for backend
-                // Actually, we can't easily emit from here without IPC
-                // But we can trigger a dummy title change to force the backend to fire
                 const t = document.title;
                 document.title = t + " ";
                 document.title = t;
@@ -190,11 +243,33 @@ pub async fn open_child_webview(
             };
         })();
     "#,
-    )
-    .on_new_window(move |url: tauri::Url, _features| {
-        // WebView2 treats target=_blank and scripted windows alike. Discover
-        // has no user-consent UI for them, so block the whole class by default.
-        log::debug!("Blocked Discover new-window request: {url}");
+    );
+
+    let webview_builder = webview_builder.on_new_window(move |url: tauri::Url, _features| {
+        if validate_http_url(url.as_str()).is_ok() {
+            let mode = if label_for_new_window.starts_with("gb-auth-") {
+                super::navigation_policy::BrowserNavigationMode::GameBananaStrict
+            } else {
+                super::navigation_policy::BrowserNavigationMode::General
+            };
+            match super::navigation_policy::evaluate_navigation(mode, &url) {
+                super::navigation_policy::NavigationDecision::Allow => {
+                    let _ = app_for_new_window.emit(
+                        "browser:new-window-requested",
+                        serde_json::json!({ "url": url.to_string() }),
+                    );
+                }
+                super::navigation_policy::NavigationDecision::OpenExternal => {
+                    let _ =
+                        super::tabs::open_externally(app_for_new_window.clone(), url.to_string());
+                }
+                super::navigation_policy::NavigationDecision::Block => {
+                    log::debug!("Blocked Discover new-window request: {url}");
+                }
+            }
+        } else {
+            log::debug!("Blocked Discover new-window request: {url}");
+        }
         tauri::webview::NewWindowResponse::Deny
     });
 
@@ -263,21 +338,29 @@ pub async fn open_child_webview(
     )?;
 
     // The native interceptor must be in place before the destination begins
-    // loading; every child starts at about:blank for that reason.
-    super::adblock::attach_native_request_filter(&webview, &app, &label)?;
-    crate::modules::browser::application::browser::download_handler::attach_native_download_handler(
-        &webview,
-        &app,
-        &db,
-        &label,
-        &downloads_root,
-        session_id.clone(),
-        game_id,
-    )?;
-    webview.navigate(
-        url.parse()
-            .map_err(|error| BrowserError::InvalidUrl(format!("{url}: {error}")))?,
-    )?;
+    // loading; every child starts at about:blank for that reason. Close any
+    // child webview if post-creation setup or navigation fails so it cannot leak.
+    let setup_result: Result<(), BrowserError> = (|| {
+        super::adblock::attach_native_request_filter(&webview, &app, &label)?;
+        crate::modules::browser::application::browser::download_handler::attach_native_download_handler(
+            &webview,
+            &app,
+            &db,
+            &label,
+            &downloads_root,
+            session_id.clone(),
+            game_id,
+        )?;
+        webview.navigate(
+            url.parse()
+                .map_err(|error| BrowserError::InvalidUrl(format!("{url}: {error}")))?,
+        )?;
+        Ok(())
+    })();
+    if let Err(error) = setup_result {
+        let _ = webview.close();
+        return Err(error);
+    }
 
     Ok(label)
 }

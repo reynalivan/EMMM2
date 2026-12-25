@@ -25,16 +25,19 @@ pub async fn restore_item_after_rollback(
     item_id: &str,
     message: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    let result = sqlx::query(
         "UPDATE import_jobs
          SET status = 'ready', placed_path = NULL, result = 'rolled_back',
              error_msg = ?, updated_at = CURRENT_TIMESTAMP
-         WHERE id = ? AND status = 'committing'",
+         WHERE id = ? AND status IN ('committing', 'reconciling')",
     )
     .bind(message)
     .bind(item_id)
     .execute(db)
     .await?;
+    if result.rows_affected() == 0 {
+        return Err(sqlx::Error::RowNotFound);
+    }
     Ok(())
 }
 
@@ -59,19 +62,22 @@ pub async fn begin_batch_commit(
     if batch.rows_affected() == 0 {
         return Ok(false);
     }
-    for item_id in item_ids {
-        let item = sqlx::query(
-            "UPDATE import_jobs SET status = 'committing', error_msg = NULL, updated_at = CURRENT_TIMESTAMP
-             WHERE id = ? AND batch_id = ? AND status = 'ready'
-               AND analysis_revision > 0
-               AND ((identity_match_status = 'auto_matched' AND json_array_length(review_gate_json, '$.reasons') = 0)
-                    OR analysis_ack_revision = analysis_revision)",
-        )
-        .bind(item_id)
-        .bind(batch_id)
-        .execute(&mut *tx)
-        .await?;
-        if item.rows_affected() != 1 {
+    let unique_ids = dedup_item_ids(item_ids);
+    for chunk in unique_ids.chunks(200) {
+        let mut builder = sqlx::QueryBuilder::new(
+            "UPDATE import_jobs SET status = 'committing', error_msg = NULL, updated_at = CURRENT_TIMESTAMP WHERE batch_id = ",
+        );
+        builder.push_bind(batch_id);
+        builder.push(
+            " AND status = 'ready' AND analysis_revision > 0 AND ((identity_match_status = 'auto_matched' AND json_array_length(review_gate_json, '$.reasons') = 0) OR analysis_ack_revision = analysis_revision) AND id IN (",
+        );
+        let mut separated = builder.separated(", ");
+        for item_id in chunk {
+            separated.push_bind(*item_id);
+        }
+        separated.push_unseparated(")");
+        let item = builder.build().execute(&mut *tx).await?;
+        if item.rows_affected() != chunk.len() as u64 {
             tx.rollback().await?;
             return Ok(false);
         }
@@ -144,22 +150,28 @@ pub async fn prepare_items_for_recovery(
     if batch.rows_affected() != 1 {
         return Ok(false);
     }
-    for item_id in item_ids {
-        let item = sqlx::query(
+    let unique_ids = dedup_item_ids(item_ids);
+    for chunk in unique_ids.chunks(200) {
+        let mut builder = sqlx::QueryBuilder::new(
             "UPDATE import_jobs
              SET status = CASE
                  WHEN status IN ('partial', 'reconciling') THEN 'reconciling'
                  WHEN status IN ('metadata_pending', 'finalizing_metadata') THEN 'finalizing_metadata'
                  ELSE status END,
                  error_msg = NULL, updated_at = CURRENT_TIMESTAMP
-             WHERE id = ? AND batch_id = ?
-               AND status IN ('partial', 'reconciling', 'metadata_pending', 'finalizing_metadata')",
-        )
-        .bind(item_id)
-        .bind(batch_id)
-        .execute(&mut *tx)
-        .await?;
-        if item.rows_affected() != 1 {
+             WHERE batch_id = ",
+        );
+        builder.push_bind(batch_id);
+        builder.push(
+            " AND status IN ('partial', 'reconciling', 'metadata_pending', 'finalizing_metadata') AND id IN (",
+        );
+        let mut separated = builder.separated(", ");
+        for item_id in chunk {
+            separated.push_bind(*item_id);
+        }
+        separated.push_unseparated(")");
+        let item = builder.build().execute(&mut *tx).await?;
+        if item.rows_affected() != chunk.len() as u64 {
             tx.rollback().await?;
             return Ok(false);
         }
@@ -267,6 +279,7 @@ pub async fn mark_ready_to_move_archive_pending(
          SET status = 'partial', result = 'archive_pending', error_msg = ?,
              updated_at = CURRENT_TIMESTAMP
          WHERE batch_id = ? AND staging_path IS NOT NULL
+           AND source_processed_at IS NULL
            AND (status = 'done' OR (status = 'partial' AND result = 'archive_pending'))",
     )
     .bind(message)
@@ -275,6 +288,15 @@ pub async fn mark_ready_to_move_archive_pending(
     .await?;
     set_batch_status(db, batch_id, ImportBatchStatus::Partial).await?;
     Ok(result.rows_affected())
+}
+
+fn dedup_item_ids(item_ids: &[String]) -> Vec<&str> {
+    let mut seen = std::collections::BTreeSet::new();
+    item_ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| seen.insert(*id))
+        .collect()
 }
 
 pub async fn complete_ready_to_move_archive_pending(
@@ -302,15 +324,17 @@ pub async fn finish_batch_from_items(
             .bind(batch_id)
             .fetch_all(db)
             .await?;
-    let all_done = !statuses.is_empty() && statuses.iter().all(|status| status == "done");
+    let all_cancelled = !statuses.is_empty() && statuses.iter().all(|status| status == "cancelled");
+    let all_terminal = !statuses.is_empty()
+        && statuses
+            .iter()
+            .all(|status| matches!(status.as_str(), "done" | "skipped" | "cancelled"));
     let has_incomplete_terminal = statuses
         .iter()
-        .any(|status| matches!(status.as_str(), "failed" | "metadata_pending" | "partial"))
-        || (!statuses.is_empty()
-            && statuses
-                .iter()
-                .all(|status| matches!(status.as_str(), "done" | "skipped" | "cancelled")));
-    let status = if all_done {
+        .any(|status| matches!(status.as_str(), "failed" | "metadata_pending" | "partial"));
+    let status = if all_cancelled {
+        ImportBatchStatus::Cancelled
+    } else if all_terminal {
         ImportBatchStatus::Done
     } else if has_incomplete_terminal {
         ImportBatchStatus::Partial

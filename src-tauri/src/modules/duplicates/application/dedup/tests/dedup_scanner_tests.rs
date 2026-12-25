@@ -4,7 +4,7 @@ use super::{
     build_exact_cluster_compression, phase1_candidate_filtering_without_exact_cliques,
     run_pipeline_blocking, scan_duplicates, scan_duplicates_for_candidates, DedupScanStatus,
 };
-use crate::modules::workspace::application::scanner::core::walker::ModCandidate;
+use crate::modules::workspace::api::scanner::core::walker::ModCandidate;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -73,7 +73,7 @@ async fn setup_scan_db() -> sqlx::SqlitePool {
         &crate::test_utils::TestGameFixture {
             id: "game-1",
             name: "Genshin",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "/game/path",
             mods_path: Some("/game/path/mods"),
         },
@@ -141,7 +141,7 @@ async fn register_mods(
                     .unwrap_or(entry.folder)
                     .to_string_lossy()
                     .as_ref(),
-                status: crate::modules::games::domain::models::ItemStatus::Enabled,
+                status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
                 is_safe: entry.is_safe,
                 object_type: None,
                 mods_path: Some(mods_root.to_str().unwrap()),
@@ -259,8 +259,7 @@ async fn scans_preenumerated_candidates_without_changing_the_result_shape() {
     .await;
 
     let candidates =
-        crate::modules::workspace::application::scanner::core::walker::scan_mod_folders(mods_root)
-            .unwrap();
+        crate::modules::workspace::api::scanner::core::walker::scan_mod_folders(mods_root).unwrap();
     let outcome = scan_duplicates_for_candidates(
         mods_root,
         candidates,
@@ -1514,4 +1513,354 @@ async fn system_noise_files_do_not_break_exact_identity() {
             .any(|group| group.confidence_score == 100),
         "OS cache files are excluded from exact content identity"
     );
+}
+
+#[tokio::test]
+async fn reorganized_layout_and_large_shared_asset_are_detected_without_false_exact_match() {
+    let pool = setup_scan_db().await;
+    let game_id = "game-1";
+    let temp = TempDir::new().unwrap();
+    let mods_root = temp.path();
+    let compact = mods_root.join("AlphaBody");
+    let bundled = mods_root.join("AlphaPack");
+
+    fs::create_dir_all(&compact).unwrap();
+    fs::create_dir_all(bundled.join("Textures/VariantA")).unwrap();
+    let big_texture = vec![0x5A_u8; 5 * 1024 * 1024 + 128];
+
+    fs::write(compact.join("mod.ini"), VALID_MOD_INI).unwrap();
+    fs::write(compact.join("body.dds"), &big_texture).unwrap();
+
+    fs::write(bundled.join("pack.ini"), VALID_MOD_INI).unwrap();
+    fs::write(
+        bundled.join("Textures/VariantA/body_copy.dds"),
+        &big_texture,
+    )
+    .unwrap();
+    for idx in 0..7 {
+        fs::write(bundled.join(format!("extra_{idx}.txt")), b"note").unwrap();
+    }
+
+    register_mods(
+        &pool,
+        game_id,
+        mods_root,
+        &[
+            Registered::safe("mod-compact", "AlphaBody", &compact),
+            Registered::safe("mod-bundled", "AlphaPack", &bundled),
+        ],
+    )
+    .await;
+
+    let outcome = scan_duplicates(mods_root, game_id, &pool, Arc::new(AtomicBool::new(false)))
+        .await
+        .unwrap();
+
+    assert_eq!(outcome.groups.len(), 1);
+    let group = &outcome.groups[0];
+    assert!(group.confidence_score < 100);
+    assert!(group.signals.iter().any(|s| s.key == "shared_content"));
+
+    let cache =
+        crate::modules::duplicates::adapters::sqlite::dedup::cache::load_file_hash_cache(&pool)
+            .await
+            .unwrap();
+    assert!(!cache.is_empty());
+}
+
+#[tokio::test]
+async fn inspect_duplicate_group_returns_file_diffs_and_collection_context() {
+    use crate::modules::duplicates::application::dedup::inspect::inspect_duplicate_group;
+    use crate::modules::duplicates::domain::dup_scan::DupFileDiffStatus;
+
+    let pool = setup_scan_db().await;
+    let game_id = "game-1";
+    let temp = TempDir::new().unwrap();
+    let mods_root = temp.path();
+    let mod_a = mods_root.join("Char/SkinA");
+    let mod_b = mods_root.join("Char/DISABLED SkinB");
+    fs::create_dir_all(&mod_a).unwrap();
+    fs::create_dir_all(&mod_b).unwrap();
+
+    fs::write(mod_a.join("shared.dds"), b"identical-texture-bytes").unwrap();
+    fs::write(mod_b.join("shared.dds"), b"identical-texture-bytes").unwrap();
+    fs::write(mod_a.join("mod.ini"), VALID_MOD_INI).unwrap();
+    fs::write(
+        mod_b.join("mod.ini"),
+        "[TextureOverrideBody]\nhash = deadbeef\n",
+    )
+    .unwrap();
+    fs::write(mod_a.join("extra_note.txt"), b"only in a").unwrap();
+
+    sqlx::query("UPDATE games SET path = ?, mods_path = ? WHERE id = ?")
+        .bind(mods_root.to_string_lossy().as_ref())
+        .bind(mods_root.to_string_lossy().as_ref())
+        .bind(game_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    register_mods(
+        &pool,
+        game_id,
+        mods_root,
+        &[
+            Registered::safe("mod-a", "SkinA", &mod_a),
+            Registered::safe("mod-b", "SkinB", &mod_b),
+        ],
+    )
+    .await;
+    sqlx::query("INSERT INTO collections (id, game_id, name, is_safe) VALUES ('col-1', ?, 'Main Loadout', 1)")
+        .bind(game_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO collection_mods (collection_id, mod_id, mod_path, mod_path_key, object_ref_key, node_type) \
+         VALUES ('col-1', 'mod-a', 'Char/SkinA', 'char/skina', 'char', 'FlatModRoot')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let report = crate::modules::duplicates::domain::dup_scan::DupScanReport {
+        scan_id: "scan-inspect".to_string(),
+        game_id: game_id.to_string(),
+        root_path: mods_root.to_string_lossy().to_string(),
+        total_groups: 1,
+        total_members: 2,
+        groups: vec![crate::modules::duplicates::domain::dup_scan::DupScanGroup {
+            group_id: "scan-inspect:dup-group-1".to_string(),
+            confidence_score: 75,
+            match_reason: "High name + structure similarity".to_string(),
+            is_unsafe: false,
+            signals: Vec::new(),
+            members: vec![
+                crate::modules::duplicates::domain::dup_scan::DupScanMember {
+                    mod_id: Some("mod-a".to_string()),
+                    version: None,
+                    folder_path: mod_a.to_string_lossy().to_string(),
+                    display_name: "SkinA".to_string(),
+                    total_size_bytes: 50,
+                    file_count: 3,
+                    is_safe: true,
+                    confidence_score: 75,
+                    signals: Vec::new(),
+                },
+                crate::modules::duplicates::domain::dup_scan::DupScanMember {
+                    mod_id: Some("mod-b".to_string()),
+                    version: None,
+                    folder_path: mod_b.to_string_lossy().to_string(),
+                    display_name: "SkinB".to_string(),
+                    total_size_bytes: 40,
+                    file_count: 2,
+                    is_safe: true,
+                    confidence_score: 75,
+                    signals: Vec::new(),
+                },
+            ],
+        }],
+    };
+    crate::modules::duplicates::adapters::sqlite::dedup::persist_completed_report(&pool, &report)
+        .await
+        .unwrap();
+
+    let inspected = inspect_duplicate_group(&pool, mods_root, game_id, "scan-inspect:dup-group-1")
+        .await
+        .unwrap();
+    assert!(!inspected.can_hardlink);
+    assert!(inspected.hardlink_block_reason.is_some());
+    assert!(inspected.members[0].is_enabled);
+    assert!(!inspected.members[1].is_enabled);
+    assert_eq!(inspected.members[0].collection_names, vec!["Main Loadout"]);
+    assert_eq!(inspected.files[0].status, DupFileDiffStatus::Modified);
+    assert_eq!(inspected.files[1].status, DupFileDiffStatus::Unique);
+    assert_eq!(inspected.files[2].status, DupFileDiffStatus::Identical);
+}
+
+#[tokio::test]
+async fn already_hardlinked_exact_clones_are_excluded_from_scan_results() {
+    let pool = setup_scan_db().await;
+    let game_id = "game-1";
+    let temp = TempDir::new().unwrap();
+    let mods_root = temp.path();
+    let mod_a = mods_root.join("CloneLinkedA");
+    let mod_b = mods_root.join("CloneLinkedB");
+    let mod_c = mods_root.join("CloneUnlinkedC");
+    fs::create_dir_all(&mod_a).unwrap();
+    fs::create_dir_all(&mod_b).unwrap();
+    fs::create_dir_all(&mod_c).unwrap();
+
+    fs::write(mod_a.join("mod.ini"), VALID_MOD_INI).unwrap();
+    fs::write(mod_a.join("body.dds"), b"identical-texture-payload").unwrap();
+    fs::hard_link(mod_a.join("mod.ini"), mod_b.join("mod.ini")).unwrap();
+    fs::hard_link(mod_a.join("body.dds"), mod_b.join("body.dds")).unwrap();
+
+    fs::write(mod_c.join("mod.ini"), VALID_MOD_INI).unwrap();
+    fs::write(mod_c.join("body.dds"), b"identical-texture-payload").unwrap();
+
+    register_mods(
+        &pool,
+        game_id,
+        mods_root,
+        &[
+            Registered::safe("mod-a", "CloneLinkedA", &mod_a),
+            Registered::safe("mod-b", "CloneLinkedB", &mod_b),
+        ],
+    )
+    .await;
+
+    // Pair with ONLY hardlinked clones must produce 0 groups.
+    let linked_only = scan_duplicates(mods_root, game_id, &pool, Arc::new(AtomicBool::new(false)))
+        .await
+        .unwrap();
+    // mod_c exists on disk too so group contains [rep, mod_c], NOT all 3 members.
+    assert_eq!(linked_only.groups.len(), 1);
+    assert_eq!(linked_only.groups[0].members.len(), 2);
+
+    // Removing unlinked copy leaves only the hardlinked pair -> 0 duplicate groups reported.
+    fs::remove_dir_all(&mod_c).unwrap();
+    let clean = scan_duplicates(mods_root, game_id, &pool, Arc::new(AtomicBool::new(false)))
+        .await
+        .unwrap();
+    assert!(clean.groups.is_empty());
+}
+
+#[tokio::test]
+async fn inspect_duplicate_group_detects_moved_or_renamed_files_and_cache_prune() {
+    use crate::modules::duplicates::adapters::sqlite::dedup::cache::{
+        load_file_hash_cache, prune_stale_file_hash_cache, upsert_file_hash_cache,
+        CachedFileHashUpdate,
+    };
+    use crate::modules::duplicates::application::dedup::inspect::inspect_duplicate_group;
+    use crate::modules::duplicates::domain::dup_scan::DupFileDiffStatus;
+
+    let pool = setup_scan_db().await;
+    let game_id = "game-1";
+    let temp = TempDir::new().unwrap();
+    let mods_root = temp.path();
+    let mod_a = mods_root.join("MovedA");
+    let mod_b = mods_root.join("MovedB");
+    fs::create_dir_all(&mod_a).unwrap();
+    fs::create_dir_all(mod_b.join("Textures")).unwrap();
+
+    let tex_bytes = b"shared-moved-texture-content";
+    fs::write(mod_a.join("mod.ini"), VALID_MOD_INI).unwrap();
+    fs::write(mod_b.join("mod.ini"), VALID_MOD_INI).unwrap();
+    fs::write(mod_a.join("body.dds"), tex_bytes).unwrap();
+    fs::write(mod_b.join("Textures/body_alt.dds"), tex_bytes).unwrap();
+
+    sqlx::query("UPDATE games SET path = ?, mods_path = ? WHERE id = ?")
+        .bind(mods_root.to_string_lossy().as_ref())
+        .bind(mods_root.to_string_lossy().as_ref())
+        .bind(game_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let report = crate::modules::duplicates::domain::dup_scan::DupScanReport {
+        scan_id: "scan-moved".to_string(),
+        game_id: game_id.to_string(),
+        root_path: mods_root.to_string_lossy().to_string(),
+        total_groups: 1,
+        total_members: 2,
+        groups: vec![crate::modules::duplicates::domain::dup_scan::DupScanGroup {
+            group_id: "scan-moved:dup-group-1".to_string(),
+            confidence_score: 88,
+            match_reason: "Shared identical assets (different layout)".to_string(),
+            is_unsafe: false,
+            signals: Vec::new(),
+            members: vec![
+                crate::modules::duplicates::domain::dup_scan::DupScanMember {
+                    mod_id: None,
+                    version: None,
+                    folder_path: mod_a.to_string_lossy().to_string(),
+                    display_name: "MovedA".to_string(),
+                    total_size_bytes: 60,
+                    file_count: 2,
+                    is_safe: true,
+                    confidence_score: 88,
+                    signals: Vec::new(),
+                },
+                crate::modules::duplicates::domain::dup_scan::DupScanMember {
+                    mod_id: None,
+                    version: None,
+                    folder_path: mod_b.to_string_lossy().to_string(),
+                    display_name: "MovedB".to_string(),
+                    total_size_bytes: 60,
+                    file_count: 2,
+                    is_safe: true,
+                    confidence_score: 88,
+                    signals: Vec::new(),
+                },
+            ],
+        }],
+    };
+    crate::modules::duplicates::adapters::sqlite::dedup::persist_completed_report(&pool, &report)
+        .await
+        .unwrap();
+
+    let inspected = inspect_duplicate_group(&pool, mods_root, game_id, "scan-moved:dup-group-1")
+        .await
+        .unwrap();
+    assert!(inspected
+        .files
+        .iter()
+        .any(|f| f.status == DupFileDiffStatus::MovedOrRenamed && f.note.is_some()));
+
+    let root_key = crate::shared::path_key::exact_location_key_for_path(mods_root);
+    let stale_key = format!("{root_key}/deleted/gone.dds");
+    upsert_file_hash_cache(
+        &pool,
+        &[CachedFileHashUpdate {
+            path_key: stale_key.clone(),
+            file_size: 123,
+            modified_ns: 456,
+            partial_blake3: None,
+            full_blake3: Some("deadbeef".to_string()),
+        }],
+    )
+    .await
+    .unwrap();
+    let pruned = prune_stale_file_hash_cache(&pool, &root_key, &HashSet::new())
+        .await
+        .unwrap();
+    assert!(pruned >= 1);
+    assert!(!load_file_hash_cache(&pool)
+        .await
+        .unwrap()
+        .contains_key(&stale_key));
+}
+
+#[tokio::test]
+async fn scan_internal_mod_assets_detects_cross_subfolder_copies_and_skips_hardlinked() {
+    use crate::modules::duplicates::application::dedup::internal_assets::{
+        scan_internal_mod_assets, INTERNAL_ASSET_MIN_BYTES,
+    };
+
+    let pool = setup_scan_db().await;
+    let game_id = "game-1";
+    let temp = TempDir::new().unwrap();
+    let mods_root = temp.path();
+    let pack = mods_root.join("BigVariantPack");
+    fs::create_dir_all(pack.join("VarA")).unwrap();
+    fs::create_dir_all(pack.join("VarB")).unwrap();
+    fs::create_dir_all(pack.join("VarC")).unwrap();
+    fs::write(pack.join("merged.ini"), VALID_MOD_INI).unwrap();
+
+    let payload = vec![0x42_u8; INTERNAL_ASSET_MIN_BYTES as usize + 64];
+    let file_a = pack.join("VarA/diffuse.dds");
+    let file_b = pack.join("VarB/diffuse.dds");
+    let file_c = pack.join("VarC/diffuse.dds");
+    fs::write(&file_a, &payload).unwrap();
+    fs::write(&file_b, &payload).unwrap();
+    // Hardlink VarC onto VarA upfront so only 2 distinct physical copies exist (VarA+VarC vs VarB).
+    fs::hard_link(&file_a, &file_c).unwrap();
+
+    let groups = scan_internal_mod_assets(&pool, mods_root, game_id)
+        .await
+        .unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].wasted_bytes, payload.len() as u64);
+    assert_eq!(groups[0].duplicate_paths.len(), 1);
+    assert!(groups[0].can_hardlink);
 }

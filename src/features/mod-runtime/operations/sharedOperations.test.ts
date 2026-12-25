@@ -23,8 +23,6 @@ vi.mock('@/features/workspace-runtime/@x/mod-runtime', async (importOriginal) =>
   };
 });
 
-vi.mock('../../folder-grid/hooks/folderCache', () => ({}));
-
 vi.mock('../../../shared/lib/committedMutationWarning', () => ({
   notifyCommittedMutationSyncWarning: (...args: unknown[]) =>
     notifyCommittedMutationSyncWarning(...args),

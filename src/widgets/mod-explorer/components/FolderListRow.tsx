@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { Folder, File, Copy, AlertTriangle, Star } from 'lucide-react';
+import { Folder, File, Copy, AlertTriangle, ArrowUpCircle, Star } from 'lucide-react';
 import type { ModFolder } from '@/entities/game-object';
 import type { WorkspaceExplorerNode } from '@/entities/workspace';
 import BulkContextMenu from './BulkContextMenu';
@@ -10,11 +10,13 @@ import { formatWorkspaceReason } from '@/features/workspace-runtime';
 import { WorkspaceSwitchControl } from '@/features/workspace-runtime';
 import { WorkspaceSwitchLabel } from '@/features/workspace-runtime';
 import { useFolderNodeView } from '../hooks/useFolderNodeView';
+import { buildThumbnailCropStyle } from '@/shared/lib/thumbnailCrop';
 
 interface FolderListRowProps {
   item: WorkspaceExplorerNode;
   isSelected: boolean;
   isActive?: boolean;
+  onNavigate?: (folderName: string) => void;
   toggleSelection: (id: string, multi: boolean, isShift?: boolean) => void;
   onActivate?: (path: string) => void;
   onToggleEnabled?: (folder: WorkspaceExplorerNode) => void;
@@ -33,8 +35,11 @@ interface FolderListRowProps {
   onToggleSafe?: (folder: ModFolder) => void;
   onEnableOnlyThis?: (folder: ModFolder) => void;
   onSyncWithDb?: (folder: ModFolder) => void;
+  onInspectConflicts?: (folder: WorkspaceExplorerNode) => void;
   hasConflict?: boolean;
   hasFolderNameConflict?: boolean;
+  hasUpdate?: boolean;
+  isLockedByParent?: boolean;
   /** The immediate desired state while a switch transaction is in flight. */
   pendingDesiredEnabled?: boolean;
   /** A switch for this folder is in flight; used for accessible busy state only. */
@@ -47,6 +52,7 @@ function FolderListRowInner({
   item,
   isSelected,
   isActive,
+  onNavigate,
   toggleSelection,
   onActivate,
   onToggleEnabled,
@@ -65,8 +71,11 @@ function FolderListRowInner({
   onToggleSafe,
   onEnableOnlyThis,
   onSyncWithDb,
+  onInspectConflicts,
   hasConflict = false,
   hasFolderNameConflict = false,
+  hasUpdate = false,
+  isLockedByParent = false,
   pendingDesiredEnabled,
   isSwitchBusy = false,
   mutationsDisabled = false,
@@ -79,6 +88,8 @@ function FolderListRowInner({
     primaryWarningText,
     displayedSwitchPolicy,
     thumbnailSrc,
+    censorVariantUrl,
+    isHiddenByMask,
     thumbLoading,
     setImgError,
     isBulkSelection,
@@ -90,6 +101,7 @@ function FolderListRowInner({
     isSelected,
     selectionSize,
     mutationsDisabled,
+    isLockedByParent,
     pendingDesiredEnabled,
     toggleSelection,
     onActivate,
@@ -105,6 +117,7 @@ function FolderListRowInner({
   });
   const inactiveReasonText = formatWorkspaceReason(t, item.inactive_reason);
   const isConflictGroup = Boolean(hasFolderNameConflict && item.conflict_group_id);
+  const canAcceptCoverDrop = !mutationsDisabled && !isConflictGroup;
 
   const handleContextClick = (_: React.MouseEvent) => {
     if (item.display_mode === 'internal_assets') {
@@ -116,6 +129,21 @@ function FolderListRowInner({
     // If user right clicks an unselected item, standard OS behavior is to select it.
     if (!isSelected) {
       toggleSelection(item.path, false);
+    }
+  };
+
+  const handleDoubleClick = () => {
+    if (hasFolderNameConflict && item.conflict_group_id) {
+      onActivate?.(item.path);
+      return;
+    }
+    if (
+      !hasFolderNameConflict &&
+      item.is_directory &&
+      item.can_navigate &&
+      item.display_mode !== 'internal_assets'
+    ) {
+      onNavigate?.(item.folder_name);
     }
   };
 
@@ -135,8 +163,14 @@ function FolderListRowInner({
               onEnableOnlyThis && !switchDisabled ? () => onEnableOnlyThis(item) : undefined
             }
             onOpenMoveDialog={mutationsDisabled ? undefined : onOpenMoveDialog}
+            onNavigate={hasFolderNameConflict ? undefined : onNavigate}
             onToggleSafe={mutationsDisabled ? undefined : () => onToggleSafe?.(item)}
             onSyncWithDb={onSyncWithDb && !mutationsDisabled ? () => onSyncWithDb(item) : undefined}
+            onInspectConflicts={
+              hasConflict && !hasFolderNameConflict && onInspectConflicts
+                ? () => onInspectConflicts(item)
+                : undefined
+            }
             hasFolderNameConflict={hasFolderNameConflict}
             mutationsDisabled={mutationsDisabled}
           />
@@ -145,7 +179,9 @@ function FolderListRowInner({
     >
       <div
         id={`grid-item-${item.path}`}
+        data-folder-drop-path={canAcceptCoverDrop ? item.path : undefined}
         onClick={handleClick}
+        onDoubleClick={handleDoubleClick}
         onContextMenu={handleContextClick}
         tabIndex={isConflictGroup ? 0 : undefined}
         role={isConflictGroup ? 'gridcell' : undefined}
@@ -177,17 +213,23 @@ function FolderListRowInner({
             <div className="w-full h-full skeleton bg-base-300" />
           ) : thumbnailSrc ? (
             <img
-              src={thumbnailSrc}
+              src={isHiddenByMask && censorVariantUrl ? censorVariantUrl : thumbnailSrc}
               alt=""
               decoding="async"
-              className="w-full h-full object-cover opacity-90"
+              className={`w-full h-full object-cover opacity-90 ${
+                isHiddenByMask && !censorVariantUrl ? 'blur-md' : ''
+              }`}
+              style={buildThumbnailCropStyle(item.thumbnail_crop)}
               draggable={false}
               onError={() => setImgError(true)}
             />
           ) : item.is_directory ? (
-            <Folder size={18} className="text-base-content/20" />
+            <Folder
+              size={18}
+              className={`text-base-content/20 ${isHiddenByMask ? 'blur-sm' : ''}`}
+            />
           ) : (
-            <File size={18} className="text-base-content/20" />
+            <File size={18} className={`text-base-content/20 ${isHiddenByMask ? 'blur-sm' : ''}`} />
           )}
 
           {/* Bulk selection stays centered over the thumbnail in the compact row layout. */}
@@ -232,8 +274,27 @@ function FolderListRowInner({
             </div>
           )}
 
-          {(hasFolderNameConflict || hasConflict) && (
+          {item.target_skin && (
+            <span className="badge badge-xs badge-ghost shrink-0 max-w-28 truncate">
+              {item.target_skin}
+            </span>
+          )}
+
+          {(hasFolderNameConflict || hasConflict || hasUpdate) && (
             <div className="flex shrink-0 items-center rounded-md border border-base-content/10 bg-base-100 p-0.5">
+              {hasUpdate && (
+                <div
+                  role="img"
+                  aria-label={t('card.update_available')}
+                  className="flex h-5 w-5 items-center justify-center rounded-sm text-primary"
+                  title={t('card.update_available_title')}
+                >
+                  <ArrowUpCircle size={11} />
+                </div>
+              )}
+              {hasUpdate && (hasFolderNameConflict || hasConflict) && (
+                <span className="h-3 w-px bg-base-content/15" />
+              )}
               {hasFolderNameConflict && (
                 <div
                   role="img"
@@ -337,5 +398,20 @@ function FolderListRowInner({
 }
 
 /** Memoized FolderListRow — prevents re-renders when virtualizer recalculates but props are unchanged */
-const FolderListRow = memo(FolderListRowInner);
+const FolderListRow = memo(
+  FolderListRowInner,
+  (prev, next) =>
+    prev.item === next.item &&
+    prev.isSelected === next.isSelected &&
+    prev.isActive === next.isActive &&
+    prev.selectionSize === next.selectionSize &&
+    prev.hasConflict === next.hasConflict &&
+    prev.hasFolderNameConflict === next.hasFolderNameConflict &&
+    prev.hasUpdate === next.hasUpdate &&
+    prev.isLockedByParent === next.isLockedByParent &&
+    prev.pendingDesiredEnabled === next.pendingDesiredEnabled &&
+    prev.isSwitchBusy === next.isSwitchBusy &&
+    prev.mutationsDisabled === next.mutationsDisabled &&
+    prev.switchDisabled === next.switchDisabled,
+);
 export default FolderListRow;

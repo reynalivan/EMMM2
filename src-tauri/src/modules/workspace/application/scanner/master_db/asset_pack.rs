@@ -5,8 +5,8 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tauri::Manager;
 
-use crate::modules::matching::application::deep_matcher::models::types::RuntimeTarget;
-use crate::modules::matching::application::deep_matcher::{DbEntry, MasterDb};
+use crate::modules::matching::api::deep_matcher::models::types::RuntimeTarget;
+use crate::modules::matching::api::deep_matcher::{DbEntry, MasterDb};
 use crate::shared::errors::ScannerError;
 
 pub(crate) const PACK_DIRECTORY: &str = "asset-pack";
@@ -89,9 +89,17 @@ impl CatalogPack {
     /// its staging directory through this entry point before an atomic swap.
     pub(crate) fn load_from_root(root: PathBuf) -> Result<Self, ScannerError> {
         let manifest_path = root.join(MANIFEST_FILE);
-        if !manifest_path.is_file() {
+        let manifest_meta = std::fs::metadata(&manifest_path)
+            .map_err(|_| ScannerError::Io("Catalog asset pack is not installed".to_string()))?;
+        if !manifest_meta.is_file() {
             return Err(ScannerError::Io(
                 "Catalog asset pack is not installed".to_string(),
+            ));
+        }
+        const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+        if manifest_meta.len() > MAX_MANIFEST_BYTES {
+            return Err(ScannerError::Io(
+                "Catalog asset-pack manifest exceeds the size limit".to_string(),
             ));
         }
         let manifest_bytes = std::fs::read(&manifest_path)?;
@@ -137,7 +145,7 @@ impl CatalogPack {
         let mut supported_games = Vec::new();
         let mut entries = 0;
         let mut has_keyviewer_targets = false;
-        for game_type in crate::modules::games::domain::models::GameType::ALL {
+        for game_type in crate::modules::games::api::domain::models::GameType::ALL {
             let game_entries = self.entries_for(game_type as i32)?;
             if game_entries.is_empty() {
                 continue;
@@ -182,8 +190,7 @@ impl CatalogPack {
         game_type: i32,
         after_checksum: impl FnOnce(),
     ) -> Result<Vec<DbEntry>, ScannerError> {
-        let game =
-            crate::modules::games::application::game::schema_loader::normalize_game_type(game_type);
+        let game = crate::modules::games::api::game::schema_loader::normalize_game_type(game_type);
         let Some(catalog) = self.manifest.catalogs.get(&game) else {
             return Ok(Vec::new());
         };
@@ -216,7 +223,7 @@ impl CatalogPack {
             MasterDb::from_json(json)?.entries
         };
         for entry in &mut entries {
-            resolve_entry_thumbnail(&self.root, entry)?;
+            resolve_entry_thumbnails(&self.root, entry)?;
         }
         Ok(entries)
     }
@@ -253,8 +260,8 @@ impl CatalogPack {
 
     pub(crate) fn status(&self) -> Result<CatalogPackStatus, ScannerError> {
         let mut entries = 0;
-        for game_type in 0..=4 {
-            entries += self.entries_for(game_type)?.len();
+        for game_type in crate::modules::games::api::domain::models::GameType::ALL {
+            entries += self.entries_for(game_type as i32)?.len();
         }
         Ok(CatalogPackStatus {
             state: "ready".to_string(),
@@ -266,51 +273,71 @@ impl CatalogPack {
     }
 }
 
-fn resolve_entry_thumbnail(root: &Path, entry: &mut DbEntry) -> Result<(), ScannerError> {
-    let Some(relative) = entry.thumbnail_path.as_deref() else {
-        return Ok(());
-    };
+fn resolve_entry_thumbnails(root: &Path, entry: &mut DbEntry) -> Result<(), ScannerError> {
+    if let Some(relative) = entry.thumbnail_path.as_deref() {
+        let expected_hash = entry
+            .metadata
+            .as_ref()
+            .and_then(serde_json::Value::as_object)
+            .and_then(|metadata| metadata.get("thumbnail_asset_sha256"))
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .ok_or_else(|| ScannerError::Parse {
+                what: "catalog avatar metadata".to_string(),
+                detail: format!("entry '{}' lacks a valid avatar checksum", entry.name),
+            })?;
+        entry.thumbnail_path = Some(resolve_pack_avatar_path(
+            root,
+            relative,
+            &entry.name,
+            Some(expected_hash),
+        )?);
+    }
+    for skin in &mut entry.custom_skins {
+        if let Some(relative) = skin.thumbnail_skin_path.as_deref() {
+            skin.thumbnail_skin_path =
+                Some(resolve_pack_avatar_path(root, relative, &entry.name, None)?);
+        }
+    }
+    Ok(())
+}
+
+fn resolve_pack_avatar_path(
+    root: &Path,
+    relative: &str,
+    entry_name: &str,
+    expected_hash: Option<&str>,
+) -> Result<String, ScannerError> {
     let relative_path = Path::new(relative);
     if !is_avatar_path(relative_path) {
         return Err(ScannerError::Parse {
             what: "catalog avatar path".to_string(),
-            detail: format!("entry '{}' declares an unsupported avatar path", entry.name),
+            detail: format!("entry '{entry_name}' declares an unsupported avatar path"),
         });
     }
     let path = resolve_child(root, relative, "catalog avatar")?;
     let metadata = std::fs::metadata(&path)?;
     if metadata.len() == 0 || metadata.len() > MAX_AVATAR_BYTES {
         return Err(ScannerError::Io(format!(
-            "Catalog avatar for '{}' exceeds the size limit",
-            entry.name
-        )));
-    }
-    let expected_hash = entry
-        .metadata
-        .as_ref()
-        .and_then(serde_json::Value::as_object)
-        .and_then(|metadata| metadata.get("thumbnail_asset_sha256"))
-        .and_then(serde_json::Value::as_str)
-        .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .ok_or_else(|| ScannerError::Parse {
-            what: "catalog avatar metadata".to_string(),
-            detail: format!("entry '{}' lacks a valid avatar checksum", entry.name),
-        })?;
-    if sha256_file(&path)? != expected_hash.to_ascii_lowercase() {
-        return Err(ScannerError::Io(format!(
-            "Catalog avatar checksum does not match metadata for '{}'",
-            entry.name
+            "Catalog avatar for '{entry_name}' exceeds the size limit"
         )));
     }
     let bytes = std::fs::read(&path)?;
+    if let Some(expected_hash) = expected_hash {
+        let actual_hash = format!("{:x}", Sha256::digest(&bytes));
+        if actual_hash != expected_hash.to_ascii_lowercase() {
+            return Err(ScannerError::Io(format!(
+                "Catalog avatar checksum does not match metadata for '{entry_name}'"
+            )));
+        }
+    }
     if !is_supported_avatar(&bytes) {
         return Err(ScannerError::Parse {
             what: "catalog avatar".to_string(),
-            detail: format!("entry '{}' has an unsupported avatar format", entry.name),
+            detail: format!("entry '{entry_name}' has an unsupported avatar format"),
         });
     }
-    entry.thumbnail_path = Some(path.to_string_lossy().into_owned());
-    Ok(())
+    Ok(path.to_string_lossy().into_owned())
 }
 
 fn is_avatar_path(path: &Path) -> bool {
@@ -375,11 +402,10 @@ fn resolve_child(root: &Path, relative: &str, label: &str) -> Result<PathBuf, Sc
     Ok(resolved)
 }
 
+#[cfg(test)]
 fn sha256_file(path: &Path) -> Result<String, ScannerError> {
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    std::io::copy(&mut file, &mut hasher).map_err(|error| ScannerError::Io(error.to_string()))?;
-    Ok(format!("{:x}", hasher.finalize()))
+    crate::shared::sha256::sha256_file_hex(path)
+        .map_err(|error| ScannerError::Io(error.to_string()))
 }
 
 pub fn status(app: &tauri::AppHandle) -> CatalogPackStatus {
@@ -418,8 +444,7 @@ mod tests {
         pack: &CatalogPack,
         game_type: i32,
     ) -> Result<Vec<super::DbEntry>, super::ScannerError> {
-        let game =
-            crate::modules::games::application::game::schema_loader::normalize_game_type(game_type);
+        let game = crate::modules::games::api::game::schema_loader::normalize_game_type(game_type);
         let Some(catalog) = pack.manifest.catalogs.get(&game) else {
             return Ok(Vec::new());
         };
@@ -437,7 +462,7 @@ mod tests {
         let json = std::fs::read_to_string(path)?;
         let mut entries = super::MasterDb::from_json(&json)?.entries;
         for entry in &mut entries {
-            super::resolve_entry_thumbnail(&pack.root, entry)?;
+            super::resolve_entry_thumbnails(&pack.root, entry)?;
         }
         for entry in &entries {
             super::validate_runtime_targets(entry)?;

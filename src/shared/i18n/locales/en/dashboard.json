@@ -1,4 +1,5 @@
 {
+  "loading": "Loading dashboard",
   "empty": {
     "title": "Welcome to EMMM",
     "subtitle": "Get started by adding your first game to manage mods.",
@@ -24,6 +25,8 @@
     "settings": "Settings",
     "discover": "Discover",
     "discover_desc": "Find mods and tools",
+    "browser": "Browser",
+    "browser_desc": "Browse mod sites",
     "downloads": "Downloads",
     "downloads_desc": "View downloaded files",
     "setup_executable": "Set up executable"
@@ -46,6 +49,9 @@
     "open_collections": "Browse saved collections",
     "hash_conflicts": "Mod hash conflicts",
     "folder_conflicts": "Folder conflicts",
+    "diagnostics_title": "Diagnostics",
+    "diagnostics_healthy": "Healthy",
+    "diagnostics_issues": "{{count}} issue(s)",
     "storage_checking": "Checking…",
     "storage_check_failed": "Recheck needed",
     "open_report": "Open report"
@@ -53,7 +59,7 @@
   "sections": {
     "mod_library": "Mod Library",
     "manage_mods": "Manage mods",
-    "discover": "Discover"
+    "discover": "Explorer"
   },
   "conflict_pages": {
     "hash_page_description": "{{count}} active hash conflicts for {{game}}.",
@@ -63,9 +69,12 @@
     "refresh": "Refresh",
     "loading": "Loading conflicts…",
     "load_failed": "Could not load mod conflicts.",
+    "ignored_load_failed": "Could not load ignored conflict groups.",
     "retry": "Retry",
     "folder_candidate_count": "{{count}} folders",
-    "empty_folder": "No folder conflicts."
+    "empty_folder": "No folder conflicts.",
+    "active_title": "Active Conflicts",
+    "folder_title": "Folder Conflicts"
   },
   "identity_suggestions": {
     "setup_title": "Set up a catalog",
@@ -125,10 +134,24 @@
   "keys": {
     "title": "Key Mappings",
     "keyviewer_hint": "KeyViewer overlay",
+    "overlay_short": "Overlay",
     "keyviewer_toggle": "Enable or disable the KeyViewer overlay",
     "keyviewer_enabled": "Enabled",
     "keyviewer_disabled": "Disabled",
     "keyviewer_settings": "Open hotkey settings",
+    "keyviewer_preview": "Preview overlay",
+    "keyviewer_status_ready": "Ready",
+    "keyviewer_status_reload": "Press {{binding}}",
+    "keyviewer_status_pending": "Syncing",
+    "mode_all": "All",
+    "mode_cycles": "Multi-option",
+    "mode_conflicts": "Shared ({{count}})",
+    "conflict_badge": "Shared ({{count}} mods)",
+    "shared_same_target": "Same target ({{count}} mods)",
+    "shared_hint_active": "Usually only the active mod on screen responds.",
+    "shared_hint_same_target": "Multiple enabled mods for the same target share this key.",
+    "shared_more": "+{{count}} more",
+    "shared_tab_tip": "Keys shared across mods ({{sameTarget}} on the same target)",
     "loading": "Loading active key mappings",
     "load_error": "Key mappings are unavailable. Retry indexing or return to Home to try again.",
     "table_mod": "Details",
@@ -136,15 +159,12 @@
     "table_section": "Section",
     "table_key": "Key",
     "table_back": "Back",
+    "table_states": "States / Values",
     "table_control": "Control",
     "table_values": "Cycle values",
-    "control_kind": {
-      "key_binding": "Key binding",
-      "key_toggle": "Key toggle"
-    },
     "no_bindings": "No keybindings found in enabled mods",
     "search_label": "Search active key mappings",
-    "search_placeholder": "Search mod folder, classification, or alias",
+    "search_placeholder": "Search mod, key, section, or cycle...",
     "filter_label": "Filter by classification",
     "filter_all": "All classifications",
     "filter_unclassified": "Unclassified",
@@ -155,9 +175,15 @@
     "group_count_other": "{{count}} mappings",
     "expand_group": "Expand mappings for {{mod}}",
     "collapse_group": "Collapse mappings for {{mod}}",
+    "expand_all": "Expand all mods",
+    "collapse_all": "Collapse all mods",
     "edit_title": "Edit key mapping",
     "edit_help": "Change the existing key or back binding, or capture a combination from your keyboard.",
     "edit_field": "Edit {{field}} for {{mod}}",
+    "trigger_binding": "Trigger {{binding}}",
+    "trigger_sent": "Triggered {{binding}}",
+    "trigger_focus_required": "Focus the game window before triggering {{binding}}",
+    "trigger_failed": "Could not trigger keybind: {{error}}",
     "edit_loading": "Loading INI mapping…",
     "edit_missing": "This mapping is no longer in the mod INI. Refresh the dashboard and try again.",
     "edit_ambiguous": "More than one INI entry matches this mapping. Open the mod in Preview to edit it.",

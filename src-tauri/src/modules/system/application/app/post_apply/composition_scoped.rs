@@ -57,30 +57,36 @@ pub(super) async fn prepare_scoped_mod_composition(
         invalidated_paths.len(),
         invalidation_started.elapsed().as_micros()
     );
+    let mut staged_updates = Vec::with_capacity(changed_mods);
     let mut harvested_mods = 0;
     for (index, (mod_id, change)) in latest_changes.into_iter().enumerate() {
         if !composition_checkpoint(is_current, game_id, "scoped_harvest", index)? {
-            return Ok(Some(
-                cache_lease.into_prepared(CompositionMode::Scoped, harvested_mods),
-            ));
+            return Ok(Some(cache_lease.into_prepared(CompositionMode::Scoped, 0)));
         }
-        cache.mods.remove(&mod_id);
-        if change.outcome == RuntimeModOutcome::Enabled {
+        let replacement = if change.outcome == RuntimeModOutcome::Enabled {
             let harvest = harvest_runtime_mod(mods_root, &change.folder_path, capabilities).await?;
-            cache.mods.insert(
-                mod_id,
-                CachedModContribution {
-                    folder_path: change.folder_path,
-                    harvest,
-                },
-            );
             harvested_mods += 1;
-        }
+            Some(CachedModContribution {
+                folder_path: change.folder_path,
+                harvest,
+            })
+        } else {
+            None
+        };
+        staged_updates.push((mod_id, replacement));
     }
     if !composition_checkpoint(is_current, game_id, "scoped_complete", harvested_mods)? {
-        return Ok(Some(
-            cache_lease.into_prepared(CompositionMode::Scoped, harvested_mods),
-        ));
+        return Ok(Some(cache_lease.into_prepared(CompositionMode::Scoped, 0)));
+    }
+    for (mod_id, replacement) in staged_updates {
+        match replacement {
+            Some(contribution) => {
+                cache.mods.insert(mod_id, contribution);
+            }
+            None => {
+                cache.mods.remove(&mod_id);
+            }
+        }
     }
     log::info!(
         "[post_apply] KeyViewer scoped composition game={game_id} changed_mods={changed_mods} harvested_mods={harvested_mods} reused_mods={}",
@@ -172,35 +178,37 @@ pub(super) async fn prepare_scoped_roots_composition(
         invalidated_paths.push(entry.folder_path.resolve(mods_root));
     }
     harvester::invalidate_cached_mods(invalidated_paths.iter().map(PathBuf::as_path));
-    log::debug!("RuntimeHarvestInvalidation game_id={game_id} mode=scoped_roots input_paths={} elapsed_us={}", invalidated_paths.len(), invalidation_started.elapsed().as_micros());
-    for (index, mod_id) in affected_ids.into_iter().enumerate() {
-        if !composition_checkpoint(is_current, game_id, "scoped_roots_remove", index)? {
+    log::debug!(
+        "RuntimeHarvestInvalidation game_id={game_id} mode=scoped_roots input_paths={} elapsed_us={}",
+        invalidated_paths.len(),
+        invalidation_started.elapsed().as_micros()
+    );
+    let mut staged_entries = Vec::with_capacity(harvested_mods);
+    for (index, entry) in enabled_mods.into_iter().enumerate() {
+        if !composition_checkpoint(is_current, game_id, "scoped_roots_harvest", index)? {
             return Ok(Some(
                 cache_lease.into_prepared(CompositionMode::ScopedRoots, 0),
             ));
         }
-        cache.mods.remove(&mod_id);
-    }
-    for (index, entry) in enabled_mods.into_iter().enumerate() {
-        if !composition_checkpoint(is_current, game_id, "scoped_roots_harvest", index)? {
-            return Ok(Some(
-                cache_lease.into_prepared(CompositionMode::ScopedRoots, index),
-            ));
-        }
-        cache.mods.remove(&entry.id);
         let harvest = harvest_runtime_mod(mods_root, &entry.folder_path, capabilities).await?;
-        cache.mods.insert(
+        staged_entries.push((
             entry.id,
             CachedModContribution {
                 folder_path: entry.folder_path,
                 harvest,
             },
-        );
+        ));
     }
     if !composition_checkpoint(is_current, game_id, "scoped_roots_complete", harvested_mods)? {
         return Ok(Some(
-            cache_lease.into_prepared(CompositionMode::ScopedRoots, harvested_mods),
+            cache_lease.into_prepared(CompositionMode::ScopedRoots, 0),
         ));
+    }
+    for mod_id in affected_ids {
+        cache.mods.remove(&mod_id);
+    }
+    for (mod_id, contribution) in staged_entries {
+        cache.mods.insert(mod_id, contribution);
     }
     log::info!(
         "[post_apply] KeyViewer root-scoped composition game={game_id} roots={} harvested_mods={harvested_mods} reused_mods={}",

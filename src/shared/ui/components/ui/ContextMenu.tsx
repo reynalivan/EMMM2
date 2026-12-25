@@ -3,7 +3,7 @@
  * Replaces the old custom Portal-based implementation.
  */
 
-import { ReactElement, ReactNode } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
 import {
   Root,
   Trigger,
@@ -22,12 +22,14 @@ import { LiquidSurface } from '@/shared/ui/liquid';
 
 interface ContextMenuProps {
   children: ReactElement;
-  content: ReactNode;
+  content: ReactNode | (() => ReactNode);
 }
 
 export function ContextMenu({ children, content }: ContextMenuProps) {
+  const [open, setOpen] = useState(false);
+  const resolvedContent = typeof content === 'function' ? (open ? content() : null) : content;
   return (
-    <Root modal={false}>
+    <Root modal={false} onOpenChange={setOpen}>
       <Trigger asChild>{children}</Trigger>
       <Portal>
         <Content
@@ -38,7 +40,7 @@ export function ContextMenu({ children, content }: ContextMenuProps) {
             data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95"
         >
           <LiquidSurface liquidRole="overlay" className="min-w-45 rounded-lg text-sm shadow-xl">
-            <div className="p-1">{content}</div>
+            <div className="p-1">{resolvedContent}</div>
           </LiquidSurface>
         </Content>
       </Portal>

@@ -18,7 +18,7 @@ describe('dismissSplash', () => {
     const splash = document.getElementById('splash');
     expect(splash).toHaveClass('is-done');
 
-    vi.advanceTimersByTime(159);
+    vi.advanceTimersByTime(199);
     expect(document.getElementById('splash')).not.toBeNull();
 
     vi.advanceTimersByTime(1);

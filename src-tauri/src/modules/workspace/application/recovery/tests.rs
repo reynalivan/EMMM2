@@ -12,7 +12,7 @@ async fn setup() -> (sqlx::SqlitePool, ConfigService, WatcherState) {
         &TestGameFixture {
             id: "g1",
             name: "Game One",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: "C:/Games/One",
             mods_path: Some("C:/Games/One/Mods"),
         },
@@ -39,7 +39,7 @@ async fn setup_apply_game(
         &TestGameFixture {
             id: game_id,
             name: "Recovery Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: &mods_path,
             mods_path: Some(&mods_path),
         },
@@ -213,14 +213,14 @@ async fn successful_retry_promotes_the_applied_collection_to_active_baseline() {
         &TestGameFixture {
             id: "g-retry",
             name: "Retry Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: &mods_path,
             mods_path: Some(&mods_path),
         },
     )
     .await
     .expect("insert game");
-    let target = crate::modules::collections::adapters::sqlite::create(
+    let target = crate::modules::collections::api::sqlite::create(
         &ctx.pool,
         "target-collection",
         "g-retry",
@@ -232,7 +232,7 @@ async fn successful_retry_promotes_the_applied_collection_to_active_baseline() {
     .expect("create collection");
     let empty_state =
         crate::modules::workspace::application::projected_state::empty_projected_state();
-    crate::modules::collections::application::collection::persist_projected_state(
+    crate::modules::collections::api::collection::persist_projected_state(
         &ctx.pool,
         &target.id,
         &[],
@@ -263,7 +263,7 @@ async fn successful_retry_promotes_the_applied_collection_to_active_baseline() {
     .await
     .expect("retry collection apply");
 
-    let runtime = crate::modules::collections::adapters::sqlite::runtime::get(&ctx.pool, "g-retry")
+    let runtime = crate::modules::collections::api::sqlite::runtime::get(&ctx.pool, "g-retry")
         .await
         .expect("load runtime")
         .expect("runtime state");
@@ -328,11 +328,10 @@ async fn retrying_a_restore_task_uses_its_stored_final_baseline_not_the_draft_ta
     .await
     .expect("retry restore task");
 
-    let runtime =
-        crate::modules::collections::adapters::sqlite::runtime::get(&pool, "g-restore-retry")
-            .await
-            .expect("load runtime")
-            .expect("runtime exists");
+    let runtime = crate::modules::collections::api::sqlite::runtime::get(&pool, "g-restore-retry")
+        .await
+        .expect("load runtime")
+        .expect("runtime exists");
     assert_eq!(
         runtime.active_collection_id.as_deref(),
         Some("restore-baseline")
@@ -357,7 +356,7 @@ async fn retry_finalization_failure_keeps_original_task_and_active_baseline() {
     for (id, name) in [("baseline", "Baseline"), ("target", "Target")] {
         create_empty_collection_for_game(&pool, "g-retry-atomic", id, name, false).await;
     }
-    crate::modules::collections::adapters::sqlite::runtime::set_active(
+    crate::modules::collections::api::sqlite::runtime::set_active(
         &pool,
         "g-retry-atomic",
         Some("baseline"),
@@ -395,11 +394,10 @@ async fn retry_finalization_failure_keeps_original_task_and_active_baseline() {
     .await
     .expect_err("task finalization failure must fail recovery");
 
-    let runtime =
-        crate::modules::collections::adapters::sqlite::runtime::get(&pool, "g-retry-atomic")
-            .await
-            .expect("load runtime")
-            .expect("runtime exists");
+    let runtime = crate::modules::collections::api::sqlite::runtime::get(&pool, "g-retry-atomic")
+        .await
+        .expect("load runtime")
+        .expect("runtime exists");
     assert_eq!(runtime.active_collection_id.as_deref(), Some("baseline"));
     let task =
         crate::modules::workspace::adapters::sqlite::task::get_task_by_id(&pool, "retry-original")
@@ -426,7 +424,7 @@ async fn rollback_finalization_failure_keeps_pre_recovery_active_pointer() {
     ] {
         create_empty_collection_for_game(&pool, "g-rollback-atomic", id, name, is_draft).await;
     }
-    crate::modules::collections::adapters::sqlite::runtime::set_active(
+    crate::modules::collections::api::sqlite::runtime::set_active(
         &pool,
         "g-rollback-atomic",
         Some("target"),
@@ -465,7 +463,7 @@ async fn rollback_finalization_failure_keeps_pre_recovery_active_pointer() {
     .expect_err("task finalization failure must fail recovery");
 
     let runtime =
-        crate::modules::collections::adapters::sqlite::runtime::get(&pool, "g-rollback-atomic")
+        crate::modules::collections::api::sqlite::runtime::get(&pool, "g-rollback-atomic")
             .await
             .expect("load runtime")
             .expect("runtime exists");
@@ -636,8 +634,8 @@ async fn ignore_cannot_settle_a_normal_apply_waiting_to_mutate_disk() {
     create_empty_collection_for_game(&pool, "g-apply-claim", "target", "Target", false).await;
     let entered = std::sync::Arc::new(tokio::sync::Barrier::new(2));
     let release = std::sync::Arc::new(tokio::sync::Barrier::new(2));
-    crate::modules::collections::application::collection::set_apply_execution_barrier(Some(
-        crate::modules::collections::application::collection::ApplyExecutionBarrier {
+    crate::modules::collections::api::collection::set_apply_execution_barrier(Some(
+        crate::modules::collections::api::collection::ApplyExecutionBarrier {
             game_id: "g-apply-claim".to_string(),
             entered: entered.clone(),
             release: release.clone(),
@@ -649,8 +647,8 @@ async fn ignore_cannot_settle_a_normal_apply_waiting_to_mutate_disk() {
     let apply_settings = config.get_settings();
     let apply_path = mods_root.path().to_path_buf();
     let apply = tokio::spawn(async move {
-        crate::modules::collections::application::collection::apply_collection(
-            crate::modules::collections::application::collection::ApplyCollectionRequest {
+        crate::modules::collections::api::collection::apply_collection(
+            crate::modules::collections::api::collection::ApplyCollectionRequest {
                 pool: &apply_pool,
                 game_id: "g-apply-claim",
                 collection_id: "target",
@@ -680,7 +678,7 @@ async fn ignore_cannot_settle_a_normal_apply_waiting_to_mutate_disk() {
     )
     .await;
     release.wait().await;
-    crate::modules::collections::application::collection::set_apply_execution_barrier(None);
+    crate::modules::collections::api::collection::set_apply_execution_barrier(None);
     let apply_result = apply.await.expect("join normal apply");
 
     assert_eq!(open_task.1, TaskStatus::Running.as_str());
@@ -702,10 +700,10 @@ async fn create_empty_collection_for_game(
     name: &str,
     is_draft: bool,
 ) {
-    crate::modules::collections::adapters::sqlite::create(pool, id, game_id, name, true, is_draft)
+    crate::modules::collections::api::sqlite::create(pool, id, game_id, name, true, is_draft)
         .await
         .expect("create collection");
-    crate::modules::collections::application::collection::persist_projected_state(
+    crate::modules::collections::api::collection::persist_projected_state(
         pool,
         id,
         &[],
@@ -720,7 +718,7 @@ async fn create_empty_collection_for_game(
 async fn rollback_to_draft_without_baseline_stays_unsaved() {
     let (pool, _config, _watcher) = setup().await;
     create_empty_collection(&pool, "draft", "Last changes", true).await;
-    crate::modules::collections::adapters::sqlite::runtime::set_draft_tx(
+    crate::modules::collections::api::sqlite::runtime::set_draft_tx(
         &mut pool.acquire().await.unwrap(),
         "g1",
         "draft",
@@ -757,7 +755,7 @@ async fn rollback_to_draft_with_deleted_baseline_stays_unsaved() {
     let (pool, _config, _watcher) = setup().await;
     create_empty_collection(&pool, "baseline", "Baseline", false).await;
     create_empty_collection(&pool, "draft", "Last changes", true).await;
-    crate::modules::collections::adapters::sqlite::runtime::set_draft_tx(
+    crate::modules::collections::api::sqlite::runtime::set_draft_tx(
         &mut pool.acquire().await.unwrap(),
         "g1",
         "draft",

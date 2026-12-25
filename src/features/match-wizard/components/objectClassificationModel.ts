@@ -6,8 +6,9 @@ import type {
   StableCategory,
 } from '../../../shared/api/tauri/bindings.gen';
 import type { ObjectClassificationLaunchRequest } from '@/features/import-batches/@x/match-wizard';
+import { STABLE_CATEGORIES } from '../utils/importBatchDisplay';
 
-export const CATEGORIES: StableCategory[] = ['Character', 'Weapon', 'UI', 'Other'];
+export const CATEGORIES = STABLE_CATEGORIES;
 
 export type Draft = {
   selected: boolean;
@@ -34,6 +35,13 @@ export function isJsonObject(value: JsonValue): value is Record<string, JsonValu
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const INTERNAL_METADATA_KEY_RE =
+  /^(catalog_|.*_commit$|.*_provenance$|.*_verified_at$|.*_source$|.*_hash$|.*_url$|.*_id$)/i;
+
+export function isDisplayableMetadataKey(key: string): boolean {
+  return !INTERNAL_METADATA_KEY_RE.test(key);
+}
+
 export function metadataChips(
   entry: CanonicalClassificationCatalogEntry,
   schema: GameSchema | null,
@@ -50,7 +58,10 @@ export function metadataChips(
     return configured.map((item) => ({ label: item.label, value: String(item.value) }));
   }
   return Object.entries(entryMetadata)
-    .filter(([, value]) => ['string', 'number', 'boolean'].includes(typeof value))
+    .filter(
+      ([key, value]) =>
+        isDisplayableMetadataKey(key) && ['string', 'number', 'boolean'].includes(typeof value),
+    )
     .slice(0, 3)
     .map(([label, value]) => ({ label, value: String(value) }));
 }

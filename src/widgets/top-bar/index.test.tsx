@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@/tests/testing/test-utils';
 import type { ComponentProps, HTMLAttributes } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TopBar } from './index';
@@ -15,6 +15,7 @@ vi.mock('@/app/store', () => ({
   useAppStore: (selector: (state: Record<string, unknown>) => unknown) =>
     selector({
       workspaceView,
+      previousWorkspaceView: 'mods',
       setWorkspaceView: mockSetWorkspaceView,
       setSettingsTab: mockSetSettingsTab,
       isAppMenuOpen: false,
@@ -28,6 +29,11 @@ vi.mock('@/app/store', () => ({
 
 vi.mock('@/entities/game', () => ({
   useActiveGame: () => ({ activeGame }),
+  useRunningGameIds: () => ({
+    runningGameIds: new Set<string>(),
+    isGameRunning: () => false,
+    isLoading: false,
+  }),
   requiresGameExecutable: (game: { game_exe?: string | null; launch_mode?: string }) =>
     game.launch_mode !== 'xxmi_managed' && !game.game_exe?.trim(),
 }));
@@ -38,6 +44,18 @@ vi.mock('@/shared/api/tauri/bindings', () => ({
     retryRuntimeSync: mockRetryRuntimeSync,
     getOnboardingIndexingBackgroundStatus: vi.fn().mockResolvedValue([]),
   },
+}));
+vi.mock('@/features/history', () => ({
+  HISTORY_ENABLED_VIEWS: new Set([
+    'dashboard',
+    'mods',
+    'mod-inbox',
+    'collections',
+    'diagnostics',
+    'settings',
+  ]),
+  HistoryQuickPopover: ({ open }: { open: boolean }) =>
+    open ? <div data-testid="history-quick-popover" /> : null,
 }));
 vi.mock('./GameSelector', () => ({ default: () => null }));
 vi.mock('./ContextControls', () => ({ default: () => null }));
@@ -97,25 +115,62 @@ describe('TopBar app menu', () => {
       'nav-mods',
       'nav-mod-inbox',
       'nav-collections',
-      'nav-storage-optimizer',
+      'nav-discover',
       'nav-browser',
       'nav-downloads',
+      'nav-diagnostics',
+      'nav-storage-optimizer',
       'nav-settings',
     ]);
   });
 
-  it('keeps the back action inside the app menu', async () => {
+  it('shows the History popover button on dashboard, mods, mod-inbox, collections, diagnostics, and settings', async () => {
+    activeGame = { id: 'game-1' };
+    workspaceView = 'dashboard';
+    const { rerender } = await renderTopBar();
+    expect(screen.getByTestId('topbar-history-btn')).toBeInTheDocument();
+
+    workspaceView = 'mods';
+    await act(async () => {
+      rerender(<TopBar />);
+    });
+    const trigger = screen.getByTestId('topbar-history-btn');
+    expect(trigger).toBeInTheDocument();
+    fireEvent.click(trigger);
+    expect(screen.getByTestId('history-quick-popover')).toBeInTheDocument();
+
+    workspaceView = 'mod-inbox';
+    await act(async () => {
+      rerender(<TopBar />);
+    });
+    expect(screen.getByTestId('topbar-history-btn')).toBeInTheDocument();
+    expect(screen.queryByTestId('history-quick-popover')).not.toBeInTheDocument();
+
+    workspaceView = 'settings';
+    await act(async () => {
+      rerender(<TopBar />);
+    });
+    expect(screen.getByTestId('topbar-history-btn')).toBeInTheDocument();
+
+    workspaceView = 'history';
+    await act(async () => {
+      rerender(<TopBar />);
+    });
+    expect(screen.queryByTestId('topbar-history-btn')).not.toBeInTheDocument();
+  });
+
+  it('shows a back-to-dashboard button outside Home and removes keybinds from app menu', async () => {
     workspaceView = 'mods';
     await renderTopBar();
 
-    expect(screen.queryByTitle('Back to Dashboard')).not.toBeInTheDocument();
+    const backButton = screen.getByTestId('topbar-back-home');
+    expect(backButton).toBeInTheDocument();
+    fireEvent.click(backButton);
+    expect(mockSetWorkspaceView).toHaveBeenCalledWith('dashboard');
 
     fireEvent.click(screen.getByTitle('App Menu'));
-
     expect(screen.getByTestId('app-menu-overlay')).toHaveClass('app-menu-overlay');
-    fireEvent.click(screen.getByTestId('nav-dashboard'));
-
-    expect(mockSetWorkspaceView).toHaveBeenCalledWith('dashboard');
+    expect(screen.queryByTestId('action-keysheet')).not.toBeInTheDocument();
   });
 
   it('renders the app menu outside the topbar clipping surface', async () => {
@@ -138,7 +193,34 @@ describe('TopBar app menu', () => {
     expect(mockSetAppMenuOpen).toHaveBeenCalledWith(false);
   });
 
-  it('shows collection controls only in Mods Manager', async () => {
+  it('renders topbar-actions-portal before History and WindowControls so window controls stay rightmost', async () => {
+    activeGame = { id: 'game-1' };
+    workspaceView = 'mod-inbox';
+    await renderTopBar();
+
+    const portal = document.getElementById('topbar-actions-portal');
+    const historyBtn = screen.getByTestId('topbar-history-btn');
+    expect(portal).not.toBeNull();
+    expect(portal?.parentElement?.firstElementChild).toBe(portal);
+    expect(
+      portal!.compareDocumentPosition(historyBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('lets empty space across topbar sections pass through to the Tauri drag region', async () => {
+    activeGame = { id: 'game-1' };
+    workspaceView = 'mods';
+    await renderTopBar();
+
+    expect(screen.getByTestId('topbar-drag-region')).toHaveAttribute('data-tauri-drag-region');
+    expect(screen.getByTestId('topbar-left')).toHaveClass('pointer-events-none');
+    expect(screen.getByTestId('topbar-center')).toHaveClass('pointer-events-none');
+    expect(screen.getByTestId('topbar-right')).toHaveClass('pointer-events-none');
+    expect(document.getElementById('topbar-actions-portal')).toHaveClass('pointer-events-none');
+    expect(screen.getByTestId('topbar-history-btn')).toHaveClass('pointer-events-auto');
+  });
+
+  it('shows collection controls paired with safety filter on the left only in Mods Manager', async () => {
     const contextControls = <span>Collection controls</span>;
     const { rerender } = await renderTopBar({ contextControls });
 
@@ -149,18 +231,23 @@ describe('TopBar app menu', () => {
 
     expect(screen.getByText('Collection controls')).toBeInTheDocument();
     expect(screen.getByTestId('topbar-center')).toHaveClass(
-      'xl:absolute',
-      'xl:left-1/2',
-      'xl:-translate-x-1/2',
+      'md:absolute',
+      'md:left-1/2',
+      'md:-translate-x-1/2',
     );
-    expect(document.getElementById('topbar-actions-portal')).toHaveClass('xl:ml-auto');
+    expect(screen.getByRole('button', { name: /Mod safety filter/i })).toBeInTheDocument();
   });
 
-  it('uses the top bar title for Discover', async () => {
-    workspaceView = 'browser';
+  it('uses the top bar title for Discover and Web Browser', async () => {
+    workspaceView = 'discover';
     await renderTopBar();
 
     expect(screen.getByText('Discover')).toBeInTheDocument();
+
+    workspaceView = 'browser';
+    await renderTopBar();
+
+    expect(screen.getByText('Web Browser')).toBeInTheDocument();
   });
 
   it('requeues a failed runtime sync without blocking navigation', async () => {
@@ -244,14 +331,12 @@ describe('TopBar app menu', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
-  it('opens game setup from Quick Play when standalone launch lacks an executable', async () => {
+  it('does not render Quick Play inside the app menu dropdown', async () => {
+    workspaceView = 'collections';
     activeGame = { id: 'game-1', game_exe: null, launch_mode: 'standalone' };
     await renderTopBar();
 
     fireEvent.click(screen.getByTitle('App Menu'));
-    fireEvent.click(screen.getByRole('button', { name: 'Quick Play' }));
-
-    expect(mockSetSettingsTab).toHaveBeenCalledWith('games');
-    expect(mockSetWorkspaceView).toHaveBeenCalledWith('settings');
+    expect(screen.queryByRole('button', { name: 'Quick Play' })).not.toBeInTheDocument();
   });
 });

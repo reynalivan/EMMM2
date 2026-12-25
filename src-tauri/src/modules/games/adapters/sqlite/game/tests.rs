@@ -23,6 +23,7 @@ async fn test_game_crud() {
         launch_mode: "standalone".into(),
         xxmi_launcher_exe: None,
         launch_args: None,
+        pre_launch_json: None,
     };
 
     // Insert
@@ -58,6 +59,7 @@ async fn test_count_games() {
         launch_mode: "standalone".into(),
         xxmi_launcher_exe: None,
         launch_args: None,
+        pre_launch_json: None,
     };
     upsert_game(&pool, &game).await.unwrap();
     assert_eq!(count_games(&pool).await.unwrap(), 1);
@@ -80,6 +82,7 @@ async fn test_xxmi_managed_launch_fields_round_trip() {
         launch_mode: "xxmi_managed".into(),
         xxmi_launcher_exe: Some(launcher.into()),
         launch_args: None,
+        pre_launch_json: None,
     };
 
     upsert_game(&pool, &game).await.unwrap();
@@ -106,6 +109,7 @@ async fn test_get_mod_path() {
         launch_mode: "standalone".into(),
         xxmi_launcher_exe: None,
         launch_args: None,
+        pre_launch_json: None,
     };
     upsert_game(&pool, &game).await.unwrap();
 

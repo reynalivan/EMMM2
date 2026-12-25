@@ -48,12 +48,27 @@ const SAFE_OPEN_DOWNLOAD_EXTENSIONS: &[&str] = &[
     "tar", "txt", "webp", "zip",
 ];
 
+const IGNORABLE_MOD_HELPER_SCRIPT_EXTENSIONS: &[&str] = &["py", "pyw"];
+
 pub fn blocked_mod_payload_extension(path: &Path) -> Option<&'static str> {
     let extension = path.extension()?.to_str()?;
     BLOCKED_MOD_PAYLOAD_EXTENSIONS
         .iter()
         .copied()
         .find(|blocked| extension.eq_ignore_ascii_case(blocked))
+}
+
+/// Companion Python helper scripts (e.g. `genshin_merge_mods.py`, `Aiui_Face_Converter.py`)
+/// are frequently bundled inside legitimate 3DMigoto mod archives. Archive extraction skips
+/// writing these files to disk instead of aborting the whole import, while keeping standalone
+/// downloads and Windows executables strictly blocked.
+pub fn is_ignorable_mod_helper_script(path: &Path) -> bool {
+    let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+    IGNORABLE_MOD_HELPER_SCRIPT_EXTENSIONS
+        .iter()
+        .any(|allowed| extension.eq_ignore_ascii_case(allowed))
 }
 
 /// Returns true only for explicitly safe archive, image, or text document formats

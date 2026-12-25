@@ -3,7 +3,7 @@
 ## 1. Executive Summary
 
 - **Problem Statement**: Users who organize mods in Windows Explorer while EMMM is open expect the app to reflect external changes instantly — without this, the UI shows stale data until a manual refresh, and bulk operations that fire filesystem events trigger unnecessary grid re-renders.
-- **Proposed Solution**: A `notify-debouncer-full` watcher (over `notify` v7) running as a background Tauri-managed service, watching the active game's `mods_path` recursively with a 500 ms debounce and rename From/To stitching via Windows file IDs. Suppression is two-tier: a blanket ref-counted `SuppressionGuard` for broad operations (scan, archive extraction, import) and path-scoped, identity-keyed registrations (`suppress_paths`, generation-based repair evidence ledger) for toggle/rename/move/trash — so unrelated external events keep flowing during precise mutations. All runtime truth updates go through **Disk Reconcile** — the single writer of `status`/`folder_path` — before typed result payloads reach the frontend; a watcher error/overflow degrades to a force-full reconcile so lost events cannot cause drift.
+- **Proposed Solution**: A `notify-debouncer-full` (`0.7`) watcher over `notify` (`8.2`) running as a background Tauri-managed service, watching the active game's `mods_path` recursively with a 500 ms debounce and rename From/To stitching via Windows file IDs (case-insensitive `WatcherIdentityCache` lookup on Windows). Suppression combines a blanket ref-counted `SuppressionGuard`, path-scoped `PathSuppressionGuard`, `expected_rename_echoes` identity ledger, and a 900 ms committed `scoped_tails` window (`commit_scoped_echoes`) so late OS writes arriving after synchronous guard drop are still swallowed. All runtime truth updates go through **Disk Reconcile** — the single writer of `status`/`folder_path` — with explicit scopes (`Full`, `Scoped`, `ThumbnailOnly`, `None`).
 - **Success Criteria**:
   - [x] External folder creation appears in the grid within ≤ 500ms of the OS delivering the `Create` event.
   - [x] External folder deletion disappears from the grid within ≤ 500ms.
@@ -46,9 +46,9 @@ As a system, I want the watcher to ignore changes caused by the app's own intern
 
 ### Non-Goals
 
-- File watcher tracks directories plus runtime-relevant files: `.ini`, `info.json`, `png`, `jpg`, `jpeg`, `webp`. Other files are ignored.
+- File watcher tracks directories plus runtime-relevant files: `.ini`, `info.json`, `.emmm-preview-visibility.json`, and supported image thumbnails (`png`, `jpg`, `jpeg`, `webp`, `gif` via `IMAGE_EXTENSIONS`). Other `.json` and unrelated files are ignored.
 - Watcher ignores hidden folders starting with `.`.
-- Watcher classifies changes by top-level Object root relative to `mods_path`; Disk Reconcile decides whether the refresh is structural, runtime-file, or thumbnail-only.
+- Watcher classifies changes by top-level Object root relative to `mods_path`; Disk Reconcile decides whether the refresh is `Full`, `Scoped`, `ThumbnailOnly`, or `None`.
 - No watcher for the OS Recycle Bin - only the active `mods_path`.
 
 ---

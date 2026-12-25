@@ -1,330 +1,123 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Channel } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { commands } from '../../shared/api/tauri/bindings';
-import type {
-  DestinationSuggestion,
-  AppError,
-  ExtractionEvent,
-  GameSchema,
-  ImportBatch,
-  ImportBatchReport,
-  ImportDecision,
-  ImportItem,
-  JsonValue,
-  ObjectClassificationPreviewItem,
-  StableCategory,
-} from '../../shared/api/tauri/bindings.gen';
-import type { ObjectSummary } from '@/entities/game-object';
-import { extractArchiveErrorKind, formatAppError } from '../../shared/lib/appError';
-import { isDemoMode } from '@/shared/lib/appMode';
-import { toast } from '@/shared/ui/toast';
 import { useAppStore } from '@/app/store';
-import { ImportBatchWizard } from '@/features/match-wizard/@x/import-batches';
+import { formatAppError } from '../../shared/lib/appError';
+import { useDialogSync } from '@/shared/lib/hooks/useDialogSync';
+import { toast } from '@/shared/ui/toast';
+import { commands, type BundleFolderKind } from '../../shared/api/tauri/bindings';
 import {
-  ImportBatchAnalysisFeedback,
-  type ExtractionProgress,
-} from './ImportBatchAnalysisFeedback';
-import { subscribeImportBatchWizard, type ImportBatchLaunchRequest } from './launcher';
-import { openObjectClassificationWizard } from './classificationLauncher';
-import { needsSourceAnalysis, selectLatestResumableBatch } from './resume';
+  ImportBatchWizard,
+  needsMetadataRecovery,
+} from '@/features/match-wizard/@x/import-batches';
+import { ImportBatchAnalysisFeedback } from './ImportBatchAnalysisFeedback';
+import { classifyBundleFrameworksForGame } from './frameworkClassify';
+import { normalizePathSlashes } from '@/shared/lib/pathKey';
+import { useImportBatchWizardHost } from './useImportBatchWizardHost';
 
-const LIBRARY_PREFLIGHT_REMINDER_MS = 24 * 60 * 60 * 1000;
-
-type LibraryPreflight = {
-  batch: ImportBatch;
-  items: ObjectClassificationPreviewItem[];
-  highCount: number;
-  mediumCount: number;
-};
-
-type ImportWizardPhase =
-  | 'idle'
-  | 'analyzing'
-  | 'checking_library'
-  | 'library_prompt'
-  | 'classifying_library'
-  | 'refreshing_matches'
-  | 'reviewing';
-
-function reminderKey(gameId: string): string {
-  return `emmm:library-identification-reminder:${gameId}`;
-}
-
-function reminderIsActive(gameId: string): boolean {
-  try {
-    const until = Number.parseInt(localStorage.getItem(reminderKey(gameId)) ?? '', 10);
-    return Number.isFinite(until) && until > Date.now();
-  } catch {
-    return false;
-  }
-}
-
-function deferReminder(gameId: string): void {
-  try {
-    localStorage.setItem(reminderKey(gameId), String(Date.now() + LIBRARY_PREFLIGHT_REMINDER_MS));
-  } catch {
-    // Reminder persistence is optional; import must still continue.
-  }
-}
-
-type PasswordRequest = {
-  batchId: string;
-  errorMessage: string;
-};
-
-function isArchivePasswordError(error: unknown): error is AppError {
-  if (typeof error !== 'object' || error === null || !('type' in error)) return false;
-  const type = (error as { type: unknown }).type;
-  return type === 'ArchivePasswordRequired' || type === 'ArchivePasswordIncorrect';
+function normalizeFsPath(path: string): string {
+  return normalizePathSlashes(path).toLowerCase();
 }
 
 export function ImportBatchWizardHost() {
   const { t } = useTranslation(['match_wizard']);
-  const activeGameId = useAppStore((state) => state.activeGameId);
-  const [batch, setBatch] = useState<ImportBatch | null>(null);
-  const [resumableBatch, setResumableBatch] = useState<ImportBatch | null>(null);
-  const [objects, setObjects] = useState<ObjectSummary[]>([]);
-  const [schema, setSchema] = useState<GameSchema | null>(null);
-  const [busyItemId, setBusyItemId] = useState<string | null>(null);
-  const [report, setReport] = useState<ImportBatchReport | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [extractionProgress, setExtractionProgress] = useState<ExtractionProgress | null>(null);
-  const [passwordRequest, setPasswordRequest] = useState<PasswordRequest | null>(null);
-  const [libraryPreflight, setLibraryPreflight] = useState<LibraryPreflight | null>(null);
-  const [phase, setPhase] = useState<ImportWizardPhase>('idle');
+  const workspaceView = useAppStore((state) => state.workspaceView ?? 'dashboard');
+  const preflightRef = useRef<HTMLDialogElement>(null);
+  const {
+    batch,
+    resumableBatch,
+    objects,
+    schema,
+    busyItemId,
+    report,
+    loading,
+    extractionProgress,
+    passwordRequest,
+    libraryPreflight,
+    phase,
+    executeLaunch,
+    retryWithPassword,
+    cancelPasswordImport,
+    analyzeBatch,
+    updateItem,
+    runBulkUpdates,
+    applyBatchDecisions,
+    dismissLibraryPreflight,
+    startLibraryClassification,
+    commitBatch,
+    retryItemRecovery,
+    relinkCollectionReferences,
+    setRelinkCollectionReferences,
+    cancelBatch,
+    closeWizard,
+    clearReport,
+  } = useImportBatchWizardHost();
+  useDialogSync(preflightRef, phase === 'library_prompt' && Boolean(libraryPreflight));
+  const [frameworkKindsByItemId, setFrameworkKindsByItemId] = useState<
+    Record<string, BundleFolderKind>
+  >({});
 
-  const formatImportError = useCallback(
-    (error: unknown) => {
-      const archiveError = extractArchiveErrorKind(error);
-      return archiveError ? t(`errors.archive.${archiveError}`) : formatAppError(error);
-    },
-    [t],
-  );
+  const batchGameId = batch?.gameId ?? null;
+  const isOpen = phase !== 'idle';
+  const stagedItemsKey = useMemo(() => {
+    if (!batch) return '';
+    const stagedPairs = batch.items
+      .filter((item): item is typeof item & { stagingPath: string } => Boolean(item.stagingPath))
+      .map((item) => [item.id, item.stagingPath] as const);
+    return stagedPairs.length === 0 ? '' : JSON.stringify(stagedPairs);
+  }, [batch]);
 
-  const loadContext = useCallback(async (next: ImportBatch) => {
-    const page = await commands.getObjectsCmd({
-      game_id: next.gameId,
-      search_query: null,
-      object_type: null,
-      meta_filters: null,
-      sort_by: null,
-      status_filter: null,
-    });
-    setObjects(page.objects);
-    const games = await commands.getGames();
-    const game = games.find((candidate) => candidate.id === next.gameId);
-    setSchema(game ? await commands.getGameSchema(game.game_type) : null);
-  }, []);
-
-  const loadBatch = useCallback(
-    async (batchId: string) => {
-      const next = await commands.getImportBatch(batchId);
-      setBatch(next);
-      await loadContext(next);
-      return next;
-    },
-    [loadContext],
-  );
-
-  const analyzeBatch = useCallback(async (batchId: string, archivePassword: string | null) => {
-    const onProgress = new Channel<ExtractionEvent>();
-    onProgress.onmessage = (event) => setExtractionProgress(event.data);
-    setExtractionProgress(null);
-
-    try {
-      const next = await commands.analyzeImportBatchWithOptions(
-        { batchId, password: archivePassword, unpackNested: true },
-        onProgress,
-      );
-      setPasswordRequest(null);
-      return next;
-    } catch (error) {
-      const errorMessage = formatAppError(error);
-      if (isArchivePasswordError(error)) {
-        setPasswordRequest({ batchId, errorMessage });
-        return null;
-      }
-      throw error;
-    } finally {
-      setExtractionProgress(null);
-    }
-  }, []);
-
-  const showReview = useCallback(async (next: ImportBatch) => {
-    try {
-      await commands.markImportBatchReviewStarted(next.id);
-    } catch (error) {
-      console.warn('Could not persist import review state', error);
-    }
-    setLibraryPreflight(null);
-    setBatch(next);
-    setPhase('reviewing');
-  }, []);
-
-  const prepareReview = useCallback(
-    async (next: ImportBatch) => {
-      if (next.targetMode === 'specific' || reminderIsActive(next.gameId)) {
-        await showReview(next);
-        return;
-      }
-      setPhase('checking_library');
-      try {
-        // Catalog inspection is intentionally user-triggered from preflight.
-        // It runs independently of this readiness gate, so a large library
-        // never blocks the user from continuing the import review.
-        await commands.retryObjectIdentitySuggestions(next.gameId, null);
-        const readiness = await commands.previewImportLibraryReadiness(next.id);
-        if (readiness.reviewStarted || readiness.items.length === 0) {
-          await showReview(next);
-          return;
-        }
-        setLibraryPreflight({
-          batch: next,
-          items: readiness.items,
-          highCount: readiness.highCount,
-          mediumCount: readiness.mediumCount,
-        });
-        setPhase('library_prompt');
-      } catch (error) {
-        console.warn('Object Library readiness check skipped', error);
-        await showReview(next);
-      }
-    },
-    [showReview],
-  );
-
-  const runLoadingAction = useCallback(
-    async (
-      errorKey: 'errors.launch' | 'errors.update',
-      action: () => Promise<void>,
-      onError?: () => void,
-    ) => {
-      setLoading(true);
-      try {
-        await action();
-      } catch (error) {
-        toast.error(t(errorKey, { error: formatImportError(error) }));
-        onError?.();
-      } finally {
-        setLoading(false);
-      }
-    },
-    [formatImportError, t],
-  );
-
-  const executeLaunch = useCallback(
-    async (request: ImportBatchLaunchRequest) => {
-      setPhase('analyzing');
-      setReport(null);
-      setPasswordRequest(null);
-      await runLoadingAction(
-        'errors.launch',
-        async () => {
-          let next: ImportBatch | null;
-          if (request.kind === 'existing') {
-            next = await commands.getImportBatch(request.batchId);
-            if (needsSourceAnalysis(next)) {
-              setBatch(next);
-              next = await analyzeBatch(next.id, null);
-            }
-          } else {
-            next = await commands.createImportBatch({
-              gameId: request.gameId,
-              flow: request.flow,
-              targetMode: request.targetMode,
-              targetObjectId: request.targetObjectId ?? null,
-              targetSubpath: request.targetSubpath ?? null,
-              sources: request.paths.map((path) => ({ path, sourceKind: null })),
-            });
-            setBatch(next);
-            next = await analyzeBatch(next.id, null);
-          }
-          if (!next) return;
-          setBatch(next);
-          await loadContext(next);
-          await prepareReview(next);
-        },
-        () => setPhase('idle'),
-      );
-    },
-    [analyzeBatch, loadContext, prepareReview, runLoadingAction],
-  );
-
-  const launch = useCallback(
-    (request: ImportBatchLaunchRequest) => executeLaunch(request),
-    [executeLaunch],
-  );
-
-  const retryWithPassword = async (submittedPassword: string) => {
-    if (!passwordRequest || loading) return;
-    await runLoadingAction('errors.launch', async () => {
-      const next = await analyzeBatch(passwordRequest.batchId, submittedPassword);
-      if (!next) return;
-      setBatch(next);
-      await loadContext(next);
-      await prepareReview(next);
-    });
-  };
-
-  const cancelPasswordImport = async () => {
-    if (!passwordRequest || loading) return;
-    await runLoadingAction('errors.update', async () => {
-      await commands.cancelImportBatch(passwordRequest.batchId);
-      setBatch(null);
-      setPasswordRequest(null);
-      setPhase('idle');
-    });
-  };
-
-  const refreshResumableBatch = useCallback(async () => {
-    if (!activeGameId) {
-      setResumableBatch(null);
+  useEffect(() => {
+    if (!batchGameId || !stagedItemsKey || !isOpen) {
+      setFrameworkKindsByItemId({});
       return;
     }
-    try {
-      const batches = await commands.listImportBatches(activeGameId);
-      setResumableBatch(selectLatestResumableBatch(batches, activeGameId));
-    } catch (error) {
-      console.warn('Could not list resumable import batches', error);
+    const itemsWithPaths = (JSON.parse(stagedItemsKey) as Array<[string, string]>).map(
+      ([id, stagingPath]) => ({ id, stagingPath }),
+    );
+    if (itemsWithPaths.length === 0) {
+      setFrameworkKindsByItemId({});
+      return;
     }
-  }, [activeGameId]);
-
-  useEffect(() => {
-    if (!batch) void refreshResumableBatch();
-  }, [batch, refreshResumableBatch]);
-
-  useEffect(() => subscribeImportBatchWizard((request) => void launch(request)), [launch]);
-
-  useEffect(() => {
-    if (isDemoMode) return;
-    const unlisten = listen<{ batch_id: string }>('import:batch-update', (event) => {
-      if (batch?.id === event.payload.batch_id) void loadBatch(batch.id);
-    });
+    let active = true;
+    const bundlePaths = itemsWithPaths.map((item) => item.stagingPath);
+    void classifyBundleFrameworksForGame(batchGameId, bundlePaths)
+      .then((results) => {
+        if (!active || !Array.isArray(results) || results.length === 0) return;
+        const kindByPath = new Map<string, BundleFolderKind>();
+        for (const entry of results) {
+          if (entry.kind !== 'standalone_mod') {
+            kindByPath.set(normalizeFsPath(entry.path), entry.kind);
+          }
+        }
+        if (kindByPath.size === 0) {
+          setFrameworkKindsByItemId({});
+          return;
+        }
+        const next: Record<string, BundleFolderKind> = {};
+        for (const item of itemsWithPaths) {
+          const kind = kindByPath.get(normalizeFsPath(item.stagingPath));
+          if (kind) next[item.id] = kind;
+        }
+        setFrameworkKindsByItemId(next);
+      })
+      .catch((error: unknown) => {
+        console.warn('Could not classify bundle frameworks', error);
+        if (active) setFrameworkKindsByItemId({});
+      });
     return () => {
-      void unlisten.then((dispose) => dispose());
+      active = false;
     };
-  }, [batch?.id, loadBatch]);
+  }, [batchGameId, isOpen, stagedItemsKey]);
 
-  useEffect(() => {
-    if (!batch || !['draft', 'analyzing'].includes(batch.status)) return;
-    const timer = window.setInterval(() => void loadBatch(batch.id), 1000);
-    return () => window.clearInterval(timer);
-  }, [batch, loadBatch]);
-
-  const updateItem = async (itemId: string, operation: () => Promise<unknown>) => {
-    if (!batch) return;
-    setBusyItemId(itemId);
-    try {
-      await operation();
-      await loadBatch(batch.id);
-    } catch (error) {
-      toast.error(t('errors.update', { error: formatAppError(error) }));
-    } finally {
-      setBusyItemId(null);
-    }
-  };
+  const feedback = (
+    <ImportBatchAnalysisFeedback
+      progress={extractionProgress}
+      passwordError={passwordRequest?.errorMessage ?? null}
+      loading={loading}
+      onPasswordRetry={retryWithPassword}
+      onCancel={cancelPasswordImport}
+    />
+  );
 
   if (phase === 'analyzing' || phase === 'checking_library' || phase === 'refreshing_matches') {
     return (
@@ -332,28 +125,34 @@ export function ImportBatchWizardHost() {
         <div className="fixed inset-0 z-[var(--workspace-layer-overlay)] grid place-items-center bg-black/30">
           <div className="text-center">
             <span className="loading loading-spinner loading-lg text-primary" />
-            {phase !== 'analyzing' && (
-              <p className="mt-3 text-sm text-base-content/70">
-                {t(phase === 'checking_library' ? 'checking_library' : 'refreshing_matches')}
-              </p>
-            )}
+            <p className="mt-3 text-sm text-base-content/80">
+              {t(
+                phase === 'checking_library'
+                  ? 'checking_library'
+                  : phase === 'refreshing_matches'
+                    ? 'refreshing_matches'
+                    : 'importing',
+              )}
+            </p>
           </div>
         </div>
-        <ImportBatchAnalysisFeedback
-          progress={extractionProgress}
-          passwordError={passwordRequest?.errorMessage ?? null}
-          loading={loading}
-          onPasswordRetry={retryWithPassword}
-          onCancel={cancelPasswordImport}
-        />
+        {feedback}
       </>
     );
   }
 
   if (phase === 'library_prompt' && libraryPreflight) {
     return (
-      <dialog open className="modal modal-open" aria-labelledby="library-preflight-title">
-        <div className="modal-box max-w-md p-5">
+      <dialog
+        ref={preflightRef}
+        className="modal modal-bottom sm:modal-middle"
+        aria-labelledby="library-preflight-title"
+        onCancel={(event) => {
+          event.preventDefault();
+          dismissLibraryPreflight();
+        }}
+      >
+        <div className="modal-box max-w-md border border-base-content/10 bg-base-100 p-5 shadow-none">
           <h2 id="library-preflight-title" className="text-lg font-bold">
             {t('library_preflight.title', { count: libraryPreflight.items.length })}
           </h2>
@@ -364,60 +163,19 @@ export function ImportBatchWizardHost() {
             })}
           </p>
           <div className="modal-action mt-5">
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={() => {
-                const current = libraryPreflight;
-                deferReminder(current.batch.gameId);
-                void showReview(current.batch);
-              }}
-            >
+            <button type="button" className="btn btn-ghost" onClick={dismissLibraryPreflight}>
               {t('library_preflight.later')}
             </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                const current = libraryPreflight;
-                setLibraryPreflight(null);
-                setPhase('classifying_library');
-                openObjectClassificationWizard({
-                  gameId: current.batch.gameId,
-                  objectIds: current.items.map((item) => item.objectId),
-                  initialItems: current.items,
-                  onComplete: (result) => {
-                    if (result === 'cancelled') {
-                      void showReview(current.batch);
-                      return;
-                    }
-                    setPhase('refreshing_matches');
-                    void (async () => {
-                      try {
-                        const refreshed = await commands.refreshImportBatchMatches(
-                          current.batch.id,
-                        );
-                        setBatch(refreshed);
-                        await loadContext(refreshed);
-                        await showReview(refreshed);
-                      } catch (error) {
-                        toast.warning(
-                          t('library_preflight.refresh_failed', {
-                            error: formatAppError(error),
-                          }),
-                        );
-                        const fallback = await loadBatch(current.batch.id);
-                        await showReview(fallback);
-                      }
-                    })();
-                  },
-                });
-              }}
-            >
+            <button type="button" className="btn btn-primary" onClick={startLibraryClassification}>
               {t('library_preflight.review', { count: libraryPreflight.items.length })}
             </button>
           </div>
         </div>
+        <form method="dialog" className="modal-backdrop">
+          <button type="button" tabIndex={-1} aria-hidden="true" onClick={dismissLibraryPreflight}>
+            {t('library_preflight.later')}
+          </button>
+        </form>
       </dialog>
     );
   }
@@ -425,15 +183,16 @@ export function ImportBatchWizardHost() {
   if (phase === 'classifying_library') return null;
 
   if (!batch || phase === 'idle') {
-    return resumableBatch ? (
+    if (!resumableBatch || workspaceView === 'mod-inbox') return null;
+    return (
       <button
         type="button"
         className="btn btn-primary fixed bottom-5 right-5 z-50 shadow-xl"
-        onClick={() => void launch({ kind: 'existing', batchId: resumableBatch.id })}
+        onClick={() => void executeLaunch({ kind: 'existing', batchId: resumableBatch.id })}
       >
         {t('resume_import', { count: resumableBatch.items.length })}
       </button>
-    ) : null;
+    );
   }
 
   return (
@@ -443,8 +202,9 @@ export function ImportBatchWizardHost() {
         schema={schema}
         objects={objects}
         busyItemId={busyItemId}
+        frameworkKindsByItemId={frameworkKindsByItemId}
         report={report}
-        onReviewRemaining={() => setReport(null)}
+        onReviewRemaining={clearReport}
         onClassify={(item, category, subCategory, metadata) =>
           updateItem(item.id, async () => {
             await commands.setImportItemClassification({
@@ -464,7 +224,10 @@ export function ImportBatchWizardHost() {
               destinationObjectId: suggestion.objectId,
               destinationPath: suggestion.targetPath,
               canonicalEntryKey: suggestion.canonicalEntryKey,
-              matchedAlias: item.canonicalSuggestions[0]?.matchedAlias ?? null,
+              matchedAlias:
+                item.canonicalSuggestions.find(
+                  (candidate) => candidate.entryKey === suggestion.canonicalEntryKey,
+                )?.matchedAlias ?? null,
             }),
           )
         }
@@ -502,77 +265,36 @@ export function ImportBatchWizardHost() {
             if (renamed.matchCategory) await commands.refreshImportItemSuggestions(item.id);
           })
         }
-        onRetry={(item) =>
-          updateItem(item.id, async () => {
-            if (
-              [
-                'committing',
-                'reconciling',
-                'finalizing_metadata',
-                'partial',
-                'metadata_pending',
-              ].includes(item.status)
-            ) {
-              const result = await commands.commitImportBatch({
-                batchId: batch.id,
-                itemIds: [item.id],
-              });
-              setReport(result);
-              return;
-            }
-            if (item.matchCategory) return commands.refreshImportItemSuggestions(item.id);
-            return analyzeBatch(batch.id, null);
+        onRetry={(item) => {
+          if (needsMetadataRecovery(item)) {
+            return retryItemRecovery(item.id);
+          }
+          return updateItem(item.id, () =>
+            item.matchCategory
+              ? commands.refreshImportItemSuggestions(item.id)
+              : analyzeBatch(batch.id, null),
+          );
+        }}
+        onRunBulkUpdates={runBulkUpdates}
+        onChooseDecisionsBatch={applyBatchDecisions}
+        onOpenInExplorer={(item) =>
+          commands.revealImportSource(item.id).catch((error) => {
+            toast.error(t('errors.update', { error: formatAppError(error) }));
           })
         }
-        onOpenInExplorer={(item) => commands.revealImportSource(item.id)}
-        onOpenDestination={(item) => commands.revealImportDestination(item.id)}
+        onOpenDestination={(item) =>
+          commands.revealImportDestination(item.id).catch((error) => {
+            toast.error(t('errors.update', { error: formatAppError(error) }));
+          })
+        }
         onLoadSourcePreview={(item) => commands.getImportSourcePreview(item.id)}
-        onCommit={async () => {
-          try {
-            const recoverableStatuses = new Set([
-              'committing',
-              'reconciling',
-              'finalizing_metadata',
-              'partial',
-              'metadata_pending',
-            ]);
-            const recoverableItems = batch.items.filter((item) =>
-              recoverableStatuses.has(item.status),
-            );
-            const commitItems =
-              recoverableItems.length > 0
-                ? recoverableItems
-                : batch.items.filter((item) => item.status === 'ready');
-            const result = await commands.commitImportBatch({
-              batchId: batch.id,
-              itemIds: commitItems.map((item) => item.id),
-            });
-            await loadBatch(batch.id);
-            setReport(result);
-          } catch (error) {
-            toast.error(t('errors.commit', { error: formatAppError(error) }));
-            await loadBatch(batch.id);
-          }
-        }}
-        onCancel={async () => {
-          await commands.cancelImportBatch(batch.id);
-          setBatch(null);
-          setPhase('idle');
-        }}
-        onClose={() => {
-          setBatch(null);
-          setPhase('idle');
-        }}
+        onCommit={commitBatch}
+        relinkCollectionReferences={relinkCollectionReferences}
+        onRelinkCollectionReferencesChange={setRelinkCollectionReferences}
+        onCancel={cancelBatch}
+        onClose={closeWizard}
       />
-      <ImportBatchAnalysisFeedback
-        progress={extractionProgress}
-        passwordError={passwordRequest?.errorMessage ?? null}
-        loading={loading}
-        onPasswordRetry={retryWithPassword}
-        onCancel={cancelPasswordImport}
-      />
+      {feedback}
     </>
   );
 }
-
-export type { DestinationSuggestion, ImportDecision, ImportItem, JsonValue, StableCategory };

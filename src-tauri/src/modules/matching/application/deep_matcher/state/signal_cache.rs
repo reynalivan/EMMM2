@@ -5,7 +5,7 @@ use crate::modules::matching::application::deep_matcher::analysis::content::{
     collect_deep_signals, FolderSignals, PreparedTokenFilters,
 };
 use crate::modules::matching::application::deep_matcher::MatchMode;
-use crate::modules::workspace::application::scanner::core::walker::FolderContent;
+use crate::modules::workspace::api::scanner::core::walker::FolderContent;
 
 /// In-memory cache for `FolderSignals` keyed by `(folder_path, mode)`.
 ///
@@ -14,13 +14,23 @@ use crate::modules::workspace::application::scanner::core::walker::FolderContent
 #[derive(Debug, Default)]
 pub struct SignalCache {
     store: HashMap<(String, u8), FolderSignals>,
+    learned_hashes: HashMap<String, Vec<String>>,
 }
 
 impl SignalCache {
     pub fn new() -> Self {
         Self {
             store: HashMap::new(),
+            learned_hashes: HashMap::new(),
         }
+    }
+
+    pub fn set_learned_hashes(&mut self, learned_hashes: HashMap<String, Vec<String>>) {
+        self.learned_hashes = learned_hashes;
+    }
+
+    pub fn learned_hashes(&self) -> &HashMap<String, Vec<String>> {
+        &self.learned_hashes
     }
 
     /// Get cached signals or compute + cache them.

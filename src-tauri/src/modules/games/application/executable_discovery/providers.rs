@@ -61,6 +61,57 @@ fn json(
     }
 }
 
+fn resolve_xxmi_launcher_exe(root: &Path) -> Option<String> {
+    let candidates = [
+        root.join("Resources").join("Bin").join("XXMI Launcher.exe"),
+        root.join("XXMI Launcher.exe"),
+    ];
+    for candidate in candidates {
+        let Ok(meta) = fs::symlink_metadata(&candidate) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        let s = candidate.to_string_lossy().into_owned();
+        if validate_local_path(&s).is_ok() {
+            return Some(s);
+        }
+    }
+    None
+}
+
+fn resolve_xxmi_importer_paths(root: &Path, raw_folder: &str) -> (Option<String>, Option<String>) {
+    let trimmed = raw_folder.trim();
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+    let raw_path = Path::new(trimmed);
+    if raw_path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return (None, None);
+    }
+    let importer_path = if raw_path.is_absolute() {
+        raw_path.to_path_buf()
+    } else {
+        root.join(raw_path)
+    };
+    let Ok(validated_importer) = validate_local_path(&importer_path.to_string_lossy()) else {
+        return (None, None);
+    };
+    let importer_str = validated_importer.to_string_lossy().into_owned();
+    let mods_dir = validated_importer.join("Mods");
+    let suggested_mods = match fs::symlink_metadata(&mods_dir) {
+        Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {
+            Some(mods_dir.to_string_lossy().into_owned())
+        }
+        _ => None,
+    };
+    (Some(importer_str), suggested_mods)
+}
+
 pub(super) fn xxmi(context: &mut DiscoveryContext, roots: &[PathBuf]) {
     let source = GameExecutableSource::XxmiConfig;
     for input in roots {
@@ -78,14 +129,30 @@ pub(super) fn xxmi(context: &mut DiscoveryContext, roots: &[PathBuf]) {
                 context.issue(source, GameExecutableIssueCode::MalformedConfig);
                 continue;
             };
+            let launcher_exe = resolve_xxmi_launcher_exe(&root);
             for game_type in GameType::ALL {
                 let Some(importer) = importers.get(&game_type.to_string()) else {
                     continue;
                 };
+                let (importer_folder, suggested_mods_path) =
+                    match importer.pointer("/Importer/importer_folder") {
+                        Some(serde_json::Value::String(folder)) => {
+                            resolve_xxmi_importer_paths(&root, folder)
+                        }
+                        _ => (None, None),
+                    };
                 match importer.pointer("/Importer/game_folder") {
-                    Some(serde_json::Value::String(path)) if !path.is_empty() => {
-                        context.location(game_type, path, source, None, None)
-                    }
+                    Some(serde_json::Value::String(path)) if !path.is_empty() => context
+                        .location_with_xxmi(
+                            game_type,
+                            path,
+                            source,
+                            None,
+                            None,
+                            importer_folder,
+                            suggested_mods_path,
+                            launcher_exe.clone(),
+                        ),
                     None | Some(serde_json::Value::Null) => {}
                     Some(serde_json::Value::String(_)) => {}
                     Some(_) => context.issue(source, GameExecutableIssueCode::MalformedConfig),
@@ -293,8 +360,17 @@ pub(super) fn hoyoplay(context: &mut DiscoveryContext, root: &Path) {
                 context.issue(source, GameExecutableIssueCode::ResourceLimit);
                 break;
             }
+            let candidate_root = Path::new(&value);
             for game in [GameType::Gimi, GameType::Srmi, GameType::Zzmi] {
-                context.location(game, &value, source, None, None);
+                if !context.requested(game) {
+                    continue;
+                }
+                if crate::modules::games::application::executable_profiles::executable_names(game)
+                    .iter()
+                    .any(|name| candidate_root.join(name).is_file())
+                {
+                    context.location(game, &value, source, None, None);
+                }
             }
         }
     });

@@ -1,7 +1,7 @@
 use super::ThumbnailCache;
 use crate::shared::errors::AppError;
 use crate::shared::sync::lock;
-use image::{ImageFormat, ImageReader};
+use image::ImageFormat;
 use log::warn;
 use std::fs;
 use std::io::Cursor;
@@ -11,8 +11,6 @@ use std::time::SystemTime;
 
 const THUMB_SIZE: u32 = 256;
 pub(super) const MAX_SOURCE_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
-const MAX_DECODE_DIMENSION: u32 = 8_192;
-const MAX_DECODE_ALLOC_BYTES: u64 = 64 * 1024 * 1024;
 
 impl ThumbnailCache {
     pub(super) fn l2_shard_dir(base_dir: &Path, key: &str) -> PathBuf {
@@ -20,11 +18,7 @@ impl ThumbnailCache {
         base_dir.join(prefix)
     }
 
-    pub(super) fn remove_l2_variants(
-        base_dir: &Path,
-        key: &str,
-        keep_file_name: Option<&str>,
-    ) {
+    pub(super) fn remove_l2_variants(base_dir: &Path, key: &str, keep_file_name: Option<&str>) {
         let exact = format!("{key}.webp");
         let prefix = format!("{key}-");
         if keep_file_name.is_none_or(|keep| keep != exact) {
@@ -112,13 +106,7 @@ impl ThumbnailCache {
         // Generate: Fast thumbnail resize.
         // Preview assets in mods are often named with the wrong extension,
         // so detect from the bytes rather than trusting the filename.
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(MAX_DECODE_DIMENSION);
-        limits.max_image_height = Some(MAX_DECODE_DIMENSION);
-        limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
-        let mut reader = ImageReader::open(original_path)?.with_guessed_format()?;
-        reader.limits(limits);
-        let img = reader.decode()?;
+        let img = crate::platform::images::decode_bounded_image_from_path(original_path)?;
         let resized = img.thumbnail(THUMB_SIZE, THUMB_SIZE);
 
         let mut bytes: Vec<u8> = Vec::new();

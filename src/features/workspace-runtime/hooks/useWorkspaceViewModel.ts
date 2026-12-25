@@ -1,5 +1,5 @@
 import { useShallow } from 'zustand/react/shallow';
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
 import { commands } from '../../../shared/api/tauri/bindings';
 import { useActiveGame } from '@/entities/game';
@@ -31,6 +31,7 @@ export interface WorkspaceViewModelFilterInput {
   objectMetaFilters: Record<string, string[]> | null;
   objectSortBy: 'name' | 'date' | 'rarity' | null;
   objectStatusFilter: 'all' | 'enabled' | 'disabled' | null;
+  objectHasUpdatesOnly?: boolean | null;
 }
 
 interface UseWorkspaceStructureOptions {
@@ -88,6 +89,7 @@ export function buildWorkspaceViewModelFilter(input: WorkspaceViewModelFilterInp
         : input.objectStatusFilter === 'disabled'
           ? ItemStatus.Disabled
           : null,
+    has_updates_only: input.objectHasUpdatesOnly ? true : null,
   };
 }
 
@@ -131,12 +133,19 @@ function useWorkspaceFilterInput(options?: UseWorkspaceStructureOptions) {
   const { activeGame } = useActiveGame();
   // Shared by ObjectList and FolderGrid — a bare useAppStore() here re-runs
   // both panes' filter build on any write to any slice.
-  const { selectedObjectType, objectMetaFilters, objectSortBy, objectStatusFilter } = useAppStore(
+  const {
+    selectedObjectType,
+    objectMetaFilters,
+    objectSortBy,
+    objectStatusFilter,
+    objectHasUpdatesOnly,
+  } = useAppStore(
     useShallow((state) => ({
       selectedObjectType: state.selectedObjectType,
       objectMetaFilters: state.objectMetaFilters,
       objectSortBy: state.objectSortBy,
       objectStatusFilter: state.objectStatusFilter,
+      objectHasUpdatesOnly: state.objectHasUpdatesOnly,
     })),
   );
 
@@ -146,6 +155,7 @@ function useWorkspaceFilterInput(options?: UseWorkspaceStructureOptions) {
     objectMetaFilters: options?.filterOverrides?.objectMetaFilters ?? objectMetaFilters,
     objectSortBy: options?.filterOverrides?.objectSortBy ?? objectSortBy,
     objectStatusFilter: options?.filterOverrides?.objectStatusFilter ?? objectStatusFilter,
+    objectHasUpdatesOnly: options?.filterOverrides?.objectHasUpdatesOnly ?? objectHasUpdatesOnly,
   };
 }
 
@@ -221,7 +231,7 @@ export function shouldApplyWorkspacePreviewSelection(
   );
 }
 
-export function useWorkspaceStructure(options?: UseWorkspaceStructureOptions) {
+export function useWorkspaceViewModel(options?: UseWorkspaceStructureOptions) {
   const currentSelection = useWorkspaceSelectionInput();
   const selection = useMemo<WorkspaceStructureSelectionInput>(
     () => ({
@@ -251,7 +261,8 @@ export function useWorkspaceStructure(options?: UseWorkspaceStructureOptions) {
     enabled: !!filterInput.gameId && (options?.enabled ?? true),
     staleTime: 30_000,
     refetchOnWindowFocus: false,
-    placeholderData: keepPreviousData,
+    placeholderData: (previousData) =>
+      previousData?.runtime.game_id === filter.game_id ? previousData : undefined,
   });
 
   useEffect(() => {
@@ -364,9 +375,3 @@ export function useWorkspacePreview(options?: UseWorkspacePreviewOptions) {
 
   return query;
 }
-
-/**
- * Transitional frontend alias for structure consumers. It no longer calls the
- * legacy workspace command and deliberately excludes selectedModPath from its key.
- */
-export const useWorkspaceViewModel = useWorkspaceStructure;

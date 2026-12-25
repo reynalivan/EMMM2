@@ -21,6 +21,11 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
+const mockUseSettings = vi.fn(() => ({ settings: undefined as unknown }));
+vi.mock('@/entities/settings', () => ({
+  useSettings: () => mockUseSettings(),
+}));
+
 vi.mock('@/entities/game', () => ({
   useActiveGame: () => ({
     activeGame: {
@@ -60,6 +65,7 @@ const baseObject: WorkspaceObjectNode = {
   safe_mod_count: 10,
   unsafe_mod_count: 0,
   unclassified_mod_count: 0,
+  available_update_count: 0,
   thumbnail_path: null,
   is_pinned: false,
   is_auto_sync: false,
@@ -119,7 +125,7 @@ describe('ObjectRowItem', () => {
     expect(screen.getByText('2/10')).toBeInTheDocument();
   });
 
-  it('hides the combined badge when the object has no terminal mods', () => {
+  it('shows a muted 0 count when the object has no terminal mods', () => {
     render(
       <ObjectRowItem
         obj={{
@@ -134,6 +140,34 @@ describe('ObjectRowItem', () => {
     );
 
     expect(screen.queryByText('0/0')).not.toBeInTheDocument();
+    expect(screen.getByText('0').className).toContain('text-base-content/25');
+  });
+
+  it('shows green active status for one or multiple non-conflicting mods and red pill on conflict', () => {
+    const { rerender } = render(
+      <ObjectRowItem
+        obj={{ ...baseObject, enabled_count: 2, mod_count: 3 }}
+        isSelected={false}
+        isMobile={false}
+        onClick={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('2/3').className).toContain('text-success');
+
+    rerender(
+      <ObjectRowItem
+        obj={{ ...baseObject, enabled_count: 2, mod_count: 3 }}
+        isSelected={false}
+        isMobile={false}
+        onClick={vi.fn()}
+        hasHashConflict
+      />,
+    );
+
+    const conflictBadge = screen.getByText('2/3');
+    expect(conflictBadge.className).toContain('text-error');
+    expect(conflictBadge.className).toContain('bg-error/15');
   });
 
   it('updates visible row fields when the object props change', () => {
@@ -181,5 +215,91 @@ describe('ObjectRowItem', () => {
     const row = screen.getByRole('button');
     expect(row.className).toContain('bg-base-200/25');
     expect(screen.getByText('0/3').className).toContain('bg-base-300/35');
+  });
+
+  it('renders available update badge when available_update_count is greater than zero', () => {
+    render(
+      <ObjectRowItem
+        obj={{ ...baseObject, available_update_count: 2 }}
+        isSelected={false}
+        isMobile={false}
+        onClick={vi.fn()}
+      />,
+    );
+
+    const indicator = screen.getByTestId('object-update-indicator');
+    expect(indicator).toHaveTextContent('2');
+  });
+
+  it('re-renders the update badge when only available_update_count changes', () => {
+    const { rerender } = render(
+      <ObjectRowItem
+        obj={{ ...baseObject, available_update_count: 0 }}
+        isSelected={false}
+        isMobile={false}
+        onClick={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId('object-update-indicator')).not.toBeInTheDocument();
+
+    rerender(
+      <ObjectRowItem
+        obj={{ ...baseObject, available_update_count: 3 }}
+        isSelected={false}
+        isMobile={false}
+        onClick={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('object-update-indicator')).toHaveTextContent('3');
+  });
+
+  it('re-renders when unsafe_mod_count or unclassified_mod_count changes under Safe Mode', () => {
+    mockUseSettings.mockReturnValue({
+      settings: { safety: { runtime_safe_mode_by_game: { 'game-1': true } } },
+    });
+    const baseSafeObj: WorkspaceObjectNode = {
+      ...baseObject,
+      thumbnail_path: 'E:/Mods/Albedo/preview.png',
+      unsafe_mod_count: 0,
+      unclassified_mod_count: 0,
+    };
+
+    const { rerender } = render(
+      <ObjectRowItem
+        obj={baseSafeObj}
+        activeGameId="game-1"
+        isSelected={false}
+        isMobile={false}
+        onClick={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByAltText('Albedo').className).not.toContain('blur-md');
+
+    rerender(
+      <ObjectRowItem
+        obj={{ ...baseSafeObj, unsafe_mod_count: 1 }}
+        activeGameId="game-1"
+        isSelected={false}
+        isMobile={false}
+        onClick={vi.fn()}
+      />,
+    );
+    expect(screen.getByAltText('Albedo').className).toContain('blur-md');
+
+    rerender(
+      <ObjectRowItem
+        obj={{ ...baseSafeObj, unsafe_mod_count: 0, unclassified_mod_count: 2 }}
+        activeGameId="game-1"
+        isSelected={false}
+        isMobile={false}
+        onClick={vi.fn()}
+      />,
+    );
+    expect(screen.getByAltText('Albedo').className).toContain('blur-md');
+
+    mockUseSettings.mockReturnValue({ settings: undefined });
   });
 });

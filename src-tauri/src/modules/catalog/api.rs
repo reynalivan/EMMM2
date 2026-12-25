@@ -1,4 +1,6 @@
+pub(crate) use super::adapters::sqlite;
 pub use super::application::*;
+pub(crate) use super::domain;
 
 pub(crate) use super::adapters::sqlite::object::get_rows_for_reconcile_scope as get_reconcile_object_rows;
 

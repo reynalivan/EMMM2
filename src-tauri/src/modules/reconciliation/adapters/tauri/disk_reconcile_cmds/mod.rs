@@ -1,6 +1,13 @@
+pub mod rename_confirmation_cmds;
+pub mod source_recovery_cmds;
+
+#[cfg(test)]
+use rename_confirmation_cmds::checked_resolution_path;
+#[cfg(test)]
+use source_recovery_cmds::{restart_source_watcher, SourceWatcherScope, SourceWatcherTarget};
+
 use crate::shared::errors::AppError;
 use std::collections::HashMap;
-use std::path::{Component, Path};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager, State};
@@ -12,11 +19,11 @@ use crate::modules::reconciliation::application::disk_reconcile::types::{
 use crate::modules::system::api::app::post_apply::RuntimeSyncRequest;
 
 #[derive(Default)]
-struct OnboardingSnapshotTelemetryState {
+pub(super) struct OnboardingSnapshotTelemetryState {
     preparation_started_at: Option<Instant>,
 }
 
-fn onboarding_progress_run_id(session_id: &str, game_id: &str, attempt: u64) -> String {
+pub(super) fn onboarding_progress_run_id(session_id: &str, game_id: &str, attempt: u64) -> String {
     if attempt == 0 {
         format!("{session_id}:{game_id}")
     } else {
@@ -24,7 +31,7 @@ fn onboarding_progress_run_id(session_id: &str, game_id: &str, attempt: u64) -> 
     }
 }
 
-fn snapshot_rechecking_progress(
+pub(super) fn snapshot_rechecking_progress(
     session_id: String,
     game_id: String,
 ) -> crate::modules::reconciliation::application::disk_reconcile::types::OnboardingIndexingSnapshotProgress{
@@ -42,45 +49,24 @@ fn snapshot_rechecking_progress(
     }
 }
 
-fn record_onboarding_telemetry(
-    sink: &Option<crate::modules::system::application::telemetry::TelemetrySink>,
-    operation: crate::modules::system::application::telemetry::TelemetryOperation,
-    outcome: crate::modules::system::application::telemetry::TelemetryOutcome,
-    error_code: crate::modules::system::application::telemetry::TelemetryErrorCode,
+pub(super) fn record_onboarding_telemetry(
+    sink: &Option<crate::modules::system::api::telemetry::TelemetrySink>,
+    operation: crate::modules::system::api::telemetry::TelemetryOperation,
+    outcome: crate::modules::system::api::telemetry::TelemetryOutcome,
+    error_code: crate::modules::system::api::telemetry::TelemetryErrorCode,
     duration: Duration,
 ) {
     if let Some(sink) = sink {
-        sink.try_enqueue([
-            crate::modules::system::application::telemetry::TelemetryEvent::new(
+        sink.try_enqueue(
+            [crate::modules::system::api::telemetry::TelemetryEvent::new(
                 operation, outcome, error_code,
             )
-            .with_duration(duration),
-        ]);
+            .with_duration(duration)],
+        );
     }
 }
 
-fn emit_onboarding_background_status(
-    app: &tauri::AppHandle,
-    status: crate::modules::reconciliation::application::disk_reconcile::types::OnboardingIndexingBackgroundStatus,
-) {
-    if let Err(error) = app.emit("onboarding_indexing:background_status", status) {
-        log::debug!("Could not emit onboarding background indexing status: {error}");
-    }
-}
-
-fn update_onboarding_background_phase(
-    app: &tauri::AppHandle,
-    sessions: &crate::modules::reconciliation::application::disk_reconcile::onboarding_session::OnboardingIndexingSessionStore,
-    session_id: &str,
-    game_id: &str,
-    phase: crate::modules::reconciliation::application::disk_reconcile::types::OnboardingIndexingBackgroundPhase,
-) -> Result<(), AppError> {
-    let status = sessions.set_background_phase(session_id, game_id, phase)?;
-    emit_onboarding_background_status(app, status);
-    Ok(())
-}
-
-fn background_phase_for_reconcile_status(
+pub(super) fn background_phase_for_reconcile_status(
     status: &DiskReconcileStatus,
 ) -> crate::modules::reconciliation::application::disk_reconcile::types::OnboardingIndexingBackgroundPhase{
     if status.applied() {
@@ -90,7 +76,7 @@ fn background_phase_for_reconcile_status(
     }
 }
 
-struct OnboardingRecoveryGuard<'a> {
+pub(super) struct OnboardingRecoveryGuard<'a> {
     state: &'a crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
     game_id: &'a str,
     generation: u64,
@@ -147,28 +133,14 @@ impl Drop for OnboardingRecoveryGuard<'_> {
     }
 }
 
-fn telemetry_outcome_for_error(
+pub(super) fn telemetry_outcome_for_error(
     error: &AppError,
-) -> crate::modules::system::application::telemetry::TelemetryOutcome {
+) -> crate::modules::system::api::telemetry::TelemetryOutcome {
     if matches!(error, AppError::Cancelled) {
-        crate::modules::system::application::telemetry::TelemetryOutcome::Cancelled
+        crate::modules::system::api::telemetry::TelemetryOutcome::Cancelled
     } else {
-        crate::modules::system::application::telemetry::TelemetryOutcome::Failed
+        crate::modules::system::api::telemetry::TelemetryOutcome::Failed
     }
-}
-
-fn checked_resolution_path(root: &Path, relative: &str) -> Result<String, AppError> {
-    let path = Path::new(relative);
-    if path.is_absolute()
-        || path
-            .components()
-            .any(|component| !matches!(component, Component::Normal(_)))
-    {
-        return Err(AppError::Security(
-            "Rename confirmation path must be a contained relative folder path".to_string(),
-        ));
-    }
-    Ok(root.join(path).to_string_lossy().to_string())
 }
 
 fn should_wait_for_initial_recovery(
@@ -203,18 +175,24 @@ fn clean_focus_snapshot(
     result
 }
 
-fn manual_reconcile_runtime_request(changed_roots: &[String]) -> RuntimeSyncRequest {
-    if changed_roots.is_empty() {
+fn manual_reconcile_runtime_request(
+    scan_scope: crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileScanScope,
+    changed_roots: &[String],
+) -> RuntimeSyncRequest {
+    if scan_scope
+        == crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileScanScope::Full
+        || changed_roots.is_empty()
+    {
         RuntimeSyncRequest::Full
     } else {
         crate::modules::reconciliation::api::runtime_sync_request_for_roots(changed_roots)
     }
 }
 
-fn enqueue_runtime_sync_after_manual_reconcile(
+pub(super) fn enqueue_runtime_sync_after_manual_reconcile(
     app: &tauri::AppHandle,
     pool: &sqlx::SqlitePool,
-    config: &crate::modules::settings::application::config::ConfigService,
+    config: &crate::modules::settings::api::config::ConfigService,
     result: &crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
 ) {
     if !result.status.applied()
@@ -224,7 +202,8 @@ fn enqueue_runtime_sync_after_manual_reconcile(
         return;
     }
 
-    let request = manual_reconcile_runtime_request(&result.changed_roots);
+    let request =
+        manual_reconcile_runtime_request(result.scan_scope.clone(), &result.changed_roots);
     match request {
         RuntimeSyncRequest::Full => crate::modules::reconciliation::api::enqueue_runtime_sync(
             app,
@@ -242,179 +221,12 @@ fn enqueue_runtime_sync_after_manual_reconcile(
     };
 }
 
-#[tauri::command]
-#[specta::specta]
-pub async fn inspect_game_mods_directory(
-    game_id: String,
-    candidate_path: String,
-    pool: State<'_, sqlx::SqlitePool>,
-) -> Result<crate::modules::reconciliation::application::disk_reconcile::source_recovery::GameModsDirectoryInspection, AppError>
-{
-    crate::modules::reconciliation::application::disk_reconcile::source_recovery::inspect_game_mods_directory(
-        pool.inner(),
-        &game_id,
-        Path::new(&candidate_path),
-    )
-    .await
-}
-
-#[derive(Clone, Copy)]
-enum SourceWatcherScope {
-    Active,
-    Inactive,
-}
-
-#[derive(Clone, Copy)]
-struct SourceWatcherTarget<'a> {
-    game_id: &'a str,
-    mods_root: &'a Path,
-    runtime_config_path: &'a Path,
-}
-
-async fn restart_source_watcher<'a, F, Fut>(
-    watcher: &crate::modules::workspace::api::scanner::watcher::WatcherState,
-    selected_game_id: Option<&str>,
-    target: SourceWatcherTarget<'a>,
-    install: F,
-) -> Result<(), crate::shared::errors::ScannerError>
-where
-    F: FnOnce(SourceWatcherScope, SourceWatcherTarget<'a>) -> Fut,
-    Fut: std::future::Future<Output = Result<(), crate::shared::errors::ScannerError>>,
-{
-    let scope = if selected_game_id == Some(target.game_id) {
-        SourceWatcherScope::Active
-    } else {
-        SourceWatcherScope::Inactive
-    };
-    match scope {
-        SourceWatcherScope::Active => {
-            watcher.invalidate_session();
-            *crate::shared::sync::lock(&watcher.watcher) = None;
-        }
-        SourceWatcherScope::Inactive => {
-            watcher.discard_inactive_watcher_unless_coverage(
-                target.game_id,
-                target.mods_root,
-                Some(target.runtime_config_path),
-            );
-        }
-    }
-    install(scope, target).await
-}
-
-#[tauri::command]
-#[specta::specta]
 #[allow(clippy::too_many_arguments)]
-pub async fn apply_game_mods_directory(
-    app: tauri::AppHandle,
-    request: crate::modules::reconciliation::application::disk_reconcile::source_recovery::ApplyGameModsDirectoryRequest,
-    pool: State<'_, sqlx::SqlitePool>,
-    config: State<'_, crate::modules::settings::application::config::ConfigService>,
-    watcher: State<'_, crate::modules::workspace::application::scanner::watcher::WatcherState>,
-    disk_reconcile_state: State<
-        '_,
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
-    >,
-    operation_lock: State<'_, crate::modules::mutation::coordinator::MutationCoordinator>,
-) -> Result<crate::modules::reconciliation::application::disk_reconcile::source_recovery::ApplyGameModsDirectoryResult, AppError>
-{
-    let game_id = request.game_id.clone();
-    let _activation_guard = disk_reconcile_state.activation_guard().await;
-    let game_lock = disk_reconcile_state.game_lock(&request.game_id);
-    let game_guard = game_lock.lock().await;
-    let operation_guard = operation_lock
-        .acquire_exempt(
-            crate::modules::mutation::coordinator::MutationExemption::WorkspaceConfiguration,
-        )
-        .await?;
-    let mut result = crate::modules::reconciliation::application::disk_reconcile::source_recovery::apply_game_mods_directory(
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileContext {
-            pool: pool.inner(),
-            config: config.inner(),
-            state: disk_reconcile_state.inner(),
-            watcher_suppressor: watcher.suppressor.clone(),
-            operation_lock: operation_lock.inner().inner_lock(),
-            progress_reporter: None,
-        },
-        request,
-        &game_guard,
-        operation_guard.op_guard(),
-    )
-    .await?;
-    drop(operation_guard);
-    drop(game_guard);
-    crate::modules::system::api::sync_asset_protocol_scope(&app);
-    let selected_game_id = config.get_settings().active_game_id;
-    let runtime_config_path = result.game.instance_path.join("d3dx.ini");
-    let app_for_watcher = &app;
-    let pool_for_watcher = pool.inner();
-    let watcher_for_restart = watcher.inner();
-    let activation_for_restart = &_activation_guard;
-    let restart = restart_source_watcher(
-        watcher.inner(),
-        selected_game_id.as_deref(),
-        SourceWatcherTarget {
-            game_id: &game_id,
-            mods_root: &result.game.mod_path,
-            runtime_config_path: &runtime_config_path,
-        },
-        |scope, target| async move {
-            match scope {
-                SourceWatcherScope::Active => {
-                    crate::modules::workspace::api::start_watcher(
-                        app_for_watcher.clone(),
-                        watcher_for_restart,
-                        pool_for_watcher.clone(),
-                        target.mods_root.to_string_lossy().into_owned(),
-                        target.game_id.into(),
-                    )
-                    .await
-                }
-                SourceWatcherScope::Inactive => {
-                    crate::modules::workspace::api::start_inactive_watcher_with_activation_guard(
-                        app_for_watcher,
-                        watcher_for_restart,
-                        target.game_id,
-                        target.mods_root,
-                        Some(target.runtime_config_path),
-                        activation_for_restart,
-                        crate::modules::workspace::api::WatcherInstallScope::InactiveOnly,
-                    )
-                    .await?
-                    .ok_or_else(|| {
-                        crate::shared::errors::ScannerError::Validation(
-                            "The game selection changed before inactive watcher registration"
-                                .into(),
-                        )
-                    })
-                    .map(|_| ())
-                }
-            }
-        },
-    )
-    .await;
-    if let Err(error) = restart {
-        let warning = format!("The mods watcher could not restart: {error}");
-        log::warn!("{warning}");
-        result.watcher_warning = Some(warning);
-    }
-    if config.get_settings().active_game_id.as_deref() == Some(result.game.id.as_str()) {
-        crate::modules::reconciliation::api::enqueue_runtime_sync(
-            &app,
-            pool.inner(),
-            &result.game.id,
-            crate::modules::reconciliation::api::RuntimeSyncCause::ModsRootChanged,
-        );
-    }
-    Ok(result)
-}
-
-#[allow(clippy::too_many_arguments)]
-struct OnboardingReconcileServices<'a> {
+pub(super) struct OnboardingReconcileServices<'a> {
     app: &'a tauri::AppHandle,
     pool: &'a sqlx::SqlitePool,
-    config: &'a crate::modules::settings::application::config::ConfigService,
-    watcher: &'a crate::modules::workspace::application::scanner::watcher::WatcherState,
+    config: &'a crate::modules::settings::api::config::ConfigService,
+    watcher: &'a crate::modules::workspace::api::scanner::watcher::WatcherState,
     disk_reconcile_state: &'a crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
     operation_lock: &'a crate::modules::mutation::coordinator::MutationCoordinator,
     sessions: &'a crate::modules::reconciliation::application::disk_reconcile::onboarding_session::OnboardingIndexingSessionStore,
@@ -445,7 +257,7 @@ async fn reconcile_onboarding_indexing_game_with_status(
             crate::modules::reconciliation::application::disk_reconcile::types::OnboardingIndexingBackgroundPhase::Failed
         }
     };
-    if let Err(error) = update_onboarding_background_phase(
+    if let Err(error) = crate::modules::reconciliation::api::update_onboarding_background_phase(
         services.app,
         services.sessions,
         session_id,
@@ -465,8 +277,8 @@ pub async fn reconcile_onboarding_indexing_game(
     session_id: String,
     game_id: String,
     pool: State<'_, sqlx::SqlitePool>,
-    config: State<'_, crate::modules::settings::application::config::ConfigService>,
-    watcher: State<'_, crate::modules::workspace::application::scanner::watcher::WatcherState>,
+    config: State<'_, crate::modules::settings::api::config::ConfigService>,
+    watcher: State<'_, crate::modules::workspace::api::scanner::watcher::WatcherState>,
     disk_reconcile_state: State<
         '_,
         crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
@@ -519,11 +331,11 @@ pub async fn continue_onboarding_indexing_in_background(
                     break;
                 }
                 let pool = worker_app.state::<sqlx::SqlitePool>();
-                let config = worker_app
-                    .state::<crate::modules::settings::application::config::ConfigService>();
-                let watcher = worker_app.state::<
-                    crate::modules::workspace::application::scanner::watcher::WatcherState,
-                >();
+                let config =
+                    worker_app.state::<crate::modules::settings::api::config::ConfigService>();
+                let watcher = worker_app
+                    .state::<crate::modules::workspace::api::scanner::watcher::WatcherState>(
+                );
                 let disk_reconcile_state = worker_app.state::<
                     crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
                 >();
@@ -624,8 +436,8 @@ pub async fn reconcile_disk_state_cmd(
     changed_paths: Option<Vec<String>>,
     force_full: Option<bool>,
     pool: State<'_, sqlx::SqlitePool>,
-    config: State<'_, crate::modules::settings::application::config::ConfigService>,
-    watcher: State<'_, crate::modules::workspace::application::scanner::watcher::WatcherState>,
+    config: State<'_, crate::modules::settings::api::config::ConfigService>,
+    watcher: State<'_, crate::modules::workspace::api::scanner::watcher::WatcherState>,
     disk_reconcile_state: State<
         '_,
         crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
@@ -638,7 +450,7 @@ pub async fn reconcile_disk_state_cmd(
     let diagnostics_enabled = config.get_settings().diagnostics.telemetry_enabled;
     let started_at = std::time::Instant::now();
     let telemetry = app
-        .state::<crate::modules::system::application::telemetry::TelemetryStore>()
+        .state::<crate::modules::system::api::telemetry::TelemetryStore>()
         .inner()
         .capture();
     // Opening Mods can race the workspace query which starts initial recovery.
@@ -731,10 +543,10 @@ pub async fn reconcile_disk_state_cmd(
         enqueue_runtime_sync_after_manual_reconcile(&app, pool.inner(), config.inner(), reconcile);
     }
     if diagnostics_enabled && result.is_ok() {
-        let event = crate::modules::system::application::telemetry::TelemetryEvent::new(
-            crate::modules::system::application::telemetry::TelemetryOperation::Reconcile,
-            crate::modules::system::application::telemetry::TelemetryOutcome::Success,
-            crate::modules::system::application::telemetry::TelemetryErrorCode::None,
+        let event = crate::modules::system::api::telemetry::TelemetryEvent::new(
+            crate::modules::system::api::telemetry::TelemetryOperation::Reconcile,
+            crate::modules::system::api::telemetry::TelemetryOutcome::Success,
+            crate::modules::system::api::telemetry::TelemetryErrorCode::None,
         )
         .with_duration(started_at.elapsed());
         let _ = telemetry
@@ -749,7 +561,7 @@ pub async fn reconcile_disk_state_cmd(
 pub async fn begin_onboarding_indexing(
     app: tauri::AppHandle,
     game_ids: Vec<String>,
-    config: State<'_, crate::modules::settings::application::config::ConfigService>,
+    config: State<'_, crate::modules::settings::api::config::ConfigService>,
     sessions: State<'_, crate::modules::reconciliation::application::disk_reconcile::onboarding_session::OnboardingIndexingSessionStore>,
     operation_lock: State<'_, crate::modules::mutation::coordinator::MutationCoordinator>,
 ) -> Result<
@@ -772,7 +584,7 @@ pub async fn begin_onboarding_indexing(
     let diagnostics_enabled = config.get_settings().diagnostics.telemetry_enabled;
     let telemetry_sink = diagnostics_enabled
         .then(|| {
-            app.try_state::<crate::modules::system::application::telemetry::TelemetrySink>()
+            app.try_state::<crate::modules::system::api::telemetry::TelemetrySink>()
                 .map(|sink| sink.inner().capture())
         })
         .flatten();
@@ -789,7 +601,11 @@ pub async fn begin_onboarding_indexing(
             operation_lock.current_journal_revision().ok(),
             move |progress| {
             if let Some(status) = progress_sessions.record_snapshot_progress(&progress) {
-                emit_onboarding_background_status(&progress_app, status);
+                if let Err(error) =
+                    progress_app.emit("onboarding_indexing:background_status", status)
+                {
+                    log::debug!("Could not emit onboarding background indexing status: {error}");
+                }
             }
             if let Some(sink) = &progress_telemetry_sink {
                 let event = {
@@ -803,10 +619,10 @@ pub async fn begin_onboarding_indexing(
                             }
                         crate::modules::reconciliation::application::disk_reconcile::types::OnboardingIndexingSnapshotPhase::Ready => {
                             game_state.preparation_started_at.take().map(|started_at| {
-                                crate::modules::system::application::telemetry::TelemetryEvent::new(
-                                    crate::modules::system::application::telemetry::TelemetryOperation::OnboardingPreparation,
-                                    crate::modules::system::application::telemetry::TelemetryOutcome::Success,
-                                    crate::modules::system::application::telemetry::TelemetryErrorCode::None,
+                                crate::modules::system::api::telemetry::TelemetryEvent::new(
+                                    crate::modules::system::api::telemetry::TelemetryOperation::OnboardingPreparation,
+                                    crate::modules::system::api::telemetry::TelemetryOutcome::Success,
+                                    crate::modules::system::api::telemetry::TelemetryErrorCode::None,
                                 )
                                 .with_duration(started_at.elapsed())
                             })
@@ -835,532 +651,22 @@ pub async fn begin_onboarding_indexing(
                 .map(|started_at| started_at.elapsed())
                 .unwrap_or_else(|| prepare_started_at.elapsed())
         };
-        sink.try_enqueue([
-            crate::modules::system::application::telemetry::TelemetryEvent::new(
-                crate::modules::system::application::telemetry::TelemetryOperation::OnboardingPreparation,
+        sink.try_enqueue(
+            [crate::modules::system::api::telemetry::TelemetryEvent::new(
+                crate::modules::system::api::telemetry::TelemetryOperation::OnboardingPreparation,
                 telemetry_outcome_for_error(error),
-                crate::modules::system::application::telemetry::TelemetryErrorCode::from_app_error(
-                    error,
-                ),
+                crate::modules::system::api::telemetry::TelemetryErrorCode::from_app_error(error),
             )
-            .with_duration(duration),
-        ]);
+            .with_duration(duration)],
+        );
     }
     result
 }
 
-async fn run_onboarding_recheck(
-    services: &OnboardingReconcileServices<'_>,
-    telemetry_sink: &Option<crate::modules::system::application::telemetry::TelemetrySink>,
-    session_id: &str,
-    game_id: &str,
-    application_work: Option<&crate::modules::reconciliation::application::disk_reconcile::onboarding_session::OnboardingWorkGuard>,
-) -> Result<
-    crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
-    AppError,
-> {
-    use crate::modules::reconciliation::application::disk_reconcile::orchestrator::{
-        DiskReconcileContext, DiskReconcileProgressReporter, DiskReconcileRequest,
-    };
-    use crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason;
-
-    services.app.emit(
-        "onboarding_indexing:snapshot_progress",
-        snapshot_rechecking_progress(session_id.to_string(), game_id.to_string()),
-    )?;
-    let recheck_started_at = Instant::now();
-    let recheck_context = DiskReconcileContext {
-        pool: services.pool,
-        config: services.config,
-        state: services.disk_reconcile_state,
-        watcher_suppressor: services.watcher.suppressor.clone(),
-        operation_lock: services.operation_lock.inner_lock(),
-        progress_reporter: Some(std::sync::Arc::new(
-            DiskReconcileProgressReporter::new(
-                services.app.clone(),
-                game_id.to_string(),
-                DiskReconcileReason::OnboardingCompleted,
-            )
-            .with_run_id(onboarding_progress_run_id(session_id, game_id, 1)),
-        )),
-    };
-    match reconcile_onboarding_with_foreground_priority(
-        recheck_context,
-        DiskReconcileRequest::manual(
-            game_id.to_string(),
-            DiskReconcileReason::OnboardingCompleted,
-            Vec::new(),
-            true,
-        )
-        .defer_overlay_sync(),
-        game_id,
-        application_work,
-    )
-    .await
-    {
-        Ok(result) => {
-            record_onboarding_telemetry(
-                telemetry_sink,
-                crate::modules::system::application::telemetry::TelemetryOperation::OnboardingRecheck,
-                crate::modules::system::application::telemetry::TelemetryOutcome::Success,
-                crate::modules::system::application::telemetry::TelemetryErrorCode::None,
-                recheck_started_at.elapsed(),
-            );
-            Ok(result)
-        }
-        Err(error) => {
-            record_onboarding_telemetry(
-                telemetry_sink,
-                crate::modules::system::application::telemetry::TelemetryOperation::OnboardingRecheck,
-                telemetry_outcome_for_error(&error),
-                crate::modules::system::application::telemetry::TelemetryErrorCode::from_app_error(&error),
-                recheck_started_at.elapsed(),
-            );
-            Err(error)
-        }
-    }
-}
-
-async fn reconcile_onboarding_indexing_game_impl(
-    services: &OnboardingReconcileServices<'_>,
-    session_id: &str,
-    game_id: &str,
-    allow_missing_snapshot_fallback: bool,
-) -> Result<
-    crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
-    AppError,
-> {
-    let OnboardingReconcileServices {
-        app,
-        pool,
-        config,
-        watcher,
-        disk_reconcile_state,
-        operation_lock,
-        sessions,
-    } = *services;
-    use crate::modules::reconciliation::application::disk_reconcile::onboarding_session::ConsumedOnboardingSnapshot;
-    use crate::modules::reconciliation::application::disk_reconcile::orchestrator::{
-        DiskReconcileContext, DiskReconcileProgressReporter, DiskReconcileRequest,
-    };
-    use crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileReason;
-
-    let telemetry_sink = config
-        .get_settings()
-        .diagnostics
-        .telemetry_enabled
-        .then(|| {
-            app.try_state::<crate::modules::system::application::telemetry::TelemetrySink>()
-                .map(|sink| sink.inner().capture())
-        })
-        .flatten();
-    let _application_work = sessions.hold_for_application(session_id);
-    let prepared = match sessions.consume(session_id, game_id).await {
-        Ok(prepared) => prepared,
-        Err(AppError::NotFound(_))
-            if allow_missing_snapshot_fallback
-                && sessions.background_game_is_ready(session_id, game_id) =>
-        {
-            return Err(AppError::Cancelled);
-        }
-        Err(AppError::NotFound(_)) if allow_missing_snapshot_fallback => {
-            ConsumedOnboardingSnapshot::FullFallback
-        }
-        Err(error) => return Err(error),
-    };
-    let snapshot_lease = match prepared {
-        ConsumedOnboardingSnapshot::Snapshot(lease) => Some(lease),
-        ConsumedOnboardingSnapshot::FullFallback => None,
-    }
-    .filter(|lease| lease.journal_allows_game_snapshot(operation_lock, game_id));
-    let mut recovery_guard = OnboardingRecoveryGuard::new(disk_reconcile_state, game_id);
-    update_onboarding_background_phase(
-        app,
-        sessions,
-        session_id,
-        game_id,
-        crate::modules::reconciliation::application::disk_reconcile::types::OnboardingIndexingBackgroundPhase::Applying,
-    )?;
-    let initial_recheck = snapshot_lease.is_none();
-    let mut pre_scan_watcher = if initial_recheck {
-        Some(
-            start_onboarding_recheck_watcher(app, game_id, config, watcher, disk_reconcile_state)
-                .await?,
-        )
-    } else {
-        None
-    };
-    if initial_recheck {
-        app.emit(
-            "onboarding_indexing:snapshot_progress",
-            snapshot_rechecking_progress(session_id.to_string(), game_id.to_string()),
-        )?;
-    }
-    let progress_reporter = std::sync::Arc::new(
-        DiskReconcileProgressReporter::new(
-            app.clone(),
-            game_id.to_string(),
-            DiskReconcileReason::OnboardingCompleted,
-        )
-        .with_run_id(onboarding_progress_run_id(session_id, game_id, 0)),
-    );
-    let context = DiskReconcileContext {
-        pool,
-        config,
-        state: disk_reconcile_state,
-        watcher_suppressor: watcher.suppressor.clone(),
-        operation_lock: operation_lock.inner_lock(),
-        progress_reporter: Some(progress_reporter),
-    };
-    let mut request = DiskReconcileRequest::manual(
-        game_id.to_string(),
-        DiskReconcileReason::OnboardingCompleted,
-        Vec::new(),
-        true,
-    )
-    // The dashboard activates the first game immediately after this projection.
-    // Let that runtime queue do the single full KeyViewer build instead of
-    // publishing once here and immediately rebuilding the same large library.
-    // Background games are likewise published only when they become active.
-    .defer_overlay_sync();
-    if let Some(work) = &_application_work {
-        work.ensure_not_cancelled()?;
-    }
-    if let Some(lease) = &snapshot_lease {
-        request = request.with_precomputed_discovery(lease.discovery());
-    }
-    let apply_started_at = Instant::now();
-    let mut result = match reconcile_onboarding_with_foreground_priority(
-        context.clone(),
-        request,
-        game_id,
-        _application_work.as_ref(),
-    )
-    .await
-    {
-        Ok(result) => {
-            record_onboarding_telemetry(
-                &telemetry_sink,
-                if initial_recheck {
-                    crate::modules::system::application::telemetry::TelemetryOperation::OnboardingRecheck
-                } else {
-                    crate::modules::system::application::telemetry::TelemetryOperation::OnboardingApply
-                },
-                crate::modules::system::application::telemetry::TelemetryOutcome::Success,
-                crate::modules::system::application::telemetry::TelemetryErrorCode::None,
-                apply_started_at.elapsed(),
-            );
-            result
-        }
-        Err(error) => {
-            record_onboarding_telemetry(
-                &telemetry_sink,
-                if initial_recheck {
-                    crate::modules::system::application::telemetry::TelemetryOperation::OnboardingRecheck
-                } else {
-                    crate::modules::system::application::telemetry::TelemetryOperation::OnboardingApply
-                },
-                telemetry_outcome_for_error(&error),
-                crate::modules::system::application::telemetry::TelemetryErrorCode::from_app_error(
-                    &error,
-                ),
-                apply_started_at.elapsed(),
-            );
-            return Err(error);
-        }
-    };
-
-    log::info!(
-        "onboarding apply timing game_id={} apply_wall_ms={}",
-        game_id,
-        apply_started_at.elapsed().as_millis()
-    );
-    let handoff_started = Instant::now();
-    // The watcher stayed alive until the transaction completed. A late event
-    // invalidates the preflight snapshot, so settle with the generic full path.
-    let mut changed_during_apply = match snapshot_lease.as_ref() {
-        Some(lease) => {
-            lease.observed_changes_during_apply().await
-                || !lease.journal_allows_game_snapshot(operation_lock, game_id)
-        }
-        None => false,
-    };
-    if changed_during_apply {
-        if pre_scan_watcher.is_none() {
-            pre_scan_watcher = Some(
-                start_onboarding_recheck_watcher(
-                    app,
-                    game_id,
-                    config,
-                    watcher,
-                    disk_reconcile_state,
-                )
-                .await?,
-            );
-        }
-        result = run_onboarding_recheck(
-            services,
-            &telemetry_sink,
-            session_id,
-            game_id,
-            _application_work.as_ref(),
-        )
-        .await?;
-    }
-    let mut activation_guard = Some(disk_reconcile_state.activation_guard().await);
-    let mut background_handoff_trusted = false;
-    if let Some(lease) = snapshot_lease.as_ref().filter(|_| {
-        result.status.applied()
-            && !changed_during_apply
-            && config.get_settings().active_game_id.as_deref() == Some(game_id)
-    }) {
-        if let Some(game) = config
-            .get_settings()
-            .games
-            .into_iter()
-            .find(|game| game.id == game_id)
-        {
-            let runtime_config_path = game.instance_path.join("d3dx.ini");
-            if let Some(session) =
-                watcher.current_session_for_coverage(&game.mod_path, Some(&runtime_config_path))
-            {
-                let watcher_session = session.generation();
-                let observed_generation = disk_reconcile_state
-                    .authority_event_generation(game_id, watcher_session)
-                    .unwrap_or(0);
-                if !lease.observed_changes_during_apply().await
-                    && lease.journal_allows_game_snapshot(operation_lock, game_id)
-                {
-                    background_handoff_trusted = disk_reconcile_state.mark_authority_reconciled(
-                        game_id,
-                        &game.mod_path,
-                        watcher_session,
-                        observed_generation,
-                        &result,
-                        &[],
-                    );
-                }
-            }
-        }
-    }
-    if result.status.applied()
-        && pre_scan_watcher.is_none()
-        && config.get_settings().active_game_id.as_deref() != Some(game_id)
-    {
-        background_handoff_trusted = false;
-        if let Some(lease) = &snapshot_lease {
-            let game = config
-                .get_settings()
-                .games
-                .into_iter()
-                .find(|game| game.id == game_id);
-            if let Some(game) = game.filter(|game| lease.matches_root(&game.mod_path)) {
-                let runtime_config_path = game.instance_path.join("d3dx.ini");
-                // Reuse the held activation guard; the unguarded wrapper's
-                // try_lock would always skip this onboarding handoff.
-                match crate::modules::workspace::api::start_inactive_watcher_with_activation_guard(
-                    app,
-                    watcher,
-                    game_id,
-                    &game.mod_path,
-                    Some(&runtime_config_path),
-                    activation_guard.as_ref().expect("activation guard held"),
-                    crate::modules::workspace::api::WatcherInstallScope::InactiveOnly,
-                )
-                .await
-                {
-                    Ok(Some(watcher_session)) => {
-                        let observed_generation = disk_reconcile_state
-                            .authority_event_generation(game_id, watcher_session)
-                            .unwrap_or(0);
-                        if !lease.observed_changes_during_apply().await
-                            && lease.journal_allows_game_snapshot(operation_lock, game_id)
-                        {
-                            background_handoff_trusted = disk_reconcile_state
-                                .mark_authority_reconciled(
-                                    game_id,
-                                    &game.mod_path,
-                                    watcher_session,
-                                    observed_generation,
-                                    &result,
-                                    &[],
-                                );
-                        } else if lease.observed_changes_during_apply().await {
-                            // A disk change landed in the narrow window while installing the
-                            // inactive watcher. Recheck under the newly installed watcher instead
-                            // of aborting onboarding.
-                            drop(activation_guard.take());
-                            changed_during_apply = true;
-                            result = run_onboarding_recheck(
-                                services,
-                                &telemetry_sink,
-                                session_id,
-                                game_id,
-                                _application_work.as_ref(),
-                            )
-                            .await?;
-                            pre_scan_watcher = Some((
-                                game.mod_path,
-                                watcher_session,
-                                observed_generation,
-                            ));
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        log::warn!("Could not hand off onboarding watcher for {game_id}: {error}");
-                    }
-                }
-            }
-        }
-    }
-    drop(activation_guard);
-    if let Some((mods_root, watcher_session, observed_generation)) = pre_scan_watcher {
-        let settings = config.get_settings();
-        let coverage_matches = settings
-            .games
-            .iter()
-            .find(|game| game.id == game_id && game.mod_path == mods_root)
-            .is_some_and(|game| {
-                let runtime_config_path = game.instance_path.join("d3dx.ini");
-                if settings.active_game_id.as_deref() == Some(game_id) {
-                    watcher
-                        .current_session_for_coverage(&mods_root, Some(&runtime_config_path))
-                        .is_some_and(|session| session.generation() == watcher_session)
-                } else {
-                    watcher.inactive_watcher_session(
-                        game_id,
-                        &mods_root,
-                        Some(&runtime_config_path),
-                    ) == Some(watcher_session)
-                }
-            });
-        if coverage_matches {
-            background_handoff_trusted = disk_reconcile_state.mark_authority_reconciled(
-                game_id,
-                &mods_root,
-                watcher_session,
-                observed_generation,
-                &result,
-                &[],
-            );
-        }
-    }
-    if background_handoff_trusted {
-        background_handoff_trusted = recovery_guard.complete_verified(&result);
-    }
-    if result.status.applied() && !background_handoff_trusted {
-        disk_reconcile_state.reject_untrusted_reconcile(game_id, result.reconcile_revision);
-    }
-    ensure_onboarding_handoff_if_applied(&result.status, background_handoff_trusted)?;
-    if !result.status.applied() {
-        recovery_guard.complete_unapplied(&result);
-    }
-    log::info!(
-        "onboarding handoff timing game_id={} handoff_wall_ms={} rechecked={}",
-        game_id,
-        handoff_started.elapsed().as_millis(),
-        changed_during_apply
-    );
-    Ok(result)
-}
-
-async fn start_onboarding_recheck_watcher(
-    app: &tauri::AppHandle,
-    game_id: &str,
-    config: &crate::modules::settings::application::config::ConfigService,
-    watcher: &crate::modules::workspace::application::scanner::watcher::WatcherState,
-    disk_reconcile_state: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
-) -> Result<(std::path::PathBuf, u64, u64), AppError> {
-    let _activation_guard = disk_reconcile_state.activation_guard().await;
-    let settings = config.get_settings();
-    let is_active = settings.active_game_id.as_deref() == Some(game_id);
-    let game = settings
-        .games
-        .into_iter()
-        .find(|game| game.id == game_id)
-        .ok_or_else(|| AppError::NotFound(format!("Game '{game_id}' was removed")))?;
-    let runtime_config_path = game.instance_path.join("d3dx.ini");
-    let watcher_session = if is_active {
-        watcher
-            .current_session_for_coverage(&game.mod_path, Some(&runtime_config_path))
-            .map(|session| session.generation())
-            .ok_or_else(|| {
-                AppError::Io(format!(
-                    "Active watcher for '{game_id}' is not ready; activation will verify this game"
-                ))
-            })?
-    } else {
-        crate::modules::workspace::api::start_inactive_watcher_with_activation_guard(
-            app,
-            watcher,
-            game_id,
-            &game.mod_path,
-            Some(&runtime_config_path),
-            &_activation_guard,
-            crate::modules::workspace::api::WatcherInstallScope::InactiveOnly,
-        )
-        .await
-        .map_err(|error| {
-            AppError::Io(format!(
-                "Could not watch '{game_id}' before indexing: {error}"
-            ))
-        })?
-        .ok_or(AppError::Cancelled)?
-    };
-    let observed_generation = disk_reconcile_state
-        .authority_event_generation(game_id, watcher_session)
-        .unwrap_or(0);
-    Ok((game.mod_path, watcher_session, observed_generation))
-}
-
-fn ensure_onboarding_handoff_if_applied(
-    status: &crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileStatus,
-    trusted: bool,
-) -> Result<(), AppError> {
-    if status.applied() && !trusted {
-        return Err(AppError::Io(
-            "Indexing finished, but disk watcher continuity could not be verified; retry indexing"
-                .to_string(),
-        ));
-    }
-    Ok(())
-}
-
-async fn reconcile_onboarding_with_foreground_priority(
-    context: crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileContext<'_>,
-    request: crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileRequest,
-    game_id: &str,
-    work: Option<&crate::modules::reconciliation::application::disk_reconcile::onboarding_session::OnboardingWorkGuard>,
-) -> Result<
-    crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
-    AppError,
-> {
-    use crate::modules::reconciliation::application::disk_reconcile::orchestrator::{
-        try_reconcile_disk_state_for_prewarm, DiskReconcileRequest,
-    };
-
-    let mut request = request;
-    loop {
-        if let Some(work) = work {
-            work.ensure_not_cancelled()?;
-        }
-        if let Some(result) = try_reconcile_disk_state_for_prewarm(context.clone(), request).await?
-        {
-            return Ok(result);
-        }
-        // A foreground rename invalidates the captured snapshot. Retry from disk
-        // only after the switch releases the short storage lease.
-        request = DiskReconcileRequest::manual(
-            game_id.to_string(),
-            DiskReconcileReason::OnboardingCompleted,
-            Vec::new(),
-            true,
-        )
-        .defer_overlay_sync();
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-}
+mod onboarding_recheck;
+#[cfg(test)]
+use onboarding_recheck::ensure_onboarding_handoff_if_applied;
+use onboarding_recheck::reconcile_onboarding_indexing_game_impl;
 
 #[tauri::command]
 #[specta::specta]
@@ -1369,98 +675,6 @@ pub async fn cancel_onboarding_indexing(
     sessions: State<'_, crate::modules::reconciliation::application::disk_reconcile::onboarding_session::OnboardingIndexingSessionStore>,
 ) -> Result<(), AppError> {
     sessions.cancel(&session_id)
-}
-
-#[tauri::command]
-#[specta::specta]
-#[allow(clippy::too_many_arguments)]
-pub async fn resolve_rename_confirmations(
-    app: tauri::AppHandle,
-    game_id: String,
-    resolutions: Vec<crate::modules::reconciliation::application::disk_reconcile::types::RenameConfirmationResolution>,
-    pool: State<'_, sqlx::SqlitePool>,
-    config: State<'_, crate::modules::settings::application::config::ConfigService>,
-    watcher: State<'_, crate::modules::workspace::application::scanner::watcher::WatcherState>,
-    disk_reconcile_state: State<
-        '_,
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
-    >,
-    operation_lock: State<'_, crate::modules::mutation::coordinator::MutationCoordinator>,
-) -> Result<
-    crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
-    AppError,
-> {
-    if resolutions.is_empty() {
-        return Err(AppError::Validation(
-            "At least one rename confirmation resolution is required".to_string(),
-        ));
-    }
-    let settings = config.get_settings();
-    let game = settings
-        .games
-        .iter()
-        .find(|game| game.id == game_id)
-        .ok_or_else(|| AppError::Validation(format!("Game '{game_id}' was not found")))?;
-    let events = resolutions
-        .into_iter()
-        .map(|resolution| {
-            let apply_as_rename = matches!(
-                resolution.action,
-                crate::modules::reconciliation::application::disk_reconcile::types::RenameConfirmationResolutionAction::Rename
-            );
-            let (from, to) = if apply_as_rename {
-                let previous = resolution.previous_path.as_deref().ok_or_else(|| {
-                    AppError::Validation(
-                        "Confirmed rename requires a previous folder path".to_string(),
-                    )
-                })?;
-                let current = resolution.current_path.as_deref().ok_or_else(|| {
-                    AppError::Validation(
-                        "Confirmed rename requires a current folder path".to_string(),
-                    )
-                })?;
-                (
-                    Some(checked_resolution_path(&game.mod_path, previous)?),
-                    Some(checked_resolution_path(&game.mod_path, current)?),
-                )
-            } else {
-                (None, None)
-            };
-            Ok(
-                crate::modules::workspace::application::scanner::watcher::ModWatchEvent::RenameResolution {
-                    group_id: resolution.group_id,
-                    from,
-                    to,
-                    apply_as_rename,
-                },
-            )
-        })
-        .collect::<Result<Vec<_>, AppError>>()?;
-
-    let mods_root = config
-        .mods_root_for(&game_id)
-        .ok_or_else(|| AppError::NotFound("Game mods path not found".to_string()))?;
-    let result = crate::modules::reconciliation::application::disk_reconcile::orchestrator::reconcile_disk_state_with_authority(
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileContext {
-            pool: pool.inner(),
-            config: config.inner(),
-            state: disk_reconcile_state.inner(),
-            watcher_suppressor: watcher.suppressor.clone(),
-            operation_lock: operation_lock.inner().inner_lock(),
-            progress_reporter: None,
-        },
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileRequest::rename_resolutions(
-            game_id, events,
-        )
-        .defer_overlay_sync(),
-        watcher.inner(),
-        &mods_root,
-    )
-    .await;
-    if let Ok(reconcile) = &result {
-        enqueue_runtime_sync_after_manual_reconcile(&app, pool.inner(), config.inner(), reconcile);
-    }
-    result
 }
 
 #[cfg(test)]

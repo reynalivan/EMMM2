@@ -65,7 +65,7 @@ function DemoStage({
     const sequence: AnimationSequence = [
       [
         scope.current,
-        { opacity: [0, 1], y: [8, 0], scale: [0.99, 1] },
+        { opacity: [0, 1], y: [8, 0], scale: [0.988, 1], filter: ['blur(3px)', 'blur(0px)'] },
         { at: 0, duration: ENTER_DURATION },
       ],
       ['[data-demo-before]', { opacity: [1, 0] }, { at: scene.changeAt, duration: EXIT_DURATION }],
@@ -89,7 +89,7 @@ function DemoStage({
     if (outgoingRef.current) {
       sequence.push([
         outgoingRef.current,
-        { opacity: [1, 0], y: [0, -7], scale: [1, 0.99] },
+        { opacity: [1, 0], y: [0, -7], scale: [1, 0.988], filter: ['blur(0px)', 'blur(3px)'] },
         { at: 0, duration: HANDOFF_DURATION, ease: EASE_IN_OUT },
       ]);
       const outgoingHeading = outgoingRef.current.querySelector('h2');
@@ -338,14 +338,37 @@ export default function SmartDemoStrip() {
         })}
       </div>
       {!prefersReducedMotion && (
-        <button
-          type="button"
-          onClick={() => setPaused((current) => !current)}
-          aria-label={t(paused ? 'demo.resume' : 'demo.pause')}
-          className="absolute top-2 right-2 grid size-9 place-items-center rounded-md text-base-content/60 hover:bg-base-content/5 hover:text-base-content focus-visible:outline-2 focus-visible:outline-primary"
-        >
-          <PlaybackIcon aria-hidden="true" className="size-4" />
-        </button>
+        <>
+          <div aria-hidden="true" className="flex items-center justify-center gap-1.5 pb-3 pt-0.5">
+            {SCENES.map((scene, index) => {
+              const active = index === position.active;
+              return (
+                <button
+                  key={scene.id}
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() =>
+                    setPosition((current) => ({
+                      active: index,
+                      previous: SCENES[current.active].id,
+                    }))
+                  }
+                  className={`h-1.5 rounded-full transition-all duration-300 ease-out ${
+                    active ? 'w-5 bg-primary' : 'w-1.5 bg-base-content/20 hover:bg-base-content/40'
+                  }`}
+                />
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() => setPaused((current) => !current)}
+            aria-label={t(paused ? 'demo.resume' : 'demo.pause')}
+            className="absolute top-2 right-2 grid size-9 place-items-center rounded-md text-base-content/60 hover:bg-base-content/5 hover:text-base-content focus-visible:outline-2 focus-visible:outline-primary"
+          >
+            <PlaybackIcon aria-hidden="true" className="size-4" />
+          </button>
+        </>
       )}
     </section>
   );

@@ -1,5 +1,5 @@
-export const BROWSER_CHROME_TRAY_EDGE_GAP_PX = 8;
-export const BROWSER_CHROME_TRAY_MENU_WIDTH_PX = 384;
+const BROWSER_CHROME_TRAY_EDGE_GAP_PX = 8;
+const BROWSER_CHROME_TRAY_MENU_WIDTH_PX = 320;
 
 interface ChromeTrayAnchorInput {
   clientX: number;

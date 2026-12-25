@@ -1,0 +1,104 @@
+{
+  "welcome": {
+    "title": "MODライブラリをセットアップ",
+    "subtitle": "3DMigoto対応ゲームのMODを管理",
+    "auto_detect": "XXMIでゲームを自動検出",
+    "auto_detect_tip": "XXMI Launcherフォルダを選択してください（例: D:/Games/XXMI Launcher/）",
+    "manual_setup": "ゲームを手動で追加",
+    "description": "XXMI Launcherフォルダをスキャンしてインストール済みゲームを検索します",
+    "select_folder_title": "XXMI Launcherフォルダを選択",
+    "duplicate_error": "このゲームフォルダはすでに「{{name}}」として追加されています。",
+    "diagnostics": {
+      "title": "匿名の診断情報",
+      "description": "信頼性に関する統計とエラーコードのみ送信します。"
+    },
+    "language": {
+      "change": "言語を変更",
+      "options": {
+        "en": "English",
+        "id": "Bahasa Indonesia",
+        "zh": "中文",
+        "ko": "한국어",
+        "ja": "日本語"
+      }
+    }
+  },
+  "manual_setup": {
+    "title": "ゲームを追加",
+    "subtitle": "ゲームの種類とインストールフォルダを選択してください",
+    "game_type": "ゲームの種類",
+    "game_type_placeholder": "ゲームを選択",
+    "game_folder": "ゲームフォルダ",
+    "game_folder_placeholder": "フォルダを選択",
+    "browse": "参照",
+    "hint": "d3dx.ini、d3d11.dll、Modsフォルダを含むゲームのルートフォルダを選択してください",
+    "submit_button": "ゲームを追加",
+    "submitting": "検証中...",
+    "game_types": {
+      "gimi": "GIMI",
+      "srmi": "SRMI",
+      "zzmi": "ZZMI",
+      "wwmi": "WWMI",
+      "efmi": "EFMI"
+    },
+    "validation": {
+      "game_type_required": "ゲームの種類を選択してください",
+      "path_required": "ゲームフォルダを選択してください",
+      "select_folder_title": "3DMigotoゲームフォルダを選択"
+    }
+  },
+  "result": {
+    "managed_by_xxmi": "XXMIで管理",
+    "back_to_welcome": "ウェルカム画面に戻る",
+    "back": "戻る",
+    "title_one": "ゲームが見つかりました",
+    "title_other": "{{count}}件のゲームが見つかりました",
+    "subtitle": "追加するゲームを確認してください",
+    "remove_tip": "ゲームを除外",
+    "warnings_header": "セットアップの警告 · そのまま続行できます",
+    "add_another": "もう1つ追加",
+    "confirm": "続行"
+  },
+  "scanning": {
+    "title": "インストール済みゲームを検索中",
+    "subtitle": "選択したXXMI Launcherフォルダを確認しています"
+  },
+  "indexing": {
+    "title": "ライブラリをインデックス中",
+    "activating_title": "ワークスペースを準備中",
+    "subtitle": "EMMMがゲームフォルダをスキャンしています",
+    "overall_progress": "全体の進行状況",
+    "phase_progress": "現在のステージ",
+    "preparation_progress": "準備の進行状況",
+    "folders_complete": "{{completed}} / {{total}} フォルダ",
+    "mods_complete": "{{completed}} / {{total}} MODを処理済み",
+    "folders_classified": "{{count}}フォルダを分類済み",
+    "current_root": "現在のフォルダ: {{root}}",
+    "elapsed": "経過 {{duration}}",
+    "waiting_for_stage": "次のステージを開始中",
+    "preparation": {
+      "metadata": "フォルダ構造を確認中",
+      "classifying": "MODフォルダを分類中",
+      "rechecking": "ライブラリが変更されました · 再確認中"
+    },
+    "game_progress": "ゲーム {{current}} / {{total}} · {{game}}",
+    "activity": {
+      "activating_first_game": "ゲームの準備状況を確認中",
+      "discovering": "スキャン計画を準備中 · ステップ {{step}} / {{total}}",
+      "scanning": "MODフォルダをスキャン中 [{{folder}}] · ステップ {{step}} / {{total}}",
+      "scanning_without_folder": "MODフォルダをスキャン中 · ステップ {{step}} / {{total}}",
+      "projecting": "ライブラリを同期中 · ステップ {{step}} / {{total}}",
+      "finalizing": "インデックスを完了中 · ステップ {{step}} / {{total}}",
+      "completed": "インデックスを完了中 · ステップ {{step}} / {{total}}",
+      "failed": "インデックスを完了中 · ステップ {{step}} / {{total}}"
+    },
+    "preparing": "ライブラリを準備中…",
+    "progress_label": "インデックスの進行状況",
+    "estimating": "スキャン速度から残り時間を計算中…",
+    "estimated_remaining": "残り約{{duration}}",
+    "finishing_up": "仕上げ処理中",
+    "first_game_not_ready": "{{game}}をインデックスできませんでした。問題を解決してから、ダッシュボードを開く前に再試行してください。",
+    "initializing": "ワークスペースを初期化中",
+    "processing": "{{game}}を処理中"
+  }
+}

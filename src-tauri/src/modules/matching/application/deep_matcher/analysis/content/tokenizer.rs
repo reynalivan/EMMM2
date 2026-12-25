@@ -52,7 +52,9 @@ const SECTION_PREFIX_BLACKLIST: &[&str] = &[
     "draw",
 ];
 
-const PATH_EXT_HINTS: &[&str] = &[".dds", ".png", ".jpg", ".ini", ".buf", ".txt"];
+const PATH_EXT_HINTS: &[&str] = &[
+    ".dds", ".png", ".jpg", ".webp", ".ini", ".buf", ".ib", ".vb", ".txt",
+];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IniTokenBuckets {
@@ -141,23 +143,23 @@ pub fn extract_structural_ini_tokens(
             continue;
         }
 
-        let Some((lhs, rhs)) = line.split_once('=') else {
+        let Some((lhs, raw_rhs)) = line.split_once('=') else {
             continue;
         };
 
         let key_normalized = normalize_key(lhs);
-        if key_normalized.is_empty() || filters.key_blacklist.contains(&key_normalized) {
-            continue;
+        let key_allowed = !key_normalized.is_empty()
+            && !filters.key_blacklist.contains(&key_normalized)
+            && (filters.key_whitelist.is_empty()
+                || filters.key_whitelist.contains(&key_normalized));
+
+        if key_allowed {
+            let prepared_key = prepare_for_tokenizing(lhs);
+            insert_tokens(&mut key_tokens, prepared_key.split_whitespace(), filters);
         }
 
-        if !filters.key_whitelist.is_empty() && !filters.key_whitelist.contains(&key_normalized) {
-            continue;
-        }
-
-        let prepared_key = prepare_for_tokenizing(lhs);
-        insert_tokens(&mut key_tokens, prepared_key.split_whitespace(), filters);
-
-        if looks_like_path(rhs) {
+        let rhs = raw_rhs.split(';').next().unwrap_or(raw_rhs).trim();
+        if !key_normalized.eq_ignore_ascii_case("hash") && looks_like_path(rhs) {
             let prepared_rhs = prepare_path_like_rhs(rhs);
             insert_tokens(&mut path_tokens, prepared_rhs.split_whitespace(), filters);
             // Collect continuous file stems for substring matching Pass B
@@ -173,6 +175,8 @@ pub fn extract_structural_ini_tokens(
                     }
                 }
             }
+        } else if !key_normalized.eq_ignore_ascii_case("hash") {
+            extract_reference_tokens(rhs, filters, &mut section_tokens, &mut section_strings);
         }
     }
 
@@ -257,10 +261,18 @@ fn insert_tokens<'a>(
 /// tokens are dropped by [`should_keep_token`] moments later, so splitting at
 /// the call site and allocating only the survivors saves the rest.
 fn prepare_for_tokenizing(input: &str) -> String {
-    let mut prepared = String::with_capacity(input.len());
+    let transliterated;
+    let source = if input.is_ascii() {
+        input
+    } else {
+        transliterated = deunicode::deunicode(input);
+        transliterated.as_str()
+    };
+
+    let mut prepared = String::with_capacity(source.len());
     let mut previous_was_lower_or_digit = false;
 
-    for ch in input.chars() {
+    for ch in source.chars() {
         if ch.is_ascii_alphanumeric() {
             if ch.is_ascii_uppercase() && previous_was_lower_or_digit {
                 prepared.push(' ');
@@ -329,6 +341,33 @@ fn normalize_key(input: &str) -> String {
 /// Walks a byte offset into one lowercase copy instead of re-lowercasing and
 /// reallocating the remainder after every strip. The prefixes are ASCII and
 /// `to_ascii_lowercase` is length-preserving, so the offset is valid in both.
+/// Extract 3DMigoto reference names from RHS values such as `run = CommandListAyakaHair`
+/// or `ps-t0 = ResourceRaidenDiffuse`, stripping structural prefixes before tokenizing.
+fn extract_reference_tokens(
+    rhs: &str,
+    filters: &PreparedTokenFilters,
+    section_tokens: &mut BTreeSet<String>,
+    section_strings: &mut BTreeSet<String>,
+) {
+    let cleaned_rhs = rhs.split('#').next().unwrap_or(rhs).trim();
+    for ident in cleaned_rhs
+        .split([',', ';', '=', '(', ')', ' ', '\t', '"', '\''])
+        .filter(|part| !part.is_empty())
+    {
+        let stripped = strip_section_prefixes(ident);
+        if stripped.len() == ident.trim().len() {
+            continue;
+        }
+        let trimmed = stripped.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let prepared = prepare_for_tokenizing(trimmed);
+        insert_tokens(section_tokens, prepared.split_whitespace(), filters);
+        section_strings.insert(trimmed.to_string());
+    }
+}
+
 fn strip_section_prefixes(section: &str) -> String {
     let trimmed = section.trim();
     let lowered = trimmed.to_ascii_lowercase();

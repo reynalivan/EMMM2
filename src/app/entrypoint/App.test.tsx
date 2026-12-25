@@ -7,7 +7,7 @@ import type { PipelineTask } from '@/entities/task';
 import { dismissSplash } from '@/shared/lib/dismissSplash';
 import App, { DashboardWorkspace } from './App';
 
-const { state, games, initStore } = vi.hoisted(() => ({
+const { state, games, activeGameHookState, initStore } = vi.hoisted(() => ({
   initStore: vi.fn<() => Promise<void>>(),
   state: {
     workspaceView: 'dashboard',
@@ -18,12 +18,23 @@ const { state, games, initStore } = vi.hoisted(() => ({
     gameActivationByGame: {
       'game-b': { phase: 'syncing' },
     } as Record<string, { phase: string; error?: string | null }>,
+    runtimeSyncByGame: {} as Record<string, unknown>,
     diskReconcileByGame: {} as Record<string, { progress: null }>,
   },
   games: [
     { id: 'game-a', name: 'Cached game' },
     { id: 'game-b', name: 'Selected game' },
   ],
+  activeGameHookState: {
+    activeGame: { id: 'game-a', name: 'Cached game' } as { id: string; name: string } | null,
+    games: [
+      { id: 'game-a', name: 'Cached game' },
+      { id: 'game-b', name: 'Selected game' },
+    ],
+    isLoading: false,
+    error: null as unknown,
+    hasLoadedSettings: true,
+  },
 }));
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
@@ -47,6 +58,7 @@ vi.mock('@/app/store', () => ({
 }));
 vi.mock('@/entities/settings', () => ({
   useSettings: () => ({ settings: undefined }),
+  useSettingsValue: () => ({ settings: undefined }),
   LiquidThemeProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 vi.mock('@/pages/settings', () => ({
@@ -61,7 +73,13 @@ vi.mock('@/shared/ui/components/ui/DiagnosticsErrorDialog', () => ({
 vi.mock('@/shared/ui/components/ui/CrashRecoveryDialog', () => ({
   CrashRecoveryDialog: () => null,
 }));
-vi.mock('@/pages/browser', () => ({ DownloadConfirmationHost: () => null }));
+vi.mock('@/pages/browser', () => ({
+  DownloadConfirmationHost: () => null,
+  DownloadRuntimeObserver: () => null,
+}));
+vi.mock('@/pages/discover', () => ({
+  DiscoverInstallRuntimeObserver: () => null,
+}));
 vi.mock('@/widgets/mod-explorer', () => ({
   FolderConflictManager: () => null,
   RenameConfirmationManager: () => null,
@@ -71,9 +89,15 @@ vi.mock('@/features/file-watcher', () => ({
   ExternalChangeHandler: () => null,
   FileInUseDialog: () => null,
 }));
+vi.mock('@/features/mod-studio', () => ({
+  ModStudioModalHost: () => null,
+}));
 vi.mock('@/entities/game', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/entities/game')>()),
-  useActiveGame: () => ({ activeGame: games[0], games }),
+  useActiveGame: () => activeGameHookState,
+}));
+vi.mock('@/pages/onboarding', () => ({
+  WelcomeScreen: () => <div data-testid="welcome-screen" />,
 }));
 vi.mock('@/features/workspace-runtime', () => ({
   useBackgroundIndexingStatus: () => ({
@@ -84,9 +108,21 @@ vi.mock('@/features/workspace-runtime', () => ({
   WorkspaceParentEnableDialogHost: () => null,
 }));
 vi.mock('@/widgets/app-shell', () => ({
-  AppShell: ({ loadingPage }: { loadingPage?: React.ReactNode }) => (
-    <div data-testid="workspace">{loadingPage}</div>
+  AppShell: ({
+    loadingPage,
+    syncBanner,
+  }: {
+    loadingPage?: React.ReactNode;
+    syncBanner?: React.ReactNode;
+  }) => (
+    <div data-testid="workspace">
+      {syncBanner}
+      {loadingPage}
+    </div>
   ),
+}));
+vi.mock('@/widgets/app-shell/LogDrawer', () => ({
+  LogDrawer: () => null,
 }));
 vi.mock('@/widgets/top-bar', () => ({
   GameIndexingOverlay: ({ gameName }: { gameName: string }) => <div role="status">{gameName}</div>,
@@ -97,6 +133,11 @@ vi.mock('@/shared/lib/appMode', () => ({ isDemoMode: false }));
 describe('App startup', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    activeGameHookState.activeGame = games[0];
+    activeGameHookState.games = games;
+    activeGameHookState.isLoading = false;
+    activeGameHookState.error = null;
+    activeGameHookState.hasLoadedSettings = true;
     initStore.mockResolvedValue(undefined);
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === 'app_startup_check') return [];
@@ -147,7 +188,7 @@ describe('App startup', () => {
     ).toHaveLength(1);
   });
 
-  it('dismisses the splash for recovery and keeps it dismissed after the final task resolves', async () => {
+  it('shows recovery as a non-blocking closeable overlay over the workspace', async () => {
     const task: PipelineTask = {
       id: 'recovery-task',
       game_id: 'game-b',
@@ -167,6 +208,7 @@ describe('App startup', () => {
         pending = false;
         return null;
       }
+      if (command === 'check_config_status') return 'HasConfig';
       throw new Error(`Unexpected recovery command: ${command}`);
     });
 
@@ -176,17 +218,75 @@ describe('App startup', () => {
       </MemoryRouter>,
     );
     await screen.findByRole('dialog');
+    expect(screen.getByTestId('workspace')).toBeInTheDocument();
     expect(dismissSplash).toHaveBeenCalledTimes(1);
-    expect(initStore).not.toHaveBeenCalled();
-
-    await act(async () => screen.getByRole('button', { name: 'Rollback' }).click());
-    await waitFor(() => expect(screen.getByTestId('workspace')).toBeInTheDocument());
     expect(initStore).toHaveBeenCalledTimes(1);
-    expect(dismissSplash).toHaveBeenCalledTimes(1);
+
+    await act(async () => screen.getByRole('button', { name: 'Close' }).click());
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByTestId('workspace')).toBeInTheDocument();
+  });
+
+  it('resolves recovery task without blocking onboarding when no games exist', async () => {
+    const task: PipelineTask = {
+      id: 'recovery-task',
+      game_id: 'game-b',
+      task_type: 'apply_collection',
+      status: 'PENDING',
+      target_id: 'collection-b',
+      rollback_collection_id: null,
+      rollback_active_collection_id: null,
+      final_active_collection_id: null,
+      created_at: '2026-10-10 00:00:00',
+      updated_at: '2026-10-10 00:00:00',
+    };
+    let pending = true;
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === 'app_startup_check') return pending ? [task] : [];
+      if (command === 'resolve_recovery_task') {
+        pending = false;
+        return null;
+      }
+      if (command === 'check_config_status') return 'FreshInstall';
+      throw new Error(`Unexpected recovery command: ${command}`);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <App />
+      </MemoryRouter>,
+    );
+    await screen.findByRole('dialog');
+    await screen.findByTestId('welcome-screen');
+
+    await act(async () => screen.getByRole('button', { name: 'Undo changes' }).click());
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByTestId('welcome-screen')).toBeInTheDocument();
+    expect(initStore).not.toHaveBeenCalled();
     expect(invoke).toHaveBeenCalledWith('resolve_recovery_task', {
       taskId: task.id,
       action: 'ROLLBACK',
     });
+  });
+
+  it('shows startup recovery UI instead of onboarding when check_config_status fails with AppError', async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === 'app_startup_check') return [];
+      if (command === 'check_config_status') {
+        throw { type: 'Db', payload: 'Settings database could not be loaded' };
+      }
+      throw new Error(`Unexpected command: ${command}`);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Settings database could not be loaded');
+    expect(screen.queryByTestId('welcome-screen')).not.toBeInTheDocument();
   });
 });
 
@@ -281,5 +381,27 @@ describe('DashboardWorkspace readiness', () => {
     state.requestedGameId = 'game-b';
     render(<DashboardWorkspace />);
     expect(screen.getByRole('status')).toHaveTextContent('Selected game');
+  });
+
+  it('shows mods non-blockingly with a sync banner during startup reconcile once settings match', () => {
+    activeGameHookState.activeGame = games[1];
+    state.workspaceView = 'mods';
+    state.activeGameId = 'game-b';
+    state.requestedGameId = null;
+    state.startupRecoveryGameId = 'game-b';
+    state.gameActivationByGame['game-b'] = { phase: 'syncing' };
+    render(<DashboardWorkspace />);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByTestId('mods-background-sync-banner')).toBeInTheDocument();
+  });
+
+  it('requests onboarding redirect when loaded settings contain zero games', () => {
+    activeGameHookState.activeGame = null;
+    activeGameHookState.games = [];
+    activeGameHookState.hasLoadedSettings = true;
+    const onRequireOnboarding = vi.fn();
+
+    render(<DashboardWorkspace onRequireOnboarding={onRequireOnboarding} />);
+    expect(onRequireOnboarding).toHaveBeenCalledOnce();
   });
 });

@@ -12,6 +12,7 @@ use super::is_cancelled;
 use super::security::{
     reject_multi_volume_archive, validate_archive_signature, ArchiveLimits, ExtractionBudget,
 };
+use super::split::{detect_split_archive, join_split_parts, SplitArchiveSpec};
 use super::types::{ArchiveFormat, ExtractionEvent, StagedArchive};
 
 #[derive(Clone)]
@@ -52,18 +53,71 @@ pub fn extract_archive_to_staging_with_limits(
     options: StagingExtractOptions,
     limits: ArchiveLimits,
 ) -> Result<StagedArchive, AppError> {
-    reject_multi_volume_archive(archive_path)?;
-    let format = ArchiveFormat::detect(archive_path).ok_or_else(|| {
+    if staging_dir.exists() {
+        return Err(AppError::Validation(format!(
+            "Import staging destination already exists: {}",
+            staging_dir.display()
+        )));
+    }
+    let _split_temp_dir: Option<tempfile::TempDir>;
+    let effective_archive_owned: PathBuf;
+    let effective_archive_path: &Path = match detect_split_archive(archive_path)? {
+        Some(SplitArchiveSpec::Numeric { base_path, parts }) => {
+            let total_part_bytes: u64 = parts
+                .iter()
+                .filter_map(|p| fs::metadata(p).ok())
+                .map(|m| m.len())
+                .fold(0_u64, u64::saturating_add);
+            let join_parent = staging_dir
+                .parent()
+                .filter(|p| p.is_dir())
+                .map(Path::to_path_buf)
+                .unwrap_or_else(std::env::temp_dir);
+            let join_reserve = total_part_bytes
+                .checked_add(ARCHIVE_DISK_RESERVE_BYTES)
+                .ok_or_else(|| AppError::Validation("Split archive size overflow".to_string()))?;
+            check_disk_space(&join_parent, join_reserve)?;
+            let temp_dir = tempfile::Builder::new()
+                .prefix("emmm-split-")
+                .tempdir_in(&join_parent)?;
+            let base_name = base_path.file_name().ok_or_else(|| {
+                AppError::Validation("Split archive has an invalid base name".to_string())
+            })?;
+            let joined = temp_dir.path().join(base_name);
+            join_split_parts(
+                &parts,
+                &joined,
+                &options.cancel_token,
+                limits.max_total_bytes,
+            )?;
+            _split_temp_dir = Some(temp_dir);
+            effective_archive_owned = joined;
+            effective_archive_owned.as_path()
+        }
+        Some(SplitArchiveSpec::RarPart { .. } | SplitArchiveSpec::RarLegacy { .. }) | None => {
+            reject_multi_volume_archive(archive_path)?;
+            _split_temp_dir = None;
+            archive_path
+        }
+    };
+    let format = ArchiveFormat::detect(effective_archive_path).ok_or_else(|| {
         AppError::Validation(format!(
             "Unsupported archive format: {}",
             archive_path.display()
         ))
     })?;
-    validate_archive_signature(archive_path, format)?;
+    validate_archive_signature(effective_archive_path, format)?;
 
-    let file_size_bytes = fs::metadata(archive_path)?.len();
-    let required_space = if format == ArchiveFormat::Zip {
-        let cd = super::zip_metadata::read_zip_central_directory(archive_path, limits.max_entries)?;
+    let file_size_bytes = fs::metadata(effective_archive_path)?.len();
+    let zip_cd = if format == ArchiveFormat::Zip {
+        Some(super::zip_metadata::read_zip_central_directory(
+            effective_archive_path,
+            limits.max_entries,
+        )?)
+    } else {
+        None
+    };
+    let required_space = if let Some(cd) = zip_cd.as_ref() {
         cd.total_uncompressed_size
             .checked_add(ARCHIVE_DISK_RESERVE_BYTES)
             .ok_or_else(|| AppError::Validation("Archive staging size overflow".to_string()))?
@@ -73,12 +127,6 @@ pub fn extract_archive_to_staging_with_limits(
             .ok_or_else(|| AppError::Validation("Archive staging size overflow".to_string()))?
     };
     check_disk_space(staging_dir, required_space)?;
-    if staging_dir.exists() {
-        return Err(AppError::Validation(format!(
-            "Import staging destination already exists: {}",
-            staging_dir.display()
-        )));
-    }
     if is_cancelled(&options.cancel_token) {
         return Err(AppError::Cancelled);
     }
@@ -88,13 +136,14 @@ pub fn extract_archive_to_staging_with_limits(
     let effective_limits = effective_archive_limits(staging_dir, limits)?;
     let mut budget = ExtractionBudget::new(effective_limits, file_size_bytes);
     let mut extracted = extract_to_dir_with_budget(
-        archive_path,
+        effective_archive_path,
         guard.path(),
         options.password.as_deref(),
         format,
         options.cancel_token.clone(),
         options.on_progress.as_ref(),
         &mut budget,
+        zip_cd.as_ref(),
     )?;
     if is_cancelled(&options.cancel_token) {
         return Err(AppError::Cancelled);

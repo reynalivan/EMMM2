@@ -2,8 +2,8 @@ use super::*;
 use crate::modules::collections::application::collection::tests::{
     create_flat_mod_folder, seed_ainoz_object, seed_game,
 };
-use crate::modules::games::domain::models::ItemStatus;
-use crate::modules::workspace::application::scanner::watcher::WatcherSuppressor;
+use crate::modules::games::api::domain::models::ItemStatus;
+use crate::modules::workspace::api::scanner::watcher::WatcherSuppressor;
 use crate::test_utils::{init_test_db, insert_test_mod, TestModFixture};
 use std::sync::Arc;
 
@@ -73,6 +73,51 @@ async fn fixture() -> Fixture {
         coordinator,
         _journal: journal_dir,
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn safe_mode_exit_respects_disabled_parent_object_for_unsafe_children() {
+    let f = fixture().await;
+    let on = prepare_safe_mode_transition(&f.db.pool, "game-1", false)
+        .await
+        .unwrap();
+    execute(&f, &on).await.unwrap();
+    assert!(f.root.path().join("AINOZ/DISABLED Private").is_dir());
+
+    std::fs::rename(
+        f.root.path().join("AINOZ"),
+        f.root.path().join("DISABLED AINOZ"),
+    )
+    .unwrap();
+    sqlx::query(
+        "UPDATE objects SET status = 0, folder_path = 'DISABLED AINOZ' WHERE id = 'object-1'",
+    )
+    .execute(&f.db.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE mods SET folder_path = REPLACE(folder_path, 'AINOZ/', 'DISABLED AINOZ/') WHERE game_id = 'game-1'",
+    )
+    .execute(&f.db.pool)
+    .await
+    .unwrap();
+
+    let off = prepare_safe_mode_transition(&f.db.pool, "game-1", true)
+        .await
+        .unwrap();
+    execute(&f, &off).await.unwrap();
+
+    assert!(
+        f.root
+            .path()
+            .join("DISABLED AINOZ/DISABLED Private")
+            .is_dir(),
+        "unsafe child under disabled parent object must stay disabled on Safe Mode exit"
+    );
+    assert!(
+        !f.root.path().join("DISABLED AINOZ/Private").exists(),
+        "must not re-enable unsafe mod whose owning parent object is disabled"
+    );
 }
 
 async fn execute(f: &Fixture, id: &str) -> Result<ApplyResult, AppError> {
@@ -222,7 +267,18 @@ async fn config_failure_keeps_safe_mode_task_recoverable() {
         .unwrap();
     sqlx::query("CREATE TRIGGER fail_settings_insert BEFORE INSERT ON app_settings BEGIN SELECT RAISE(FAIL, 'config write failure'); END")
         .execute(&f.db.pool).await.unwrap();
-    assert!(execute(&f, &id).await.is_err());
+    let err = execute(&f, &id)
+        .await
+        .expect_err("config sync failure must surface an error");
+    let message = err.to_string();
+    assert!(
+        message.contains("Safe Mode runtime state sync failed"),
+        "expected config sync error message, got: {message}"
+    );
+    assert!(
+        !message.contains("could not be released"),
+        "config sync error must not be masked by release error, got: {message}"
+    );
     assert_eq!(
         task::get_task_by_id(&f.db.pool, &id)
             .await
@@ -315,15 +371,15 @@ async fn startup_recovery_reclaims_and_retries_recorded_safe_mode_intent() {
             .unwrap(),
         1
     );
-    let watcher = crate::modules::workspace::application::scanner::watcher::WatcherState::new();
-    crate::modules::workspace::application::recovery::resolve_recovery_task(
-        crate::modules::workspace::application::recovery::RecoveryTaskRequest {
+    let watcher = crate::modules::workspace::api::scanner::watcher::WatcherState::new();
+    crate::modules::workspace::api::recovery::resolve_recovery_task(
+        crate::modules::workspace::api::recovery::RecoveryTaskRequest {
             pool: &f.db.pool,
             config: &f.config,
             watcher_state: &watcher,
             coordinator: &f.coordinator,
             task_id: &id,
-            action: crate::modules::workspace::domain::task::RecoveryAction::Retry,
+            action: crate::modules::workspace::api::domain::task::RecoveryAction::Retry,
         },
     )
     .await
@@ -342,4 +398,97 @@ async fn startup_recovery_reclaims_and_retries_recorded_safe_mode_intent() {
             .status,
         TaskStatus::Completed
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn startup_recovery_allows_ignoring_interrupted_safe_mode_intent() {
+    let f = fixture().await;
+    let id = prepare_safe_mode_transition(&f.db.pool, "game-1", false)
+        .await
+        .unwrap();
+    assert_eq!(
+        task::reclaim_interrupted_apply_tasks(&f.db.pool)
+            .await
+            .unwrap(),
+        1
+    );
+    let watcher = crate::modules::workspace::api::scanner::watcher::WatcherState::new();
+    crate::modules::workspace::api::recovery::resolve_recovery_task(
+        crate::modules::workspace::api::recovery::RecoveryTaskRequest {
+            pool: &f.db.pool,
+            config: &f.config,
+            watcher_state: &watcher,
+            coordinator: &f.coordinator,
+            task_id: &id,
+            action: crate::modules::workspace::api::domain::task::RecoveryAction::Ignore,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        task::get_task_by_id(&f.db.pool, &id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        TaskStatus::Failed
+    );
+    let pending = task::get_all_pending_tasks_global(&f.db.pool)
+        .await
+        .unwrap();
+    assert!(pending.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn safe_mode_preflight_scope_excludes_object_folders_and_safe_unchanged_mods() {
+    let f = fixture().await;
+    let on = prepare_safe_mode_transition(&f.db.pool, "game-1", false)
+        .await
+        .unwrap();
+    let paths = safe_mode_preflight_scope_paths(&f.db.pool, &on, f.root.path())
+        .await
+        .unwrap()
+        .expect("safe mode scope paths");
+    let normalized: Vec<String> = paths.iter().map(|p| p.replace('\\', "/")).collect();
+    assert!(
+        normalized.iter().any(|p| p.ends_with("/AINOZ/Private")),
+        "unsafe active mod must be in preflight scope: {normalized:?}"
+    );
+    assert!(
+        !normalized.iter().any(|p| p.ends_with("/AINOZ")),
+        "object folders must not be in Safe Mode preflight scope: {normalized:?}"
+    );
+    assert!(
+        !normalized.iter().any(|p| p.ends_with("/AINOZ/Extra")),
+        "safe unchanged mod must not be in Safe Mode ON preflight scope: {normalized:?}"
+    );
+    assert!(
+        !normalized
+            .iter()
+            .any(|p| p.ends_with("/AINOZ/DISABLED Safe")),
+        "disabled safe mod must not be in Safe Mode ON preflight scope: {normalized:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fail_safe_mode_task_if_running_settles_preflight_abort_as_failed() {
+    let f = fixture().await;
+    let id = prepare_safe_mode_transition(&f.db.pool, "game-1", false)
+        .await
+        .unwrap();
+    fail_safe_mode_task_if_running(&f.db.pool, &id)
+        .await
+        .unwrap();
+    assert_eq!(
+        task::get_task_by_id(&f.db.pool, &id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        TaskStatus::Failed
+    );
+    assert!(task::get_all_pending_tasks_global(&f.db.pool)
+        .await
+        .unwrap()
+        .is_empty());
 }

@@ -56,4 +56,38 @@ describe('useToastStore', () => {
       'Error 14',
     ]);
   });
+
+  it('deduplicates identical toasts and increments count', () => {
+    const firstId = toast.warning('Watcher hiccup');
+    const secondId = toast.warning('Watcher hiccup');
+    const thirdId = toast.warning('Watcher hiccup');
+
+    const { toasts } = useToastStore.getState();
+    expect(secondId).toBe(firstId);
+    expect(thirdId).toBe(firstId);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]?.count).toBe(3);
+  });
+
+  it('updates keyed toasts in place without creating duplicates', () => {
+    const firstId = toast.upsert('ext-change', 'info', '1 mod changed', 5000);
+    const secondId = toast.upsert('ext-change', 'info', '3 mods changed', 5000);
+
+    const { toasts } = useToastStore.getState();
+    expect(secondId).toBe(firstId);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]?.message).toBe('3 mods changed');
+  });
+
+  it('evicts disposable info toasts before protected error or action toasts', () => {
+    toast.error('Critical failure');
+    toast.info('Info A');
+    toast.info('Info B');
+    toast.info('Info C');
+
+    const messages = useToastStore.getState().toasts.map((entry) => entry.message);
+    expect(messages).toContain('Critical failure');
+    expect(messages).not.toContain('Info A');
+    expect(messages).toContain('Info C');
+  });
 });

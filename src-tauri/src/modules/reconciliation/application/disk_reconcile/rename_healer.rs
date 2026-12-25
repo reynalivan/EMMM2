@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::modules::collections::domain::collection::CollectionReferenceImpact;
-use crate::modules::games::domain::models::ItemStatus;
+use crate::modules::collections::api::domain::collection::CollectionReferenceImpact;
+use crate::modules::games::api::domain::models::ItemStatus;
 use crate::modules::reconciliation::application::disk_reconcile::change_summary::ChangeSummaryBuilder;
 use crate::modules::reconciliation::application::disk_reconcile::helpers::load_runtime_mod_metadata;
 use crate::modules::reconciliation::application::disk_reconcile::path_updates::push_path_update;
@@ -12,16 +12,18 @@ use crate::modules::reconciliation::application::disk_reconcile::types::{
 use crate::modules::reconciliation::application::disk_reconcile::watcher_batch::{
     collect_rename_hints, WatcherRenameHints,
 };
-use crate::modules::system::adapters::sqlite::utils::stable_ids::generate_stable_id;
+use crate::modules::system::api::sqlite::utils::stable_ids::generate_stable_id;
+use crate::modules::workspace::api::domain::normalizer::{
+    is_disabled_folder, normalize_display_name,
+};
 use crate::modules::workspace::api::scanner::watcher::ModWatchEvent;
-use crate::modules::workspace::domain::normalizer::{is_disabled_folder, normalize_display_name};
 use crate::shared::errors::AppError;
 
 async fn load_object_type(
     conn: &mut sqlx::SqliteConnection,
     object_id: &str,
 ) -> Result<String, AppError> {
-    crate::modules::catalog::adapters::sqlite::object::get_object_type_by_id(conn, object_id)
+    crate::modules::catalog::api::sqlite::object::get_object_type_by_id(conn, object_id)
         .await?
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| {
@@ -38,7 +40,7 @@ async fn load_existing_manual_safe(
     mods_path: &str,
 ) -> Result<Option<bool>, AppError> {
     Ok(
-        crate::modules::library::adapters::sqlite::mods::get_manual_is_safe_by_key(
+        crate::modules::library::api::sqlite::mods::get_manual_is_safe_by_key(
             conn,
             game_id,
             &crate::shared::path_key::folder_path_key(folder_path, Some(mods_path)),
@@ -53,6 +55,8 @@ struct ModRenameHintsRequest<'a> {
     mods_root: &'a str,
     safe_mode_keywords: &'a [String],
     hints: &'a WatcherRenameHints,
+    protected_object_keys: &'a HashSet<String>,
+    protected_mod_keys: &'a HashSet<String>,
     path_updates: &'a mut Vec<DiskReconcilePathUpdate>,
     collection_reference_impact: &'a mut CollectionReferenceImpact,
     change_summary: &'a mut ChangeSummaryBuilder,
@@ -133,6 +137,24 @@ async fn apply_mod_rename_hints(
                     .to_string_lossy()
                     .to_string()
             };
+            let target_mod_key =
+                crate::shared::path_key::folder_path_key(&new_relative, Some(request.mods_root));
+            let target_root_key = Path::new(&new_relative).components().next().map(|root| {
+                crate::shared::path_key::folder_path_key(
+                    &root.as_os_str().to_string_lossy(),
+                    Some(request.mods_root),
+                )
+            });
+            let old_mod_key =
+                crate::shared::path_key::folder_path_key(&old_relative, Some(request.mods_root));
+            if request.protected_mod_keys.contains(&target_mod_key)
+                || request.protected_mod_keys.contains(&old_mod_key)
+                || target_root_key
+                    .as_deref()
+                    .is_some_and(|key| request.protected_object_keys.contains(key))
+            {
+                continue;
+            }
             let is_explicit = request
                 .hints
                 .explicit_mod_renames
@@ -140,8 +162,7 @@ async fn apply_mod_rename_hints(
                 .chain(request.hints.explicit_object_renames.iter())
                 .any(|(exp_from, exp_to)| exp_from == hint_from && exp_to == hint_to);
             let target_abs = request.mods_path.join(&new_relative);
-            let target_identity =
-                crate::platform::fs::file_utils::filesystem_identity(&target_abs);
+            let target_identity = crate::platform::fs::file_utils::filesystem_identity(&target_abs);
             if is_explicit {
                 if !target_abs.exists() {
                     continue;
@@ -165,24 +186,23 @@ async fn apply_mod_rename_hints(
                 .unwrap_or_default();
             let object_name = normalize_display_name(&object_folder);
             let mut new_objects_count = 0usize;
-            let object_id =
-                crate::modules::catalog::application::objects::reconcile::ensure_object_exists(
-                    &mut *conn,
-                    crate::modules::catalog::domain::objects::EnsureObjectInput {
-                        game_id: request.game_id,
-                        folder_path: &object_folder,
-                        obj_name: &object_name,
-                        obj_type: "Other",
-                        source: crate::modules::catalog::domain::objects::MatchSource::Disk,
-                        db_thumbnail: None,
-                        db_tags_json: "[]",
-                        db_metadata_json: "{}",
-                        db_hash_db_json: None,
-                        db_custom_skins_json: None,
-                    },
-                    &mut new_objects_count,
-                )
-                .await?;
+            let object_id = crate::modules::catalog::api::objects::reconcile::ensure_object_exists(
+                &mut *conn,
+                crate::modules::catalog::api::domain::objects::EnsureObjectInput {
+                    game_id: request.game_id,
+                    folder_path: &object_folder,
+                    obj_name: &object_name,
+                    obj_type: "Other",
+                    source: crate::modules::catalog::api::domain::objects::MatchSource::Disk,
+                    db_thumbnail: None,
+                    db_tags_json: "[]",
+                    db_metadata_json: "{}",
+                    db_hash_db_json: None,
+                    db_custom_skins_json: None,
+                },
+                &mut new_objects_count,
+            )
+            .await?;
             let object_type = load_object_type(&mut *conn, &object_id).await?;
             let existing_manual_safe = load_existing_manual_safe(
                 &mut *conn,
@@ -210,10 +230,9 @@ async fn apply_mod_rename_hints(
                 continue;
             }
 
-            crate::modules::library::adapters::sqlite::mods::defer_foreign_keys_tx(&mut *conn)
-                .await?;
+            crate::modules::library::api::sqlite::mods::defer_foreign_keys_tx(&mut *conn).await?;
 
-            crate::modules::library::adapters::sqlite::mods::update_mod_identity_tx(
+            crate::modules::library::api::sqlite::mods::update_mod_identity_tx(
                 &mut *conn,
                 &new_id,
                 &new_relative,
@@ -226,7 +245,7 @@ async fn apply_mod_rename_hints(
             )
             .await?;
             if old_id != new_id {
-                crate::modules::library::adapters::sqlite::mods::rewrite_dependent_mod_ids_tx(
+                crate::modules::library::api::sqlite::mods::rewrite_dependent_mod_ids_tx(
                     &mut *conn, &old_id, &new_id,
                 )
                 .await?;
@@ -241,7 +260,7 @@ async fn apply_mod_rename_hints(
                 }
             }
 
-            crate::modules::library::adapters::sqlite::mods::update_mod_object_id_and_type_tx(
+            crate::modules::library::api::sqlite::mods::update_mod_object_id_and_type_tx(
                 &mut *conn,
                 &new_id,
                 &object_id,
@@ -249,21 +268,41 @@ async fn apply_mod_rename_hints(
             )
             .await?;
 
-            let impact = crate::modules::collections::application::collection::handle_mod_moved_or_renamed_tx(
-                &mut *conn,
-                request.game_id,
-                &old_relative,
-                &new_relative,
-                Some(&object_id),
-            )
-            .await?;
-            crate::modules::collections::adapters::sqlite::update_member_mod_id_for_path(
+            let impact =
+                crate::modules::collections::api::collection::handle_mod_moved_or_renamed_tx(
+                    &mut *conn,
+                    request.game_id,
+                    &old_relative,
+                    &new_relative,
+                    Some(&object_id),
+                )
+                .await?;
+            crate::modules::collections::api::sqlite::update_member_mod_id_for_path(
                 &mut *conn,
                 request.game_id,
                 &new_relative,
                 &new_id,
             )
             .await?;
+            let old_gb_key =
+                crate::modules::discover::api::sqlite::mod_update_checks::normalize_mod_match_key(
+                    &old_relative,
+                    Some(Path::new(request.mods_root)),
+                );
+            let new_gb_key =
+                crate::modules::discover::api::sqlite::mod_update_checks::normalize_mod_match_key(
+                    &new_relative,
+                    Some(Path::new(request.mods_root)),
+                );
+            if old_gb_key != new_gb_key {
+                crate::modules::discover::api::sqlite::mod_update_checks::rewrite_mod_gb_link_path_tx(
+                    &mut *conn,
+                    request.game_id,
+                    &old_gb_key,
+                    &new_gb_key,
+                )
+                .await?;
+            }
             request.collection_reference_impact.merge(impact);
 
             let parent_covers_path = request.hints.object_renames.iter().any(|(old, new)| {
@@ -293,11 +332,13 @@ async fn apply_mod_rename_hints(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn apply_object_rename_hints(
     conn: &mut sqlx::SqliteConnection,
     game_id: &str,
     mods_root: &str,
     hints: &WatcherRenameHints,
+    protected_object_keys: &HashSet<String>,
     path_updates: &mut Vec<DiskReconcilePathUpdate>,
     collection_reference_impact: &mut CollectionReferenceImpact,
     change_summary: &mut ChangeSummaryBuilder,
@@ -315,6 +356,11 @@ async fn apply_object_rename_hints(
     )
     .await?;
     for (old_folder, new_folder) in &hints.object_renames {
+        let old_key = crate::shared::path_key::folder_path_key(old_folder, None);
+        let new_key = crate::shared::path_key::folder_path_key(new_folder, None);
+        if protected_object_keys.contains(&old_key) || protected_object_keys.contains(&new_key) {
+            continue;
+        }
         let Some(row) = rows
             .iter()
             .find(|row| exact_key(&row.folder_path) == exact_key(old_folder))
@@ -334,7 +380,7 @@ async fn apply_object_rename_hints(
             continue;
         }
         let next_status = ItemStatus::from_is_disabled(is_disabled_folder(new_folder));
-        crate::modules::catalog::adapters::sqlite::object::update_object_runtime_state_by_id(
+        crate::modules::catalog::api::sqlite::object::update_object_runtime_state_by_id(
             &mut *conn,
             &row.id,
             new_folder,
@@ -351,11 +397,10 @@ async fn apply_object_rename_hints(
             }
         }
 
-        let impact =
-            crate::modules::collections::application::collection::handle_object_renamed_tx(
-                &mut *conn, game_id, old_folder, new_folder,
-            )
-            .await?;
+        let impact = crate::modules::collections::api::collection::handle_object_renamed_tx(
+            &mut *conn, game_id, old_folder, new_folder,
+        )
+        .await?;
         collection_reference_impact.merge(impact);
 
         push_path_update(
@@ -376,6 +421,8 @@ pub(crate) struct WatcherRenameHintsApplyRequest<'a> {
     pub mods_path: &'a Path,
     pub safe_mode_keywords: &'a [String],
     pub watcher_events: &'a [ModWatchEvent],
+    pub protected_object_keys: &'a HashSet<String>,
+    pub protected_mod_keys: &'a HashSet<String>,
     pub path_updates: &'a mut Vec<DiskReconcilePathUpdate>,
     pub collection_reference_impact: &'a mut CollectionReferenceImpact,
     pub change_summary: &'a mut ChangeSummaryBuilder,
@@ -398,6 +445,7 @@ pub(crate) async fn apply_watcher_rename_hints(
         request.game_id,
         &mods_root,
         &hints,
+        request.protected_object_keys,
         &mut *request.path_updates,
         &mut *request.collection_reference_impact,
         &mut *request.change_summary,
@@ -436,6 +484,8 @@ pub(crate) async fn apply_watcher_rename_hints(
             mods_root: &mods_root,
             safe_mode_keywords: request.safe_mode_keywords,
             hints: &uncovered_hints,
+            protected_object_keys: request.protected_object_keys,
+            protected_mod_keys: request.protected_mod_keys,
             path_updates: &mut *request.path_updates,
             collection_reference_impact: &mut *request.collection_reference_impact,
             change_summary: &mut *request.change_summary,

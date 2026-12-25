@@ -6,12 +6,14 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::modules::catalog::domain::objects::ObjectRuntimeDescriptor;
-use crate::modules::collections::domain::collection::CollectionReferenceImpact;
+use crate::modules::catalog::api::domain::objects::ObjectRuntimeDescriptor;
+use crate::modules::collections::api::domain::collection::CollectionReferenceImpact;
 use crate::modules::reconciliation::application::disk_reconcile::change_summary::ChangeSummaryBuilder;
 use crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::{
-    collect_scoped_disk_discovery_with_progress,
-    collect_trusted_scoped_disk_discovery_with_progress, DiskProjectionError, DiskSnapshotProgress,
+    collect_scoped_disk_discovery_with_progress_cancellable,
+    collect_trusted_scoped_disk_discovery_with_progress_cancellable,
+    inspect_startup_root_fingerprints, stat_root_with_containers_fingerprint, DiskProjectionError,
+    DiskSnapshotProgress, StartupRootFingerprintPlan,
 };
 use crate::modules::reconciliation::application::disk_reconcile::identity_conflicts::detect_folder_name_conflicts_from_census;
 use crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcilePathHint;
@@ -29,8 +31,8 @@ use crate::modules::reconciliation::application::disk_reconcile::types::{
     DiskReconcileChangeSummary, DiskReconcilePathUpdate, DiskReconcileReason,
     DiskReconcileScanScope, DiskReconcileStatus, FolderNameConflictGroup,
 };
-use crate::modules::workspace::application::scanner::watcher::ModWatchEvent;
-use crate::modules::workspace::domain::normalizer::normalize_display_name;
+use crate::modules::workspace::api::domain::normalizer::normalize_display_name;
+use crate::modules::workspace::api::scanner::watcher::ModWatchEvent;
 
 #[derive(Debug, Clone)]
 pub struct ReconcileOutcome {
@@ -50,6 +52,7 @@ pub struct ReconcileOutcome {
     pub path_updates: Vec<DiskReconcilePathUpdate>,
     pub collection_reference_impact: CollectionReferenceImpact,
     pub change_summary: DiskReconcileChangeSummary,
+    pub ini_warnings: Vec<String>,
 }
 
 pub struct ReconcileDiskProjectionRequest<'a> {
@@ -78,6 +81,30 @@ pub(crate) async fn begin_projection_write_transaction(
     pool: &sqlx::SqlitePool,
 ) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>, AppError> {
     Ok(pool.begin_with("BEGIN IMMEDIATE").await?)
+}
+
+fn collect_nested_containers_by_root<'a, I>(mod_folder_paths: I) -> HashMap<String, Vec<String>>
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let mut sets: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for raw in mod_folder_paths {
+        let normalized = raw.replace('\\', "/");
+        let parts: Vec<&str> = normalized
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .collect();
+        if parts.len() <= 2 {
+            continue;
+        }
+        let entry = sets.entry(parts[0].to_string()).or_default();
+        for depth in 2..parts.len() {
+            entry.insert(parts[..depth].join("/"));
+        }
+    }
+    sets.into_iter()
+        .map(|(root, dirs)| (root, dirs.into_iter().collect()))
+        .collect()
 }
 
 fn should_run_scoped_disk_reconcile(
@@ -145,6 +172,7 @@ fn source_unavailable(
         path_updates: Vec::new(),
         collection_reference_impact: CollectionReferenceImpact::default(),
         change_summary,
+        ini_warnings: Vec::new(),
     }
 }
 
@@ -243,6 +271,15 @@ fn record_runtime_modifications(
 pub async fn reconcile_disk_projection(
     request: ReconcileDiskProjectionRequest<'_>,
 ) -> Result<ReconcileOutcome, AppError> {
+    reconcile_disk_projection_cancellable(request, None).await
+}
+
+pub(crate) async fn reconcile_disk_projection_cancellable(
+    request: ReconcileDiskProjectionRequest<'_>,
+    cancellation: Option<
+        Arc<crate::modules::reconciliation::application::disk_reconcile::orchestrator::ReconcileCancellation>,
+    >,
+) -> Result<ReconcileOutcome, AppError> {
     let reconcile_started = std::time::Instant::now();
     let ReconcileDiskProjectionRequest {
         pool,
@@ -281,11 +318,38 @@ pub async fn reconcile_disk_projection(
 
     let mut changed_roots = collect_changed_roots(mods_path, changed_paths);
     let mut thumbnail_roots = collect_thumbnail_roots(mods_path, changed_paths);
+    let mut image_invalidations = Vec::new();
+    let mut folder_invalidations = BTreeSet::new();
     for changed_path in changed_paths {
         let path = Path::new(changed_path);
         if crate::modules::reconciliation::application::disk_reconcile::path_classifier::is_thumbnail_path(path) {
-            crate::platform::images::thumbnail_cache::ThumbnailCache::invalidate(path);
+            image_invalidations.push(path.to_path_buf());
+        } else if path.extension().is_none() || path.is_dir() {
+            folder_invalidations.insert(changed_path.clone());
         }
+    }
+    if !folder_invalidations.is_empty() {
+        let dir_paths: Vec<String> = folder_invalidations.iter().cloned().collect();
+        for root in collect_changed_roots(mods_path, &dir_paths) {
+            if !thumbnail_roots.contains(&root) {
+                thumbnail_roots.push(root);
+            }
+        }
+    }
+    if !image_invalidations.is_empty() || !folder_invalidations.is_empty() {
+        let folder_paths: Vec<String> = folder_invalidations.into_iter().collect();
+        tokio::task::spawn_blocking(move || {
+            for path in image_invalidations {
+                crate::platform::images::thumbnail_cache::ThumbnailCache::invalidate(&path);
+            }
+            for folder in folder_paths {
+                crate::platform::images::thumbnail_cache::ThumbnailCache::invalidate_folder(
+                    &folder,
+                );
+            }
+        })
+        .await
+        .map_err(|error| AppError::Io(error.to_string()))?;
     }
     let runtime_file_changed = collect_runtime_file_changed(changed_paths);
     let mut effective_watcher_events = watcher_events.unwrap_or_default().to_vec();
@@ -331,7 +395,7 @@ pub async fn reconcile_disk_projection(
     if thumbnail_only_watcher_batch {
         return Ok(ReconcileOutcome {
             status: DiskReconcileStatus::Applied,
-            scan_scope: DiskReconcileScanScope::None,
+            scan_scope: DiskReconcileScanScope::ThumbnailOnly,
             error_message: None,
             folder_conflicts: Vec::new(),
             rename_confirmations: Vec::new(),
@@ -344,6 +408,7 @@ pub async fn reconcile_disk_projection(
             path_updates: Vec::new(),
             collection_reference_impact: CollectionReferenceImpact::default(),
             change_summary: DiskReconcileChangeSummary::default(),
+            ini_warnings: Vec::new(),
         });
     }
 
@@ -362,25 +427,159 @@ pub async fn reconcile_disk_projection(
     let mut folder_conflicts = Vec::new();
     let mut rename_confirmations = Vec::new();
     let mut scan_scope = DiskReconcileScanScope::None;
+    let mut ini_warnings = Vec::new();
 
     if runtime_file_changed {
         record_runtime_modifications(mods_path, changed_paths, &mut change_summary);
     }
 
     if should_reconcile {
+        let mut incremental_scoped = false;
+        if precomputed_discovery.is_none()
+            && matches!(reason, DiskReconcileReason::StartupBoot)
+            && !force_full
+            && !mods_root_event
+            && changed_roots.is_empty()
+            && effective_watcher_events.is_empty()
+        {
+            let cached_rows: Vec<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
+                "SELECT folder_path, dir_mtime_ns, dir_entry_count FROM objects WHERE game_id = ?",
+            )
+            .bind(game_id)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+            let all_fingerprinted = !cached_rows.is_empty()
+                && cached_rows
+                    .iter()
+                    .all(|(_, mtime, count)| mtime.is_some() && count.is_some());
+            if all_fingerprinted {
+                let projection_count: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM object_runtime_projection WHERE game_id = ?",
+                )
+                .bind(game_id)
+                .fetch_one(pool)
+                .await
+                .unwrap_or(0);
+                if projection_count == cached_rows.len() as i64 {
+                    let cached_roots: HashMap<String, (i64, i64)> = cached_rows
+                        .into_iter()
+                        .filter_map(|(folder_path, mtime, count)| {
+                            Some((folder_path, (mtime?, count?)))
+                        })
+                        .collect();
+                    let mod_paths: Option<Vec<String>> = match sqlx::query_scalar(
+                        "SELECT folder_path FROM mods WHERE game_id = ?",
+                    )
+                    .bind(game_id)
+                    .fetch_all(pool)
+                    .await
+                    {
+                        Ok(paths) => Some(paths),
+                        Err(err) => {
+                            log::warn!(
+                                    "Skipping startup fingerprint fast-path for '{game_id}': failed to query mod paths: {err}"
+                                );
+                            None
+                        }
+                    };
+                    let plan = if let Some(mod_paths) = mod_paths {
+                        let nested_containers =
+                            collect_nested_containers_by_root(mod_paths.iter().map(String::as_str));
+                        let check_path = mods_path.to_path_buf();
+                        let roots_for_check = cached_roots.clone();
+                        if let Some(cancellation) = &cancellation {
+                            cancellation
+                                .run_blocking(move |_| {
+                                    inspect_startup_root_fingerprints(
+                                        &check_path,
+                                        &roots_for_check,
+                                        &nested_containers,
+                                    )
+                                })
+                                .await?
+                        } else {
+                            tokio::task::spawn_blocking(move || {
+                                inspect_startup_root_fingerprints(
+                                    &check_path,
+                                    &roots_for_check,
+                                    &nested_containers,
+                                )
+                            })
+                            .await?
+                        }
+                    } else {
+                        Ok(StartupRootFingerprintPlan::FullScanRequired)
+                    };
+                    let root_count = cached_roots.len();
+                    match plan {
+                        Ok(StartupRootFingerprintPlan::AllClean) => {
+                            log::info!(
+                                "disk reconcile timing game_id={} reason={:?} scan_scope=None incremental_clean=true cached_roots={} total_ms={}",
+                                game_id,
+                                reason,
+                                root_count,
+                                reconcile_started.elapsed().as_millis(),
+                            );
+                            return Ok(ReconcileOutcome {
+                                status: DiskReconcileStatus::Applied,
+                                scan_scope: DiskReconcileScanScope::None,
+                                error_message: None,
+                                folder_conflicts: Vec::new(),
+                                rename_confirmations: Vec::new(),
+                                changed_roots: Vec::new(),
+                                thumbnail_roots: Vec::new(),
+                                objects_changed: false,
+                                folders_changed: false,
+                                runtime_file_changed,
+                                cleared_selection_paths: Vec::new(),
+                                path_updates: Vec::new(),
+                                collection_reference_impact: CollectionReferenceImpact::default(),
+                                change_summary: change_summary.build(),
+                                ini_warnings: Vec::new(),
+                            });
+                        }
+                        Ok(StartupRootFingerprintPlan::DirtyRoots(dirty_roots)) => {
+                            log::info!(
+                                "disk reconcile incremental startup game_id={} dirty_roots={}/{}",
+                                game_id,
+                                dirty_roots.len(),
+                                root_count,
+                            );
+                            changed_roots = dirty_roots;
+                            incremental_scoped = true;
+                        }
+                        Ok(StartupRootFingerprintPlan::FullScanRequired) => {}
+                        Err(DiskProjectionError::Cancelled) => return Err(AppError::Cancelled),
+                        Err(DiskProjectionError::SourceUnavailable(message)) => {
+                            return Ok(source_unavailable(
+                                message,
+                                changed_roots,
+                                thumbnail_roots,
+                                runtime_file_changed,
+                                change_summary.build(),
+                            ));
+                        }
+                        Err(error) => return Err(AppError::Internal(error.into_message())),
+                    }
+                }
+            }
+        }
+
         let discovery = if let Some(discovery) = precomputed_discovery {
             discovery
         } else {
-            let requested_scoped = !force_full
-                && !mods_root_event
-                && should_run_scoped_disk_reconcile(reason, &changed_roots);
+            let requested_scoped = incremental_scoped
+                || (!force_full
+                    && !mods_root_event
+                    && should_run_scoped_disk_reconcile(reason, &changed_roots));
             // Discovery reads the global directory-name census, then strictly
             // classifies only changed roots unless that census proves a cross-root
             // identity ambiguity. All filesystem work remains on the blocking pool.
             let snapshot_path = mods_path.to_path_buf();
             let snapshot_roots = changed_roots.clone();
             let snapshot_progress = progress_reporter.clone();
-            let snapshot = tokio::task::spawn_blocking(move || {
+            let run_snapshot = move |cancel: Option<&std::sync::atomic::AtomicBool>| {
                 let on_progress = |progress: DiskSnapshotProgress| {
                     if let Some(reporter) = &snapshot_progress {
                         reporter.emit(
@@ -391,24 +590,33 @@ pub async fn reconcile_disk_projection(
                         );
                     }
                 };
-                if trusted_mutation_scope && requested_scoped {
-                    collect_trusted_scoped_disk_discovery_with_progress(
+                if (trusted_mutation_scope || incremental_scoped) && requested_scoped {
+                    collect_trusted_scoped_disk_discovery_with_progress_cancellable(
                         &snapshot_path,
                         &snapshot_roots,
                         Some(&on_progress),
+                        cancel,
                     )
                 } else {
-                    collect_scoped_disk_discovery_with_progress(
+                    collect_scoped_disk_discovery_with_progress_cancellable(
                         &snapshot_path,
                         &snapshot_roots,
                         requested_scoped,
                         Some(&on_progress),
+                        cancel,
                     )
                 }
-            })
-            .await?;
+            };
+            let snapshot = if let Some(cancellation) = &cancellation {
+                cancellation
+                    .run_blocking(move |cancel| run_snapshot(Some(cancel)))
+                    .await?
+            } else {
+                tokio::task::spawn_blocking(move || run_snapshot(None)).await?
+            };
             match snapshot {
                 Ok(value) => value,
+                Err(DiskProjectionError::Cancelled) => return Err(AppError::Cancelled),
                 Err(DiskProjectionError::SourceUnavailable(message)) => {
                     return Ok(source_unavailable(
                         message,
@@ -431,22 +639,21 @@ pub async fn reconcile_disk_projection(
         };
         let census = discovery.census;
         let mut projection = discovery.projection;
+        ini_warnings = discovery.ini_warnings;
         let scope_root_keys = changed_roots
             .iter()
             .map(|root| crate::shared::path_key::canonical_name_key(root))
             .collect::<Vec<_>>();
         let before_descriptors = if scoped {
-            crate::modules::catalog::adapters::sqlite::object::get_runtime_descriptors_for_folder_path_keys(
+            crate::modules::catalog::api::sqlite::object::get_runtime_descriptors_for_folder_path_keys(
                 pool,
                 game_id,
                 &scope_root_keys,
             )
             .await?
         } else {
-            crate::modules::catalog::adapters::sqlite::object::get_runtime_descriptors(
-                pool, game_id,
-            )
-            .await?
+            crate::modules::catalog::api::sqlite::object::get_runtime_descriptors(pool, game_id)
+                .await?
         };
         let projection_started = std::time::Instant::now();
         if force_full {
@@ -561,8 +768,91 @@ pub async fn reconcile_disk_projection(
         // Pruning remains scoped below, but identity transitions (including
         // cross-root swaps) must be able to see every physical folder.
         let projection = &projection;
-        // Read mod metadata (`info.json`) off the SQLite writer lock before `BEGIN IMMEDIATE`.
-        let precomputed_metadata = super::projection_writer::observe_metadata_batch(&projection.mods).await?;
+        // Read mod metadata (`info.json`) off the SQLite writer lock before `BEGIN IMMEDIATE`,
+        // skipping unchanged files whose mtime matches the persisted DB sentinel.
+        let cached_info_mtimes: std::collections::HashMap<String, i64> = if projection
+            .mods
+            .is_empty()
+        {
+            std::collections::HashMap::new()
+        } else if scoped && projection.mods.len() <= 150 {
+            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "SELECT folder_path_key, info_json_mtime_ns FROM mods WHERE game_id = ",
+            );
+            qb.push_bind(game_id)
+                .push(" AND info_json_mtime_ns IS NOT NULL AND folder_path_key IN (");
+            let mut sep = qb.separated(", ");
+            for m in &projection.mods {
+                sep.push_bind(&m.folder_path_key);
+            }
+            sep.push_unseparated(")");
+            qb.build_query_as::<(String, i64)>()
+                .fetch_all(pool)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .collect()
+        } else {
+            sqlx::query_as::<_, (String, i64)>(
+                    "SELECT folder_path_key, info_json_mtime_ns FROM mods WHERE game_id = ? AND info_json_mtime_ns IS NOT NULL",
+                )
+                .bind(game_id)
+                .fetch_all(pool)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .collect()
+        };
+        let precomputed_metadata =
+            super::projection_writer::observe_metadata_batch_cancellable_cached(
+                &projection.mods,
+                &cached_info_mtimes,
+                cancellation.as_ref(),
+            )
+            .await?;
+        // Compute updated root directory fingerprints off the SQLite writer lock so the next
+        // StartupBoot can skip unchanged roots in O(objects). Only cache when clean (no conflicts
+        // or pending rename confirmations) so unresolved ambiguities are always re-checked.
+        let computed_root_fingerprints: Vec<(String, i64, i64)> =
+            if folder_conflicts.is_empty() && rename_confirmations.is_empty() {
+                let fp_mods_path = mods_path.to_path_buf();
+                let object_roots: Vec<(String, String)> = projection
+                    .objects
+                    .iter()
+                    .map(|entry| (entry.folder_path.clone(), entry.folder_path_key.clone()))
+                    .collect();
+                let nested_containers = collect_nested_containers_by_root(
+                    projection
+                        .mods
+                        .iter()
+                        .map(|entry| entry.folder_path.as_str()),
+                );
+                tokio::task::spawn_blocking(move || {
+                    use rayon::prelude::*;
+                    object_roots
+                        .par_iter()
+                        .filter_map(|(root_name, folder_path_key)| {
+                            let containers = nested_containers
+                                .get(root_name)
+                                .map(Vec::as_slice)
+                                .unwrap_or(&[]);
+                            let (mtime_ns, entry_count) = stat_root_with_containers_fingerprint(
+                                &fp_mods_path,
+                                root_name,
+                                containers,
+                            )?;
+                            Some((folder_path_key.clone(), mtime_ns, entry_count))
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await
+                .unwrap_or_else(|err| {
+                    log::warn!("Failed to compute root fingerprints for '{game_id}': {err}");
+                    Vec::new()
+                })
+            } else {
+                Vec::new()
+            };
         let mut tx = begin_projection_write_transaction(pool).await?;
 
         if !effective_watcher_events.is_empty() {
@@ -572,6 +862,8 @@ pub async fn reconcile_disk_projection(
                 mods_path,
                 safe_mode_keywords,
                 watcher_events: &effective_watcher_events,
+                protected_object_keys: &protected_object_keys,
+                protected_mod_keys: &protected_mod_keys,
                 path_updates: &mut path_updates,
                 collection_reference_impact: &mut collection_reference_impact,
                 change_summary: &mut change_summary,
@@ -607,29 +899,114 @@ pub async fn reconcile_disk_projection(
 
         let read_model_started = std::time::Instant::now();
         if scoped {
-            crate::modules::workspace::adapters::sqlite::runtime_projection::refresh_projection_for_object_ids_tx(
+            crate::modules::workspace::api::sqlite::runtime_projection::refresh_projection_for_object_ids_tx(
                 &mut tx,
                 game_id,
                 write_outcome.touched_object_ids.iter().cloned(),
             )
             .await?;
         } else {
-            crate::modules::workspace::adapters::sqlite::runtime_projection::rebuild_game_projection_tx(&mut tx, game_id)
+            crate::modules::workspace::api::sqlite::runtime_projection::rebuild_game_projection_tx(
+                &mut tx, game_id,
+            )
+            .await?;
+        }
+        if !folder_conflicts.is_empty() || !rename_confirmations.is_empty() {
+            // Invalidate persisted fingerprints whenever ambiguities remain so
+            // StartupBoot re-checks disk even on coarse filesystem mtime ticks.
+            if scoped && !scope_root_keys.is_empty() {
+                for root_key in &scope_root_keys {
+                    sqlx::query(
+                        "UPDATE objects SET dir_mtime_ns = NULL, dir_entry_count = NULL \
+                         WHERE game_id = ? AND folder_path_key = ?",
+                    )
+                    .bind(game_id)
+                    .bind(root_key)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            } else {
+                sqlx::query(
+                    "UPDATE objects SET dir_mtime_ns = NULL, dir_entry_count = NULL \
+                     WHERE game_id = ?",
+                )
+                .bind(game_id)
+                .execute(&mut *tx)
                 .await?;
+            }
+        } else {
+            for chunk in computed_root_fingerprints.chunks(150) {
+                let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                    "UPDATE objects SET dir_mtime_ns = CASE folder_path_key ",
+                );
+                for (folder_path_key, dir_mtime_ns, _) in chunk {
+                    qb.push("WHEN ")
+                        .push_bind(folder_path_key)
+                        .push(" THEN ")
+                        .push_bind(*dir_mtime_ns)
+                        .push(" ");
+                }
+                qb.push("END, dir_entry_count = CASE folder_path_key ");
+                for (folder_path_key, _, dir_entry_count) in chunk {
+                    qb.push("WHEN ")
+                        .push_bind(folder_path_key)
+                        .push(" THEN ")
+                        .push_bind(*dir_entry_count)
+                        .push(" ");
+                }
+                qb.push("END WHERE game_id = ")
+                    .push_bind(game_id)
+                    .push(" AND folder_path_key IN (");
+                let mut sep = qb.separated(", ");
+                for (folder_path_key, _, _) in chunk {
+                    sep.push_bind(folder_path_key);
+                }
+                sep.push_unseparated(")");
+                qb.build().execute(&mut *tx).await?;
+            }
         }
         let read_model_time = read_model_started.elapsed();
         let commit_started = std::time::Instant::now();
         tx.commit().await?;
+        if !write_outcome.pending_skin_checks.is_empty() {
+            super::projection_writer::apply_pending_skin_inference_after_commit(
+                pool,
+                game_id,
+                mods_path,
+                &write_outcome.pending_skin_checks,
+            )
+            .await?;
+        }
         if write_outcome.objects_changed
             || write_outcome.folders_changed
             || !path_updates.is_empty()
         {
-            crate::modules::workspace::application::explorer::listing::invalidate_listing_snapshots_for_root(
-                mods_path,
-            );
+            if scoped && !changed_roots.is_empty() {
+                let mut invalidation_roots: BTreeSet<String> =
+                    changed_roots.iter().cloned().collect();
+                for update in &path_updates {
+                    for raw_path in [&update.from, &update.to] {
+                        if let Some(root) = raw_path
+                            .split(['/', '\\'])
+                            .find(|segment| !segment.is_empty())
+                        {
+                            invalidation_roots.insert(root.to_string());
+                        }
+                    }
+                }
+                let invalidation_vec: Vec<String> = invalidation_roots.into_iter().collect();
+                crate::modules::workspace::api::explorer::listing::invalidate_listing_snapshots_for_changed_roots(
+                    mods_path,
+                    &invalidation_vec,
+                );
+            } else {
+                crate::modules::workspace::api::explorer::listing::invalidate_listing_snapshots_for_root(
+                    mods_path,
+                );
+            }
         }
         if write_outcome.objects_removed {
-            crate::modules::workspace::application::scanner::master_db::committed_object_removal();
+            crate::modules::workspace::api::scanner::master_db::committed_object_removal();
         }
         log::info!(
             "disk projection phases game_id={} initial_index_us={} identity_us={} objects_us={} mods_us={} metadata_within_mods_us={} finalization_us={} read_model_us={} commit_us={}",
@@ -669,17 +1046,15 @@ pub async fn reconcile_disk_projection(
         folders_changed = write_outcome.folders_changed;
 
         let after_descriptors = if scoped {
-            crate::modules::catalog::adapters::sqlite::object::get_runtime_descriptors_for_folder_path_keys(
+            crate::modules::catalog::api::sqlite::object::get_runtime_descriptors_for_folder_path_keys(
                 pool,
                 game_id,
                 &scope_root_keys,
             )
             .await?
         } else {
-            crate::modules::catalog::adapters::sqlite::object::get_runtime_descriptors(
-                pool, game_id,
-            )
-            .await?
+            crate::modules::catalog::api::sqlite::object::get_runtime_descriptors(pool, game_id)
+                .await?
         };
 
         // Both the cleared-selection diff and the changed-root merge compare the
@@ -714,5 +1089,6 @@ pub async fn reconcile_disk_projection(
         path_updates,
         collection_reference_impact,
         change_summary: change_summary.build(),
+        ini_warnings,
     })
 }

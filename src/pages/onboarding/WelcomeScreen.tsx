@@ -9,6 +9,7 @@ import { motion } from 'motion/react';
 import type { GameConfig } from '@/entities/game';
 import { pathsEqual } from '../../shared/lib/pathKey';
 import { usePrefersReducedMotion } from '../../shared/lib/hooks/usePrefersReducedMotion';
+import { WindowDragBar } from '@/shared/ui/window/WindowDragBar';
 import { ManualSetupForm } from './components/ManualSetupForm';
 import { AutoDetectResult } from './components/AutoDetectResult';
 import SmartDemoStrip from './components/welcome/SmartDemoStrip';
@@ -51,9 +52,13 @@ export default function WelcomeScreen({
       onComplete,
     });
 
-  const welcomeEntrance = prefersReduced
-    ? { opacity: 1 }
-    : { opacity: 1, y: 0, transition: { duration: 0.3, ease: EASE_OUT } };
+  const beat = (delay: number, y = 12) =>
+    prefersReduced
+      ? { initial: false as const, animate: { opacity: 1 } }
+      : {
+          initial: { opacity: 0, y },
+          animate: { opacity: 1, y: 0, transition: { duration: 0.38, delay, ease: EASE_OUT } },
+        };
 
   const handleAutoDetect = async () => {
     setError(null);
@@ -117,8 +122,13 @@ export default function WelcomeScreen({
   if (view === 'welcome') {
     return (
       <div className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-x-hidden bg-base-100 px-6 py-16">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-28 left-1/2 h-72 w-[38rem] -translate-x-1/2 rounded-full bg-primary/10 blur-3xl"
+        />
+        <WindowDragBar />
         {/* Language Selector */}
-        <div className="absolute top-6 right-6 z-50">
+        <div className="absolute top-12 right-6 z-40">
           <div className="dropdown dropdown-end">
             <div
               tabIndex={0}
@@ -154,49 +164,103 @@ export default function WelcomeScreen({
                     {t('onboarding:welcome.language.options.zh')}
                   </button>
                 </li>
+                <li>
+                  <button
+                    onClick={() => void changeAppLanguage('ko')}
+                    className={i18n.language.startsWith('ko') ? 'active' : ''}
+                  >
+                    {t('onboarding:welcome.language.options.ko')}
+                  </button>
+                </li>
+                <li>
+                  <button
+                    onClick={() => void changeAppLanguage('ja')}
+                    className={i18n.language.startsWith('ja') ? 'active' : ''}
+                  >
+                    {t('onboarding:welcome.language.options.ja')}
+                  </button>
+                </li>
               </ul>
             </div>
           </div>
         </div>
 
-        <motion.div
-          initial={prefersReduced ? false : { opacity: 0, y: 8 }}
-          animate={welcomeEntrance}
-          className="z-10 my-auto flex w-full max-w-4xl flex-col gap-6 py-6"
-        >
+        <div className="z-10 my-auto flex w-full max-w-4xl flex-col gap-6 py-6">
           {/* Logo & Title */}
-          <div className="flex items-center justify-center gap-3 text-center">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center text-primary">
+          <motion.div
+            {...beat(0, 10)}
+            className="flex items-center justify-center gap-3.5 text-center"
+          >
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center">
               <AnimatedLogo />
             </div>
             <div className="flex flex-col justify-center">
-              <h1 className="text-2xl font-medium text-base-content sm:text-3xl">
+              <h1 className="text-2xl font-semibold tracking-tight text-base-content sm:text-3xl">
                 {t('onboarding:welcome.title')}
               </h1>
               <p className="mt-1 text-sm text-base-content/70 sm:text-base">
                 {t('onboarding:welcome.subtitle')}
               </p>
             </div>
-          </div>
+          </motion.div>
 
-          <div>
+          <motion.div {...beat(0.06, 14)}>
             <SmartDemoStrip />
-          </div>
+          </motion.div>
 
           {/* Error Alert */}
           {error && (
-            <div
+            <motion.div
+              {...beat(0, 6)}
               role="alert"
               className="alert alert-error alert-soft mx-auto w-full max-w-3xl text-left text-sm"
             >
               <AlertCircle className="size-[18px] shrink-0" />
               <span>{error}</span>
-            </div>
+            </motion.div>
           )}
 
           {/* CTA Buttons */}
-          <label
-            className="mx-auto flex w-full max-w-3xl cursor-pointer items-center gap-3 rounded-lg border border-base-content/10 bg-base-200/60 px-3 py-2 text-left"
+          <motion.div {...beat(0.12, 12)} className="mx-auto w-full max-w-3xl space-y-3">
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <div
+                className="tooltip tooltip-bottom flex min-w-0 flex-1"
+                data-tip={t('onboarding:welcome.auto_detect_tip')}
+              >
+                <motion.button
+                  id="btn-auto-detect"
+                  whileTap={prefersReduced ? undefined : { scale: 0.985 }}
+                  className="btn btn-primary h-12 w-full min-w-0 gap-2 border-0 px-4 shadow-sm shadow-primary/20 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md hover:shadow-primary/25 motion-reduce:hover:translate-y-0"
+                  onClick={handleAutoDetect}
+                >
+                  <Search className="size-[18px] shrink-0" />
+                  <span className="min-w-0 flex-1 truncate text-left">
+                    {t('onboarding:welcome.auto_detect')}
+                  </span>
+                </motion.button>
+              </div>
+
+              <motion.button
+                id="btn-manual-setup"
+                whileTap={prefersReduced ? undefined : { scale: 0.985 }}
+                className="btn btn-ghost h-12 min-w-0 flex-1 gap-2 border border-base-content/10 bg-base-200/40 px-4 transition-all duration-150 hover:-translate-y-0.5 hover:border-base-content/20 hover:bg-base-200 motion-reduce:hover:translate-y-0"
+                onClick={() => {
+                  setError(null);
+                  setView('manual');
+                }}
+              >
+                <FolderOpen className="size-[18px] shrink-0" />
+                <span className="min-w-0 flex-1 truncate text-left">
+                  {t('onboarding:welcome.manual_setup')}
+                </span>
+              </motion.button>
+            </div>
+
+            <p className="text-sm text-base-content/65">{t('onboarding:welcome.description')}</p>
+          </motion.div>
+          <motion.label
+            {...beat(0.18, 10)}
+            className="mx-auto flex w-full max-w-3xl cursor-pointer items-center gap-3 rounded-lg border border-base-content/10 bg-base-200/40 px-3 py-2 text-left transition-colors duration-150 hover:border-base-content/20"
             htmlFor="onboarding-anonymous-diagnostics"
           >
             <input
@@ -219,43 +283,8 @@ export default function WelcomeScreen({
                 {t('onboarding:welcome.diagnostics.description')}
               </span>
             </span>
-          </label>
-          <div className="mx-auto w-full max-w-3xl space-y-3">
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <div
-                className="tooltip tooltip-bottom flex min-w-0 flex-1"
-                data-tip={t('onboarding:welcome.auto_detect_tip')}
-              >
-                <button
-                  id="btn-auto-detect"
-                  className="btn btn-primary h-12 w-full min-w-0 gap-2 border-0 px-4 shadow-none transition-colors duration-150"
-                  onClick={handleAutoDetect}
-                >
-                  <Search className="size-[18px] shrink-0" />
-                  <span className="min-w-0 flex-1 truncate text-left">
-                    {t('onboarding:welcome.auto_detect')}
-                  </span>
-                </button>
-              </div>
-
-              <button
-                id="btn-manual-setup"
-                className="btn btn-ghost h-12 min-w-0 flex-1 gap-2 border border-base-content/10 bg-base-200/40 px-4 transition-colors duration-150 hover:bg-base-200"
-                onClick={() => {
-                  setError(null);
-                  setView('manual');
-                }}
-              >
-                <FolderOpen className="size-[18px] shrink-0" />
-                <span className="min-w-0 flex-1 truncate text-left">
-                  {t('onboarding:welcome.manual_setup')}
-                </span>
-              </button>
-            </div>
-
-            <p className="text-sm text-base-content/65">{t('onboarding:welcome.description')}</p>
-          </div>
-        </motion.div>
+          </motion.label>
+        </div>
       </div>
     );
   }
@@ -263,14 +292,30 @@ export default function WelcomeScreen({
   // == Scanning State ==
   if (view === 'auto-detect' && isScanning) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-base-100 px-6 py-12">
-        <div className="w-full max-w-md space-y-4 text-center">
-          <Loader2 className="mx-auto size-5 animate-spin text-base-content/60 motion-reduce:animate-none" />
+      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-base-100 px-6 py-12">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 left-1/2 h-64 w-64 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary/10 blur-3xl"
+        />
+        <WindowDragBar />
+        <motion.div {...beat(0, 8)} className="relative z-10 w-full max-w-md space-y-5 text-center">
+          <div className="relative mx-auto flex h-14 w-14 items-center justify-center">
+            <span
+              aria-hidden="true"
+              className="absolute inset-0 animate-ping rounded-2xl bg-primary/20 motion-reduce:animate-none"
+            />
+            <div className="relative h-12 w-12">
+              <AnimatedLogo />
+            </div>
+          </div>
           <div>
-            <h2 className="text-xl font-medium">{t('onboarding:scanning.title')}</h2>
+            <div className="flex items-center justify-center gap-2">
+              <Loader2 className="size-4 animate-spin text-primary motion-reduce:animate-none" />
+              <h2 className="text-xl font-medium">{t('onboarding:scanning.title')}</h2>
+            </div>
             <p className="mt-2 text-sm text-base-content/70">{t('onboarding:scanning.subtitle')}</p>
           </div>
-        </div>
+        </motion.div>
       </div>
     );
   }
@@ -361,35 +406,28 @@ export default function WelcomeScreen({
 
   if (view === 'result') {
     return (
-      <div className="space-y-4">
-        {error && (
-          <div role="alert" className="alert alert-error alert-soft mx-auto max-w-2xl text-sm">
-            <AlertCircle className="h-5 w-5 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-        <AutoDetectResult
-          games={detectedGames}
-          xxmiRoot={xxmiRoot}
-          selectedExecutables={selectedExecutables}
-          onDraftChange={(games, selected) => {
-            setDetectedGames(games);
-            setSelectedExecutables(selected);
-          }}
-          onConfirm={handleFinalize}
-          onBack={() => {
-            setDetectedGames([]);
-            setSelectedExecutables(new Map());
-            setError(null);
-            setView('welcome');
-          }}
-          onAddMore={() => {
-            setError(null);
-            setView('manual');
-          }}
-          onRemoveGame={handleRemoveGame}
-        />
-      </div>
+      <AutoDetectResult
+        games={detectedGames}
+        xxmiRoot={xxmiRoot}
+        externalError={error}
+        selectedExecutables={selectedExecutables}
+        onDraftChange={(games, selected) => {
+          setDetectedGames(games);
+          setSelectedExecutables(selected);
+        }}
+        onConfirm={handleFinalize}
+        onBack={() => {
+          setDetectedGames([]);
+          setSelectedExecutables(new Map());
+          setError(null);
+          setView('welcome');
+        }}
+        onAddMore={() => {
+          setError(null);
+          setView('manual');
+        }}
+        onRemoveGame={handleRemoveGame}
+      />
     );
   }
 

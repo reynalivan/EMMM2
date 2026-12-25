@@ -19,8 +19,9 @@ pub fn detect_gamebanana_ids(signals: &FolderSignals) -> Vec<GameBananaRef> {
     let mut refs = Vec::new();
 
     let all_strings = signals
-        .ini_content_tokens
+        .raw_urls
         .iter()
+        .chain(signals.ini_content_tokens.iter())
         .chain(signals.deep_name_strings.iter())
         .chain(signals.folder_tokens.iter())
         .chain(signals.ini_derived_strings.iter());

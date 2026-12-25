@@ -5,6 +5,10 @@ pub fn atomic_write(path: &Path, content: &str) -> Result<(), AppError> {
     crate::platform::fs::atomic_file::atomic_write(path, content.as_bytes())
 }
 
+pub fn atomic_write_bytes(path: &Path, content: &[u8]) -> Result<(), AppError> {
+    crate::platform::fs::atomic_file::atomic_write(path, content)
+}
+
 pub fn recover_atomic_write(path: &Path) -> Result<bool, AppError> {
     crate::platform::fs::atomic_file::recover_atomic_write(path)
 }

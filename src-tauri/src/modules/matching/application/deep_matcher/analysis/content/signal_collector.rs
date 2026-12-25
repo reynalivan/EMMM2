@@ -1,10 +1,13 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::modules::matching::application::deep_matcher::MatchMode;
-use crate::modules::workspace::application::scanner::core::walker::FolderContent;
-use crate::modules::workspace::domain::normalizer;
+use crate::modules::workspace::api::domain::normalizer;
+use crate::modules::workspace::api::scanner::core::walker::FolderContent;
 
 use super::{
     decode_ini_content_with_cap, extract_hashes_from_ini_text, extract_structural_ini_tokens,
@@ -17,6 +20,9 @@ pub const QUICK_MAX_NAME_ITEMS: usize = 150;
 pub const FULL_MAX_INI_FILES: usize = 10;
 pub const FULL_MAX_TOTAL_INI_BYTES: usize = 1024 * 1024;
 pub const FULL_MAX_NAME_ITEMS: usize = 500;
+
+static RAW_GB_URL_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)gamebanana\.com/(?:mods|tools|scripts|skins)/\d+").unwrap());
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FolderSignals {
@@ -36,6 +42,8 @@ pub struct FolderSignals {
     pub scanned_ini_files: usize,
     pub scanned_name_items: usize,
     pub scanned_ini_bytes: usize,
+    /// Raw GameBanana URLs captured before token normalization destroys `id` digits.
+    pub raw_urls: Vec<String>,
     /// blake3 fingerprint of all signal fields for cache-key support.
     pub fingerprint: String,
 }
@@ -83,10 +91,12 @@ pub fn collect_deep_signals(
 
     let mut folder_tokens = BTreeSet::new();
     let mut folder_name_normalized = String::new();
+    let mut raw_urls = BTreeSet::new();
     if let Some(folder_name) = folder
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
     {
+        collect_raw_gb_urls(&folder_name, &mut raw_urls);
         folder_name_normalized = normalizer::normalize_for_matching_default(&folder_name);
         for token in normalizer::preprocess_text(&folder_name) {
             folder_tokens.insert(token);
@@ -96,6 +106,7 @@ pub fn collect_deep_signals(
     let name_items = collect_name_items(content, budget.max_name_items);
     let mut deep_name_tokens = BTreeSet::new();
     for name_item in &name_items {
+        collect_raw_gb_urls(name_item, &mut raw_urls);
         for token in normalizer::preprocess_text(name_item) {
             deep_name_tokens.insert(token);
         }
@@ -143,6 +154,7 @@ pub fn collect_deep_signals(
 
         scanned_ini_files += 1;
         scanned_ini_bytes = scanned_ini_bytes.saturating_add(bytes_read);
+        collect_raw_gb_urls(&ini_text, &mut raw_urls);
 
         for hash in extract_hashes_from_ini_text(&ini_text) {
             ini_hashes.insert(hash);
@@ -196,6 +208,7 @@ pub fn collect_deep_signals(
         scanned_ini_files,
         scanned_name_items: name_items.len(),
         scanned_ini_bytes,
+        raw_urls: raw_urls.into_iter().collect(),
         fingerprint: String::new(),
     };
     signals.fingerprint = compute_fingerprint(&signals);
@@ -226,6 +239,13 @@ fn collect_name_items(content: &FolderContent, max_name_items: usize) -> Vec<Str
 fn select_ini_files(folder: &Path, ini_files: &[PathBuf], budget: SignalBudget) -> Vec<PathBuf> {
     let mut ini_candidates = Vec::new();
     for ini_file in ini_files {
+        if ini_file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("desktop.ini"))
+        {
+            continue;
+        }
         let Some(relative_path) = relative_path(folder, ini_file) else {
             continue;
         };
@@ -242,15 +262,43 @@ fn select_ini_files(folder: &Path, ini_files: &[PathBuf], budget: SignalBudget) 
             continue;
         }
 
-        ini_candidates.push((relative_path, ini_file.clone()));
+        let low_priority = is_deprioritized_ini_path(&relative_path);
+        let secondary_name = !matches!(
+            ini_file
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
+            Some("merged.ini" | "mod.ini")
+        );
+        ini_candidates.push((
+            low_priority,
+            depth,
+            secondary_name,
+            relative_path,
+            ini_file.clone(),
+        ));
     }
 
-    ini_candidates.sort_by(|(a, _), (b, _)| a.cmp(b));
+    ini_candidates.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.cmp(&b.3))
+    });
     ini_candidates
         .into_iter()
         .take(budget.max_ini_files)
-        .map(|(_, path)| path)
+        .map(|(_, _, _, _, path)| path)
         .collect()
+}
+
+fn is_deprioritized_ini_path(relative_path: &str) -> bool {
+    relative_path.split('/').any(|segment| {
+        normalizer::is_disabled_folder(segment)
+            || segment.eq_ignore_ascii_case("backup")
+            || segment.eq_ignore_ascii_case("backups")
+    })
 }
 
 fn relative_path(folder: &Path, path: &Path) -> Option<String> {
@@ -279,6 +327,7 @@ fn compute_fingerprint(signals: &FolderSignals) -> String {
     hash_string_vec(&mut hasher, b"section", &signals.ini_section_tokens);
     hash_string_vec(&mut hasher, b"content", &signals.ini_content_tokens);
     hash_string_vec(&mut hasher, b"hash", &signals.ini_hashes);
+    hash_string_vec(&mut hasher, b"rawurls", &signals.raw_urls);
     hasher.update(&signals.scanned_ini_files.to_le_bytes());
     hasher.update(&signals.scanned_name_items.to_le_bytes());
     hasher.update(&signals.scanned_ini_bytes.to_le_bytes());
@@ -291,5 +340,11 @@ fn hash_string_vec(hasher: &mut blake3::Hasher, label: &[u8], values: &[String])
         let bytes = value.as_bytes();
         hasher.update(&(bytes.len() as u64).to_le_bytes());
         hasher.update(bytes);
+    }
+}
+
+fn collect_raw_gb_urls(text: &str, out: &mut BTreeSet<String>) {
+    for matched in RAW_GB_URL_REGEX.find_iter(text) {
+        out.insert(matched.as_str().to_ascii_lowercase());
     }
 }

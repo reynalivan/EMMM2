@@ -42,10 +42,6 @@ vi.mock('@/entities/game', () => ({
   }),
 }));
 
-vi.mock('@/widgets/mod-explorer/hooks/folderCache', () => ({
-  updateFolderCache: vi.fn(),
-}));
-
 vi.mock('../hooks/useBulkModMutations', () => ({
   useBulkFavorite: () => ({
     mutate: bulkFavoriteMutate,

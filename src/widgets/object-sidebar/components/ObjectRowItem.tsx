@@ -1,4 +1,4 @@
-import { memo, type Ref, useMemo, useRef, useState } from 'react';
+import { memo, type Ref, useMemo, useState } from 'react';
 import {
   Component,
   Flame,
@@ -14,12 +14,14 @@ import {
   Pin,
   PowerOff,
   AlertTriangle,
+  ArrowUpCircle,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { formatWindowsPath } from '@/shared/lib/windowsPath';
 import type { WorkspaceObjectNode } from '@/entities/workspace';
 import { cn, getFileUrl } from '../../../shared/lib/utils';
 import { useThumbnail } from '@/entities/mod';
+import { useSettings } from '@/entities/settings';
 import { buildWorkspaceSwitchPolicy } from '@/features/workspace-runtime';
 import { WorkspaceSwitchLabel } from '@/features/workspace-runtime';
 
@@ -65,6 +67,7 @@ interface ObjectRowItemProps extends React.HTMLAttributes<HTMLDivElement> {
   /** An enable/disable switch for this object is waiting on the backend. */
   isSwitchPending?: boolean;
   pendingDesiredEnabled?: boolean;
+  hasHashConflict?: boolean;
   activeGameId?: string;
   activeGameModPath?: string;
 }
@@ -81,34 +84,42 @@ function ObjectRowItemInner({
   onToggleBulkSelect,
   isSwitchPending = false,
   pendingDesiredEnabled,
+  hasHashConflict = false,
   activeGameId,
   activeGameModPath,
   ...rest
 }: ObjectRowItemProps) {
   const { t } = useTranslation(['objects', 'common']);
+  const { settings } = useSettings();
+  const isSafeModeActive = Boolean(
+    activeGameId && settings?.safety?.runtime_safe_mode_by_game?.[activeGameId],
+  );
+  const maskThumbnail =
+    isSafeModeActive && (obj.unsafe_mod_count > 0 || obj.unclassified_mod_count > 0);
 
   // Dynamic thumbnail: resolve from physical folder (same as FolderGrid)
   const absFolderPath =
     activeGameModPath && obj.folder_path ? `${activeGameModPath}/${obj.folder_path}` : null;
-  const { data: dynamicThumb } = useThumbnail(
-    activeGameId || '',
-    absFolderPath ?? '',
-    !!absFolderPath,
-  );
+  const {
+    data: dynamicThumb,
+    isFetched: dynamicThumbFetched,
+    dataUpdatedAt: dynamicThumbUpdatedAt = 0,
+  } = useThumbnail(activeGameId || '', absFolderPath ?? '', !!absFolderPath);
 
-  // Fallback chain: dynamic folder scan → DB thumbnail_path (MasterDB) → null
+  // Hold DB fallback until dynamic scan settles so rows don't double-load/flicker.
   const thumbnailUrl = dynamicThumb
     ? dynamicThumb
-    : obj.thumbnail_path
+    : (!absFolderPath || dynamicThumbFetched !== false) && obj.thumbnail_path
       ? getFileUrl(obj.thumbnail_path)
       : null;
 
   const [imgError, setImgError] = useState(false);
 
-  // Reset imgError when thumbnailUrl changes (e.g., after toggle/refetch)
-  const prevUrlRef = useRef(thumbnailUrl);
-  if (prevUrlRef.current !== thumbnailUrl) {
-    prevUrlRef.current = thumbnailUrl;
+  // Reset imgError when thumbnailUrl or query refresh timestamp changes.
+  const thumbStateKey = `${thumbnailUrl ?? ''}:${dynamicThumbUpdatedAt}`;
+  const [prevThumbStateKey, setPrevThumbStateKey] = useState(thumbStateKey);
+  if (thumbStateKey !== prevThumbStateKey) {
+    setPrevThumbStateKey(thumbStateKey);
     if (imgError) setImgError(false);
   }
 
@@ -131,6 +142,7 @@ function ObjectRowItemInner({
   const isInactive =
     (pendingDesiredEnabled === undefined ? !obj.is_effectively_active : !pendingDesiredEnabled) &&
     obj.mod_count > 0;
+  const hasAnyConflict = obj.has_naming_conflict || hasHashConflict;
 
   return (
     <div
@@ -185,6 +197,7 @@ function ObjectRowItemInner({
               className={cn(
                 'h-full w-full object-cover transition-opacity duration-150 group-hover:opacity-95 group-focus-within:opacity-95',
                 isDisabled && 'grayscale brightness-75 opacity-90',
+                maskThumbnail && 'blur-md',
               )}
               loading="lazy"
               onError={() => setImgError(true)}
@@ -263,19 +276,40 @@ function ObjectRowItemInner({
           </span>
 
           <div className="flex items-center gap-1.5">
-            {obj.is_pinned ? <Pin size={12} className="text-secondary rotate-45" /> : null}
-            {obj.mod_count > 0 ? (
+            {obj.is_pinned ? (
+              <Pin size={12} className="text-base-content/45 rotate-45" aria-hidden="true" />
+            ) : null}
+            {obj.available_update_count > 0 ? (
               <span
-                className={cn(
-                  'badge badge-xs font-mono tabular-nums border-0',
-                  isInactive
-                    ? 'bg-base-300/35 text-base-content/30'
-                    : 'bg-base-300/50 text-base-content/40',
-                )}
+                data-testid="object-update-indicator"
+                className="badge badge-xs gap-0.5 border-0 bg-info/15 font-mono font-medium tabular-nums text-info"
+                title={t('item.updates_available', { count: obj.available_update_count })}
               >
-                {`${obj.enabled_count}/${obj.mod_count}`}
+                <ArrowUpCircle size={10} aria-hidden="true" />
+                {obj.available_update_count}
               </span>
             ) : null}
+            {hasAnyConflict ? (
+              <span
+                className="badge badge-xs gap-1 border-0 bg-error/15 font-mono font-medium tabular-nums text-error"
+                title={t(
+                  obj.has_naming_conflict ? 'item.conflict_tooltip' : 'item.hash_conflict_tooltip',
+                )}
+              >
+                <AlertTriangle size={10} aria-hidden="true" />
+                {`${obj.enabled_count}/${obj.mod_count}`}
+              </span>
+            ) : obj.mod_count === 0 ? (
+              <span className="px-1 font-mono text-xs tabular-nums text-base-content/25">0</span>
+            ) : obj.enabled_count > 0 && !isDisabled ? (
+              <span className="px-1 font-mono text-xs font-medium tabular-nums text-success">
+                {`${obj.enabled_count}/${obj.mod_count}`}
+              </span>
+            ) : (
+              <span className="badge badge-xs border-0 bg-base-300/35 font-mono tabular-nums text-base-content/45">
+                {`${obj.enabled_count}/${obj.mod_count}`}
+              </span>
+            )}
           </div>
         </div>
 
@@ -318,7 +352,7 @@ function ObjectRowItemInner({
               <span className="truncate text-xs">{formatWindowsPath(meta.path)}</span>
             )}
             {meta.rarity ? (
-              <span className="flex items-center gap-0.5 text-warning/70">
+              <span className="flex items-center gap-0.5 text-base-content/45">
                 <Star size={10} className="fill-current" />
                 <span className="text-xs tabular-nums">{meta.rarity}</span>
               </span>
@@ -356,6 +390,9 @@ export default memo(
     prev.obj.status === next.obj.status &&
     prev.obj.mod_count === next.obj.mod_count &&
     prev.obj.enabled_count === next.obj.enabled_count &&
+    prev.obj.available_update_count === next.obj.available_update_count &&
+    prev.obj.unsafe_mod_count === next.obj.unsafe_mod_count &&
+    prev.obj.unclassified_mod_count === next.obj.unclassified_mod_count &&
     prev.obj.is_pinned === next.obj.is_pinned &&
     prev.obj.is_object_disabled === next.obj.is_object_disabled &&
     prev.obj.is_effectively_active === next.obj.is_effectively_active &&
@@ -374,5 +411,6 @@ export default memo(
     prev.isBulkSelected === next.isBulkSelected &&
     prev.isSwitchPending === next.isSwitchPending &&
     prev.pendingDesiredEnabled === next.pendingDesiredEnabled &&
+    prev.hasHashConflict === next.hasHashConflict &&
     prev.className === next.className,
 );

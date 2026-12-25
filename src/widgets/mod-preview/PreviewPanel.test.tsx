@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
-import { render, screen, waitFor } from '../../tests/testing/test-utils';
+import { fireEvent, render, screen, waitFor } from '../../tests/testing/test-utils';
 import { invoke } from '@tauri-apps/api/core';
 import PreviewPanel from './PreviewPanel';
 import * as usePreviewPanelStateModule from './hooks/usePreviewPanelState';
@@ -75,7 +75,7 @@ vi.mock('@/features/mod-runtime/actions/useModContextMenuActions', () => ({
 
 vi.mock('@/entities/game', () => ({
   useActiveGame: vi.fn(() => ({
-    activeGame: { id: 'GIMI', name: 'GIMI' },
+    activeGame: { id: 'GIMI', name: 'GIMI', game_type: 0 },
     isLoading: false,
   })),
 }));
@@ -184,7 +184,6 @@ function createDefaultHookState() {
       image_summary: { image_count: 0, primary_image_path: null },
       warning_summary: { state: 'none', messages: [] },
     },
-    availableObjects: [],
     images: [],
     hiddenImagePaths: new Set<string>(),
     hasVisibleImages: false,
@@ -194,12 +193,12 @@ function createDefaultHookState() {
     setCurrentImageIndex: vi.fn(),
     titleDraft: 'Test Mod',
     authorDraft: 'Author',
-    versionDraft: '1.0',
     descriptionDraft: 'Test Description',
     setTitleDraft: vi.fn(),
     setAuthorDraft: vi.fn(),
-    setVersionDraft: vi.fn(),
     setDescriptionDraft: vi.fn(),
+    isMetadataEditing: false,
+    setMetadataEditing: vi.fn(),
     metadataDirty: false,
     keyBindSections: [],
     openSectionIds: new Set(),
@@ -233,6 +232,12 @@ describe('PreviewPanel', () => {
     vi.clearAllMocks();
     sharedModActionsState.renameDialog = { open: false, folder: null };
     mockUsePreviewPanelState.mockReturnValue(createDefaultHookState());
+    mockUseModHealth.mockReturnValue({
+      data: undefined,
+      isFetching: false,
+      isError: false,
+      refetch: vi.fn(),
+    } as never);
   });
 
   // Covers: TC-6.2-02 (Paste thumbnail)
@@ -494,5 +499,68 @@ describe('PreviewPanel', () => {
 
     expect(mockUseModHealth).toHaveBeenLastCalledWith(null);
     expect(screen.queryByRole('heading', { name: 'Mod Health' })).not.toBeInTheDocument();
+  });
+
+  it('uses flat single-scroll layout with prominent Mods Studio button and Tools collapsed', () => {
+    render(<PreviewPanel />);
+
+    expect(screen.queryByRole('tab', { name: /overview/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /diagnostics/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Mods Studio/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Details & tools/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tools' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('shows compact + Metadata trigger when empty and enters editing mode on click', () => {
+    const setMetadataEditing = vi.fn();
+    const state = createDefaultHookState();
+    state.authorDraft = '';
+    state.descriptionDraft = '';
+    state.setMetadataEditing = setMetadataEditing;
+    mockUsePreviewPanelState.mockReturnValue(state);
+
+    render(<PreviewPanel />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Mod Info/i }));
+    expect(setMetadataEditing).toHaveBeenCalledWith(true);
+  });
+
+  it('shows single Mod Health issue directly in clickable Issues card', () => {
+    mockUseModHealth.mockReturnValue({
+      data: {
+        support_level: 'supported',
+        issues: [
+          {
+            code: 'missing_file',
+            severity: 'error',
+            message: 'Missing texture',
+            file_path: 'mod.ini',
+            line: 1,
+          },
+        ],
+        manifest: {
+          referenced: [],
+          inactive_only: [],
+          orphan: [],
+          external_reference: [],
+          counts: {
+            referenced: 0,
+            inactive_only: 0,
+            orphan: 0,
+            external_reference: 0,
+          },
+        },
+        controls: [],
+        perf_profile: null,
+      },
+      isFetching: false,
+      isError: false,
+      refetch: vi.fn(),
+    } as never);
+
+    render(<PreviewPanel />);
+
+    expect(screen.getByRole('heading', { name: 'Mod Health' })).toBeInTheDocument();
+    expect(screen.getByText('Missing texture')).toBeInTheDocument();
   });
 });

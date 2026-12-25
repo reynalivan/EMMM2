@@ -37,6 +37,7 @@ pub(super) struct PendingNativeDownload {
     pub(super) source_url: String,
     pub(super) provenance: Option<BrowserGameBananaProvenance>,
     pub(super) filename: String,
+    pub(super) mime_type: Option<String>,
     pub(super) destination: PathBuf,
     pub(super) bytes_total: Option<i64>,
     pub(super) args: NativeCom<ICoreWebView2DownloadStartingEventArgs>,
@@ -97,20 +98,31 @@ pub(super) fn start_cleanup_worker(app: AppHandle, db: SqlitePool) {
         loop {
             interval.tick().await;
             let (expired, orphaned) = {
-                let downloads = lock(registry());
-                let mut expired = downloads.admission.expired_ids(Instant::now());
-                for (id, pending) in &downloads.pending {
-                    if app.get_webview(&pending.label).is_none() && !expired.contains(id) {
-                        expired.push(id.clone());
+                let (mut expired, pending_labels, active_labels) = {
+                    let downloads = lock(registry());
+                    let expired = downloads.admission.expired_ids(Instant::now());
+                    let pending_labels: Vec<(String, String)> = downloads
+                        .pending
+                        .iter()
+                        .map(|(id, pending)| (id.clone(), pending.label.clone()))
+                        .collect();
+                    let active_labels: Vec<(String, String)> = downloads
+                        .active
+                        .iter()
+                        .filter(|(_, download)| !download.closing)
+                        .map(|(id, download)| (id.clone(), download.label.clone()))
+                        .collect();
+                    (expired, pending_labels, active_labels)
+                };
+                for (id, label) in pending_labels {
+                    if app.get_webview(&label).is_none() && !expired.contains(&id) {
+                        expired.push(id);
                     }
                 }
-                let orphaned = downloads
-                    .active
-                    .iter()
-                    .filter(|(_, download)| {
-                        !download.closing && app.get_webview(&download.label).is_none()
-                    })
-                    .map(|(id, _)| id.clone())
+                let orphaned = active_labels
+                    .into_iter()
+                    .filter(|(_, label)| app.get_webview(label).is_none())
+                    .map(|(id, _)| id)
                     .collect::<Vec<_>>();
                 (expired, orphaned)
             };
@@ -119,11 +131,19 @@ pub(super) fn start_cleanup_worker(app: AppHandle, db: SqlitePool) {
                     .pending
                     .get(&id)
                     .map(|pending| pending.source_url.clone());
-                if let Err(error) = super::reject(&app, &id) {
-                    log::warn!("Could not finish expired download confirmation {id}: {error}");
-                }
-                if let Some(source) = source {
-                    super::super::emit_download_information_failure(&app, &id, &source, "timeout");
+                let Some(source) = source else {
+                    continue;
+                };
+                match super::reject(&app, &id) {
+                    Ok(true) => {
+                        super::super::emit_download_information_failure(
+                            &app, &id, &source, "timeout",
+                        );
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        log::warn!("Could not finish expired download confirmation {id}: {error}");
+                    }
                 }
             }
             for id in orphaned {

@@ -1,6 +1,5 @@
 use crate::shared::errors::ScannerError;
 use crate::shared::sync::lock;
-use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -13,6 +12,7 @@ use crate::modules::matching::application::deep_matcher::{
 pub const AI_ACCEPT_THRESHOLD: f32 = 0.7;
 pub const AI_ACCEPT_MARGIN: f32 = 0.15;
 const DEFAULT_DB_VERSION: &str = "db-version-unknown";
+const MAX_AI_RERANK_CACHE_ENTRIES: usize = 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AiRerankCacheKey {
@@ -47,7 +47,13 @@ impl AiRerankCache {
     }
 
     pub fn insert(&self, key: AiRerankCacheKey, scores: HashMap<usize, f32>) {
-        lock(&self.entries).insert(key, scores);
+        let mut guard = lock(&self.entries);
+        if !guard.contains_key(&key) && guard.len() >= MAX_AI_RERANK_CACHE_ENTRIES {
+            if let Some(evict_key) = guard.keys().next().cloned() {
+                guard.remove(&evict_key);
+            }
+        }
+        guard.insert(key, scores);
     }
 }
 
@@ -64,6 +70,15 @@ pub fn build_ai_cache_key(
     mode: MatchMode,
     db_version: &str,
 ) -> AiRerankCacheKey {
+    build_ai_cache_key_for_candidates(signals, mode, db_version, &[])
+}
+
+pub fn build_ai_cache_key_for_candidates(
+    signals: &FolderSignals,
+    mode: MatchMode,
+    db_version: &str,
+    candidate_entry_ids: &[usize],
+) -> AiRerankCacheKey {
     let mut digest = blake3::Hasher::new();
     digest.update(mode.to_string().as_bytes());
     digest.update(&signals.scanned_ini_files.to_le_bytes());
@@ -74,6 +89,12 @@ pub fn build_ai_cache_key(
     update_string_vec(&mut digest, b"section", &signals.ini_section_tokens);
     update_string_vec(&mut digest, b"content", &signals.ini_content_tokens);
     update_string_vec(&mut digest, b"hash", &signals.ini_hashes);
+    update_string_vec(&mut digest, b"rawurls", &signals.raw_urls);
+    digest.update(b"candidates");
+    digest.update(&(candidate_entry_ids.len() as u64).to_le_bytes());
+    for entry_id in candidate_entry_ids {
+        digest.update(&(*entry_id as u64).to_le_bytes());
+    }
 
     AiRerankCacheKey {
         signals_hash: digest.finalize().to_hex().to_string(),
@@ -100,15 +121,17 @@ pub fn maybe_apply_ai_rerank(
         .db_version
         .filter(|value| !value.trim().is_empty())
         .unwrap_or(DEFAULT_DB_VERSION);
-    let cache_key = build_ai_cache_key(signals, mode, db_version);
+    let candidate_entry_ids: Vec<usize> = result
+        .candidates_topk
+        .iter()
+        .map(|candidate| candidate.entry_id)
+        .collect();
+    let cache_key =
+        build_ai_cache_key_for_candidates(signals, mode, db_version, &candidate_entry_ids);
     let request = AiRerankRequest {
         mode,
         cache_key: cache_key.clone(),
-        candidate_entry_ids: result
-            .candidates_topk
-            .iter()
-            .map(|candidate| candidate.entry_id)
-            .collect(),
+        candidate_entry_ids,
     };
 
     let ai_scores = resolve_ai_scores(config.cache, provider, &request, signals, db);
@@ -150,22 +173,29 @@ fn resolve_ai_scores(
         }
     }
 
-    let scores: HashMap<usize, f32> = match provider.rerank(request, signals, db) {
-        Ok(res) => res
-            .into_iter()
-            .map(|(id, score)| (id, score.clamp(0.0, 1.0)))
-            .collect(),
+    match provider.rerank(request, signals, db) {
+        Ok(res) => {
+            let scores: HashMap<usize, f32> = res
+                .into_iter()
+                .map(|(id, score)| {
+                    let sanitized = if score.is_finite() {
+                        score.clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    (id, sanitized)
+                })
+                .collect();
+            if let Some(cache_ref) = cache {
+                cache_ref.insert(request.cache_key.clone(), scores.clone());
+            }
+            scores
+        }
         Err(e) => {
             log::error!("AI Rerank failed: {}", e);
             HashMap::new()
         }
-    };
-
-    if let Some(cache_ref) = cache {
-        cache_ref.insert(request.cache_key.clone(), scores.clone());
     }
-
-    scores
 }
 
 fn evaluate_ai_acceptance(
@@ -191,8 +221,7 @@ fn evaluate_ai_acceptance(
     ranked.sort_by(|left, right| {
         right
             .2
-            .partial_cmp(&left.2)
-            .unwrap_or(Ordering::Equal)
+            .total_cmp(&left.2)
             .then_with(|| left.1.cmp(right.1))
             .then_with(|| left.0.cmp(&right.0))
     });

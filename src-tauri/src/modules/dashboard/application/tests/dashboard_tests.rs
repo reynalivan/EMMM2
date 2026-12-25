@@ -1,7 +1,7 @@
 use crate::modules::dashboard::application::dashboard::{
     get_active_keybindings_service, get_dashboard_payload,
 };
-use crate::modules::games::domain::models::{GameType, ItemStatus};
+use crate::modules::games::api::domain::models::{GameType, ItemStatus};
 use std::fs;
 use tempfile::TempDir;
 

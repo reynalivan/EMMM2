@@ -1,14 +1,13 @@
-import { convertFileSrc } from '@tauri-apps/api/core';
 import { CheckSquare, RefreshCw, Square } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { RandomModProposal } from '../../shared/api/tauri/bindings';
 import { ModThumbnail } from '@/entities/mod';
-import { categoryLabel } from './randomizerHelpers';
+import { categoryLabel, proposalSlotKey } from './randomizerHelpers';
 
 interface RandomizerProposalListProps {
   gameId: string;
   proposals: RandomModProposal[];
-  lockedObjectIds: ReadonlySet<string>;
+  lockedSlotKeys: ReadonlySet<string>;
   selectedModIds: ReadonlySet<string>;
   applying: boolean;
   reviewing: boolean;
@@ -19,7 +18,7 @@ interface RandomizerProposalListProps {
 export function RandomizerProposalList({
   gameId,
   proposals,
-  lockedObjectIds,
+  lockedSlotKeys,
   selectedModIds,
   applying,
   reviewing,
@@ -40,11 +39,12 @@ export function RandomizerProposalList({
   return (
     <>
       {proposals.map((proposal) => {
-        const isLocked = lockedObjectIds.has(proposal.object_id);
+        const slotKey = proposalSlotKey(proposal);
+        const isLocked = lockedSlotKeys.has(slotKey);
         const isSelected = !isLocked && selectedModIds.has(proposal.mod_id);
         return (
           <div
-            key={proposal.mod_id}
+            key={`${slotKey}::${proposal.mod_id}`}
             className={`flex cursor-pointer items-center gap-4 rounded-xl border p-3 transition-[background-color,border-color,opacity] duration-150 ${
               isSelected
                 ? 'bg-primary/10 border-primary/30'
@@ -58,9 +58,7 @@ export function RandomizerProposalList({
 
             <ModThumbnail
               gameId={gameId}
-              thumbnailSrc={
-                proposal.thumbnail_path ? convertFileSrc(proposal.thumbnail_path) : null
-              }
+              thumbnailSrc={proposal.thumbnail_path ?? null}
               sizeClassName="size-10"
             />
 
@@ -69,6 +67,11 @@ export function RandomizerProposalList({
                 <p className="truncate text-sm font-medium text-base-content">
                   {proposal.object_name}
                 </p>
+                {proposal.target_skin && (
+                  <span className="badge badge-xs badge-ghost shrink-0 max-w-28 truncate">
+                    {proposal.target_skin}
+                  </span>
+                )}
                 <span className="badge badge-outline badge-xs shrink-0">
                   {categoryLabel(proposal.object_type, t)}
                 </span>
@@ -78,8 +81,11 @@ export function RandomizerProposalList({
                     : t('randomizer.mode_additive')}
                 </span>
               </div>
-              <h4 className="font-semibold text-sm truncate" title={proposal.name}>
-                {proposal.name}
+              <h4
+                className="font-semibold text-sm truncate"
+                title={proposal.is_vanilla ? t('randomizer.vanilla_name') : proposal.name}
+              >
+                {proposal.is_vanilla ? t('randomizer.vanilla_name') : proposal.name}
               </h4>
               {proposal.active_mod_names.length > 0 && (
                 <p className="text-xs opacity-60 truncate">

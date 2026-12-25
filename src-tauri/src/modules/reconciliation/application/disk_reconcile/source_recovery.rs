@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::modules::catalog::adapters::sqlite::object::ReconcileObjectRow;
-use crate::modules::library::adapters::sqlite::mods::ReconcileModRow;
+use crate::modules::catalog::api::sqlite::object::ReconcileObjectRow;
+use crate::modules::library::api::sqlite::mods::ReconcileModRow;
 use crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::{
     collect_disk_projection, DiskProjection,
 };
@@ -98,7 +98,7 @@ pub struct ApplyGameModsDirectoryRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct ApplyGameModsDirectoryResult {
-    pub game: crate::modules::settings::application::config::GameConfig,
+    pub game: crate::modules::settings::api::config::GameConfig,
     pub inspection: GameModsDirectoryInspection,
     pub reconcile:
         crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
@@ -268,12 +268,10 @@ pub async fn inspect_game_mods_directory(
 
     let mut conn = pool.acquire().await?;
     let existing_objects =
-        crate::modules::catalog::adapters::sqlite::object::get_rows_for_reconcile(
-            &mut conn, game_id,
-        )
-        .await?;
+        crate::modules::catalog::api::sqlite::object::get_rows_for_reconcile(&mut conn, game_id)
+            .await?;
     let existing_mods =
-        crate::modules::library::adapters::sqlite::mods::get_rows_for_reconcile(&mut conn, game_id)
+        crate::modules::library::api::sqlite::mods::get_rows_for_reconcile(&mut conn, game_id)
             .await?;
     let summary = classify_candidate(
         &existing_objects,
@@ -453,7 +451,7 @@ pub async fn apply_game_mods_directory(
 }
 
 fn rollback_game_mods_directory(
-    config: &crate::modules::settings::application::config::ConfigService,
+    config: &crate::modules::settings::api::config::ConfigService,
     game_id: &str,
     applied_path: &Path,
     previous_path: &Path,
@@ -476,9 +474,9 @@ fn rollback_game_mods_directory(
 
 #[cfg(test)]
 mod tests {
-    use crate::modules::catalog::adapters::sqlite::object::ReconcileObjectRow;
-    use crate::modules::games::domain::models::ItemStatus;
-    use crate::modules::library::adapters::sqlite::mods::ReconcileModRow;
+    use crate::modules::catalog::api::sqlite::object::ReconcileObjectRow;
+    use crate::modules::games::api::domain::models::ItemStatus;
+    use crate::modules::library::api::sqlite::mods::ReconcileModRow;
     use crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::{
         DiskModEntry, DiskObjectEntry, DiskProjection,
     };
@@ -729,21 +727,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn inspection_rejects_lossy_ini_decoding_before_any_apply_can_report_applied() {
+    async fn inspection_tolerates_lossy_ini_decoding_without_writing_database() {
         let context = crate::test_utils::init_test_db().await;
         let temp = tempfile::tempdir().expect("tempdir should be created");
         let terminal = temp.path().join("Alice").join("Blue Dress");
         std::fs::create_dir_all(&terminal).expect("terminal folder should be created");
         std::fs::write(terminal.join("mod.ini"), [0xFF, 0xFE, 0xFD])
             .expect("invalid ini bytes should be written");
+        std::fs::write(
+            terminal.join("active.ini"),
+            "[TextureOverrideAlice]\nhash=abc\n",
+        )
+        .expect("valid sibling ini should be written");
 
-        let error = inspect_game_mods_directory(&context.pool, "game-1", temp.path())
+        let inspection = inspect_game_mods_directory(&context.pool, "game-1", temp.path())
             .await
-            .expect_err("lossy INI decoding must abort authoritative inspection");
+            .expect("lossy INI decoding should be tolerated during inspection");
 
-        assert!(
-            matches!(error, crate::shared::errors::AppError::Io(message) if message.contains("encoding"))
-        );
+        assert_eq!(inspection.summary.candidate_object_count, 1);
+        assert_eq!(inspection.summary.candidate_mod_count, 1);
         let object_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM objects")
             .fetch_one(&context.pool)
             .await
@@ -768,14 +770,14 @@ mod tests {
             &crate::test_utils::TestGameFixture {
                 id: "game-1",
                 name: "Game",
-                game_type: crate::modules::games::domain::models::GameType::Gimi,
+                game_type: crate::modules::games::api::domain::models::GameType::Gimi,
                 path: old_root.path().to_string_lossy().as_ref(),
                 mods_path: Some(old_root.path().to_string_lossy().as_ref()),
             },
         )
         .await
         .expect("game should be inserted");
-        let config = crate::modules::settings::application::config::ConfigService::new_for_test(
+        let config = crate::modules::settings::api::config::ConfigService::new_for_test(
             context.pool.clone(),
         );
         let inspection = inspect_game_mods_directory(&context.pool, "game-1", candidate.path())
@@ -795,7 +797,7 @@ mod tests {
                 config: &config,
                 state: &state,
                 watcher_suppressor: std::sync::Arc::new(
-                    crate::modules::workspace::application::scanner::watcher::WatcherSuppressor::new(false),
+                    crate::modules::workspace::api::scanner::watcher::WatcherSuppressor::new(false),
                 ),
                 operation_lock: &operation_lock,
                 progress_reporter: None,
@@ -844,14 +846,14 @@ mod tests {
             &crate::test_utils::TestGameFixture {
                 id: "game-1",
                 name: "Game",
-                game_type: crate::modules::games::domain::models::GameType::Gimi,
+                game_type: crate::modules::games::api::domain::models::GameType::Gimi,
                 path: old_root.path().to_string_lossy().as_ref(),
                 mods_path: Some(old_root.path().to_string_lossy().as_ref()),
             },
         )
         .await
         .expect("game should be inserted");
-        let config = crate::modules::settings::application::config::ConfigService::new_for_test(
+        let config = crate::modules::settings::api::config::ConfigService::new_for_test(
             config_context.pool.clone(),
         );
         let inspection =
@@ -871,7 +873,7 @@ mod tests {
                 config: &config,
                 state: &state,
                 watcher_suppressor: std::sync::Arc::new(
-                    crate::modules::workspace::application::scanner::watcher::WatcherSuppressor::new(false),
+                    crate::modules::workspace::api::scanner::watcher::WatcherSuppressor::new(false),
                 ),
                 operation_lock: &operation_lock,
                 progress_reporter: None,
@@ -930,14 +932,14 @@ mod tests {
             &crate::test_utils::TestGameFixture {
                 id: "game-1",
                 name: "Game",
-                game_type: crate::modules::games::domain::models::GameType::Gimi,
+                game_type: crate::modules::games::api::domain::models::GameType::Gimi,
                 path: old_root.path().to_string_lossy().as_ref(),
                 mods_path: Some(old_root.path().to_string_lossy().as_ref()),
             },
         )
         .await
         .expect("game should be inserted");
-        let config = crate::modules::settings::application::config::ConfigService::new_for_test(
+        let config = crate::modules::settings::api::config::ConfigService::new_for_test(
             context.pool.clone(),
         );
         let state = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState::new();
@@ -955,7 +957,7 @@ mod tests {
                 config: &config,
                 state: &state,
                 watcher_suppressor: std::sync::Arc::new(
-                    crate::modules::workspace::application::scanner::watcher::WatcherSuppressor::new(false),
+                    crate::modules::workspace::api::scanner::watcher::WatcherSuppressor::new(false),
                 ),
                 operation_lock: &operation_lock,
                 progress_reporter: None,
@@ -1021,14 +1023,14 @@ mod tests {
             &crate::test_utils::TestGameFixture {
                 id: "game-1",
                 name: "Game",
-                game_type: crate::modules::games::domain::models::GameType::Gimi,
+                game_type: crate::modules::games::api::domain::models::GameType::Gimi,
                 path: old_root.path().to_string_lossy().as_ref(),
                 mods_path: Some(old_root.path().to_string_lossy().as_ref()),
             },
         )
         .await
         .expect("game should be inserted");
-        let config = crate::modules::settings::application::config::ConfigService::new_for_test(
+        let config = crate::modules::settings::api::config::ConfigService::new_for_test(
             context.pool.clone(),
         );
         let inspection = inspect_game_mods_directory(&context.pool, "game-1", candidate.path())
@@ -1046,7 +1048,7 @@ mod tests {
                 config: &config,
                 state: &state,
                 watcher_suppressor: std::sync::Arc::new(
-                    crate::modules::workspace::application::scanner::watcher::WatcherSuppressor::new(false),
+                    crate::modules::workspace::api::scanner::watcher::WatcherSuppressor::new(false),
                 ),
                 operation_lock: &operation_lock,
                 progress_reporter: None,

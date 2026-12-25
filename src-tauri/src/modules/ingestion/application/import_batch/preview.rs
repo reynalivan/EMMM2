@@ -35,41 +35,54 @@ pub async fn reveal_import_source(db: &SqlitePool, item_id: &str) -> Result<(), 
     let item = import_batch::get_item(db, item_id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Import item '{item_id}'")))?;
-    let source = first_existing_path(preview_path_candidates(&item))?;
-    let canonical = canonical_existing_path(&source, "Import source")?;
-    crate::platform::process::reveal_in_file_manager(&canonical)
+    let candidates = preview_path_candidates(&item);
+    tokio::task::spawn_blocking(move || {
+        let source = first_existing_path(candidates)?;
+        let canonical = canonical_existing_path(&source, "Import source")?;
+        crate::platform::process::reveal_in_file_manager(&canonical)
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("Reveal import source task failed: {error}")))?
 }
 
 pub async fn reveal_import_destination(db: &SqlitePool, item_id: &str) -> Result<(), AppError> {
     let item = import_batch::get_item(db, item_id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Import item '{item_id}'")))?;
-    let destination = item.destination_path.as_deref().ok_or_else(|| {
+    let destination = item.destination_path.ok_or_else(|| {
         AppError::Validation("Import item has no selected destination".to_string())
     })?;
     let batch = import_batch::get_batch(db, &item.batch_id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Import batch '{}'", item.batch_id)))?;
-    let mods_root = crate::modules::games::adapters::sqlite::game::get_mod_path(db, &batch.game_id)
+    let mods_root = crate::modules::games::api::sqlite::game::get_mod_path(db, &batch.game_id)
         .await?
         .ok_or_else(|| AppError::Validation("Game has no configured mods path".to_string()))?;
-    let canonical_root = canonical_existing_path(Path::new(&mods_root), "Mods root")?;
-    let destination_path = Path::new(destination);
-    let reveal_target = if destination_path.exists() {
-        destination_path.to_path_buf()
-    } else {
-        destination_path
-            .parent()
-            .ok_or_else(|| AppError::Validation("Destination has no parent folder".to_string()))?
-            .to_path_buf()
-    };
-    let canonical_target = canonical_existing_path(&reveal_target, "Import destination")?;
-    if !canonical_target.starts_with(&canonical_root) {
-        return Err(AppError::Security(
-            "Import destination escaped the configured mods root".to_string(),
-        ));
-    }
-    crate::platform::process::reveal_in_file_manager(&canonical_target)
+    tokio::task::spawn_blocking(move || {
+        let canonical_root = canonical_existing_path(Path::new(&mods_root), "Mods root")?;
+        let destination_path = Path::new(&destination);
+        let reveal_target = if destination_path.exists() {
+            destination_path.to_path_buf()
+        } else {
+            destination_path
+                .parent()
+                .ok_or_else(|| {
+                    AppError::Validation("Destination has no parent folder".to_string())
+                })?
+                .to_path_buf()
+        };
+        let canonical_target = canonical_existing_path(&reveal_target, "Import destination")?;
+        if !canonical_target.starts_with(&canonical_root) {
+            return Err(AppError::Security(
+                "Import destination escaped the configured mods root".to_string(),
+            ));
+        }
+        crate::platform::process::reveal_in_file_manager(&canonical_target)
+    })
+    .await
+    .map_err(|error| {
+        AppError::Internal(format!("Reveal import destination task failed: {error}"))
+    })?
 }
 
 fn build_preview(item_id: String, source: PathBuf) -> Result<ImportSourcePreview, AppError> {
@@ -94,15 +107,15 @@ fn build_preview(item_id: String, source: PathBuf) -> Result<ImportSourcePreview
         });
     }
 
+    let preview_images =
+        crate::modules::workspace::api::scanner::core::thumbnail::list_preview_images(&canonical);
     let thumbnail_path =
-        crate::modules::workspace::application::scanner::core::thumbnail::find_thumbnail(
+        crate::modules::workspace::api::scanner::core::thumbnail::pick_best_thumbnail(
             &canonical,
+            &preview_images,
         )
         .map(|path| path.to_string_lossy().into_owned());
-    let image_thumbnails =
-        crate::modules::workspace::application::scanner::core::thumbnail::list_preview_images(
-            &canonical,
-        )
+    let image_thumbnails = preview_images
         .into_iter()
         .take(MAX_PREVIEW_IMAGES)
         .map(|path| path.to_string_lossy().into_owned())

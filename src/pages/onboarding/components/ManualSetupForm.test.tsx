@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@/tests/testing/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ManualSetupForm } from './ManualSetupForm';
 import { formatWindowsPath } from '@/shared/lib/windowsPath';
@@ -13,6 +13,7 @@ const discovery = vi.hoisted(() => ({
 vi.mock('@/features/game-executable-detection', () => ({
   useGameExecutableDiscovery: () => discovery,
   validateSelectedGameExecutables: discovery.validate,
+  XxmiInstallCard: () => null,
   GameExecutableField: ({
     value,
     onChange,

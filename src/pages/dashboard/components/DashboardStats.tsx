@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowUpRight, Copy, FolderTree, Layers, Package } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Copy, Layers, Package, ShieldCheck } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DashboardStats as DashboardStatsPayload } from '../model/dashboard';
@@ -8,44 +8,41 @@ interface DashboardStatsProps {
   stats: DashboardStatsPayload;
   selectedGameLabel: string | null;
   selectedGameModCount: number | null;
-  hashConflicts: number | null;
-  folderConflicts: number;
+  diagnosticsAttention: number | null;
+  diagnosticsLoading?: boolean;
   duplicateWasteBytes: number;
   storageEstimateStatus: 'checking' | 'ready' | 'failed';
   onOpenCollections: () => void;
   onOpenStorageOptimizer: () => void;
-  onOpenHashConflicts?: () => void;
-  onOpenFolderConflicts?: () => void;
+  onOpenDiagnostics?: () => void;
 }
 
 export function DashboardStats({
   stats,
   selectedGameLabel,
   selectedGameModCount,
-  hashConflicts,
-  folderConflicts,
+  diagnosticsAttention,
+  diagnosticsLoading = false,
   duplicateWasteBytes,
   storageEstimateStatus,
   onOpenCollections,
   onOpenStorageOptimizer,
-  onOpenHashConflicts,
-  onOpenFolderConflicts,
+  onOpenDiagnostics,
 }: DashboardStatsProps) {
   const { t } = useTranslation('dashboard');
+  const isHealthy = diagnosticsAttention === 0;
+  const hasIssues = diagnosticsAttention !== null && diagnosticsAttention > 0;
 
   return (
-    <section className="space-y-3" aria-labelledby="dashboard-library-heading">
-      <h2 id="dashboard-library-heading" className="text-base font-semibold">
-        {t('sections.mod_library')}
-      </h2>
-      <div className="rounded-2xl border border-primary/20 bg-primary/[0.07] p-3">
+    <section aria-label={t('sections.mod_library')}>
+      <div className="rounded-2xl border border-base-content/10 bg-base-200/40 p-3">
         <div className="grid gap-3 xl:grid-cols-[minmax(11rem,0.8fr)_3fr] xl:items-stretch">
           <div
-            className="flex min-w-0 items-center gap-3 rounded-lg bg-primary/10 px-3 py-2.5 xl:border-r xl:border-base-content/10 xl:pr-4"
+            className="flex min-w-0 items-center gap-3 rounded-lg bg-base-100/50 px-3 py-2.5 xl:border-r xl:border-base-content/10 xl:pr-4"
             aria-readonly="true"
           >
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
-              <Package size={23} strokeWidth={1.8} aria-hidden="true" />
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-base-content/8 text-base-content/65">
+              <Package size={21} strokeWidth={1.75} aria-hidden="true" />
             </span>
             <div className="min-w-0">
               <div
@@ -66,26 +63,40 @@ export function DashboardStats({
             </div>
           </div>
 
-          <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
             <StatTile
               title={t('stats.collections')}
               value={stats.total_collections.toLocaleString()}
               icon={<Layers size={16} aria-hidden="true" />}
               onClick={onOpenCollections}
+              accent="muted"
             />
             <StatTile
-              title={t('stats.hash_conflicts')}
-              value={hashConflicts === null ? '—' : hashConflicts.toLocaleString()}
-              icon={<AlertTriangle size={16} aria-hidden="true" />}
-              onClick={onOpenHashConflicts}
-              accent="warning"
-            />
-            <StatTile
-              title={t('stats.folder_conflicts')}
-              value={folderConflicts.toLocaleString()}
-              icon={<FolderTree size={16} aria-hidden="true" />}
-              onClick={onOpenFolderConflicts}
-              accent="warning"
+              title={t('stats.diagnostics_title')}
+              value={
+                diagnosticsAttention === null
+                  ? '—'
+                  : isHealthy
+                    ? t('stats.diagnostics_healthy')
+                    : t('stats.diagnostics_issues', { count: diagnosticsAttention })
+              }
+              valueNode={
+                diagnosticsLoading && diagnosticsAttention === null ? (
+                  <span
+                    className="skeleton inline-block h-5 w-20 align-middle rounded"
+                    aria-hidden="true"
+                  />
+                ) : undefined
+              }
+              icon={
+                isHealthy ? (
+                  <ShieldCheck size={16} aria-hidden="true" />
+                ) : (
+                  <AlertTriangle size={16} aria-hidden="true" />
+                )
+              }
+              onClick={onOpenDiagnostics}
+              accent={isHealthy ? 'success' : hasIssues ? 'warning' : 'muted'}
             />
             <StatTile
               title={t('stats.potential_recovery')}
@@ -112,30 +123,30 @@ export function DashboardStats({
 function StatTile({
   title,
   value,
+  valueNode,
   icon,
   onClick,
   accent = 'primary',
 }: {
   title: string;
   value: string;
+  valueNode?: ReactNode;
   icon: ReactNode;
   onClick?: () => void;
-  accent?: 'primary' | 'warning' | 'muted';
+  accent?: 'primary' | 'warning' | 'success' | 'muted';
 }) {
+  const iconClass =
+    accent === 'warning'
+      ? 'shrink-0 text-warning'
+      : accent === 'success'
+        ? 'shrink-0 text-success'
+        : accent === 'muted'
+          ? 'shrink-0 text-base-content/55'
+          : 'shrink-0 text-primary';
   const content = (
     <>
       <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-base-content/70">
-        <span
-          className={
-            accent === 'warning'
-              ? 'shrink-0 text-warning'
-              : accent === 'muted'
-                ? 'shrink-0 text-base-content/55'
-                : 'shrink-0 text-primary'
-          }
-        >
-          {icon}
-        </span>
+        <span className={iconClass}>{icon}</span>
         <span className="truncate">{title}</span>
         {onClick && (
           <ArrowUpRight
@@ -145,8 +156,8 @@ function StatTile({
           />
         )}
       </div>
-      <div className="mt-1 truncate text-lg font-semibold leading-tight" title={value}>
-        {value}
+      <div className="mt-1 truncate text-lg font-semibold leading-tight tabular-nums" title={value}>
+        {valueNode ?? value}
       </div>
     </>
   );
@@ -164,7 +175,7 @@ function StatTile({
   }
 
   return (
-    <div className="min-w-0 rounded-lg border border-base-content/10 bg-base-100/65 p-2.5">
+    <div className="min-w-0 rounded-lg border border-base-content/10 bg-base-100/65 p-2.5 text-left">
       {content}
     </div>
   );

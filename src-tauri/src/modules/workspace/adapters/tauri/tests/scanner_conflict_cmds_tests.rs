@@ -41,23 +41,34 @@ async fn test_detect_conflicts_in_folder_integration() {
 }
 
 #[tokio::test]
-async fn detect_conflicts_cmd_rejects_unc_non_ini_and_out_of_root_paths() {
-    use super::super::scanner_conflict_cmds::validate_conflict_ini_path;
+async fn detect_conflicts_in_folder_rejects_unc_file_and_outside_root_paths() {
     let pool = crate::test_utils::init_test_db().await.pool;
     let config =
-        crate::modules::settings::application::config::ConfigService::new_for_test_async(pool)
-            .await;
+        crate::modules::settings::api::config::ConfigService::new_for_test_async(pool).await;
 
-    let unc_err = validate_conflict_ini_path(&config, r"\\127.0.0.1\share\evil.ini").unwrap_err();
-    assert!(unc_err.to_string().contains("Network and device paths"));
+    assert!(
+        crate::platform::fs::guard::validate_dir_in_configured_roots(
+            &config,
+            r"\\127.0.0.1\share\evil"
+        )
+        .is_err()
+    );
 
     let dir = TempDir::new().unwrap();
     let txt_path = dir.path().join("notes.txt");
     fs::write(&txt_path, "abc").unwrap();
-    let ext_err = validate_conflict_ini_path(&config, &txt_path.to_string_lossy()).unwrap_err();
-    assert!(ext_err.to_string().contains(".ini"));
-
-    let outside_ini = dir.path().join("outside.ini");
-    fs::write(&outside_ini, "[Section]\nhash = 123\n").unwrap();
-    assert!(validate_conflict_ini_path(&config, &outside_ini.to_string_lossy()).is_err());
+    assert!(
+        crate::platform::fs::guard::validate_dir_in_configured_roots(
+            &config,
+            &txt_path.to_string_lossy()
+        )
+        .is_err()
+    );
+    assert!(
+        crate::platform::fs::guard::validate_dir_in_configured_roots(
+            &config,
+            &dir.path().to_string_lossy()
+        )
+        .is_err()
+    );
 }

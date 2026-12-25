@@ -1,4 +1,4 @@
-use crate::modules::matching::application::deep_matcher::CustomSkin;
+use crate::modules::matching::api::deep_matcher::CustomSkin;
 use crate::shared::errors::AppError;
 
 const STABLE_CATEGORIES: [&str; 4] = ["Character", "Weapon", "UI", "Other"];
@@ -42,6 +42,21 @@ pub async fn apply_object_classification(
 }
 
 pub async fn apply_object_classification_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    input: ObjectClassificationInput,
+) -> Result<ClassificationWriteResult, AppError> {
+    let game_id = input.game_id.trim().to_string();
+    let result = apply_object_classification_core_tx(tx, input).await?;
+    crate::modules::workspace::api::sqlite::runtime_projection::refresh_projection_for_object_ids_tx(
+        tx,
+        &game_id,
+        [result.object_id.clone()],
+    )
+    .await?;
+    Ok(result)
+}
+
+pub(super) async fn apply_object_classification_core_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     input: ObjectClassificationInput,
 ) -> Result<ClassificationWriteResult, AppError> {
@@ -95,7 +110,7 @@ pub async fn apply_object_classification_tx(
             ))
         })?;
 
-    let (custom_skins_json, aliases_changed) = match source_alias {
+    let (custom_skins_json, user_alias_added) = match source_alias {
         Some(alias) => {
             let mut skins = parse_custom_skins(current.custom_skins.as_deref())?;
             if merge_user_alias(&mut skins, alias) {
@@ -106,6 +121,9 @@ pub async fn apply_object_classification_tx(
         }
         None => (None, false),
     };
+    let next_entry_key = canonical_match.map(|matched| matched.entry_key.trim());
+    let binding_changed = current.matched_entry_key.as_deref().map(str::trim) != next_entry_key;
+    let aliases_changed = user_alias_added || (binding_changed && current.custom_skins.is_some());
     let matched_source = canonical_match
         .map(|matched| matched.source.trim())
         .or(Some("classification_wizard_custom"));
@@ -143,19 +161,13 @@ pub async fn apply_object_classification_tx(
     .await?;
 
     let child_mods_updated =
-        crate::modules::library::adapters::sqlite::mods::set_object_type_for_object(
+        crate::modules::library::api::sqlite::mods::set_object_type_for_object(
             &mut **tx,
             input.game_id.trim(),
             input.object_id.trim(),
             category,
         )
         .await?;
-    crate::modules::workspace::adapters::sqlite::runtime_projection::refresh_projection_for_object_ids_tx(
-        tx,
-        input.game_id.trim(),
-        [input.object_id.trim().to_string()],
-    )
-    .await?;
     Ok(ClassificationWriteResult {
         object_id: input.object_id.trim().to_string(),
         child_mods_updated,

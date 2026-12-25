@@ -37,6 +37,8 @@ vi.mock('react-i18next', () => ({
         'randomizer.reviewing': 'Reviewing...',
         'randomizer.keep_current': 'Keep current',
         'randomizer.keeping_current': 'Keeping current',
+        'randomizer.include_vanilla': 'Allow Vanilla chance',
+        'randomizer.vanilla_name': 'Vanilla (Disable active mods)',
         'common:actions.close': 'Close',
       };
       if (key === 'randomizer.selection_status') {
@@ -45,6 +47,9 @@ vi.mock('react-i18next', () => ({
       if (key === 'randomizer.apply') return `Apply (${String(vars?.count)})`;
       if (key === 'randomizer.review_changes') return `Review changes (${String(vars?.count)})`;
       if (key === 'randomizer.confirm_apply') return `Confirm & Apply (${String(vars?.count)})`;
+      if (key === 'randomizer.review_vanilla') {
+        return `reset to Vanilla (disable ${String(vars?.count)})`;
+      }
       if (key === 'randomizer.applying') return 'Applying...';
       return messages[key] ?? key;
     },
@@ -70,6 +75,7 @@ const proposals = [
     name: 'Hu Tao Galaxy Skin',
     thumbnail_path: null,
     folder_path: 'E:/Mods/Hu Tao Galaxy',
+    is_vanilla: false,
   },
   {
     object_id: 'obj-2',
@@ -82,6 +88,7 @@ const proposals = [
     name: 'Kazuha Samurai Skin',
     thumbnail_path: null,
     folder_path: 'E:/Mods/Kazuha Samurai',
+    is_vanilla: false,
   },
 ];
 
@@ -107,6 +114,7 @@ function previewResponse() {
       selected_mod_id: proposal.mod_id,
       active_mod_names: proposal.active_mod_names,
       disable_count: 0,
+      is_vanilla: false,
     })),
   };
 }
@@ -182,6 +190,7 @@ describe('RandomizerModal', () => {
         scope: { categories: ['Character', 'Weapon'], include_unclassified: true },
         recent_mod_ids_by_object: {},
         excluded_object_ids: [],
+        include_vanilla_chance: false,
       },
     });
 
@@ -266,6 +275,7 @@ describe('RandomizerModal', () => {
           scope: { categories: ['Character'], include_unclassified: false },
           preview_fingerprint: 'preview-1',
           backup: { collection_name: 'Before gacha' },
+          vanilla_object_ids: [],
         },
       });
       expect(toast.success).toHaveBeenCalledWith('Created Backup');
@@ -473,5 +483,175 @@ describe('RandomizerModal', () => {
 
     expect(screen.getByText('Select a scope')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /roll luck/i })).toBeDisabled();
+  });
+
+  it('supports rolling and applying Vanilla proposals via vanilla_object_ids', async () => {
+    const vanillaProposals = [
+      {
+        object_id: 'obj-1',
+        object_name: 'Hu Tao',
+        object_type: 'Character',
+        mode: 'exclusive',
+        is_safe: true,
+        active_mod_names: ['Old Skin'],
+        mod_id: 'vanilla:obj-1',
+        name: 'Vanilla',
+        thumbnail_path: null,
+        folder_path: '',
+        is_vanilla: true,
+      },
+      proposals[1],
+    ];
+    vi.mocked(invoke).mockImplementation((command) => {
+      if (command === 'suggest_random_mods') return Promise.resolve(vanillaProposals);
+      if (command === 'get_collection_runtime_state') return Promise.resolve(emptyRuntime);
+      if (command === 'preview_randomized_loadout') {
+        return Promise.resolve({
+          fingerprint: 'preview-vanilla',
+          enable_count: 1,
+          disable_count: 1,
+          unsafe_mod_names: [],
+          runtime_conflicts: [],
+          items: [
+            {
+              object_id: 'obj-1',
+              object_name: 'Hu Tao',
+              object_type: 'Character',
+              mode: 'exclusive',
+              selected_mod_name: 'Vanilla',
+              selected_mod_id: 'vanilla:obj-1',
+              active_mod_names: ['Old Skin'],
+              disable_count: 1,
+              is_vanilla: true,
+            },
+            {
+              object_id: 'obj-2',
+              object_name: 'Kazuha',
+              object_type: 'Character',
+              mode: 'exclusive',
+              selected_mod_name: 'Kazuha Samurai Skin',
+              selected_mod_id: 'mod-b',
+              active_mod_names: [],
+              disable_count: 0,
+              is_vanilla: false,
+            },
+          ],
+        });
+      }
+      if (command === 'apply_randomized_loadout') {
+        return Promise.resolve({
+          impact: { rewrites: [], cleared_selection_paths: [], refresh_scopes: [] },
+          backup: null,
+          sync_warning: null,
+        });
+      }
+      return Promise.resolve(null);
+    });
+
+    render(<RandomizerModal open onClose={vi.fn()} gameId="g-1" />);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Allow Vanilla chance' }));
+    await rollRandomizer();
+
+    expect(invoke).toHaveBeenCalledWith('suggest_random_mods', {
+      input: expect.objectContaining({ include_vanilla_chance: true }),
+    });
+    expect(screen.getByText('Vanilla (Disable active mods)')).toBeInTheDocument();
+
+    await reviewAndApply();
+    expect(screen.getByText(/reset to Vanilla \(disable 1\)/i)).toBeInTheDocument();
+    expect(invoke).toHaveBeenCalledWith('preview_randomized_loadout', {
+      input: expect.objectContaining({
+        mod_ids: ['mod-b'],
+        vanilla_object_ids: ['obj-1'],
+      }),
+    });
+    expect(invoke).toHaveBeenCalledWith('apply_randomized_loadout', {
+      input: expect.objectContaining({
+        mod_ids: ['mod-b'],
+        vanilla_object_ids: ['obj-1'],
+        preview_fingerprint: 'preview-vanilla',
+      }),
+    });
+  });
+
+  it('tracks Keep current independently per (object_id, target_skin) slot', async () => {
+    const multiSlotProposals = [
+      {
+        object_id: 'obj-amber',
+        object_name: 'Amber',
+        object_type: 'Character',
+        mode: 'exclusive',
+        is_safe: true,
+        active_mod_names: ['Old Default Mod'],
+        mod_id: 'mod-default',
+        name: 'Amber Default Skin Mod',
+        thumbnail_path: null,
+        folder_path: 'E:/Mods/Amber Default',
+        is_vanilla: false,
+        target_skin: 'Default',
+      },
+      {
+        object_id: 'obj-amber',
+        object_name: 'Amber',
+        object_type: 'Character',
+        mode: 'exclusive',
+        is_safe: true,
+        active_mod_names: ['Old Outrider Mod'],
+        mod_id: 'mod-outrider',
+        name: 'Amber Outrider Skin Mod',
+        thumbnail_path: null,
+        folder_path: 'E:/Mods/Amber Outrider',
+        is_vanilla: false,
+        target_skin: '100% Outrider',
+      },
+    ];
+    vi.mocked(invoke).mockImplementation((command) => {
+      if (command === 'suggest_random_mods') return Promise.resolve(multiSlotProposals);
+      if (command === 'get_collection_runtime_state') return Promise.resolve(emptyRuntime);
+      if (command === 'preview_randomized_loadout') {
+        return Promise.resolve({
+          fingerprint: 'preview-multislot',
+          enable_count: 1,
+          disable_count: 1,
+          unsafe_mod_names: [],
+          runtime_conflicts: [],
+          items: [
+            {
+              object_id: 'obj-amber',
+              object_name: 'Amber',
+              object_type: 'Character',
+              mode: 'exclusive',
+              selected_mod_name: 'Amber Outrider Skin Mod',
+              selected_mod_id: 'mod-outrider',
+              active_mod_names: ['Old Outrider Mod'],
+              disable_count: 1,
+              is_vanilla: false,
+              target_skin: '100% Outrider',
+            },
+          ],
+        });
+      }
+      return Promise.resolve(null);
+    });
+
+    render(<RandomizerModal open onClose={vi.fn()} gameId="g-1" />);
+    await rollRandomizer();
+
+    expect(screen.getByText('Default')).toBeInTheDocument();
+    expect(screen.getByText('100% Outrider')).toBeInTheDocument();
+
+    const keepButtons = screen.getAllByRole('button', { name: 'Keep current' });
+    expect(keepButtons).toHaveLength(2);
+    fireEvent.click(keepButtons[0]!);
+
+    expect(screen.getAllByRole('button', { name: 'Keeping current' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Keep current' })).toHaveLength(1);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /review changes/i }));
+    });
+    expect(invoke).toHaveBeenCalledWith('preview_randomized_loadout', {
+      input: expect.objectContaining({ mod_ids: ['mod-outrider'] }),
+    });
   });
 });

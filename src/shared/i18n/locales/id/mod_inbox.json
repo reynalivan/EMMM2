@@ -6,7 +6,11 @@
     "title": "Pilih game terlebih dahulu",
     "description": "Lokasi Kotak Masuk Mod diatur terpisah untuk setiap game."
   },
-  "tabs": { "ready": "Siap", "processed": "Diproses" },
+  "tabs": {
+    "label": "Status kotak masuk",
+    "ready": "Siap",
+    "processed": "Diproses"
+  },
   "actions": {
     "settings": "Pengaturan Kotak Masuk",
     "open_inbox": "Buka Kotak Masuk",
@@ -18,7 +22,7 @@
     "cancel": "Batal"
   },
   "missing": {
-    "title": "Folder Kotak Masuk Mod belum tersedia.",
+    "title": "Folder Kotak Masuk Mod belum tersedia",
     "description": "Buat folder default atau pilih lokasi lain di Pengaturan."
   },
   "ready": {
@@ -27,6 +31,7 @@
     "review_selected": "Tinjau pilihan ({{count}})",
     "preparing_review": "Menyiapkan tinjauan…",
     "resume_review": "Lanjutkan Tinjauan",
+    "in_review": "Sedang ditinjau",
     "size_unknown": "Ukuran tidak tersedia",
     "empty_title": "Kotak masuk kosong",
     "empty_description": "Folder dan arsip yang ditambahkan akan muncul secara otomatis."

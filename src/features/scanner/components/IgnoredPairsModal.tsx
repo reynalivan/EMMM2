@@ -1,7 +1,11 @@
-import React, { useRef } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useIgnoredPairs, useRemoveIgnoredPair } from '../hooks/useDedup';
-import { X, RefreshCw } from 'lucide-react';
+import {
+  useIgnoredPairs,
+  useRecoverAllIgnoredPairs,
+  useRemoveIgnoredPair,
+} from '../hooks/useDedup';
+import { X, RefreshCw, Search } from 'lucide-react';
 import { useDialogSync } from '@/shared/lib/hooks/useDialogSync';
 
 interface IgnoredPairsModalProps {
@@ -13,23 +17,45 @@ export const IgnoredPairsModal: React.FC<IgnoredPairsModalProps> = ({ gameId, on
   const { t, i18n } = useTranslation(['scanner']);
   const { data: ignoredPairs, isLoading } = useIgnoredPairs(gameId);
   const { mutate: recoverPair, isPending: isRecovering } = useRemoveIgnoredPair();
+  const { mutate: recoverAll, isPending: isRecoveringAll } = useRecoverAllIgnoredPairs();
+  const [searchQuery, setSearchQuery] = useState('');
   const dialogRef = useRef<HTMLDialogElement>(null);
   useDialogSync(dialogRef, true);
+
+  const filteredPairs = useMemo(() => {
+    const pairs = ignoredPairs ?? [];
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return pairs;
+    return pairs.filter(
+      (pair) =>
+        pair.folderAName.toLowerCase().includes(q) ||
+        pair.folderBName.toLowerCase().includes(q) ||
+        pair.folderAId.toLowerCase().includes(q) ||
+        pair.folderBId.toLowerCase().includes(q),
+    );
+  }, [ignoredPairs, searchQuery]);
 
   const formatDate = (dateStr: string) => {
     try {
       const date = new Date(dateStr);
-      return new Intl.DateTimeFormat(
-        i18n.language === 'id' ? 'id-ID' : i18n.language === 'zh' ? 'zh-CN' : 'en-US',
-        {
-          month: 'short',
-          day: '2-digit',
-          year: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: false,
-        },
-      ).format(date);
+      const dateLocale =
+        i18n.language === 'id'
+          ? 'id-ID'
+          : i18n.language === 'zh'
+            ? 'zh-CN'
+            : i18n.language === 'ko'
+              ? 'ko-KR'
+              : i18n.language === 'ja'
+                ? 'ja-JP'
+                : 'en-US';
+      return new Intl.DateTimeFormat(dateLocale, {
+        month: 'short',
+        day: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(date);
     } catch {
       return dateStr;
     }
@@ -53,10 +79,30 @@ export const IgnoredPairsModal: React.FC<IgnoredPairsModalProps> = ({ gameId, on
               {t('scanner:ignored_pairs.description')}
             </p>
           </div>
-          <button className="btn btn-sm btn-ghost btn-circle" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost btn-circle"
+            aria-label={t('common:actions.close')}
+            onClick={onClose}
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {ignoredPairs && ignoredPairs.length > 0 && (
+          <div className="mb-4">
+            <label className="input input-sm input-bordered flex items-center gap-2 w-full sm:max-w-xs">
+              <Search className="w-3.5 h-3.5 opacity-60 shrink-0" />
+              <input
+                type="search"
+                className="grow"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder={t('scanner:ignored_pairs.search_placeholder')}
+              />
+            </label>
+          </div>
+        )}
 
         <div className="overflow-x-auto min-h-75 max-h-[60vh]">
           {isLoading ? (
@@ -64,7 +110,7 @@ export const IgnoredPairsModal: React.FC<IgnoredPairsModalProps> = ({ gameId, on
               <span className="loading loading-spinner loading-lg text-primary"></span>
               <p className="text-sm text-base-content/60">{t('scanner:ignored_pairs.loading')}</p>
             </div>
-          ) : !ignoredPairs || ignoredPairs.length === 0 ? (
+          ) : filteredPairs.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-20 text-center bg-base-200/50 rounded-xl border border-dashed border-base-content/20">
               <p className="text-lg font-medium text-muted">
                 {t('scanner:ignored_pairs.no_results')}
@@ -87,10 +133,14 @@ export const IgnoredPairsModal: React.FC<IgnoredPairsModalProps> = ({ gameId, on
                 </tr>
               </thead>
               <tbody>
-                {ignoredPairs.map((pair) => (
+                {filteredPairs.map((pair) => (
                   <tr key={pair.id} className="hover:bg-primary/5 transition-colors group">
-                    <td className="font-medium max-w-50 truncate">{pair.folderAName}</td>
-                    <td className="font-medium max-w-50 truncate">{pair.folderBName}</td>
+                    <td className="max-w-56" title={pair.folderAId}>
+                      <div className="truncate font-medium">{pair.folderAName}</div>
+                    </td>
+                    <td className="max-w-56" title={pair.folderBId}>
+                      <div className="truncate font-medium">{pair.folderBName}</div>
+                    </td>
                     <td>
                       <span className="badge badge-ghost badge-sm border-base-content/10 opacity-70">
                         {pair.reason}
@@ -99,9 +149,10 @@ export const IgnoredPairsModal: React.FC<IgnoredPairsModalProps> = ({ gameId, on
                     <td className="text-xs opacity-60">{formatDate(pair.ignoredAt)}</td>
                     <td className="text-right">
                       <button
+                        type="button"
                         className="btn btn-xs btn-outline btn-primary opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100"
                         onClick={() => recoverPair(pair.id)}
-                        disabled={isRecovering}
+                        disabled={isRecovering || isRecoveringAll}
                       >
                         {isRecovering ? (
                           <span className="loading loading-spinner loading-xs"></span>
@@ -120,7 +171,24 @@ export const IgnoredPairsModal: React.FC<IgnoredPairsModalProps> = ({ gameId, on
           )}
         </div>
 
-        <div className="modal-action mt-8 pt-4 border-t border-base-content/5">
+        <div className="modal-action mt-8 pt-4 border-t border-base-content/5 flex items-center justify-between gap-2">
+          <div>
+            {ignoredPairs && ignoredPairs.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm gap-1.5"
+                disabled={isRecovering || isRecoveringAll}
+                onClick={() => recoverAll(ignoredPairs.map((p) => p.id))}
+              >
+                {isRecoveringAll ? (
+                  <span className="loading loading-spinner loading-xs" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                {t('scanner:ignored_pairs.recover_all', { count: ignoredPairs.length })}
+              </button>
+            )}
+          </div>
           <button className="btn btn-primary btn-sm px-6" onClick={onClose}>
             {t('scanner:ignored_pairs.action_close')}
           </button>

@@ -26,13 +26,15 @@ fn is_toggle_projection_operation(
 mod tests;
 
 use crate::modules::reconciliation::application::toggle_projection::{
-    legacy_projection_matches_root, projection_rename_proof, rename_confirmation_operation_ids,
-    settle_repaired_projection_operations, trusted_projection_paths,
-    unprojected_toggle_operation_ids, ProjectionRenameProof,
+    legacy_projection_matches_root, projection_rename_proof_cancellable,
+    rename_confirmation_operation_ids, settle_repaired_projection_operations,
+    trusted_projection_paths, unprojected_toggle_operation_ids, ProjectionRenameProof,
 };
 
 #[cfg(test)]
-use crate::modules::reconciliation::application::toggle_projection::proven_projection_events;
+use crate::modules::reconciliation::application::toggle_projection::{
+    projection_rename_proof, proven_projection_events,
+};
 
 enum ToggleProjectionAttempt {
     Reconciled(Box<DiskReconcileResult>, Vec<String>),
@@ -234,6 +236,24 @@ pub(crate) fn publish_completed_toggle_projection(
     source_epoch: &str,
     disk_revision: Option<u64>,
 ) {
+    publish_completed_toggle_projection_with_request(
+        app,
+        pool,
+        game_id,
+        source_epoch,
+        disk_revision,
+        crate::modules::reconciliation::api::RuntimeSyncRequest::Full,
+    );
+}
+
+fn publish_completed_toggle_projection_with_request(
+    app: &tauri::AppHandle,
+    pool: &sqlx::SqlitePool,
+    game_id: &str,
+    source_epoch: &str,
+    disk_revision: Option<u64>,
+    sync_request: crate::modules::reconciliation::api::RuntimeSyncRequest,
+) {
     if disk_revision.is_none() {
         return;
     }
@@ -248,7 +268,7 @@ pub(crate) fn publish_completed_toggle_projection(
         pool,
         game_id,
         crate::modules::reconciliation::api::RuntimeSyncCause::EffectiveModsChanged,
-        crate::modules::reconciliation::api::RuntimeSyncRequest::Full,
+        sync_request,
     );
     if let Some(disk_revision) = disk_revision {
         if let Err(error) = app.emit(
@@ -277,6 +297,13 @@ pub(crate) fn queue_toggle_projection(
     }
     drop(running);
     tauri::async_runtime::spawn(async move {
+        struct RunningProjectionGuard(String);
+        impl Drop for RunningProjectionGuard {
+            fn drop(&mut self) {
+                crate::shared::sync::lock(running_switch_projections()).remove(&self.0);
+            }
+        }
+        let _guard = RunningProjectionGuard(game_id.clone());
         run_workspace_switch_projection(&app, &pool, &game_id).await;
     });
 }
@@ -321,7 +348,7 @@ async fn run_workspace_switch_projection(
         let game_guard = state.game_lock(game_id).lock_owned().await;
         let Some(operation_guard) = coordinator.inner_lock().try_acquire_for_reconcile() else {
             drop(game_guard);
-            retry_delay = Duration::from_millis(75);
+            retry_delay = next_projection_retry_delay(&mut failures, retry_delay);
             continue;
         };
         let lease = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease::from_reconcile_guard(game_guard, operation_guard);
@@ -336,7 +363,7 @@ async fn run_workspace_switch_projection(
                     "Could not inspect pending workspace projection for '{game_id}': {error}"
                 );
                 drop(lease);
-                notified.await;
+                let _ = tokio::time::timeout(Duration::from_secs(5), notified).await;
                 retry_delay = Duration::from_millis(75);
                 continue;
             }
@@ -369,14 +396,14 @@ async fn run_workspace_switch_projection(
             Err(error) => {
                 log::warn!("Workspace projection source is unavailable for '{game_id}': {error}");
                 drop(lease);
-                notified.await;
+                let _ = tokio::time::timeout(Duration::from_secs(5), notified).await;
                 retry_delay = Duration::from_millis(75);
                 continue;
             }
         };
         let Some(root) = app.state::<ConfigService>().mods_root_for(game_id) else {
             drop(lease);
-            notified.await;
+            let _ = tokio::time::timeout(Duration::from_secs(5), notified).await;
             continue;
         };
         let candidates = pending
@@ -412,7 +439,7 @@ async fn run_workspace_switch_projection(
         if pending.is_empty() {
             drop(lease);
             if isolation_failed {
-                notified.await;
+                let _ = tokio::time::timeout(Duration::from_secs(5), notified).await;
             }
             continue;
         }
@@ -444,48 +471,44 @@ async fn run_workspace_switch_projection(
                 log::error!("Could not record parked projection: {error}");
             }
             drop(lease);
-            notified.await;
+            let _ = tokio::time::timeout(Duration::from_secs(5), notified).await;
             retry_delay = Duration::from_millis(75);
             continue;
         }
-        let watcher = app.state::<WatcherState>();
-        let echo_watermark = watcher.suppressor.expected_echo_watermark();
-        let trusted_authority =
-            authority_marker
-                .as_ref()
-                .and_then(|(mods_root, watcher_session, _)| {
-                    state.trusted_internal_mutation_evidence(game_id, mods_root, *watcher_session)
-                });
-        let changed_paths = pending
-            .iter()
-            .flat_map(|operation| &operation.steps)
-            .flat_map(|step| [&step.old_path, &step.new_path])
-            .flatten()
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
         let scoped_paths = trusted_projection_paths(&pending);
         let scope_mode = if scoped_paths.is_some() {
             "scoped"
         } else {
             "full_unproven_scope"
         };
+        let cancellation =
+            crate::modules::reconciliation::application::disk_reconcile::orchestrator::ReconcileCancellation::new();
         let projection_started = Instant::now();
-        log::debug!("WorkspaceProjection game_id={game_id} epoch={projection_epoch} disk_revision={projected_revision:?} operations={} mode={scope_mode} lease_wait_ms={lease_wait_ms}", pending_ids.len());
+        log::debug!(
+            "WorkspaceProjection game_id={game_id} epoch={projection_epoch} disk_revision={projected_revision:?} operations={} mode={scope_mode} lease_wait_ms={lease_wait_ms}",
+            pending_ids.len()
+        );
         let projection = tokio::select! {
             biased;
             _ = coordinator.inner_lock().wait_for_foreground_intent() => None,
             result = async {
                 let proof_pending = pending.clone();
                 let proof_root = root.clone();
-                let proof = tokio::task::spawn_blocking(move || projection_rename_proof(&proof_pending, &proof_root)).await??;
+                let proof = cancellation
+                    .run_blocking(move |cancel| {
+                        projection_rename_proof_cancellable(&proof_pending, &proof_root, Some(cancel))
+                    })
+                    .await??;
                 let rename_events = match proof {
                     ProjectionRenameProof::Proven(events) => events,
                     ProjectionRenameProof::Replaced(ids) => return Ok(ToggleProjectionAttempt::Replaced(ids)),
                 };
+                let cancel_for_scoped = std::sync::Arc::clone(&cancellation);
+                let cancel_for_full = std::sync::Arc::clone(&cancellation);
                 let result = project_toggle_scope(
                     scoped_paths,
-                    |paths| crate::modules::reconciliation::application::disk_reconcile::emit::run_trusted_internal_disk_reconcile_under_lease(app, pool, game_id, paths, rename_events, &lease),
-                    || crate::modules::reconciliation::application::disk_reconcile::emit::run_deferred_full_internal_disk_reconcile_under_lease(app, pool, game_id, &lease),
+                    |paths| crate::modules::reconciliation::application::disk_reconcile::emit::run_trusted_internal_disk_reconcile_under_lease_cancellable(app, pool, game_id, paths, rename_events, &lease, Some(cancel_for_scoped)),
+                    || crate::modules::reconciliation::application::disk_reconcile::emit::run_deferred_full_internal_disk_reconcile_under_lease_cancellable(app, pool, game_id, &lease, Some(cancel_for_full)),
                 ).await?;
                 let invalid = if result.status.applied() {
                     unprojected_toggle_operation_ids(pool, game_id, &pending, &root).await?
@@ -496,7 +519,11 @@ async fn run_workspace_switch_projection(
             } => Some(result),
         };
         let Some(projection) = projection else {
-            log::debug!("WorkspaceProjection game_id={game_id} epoch={projection_epoch} disk_revision={projected_revision:?} outcome=yielded elapsed_ms={}", projection_started.elapsed().as_millis());
+            cancellation.cancel_and_wait().await;
+            log::debug!(
+                "WorkspaceProjection game_id={game_id} epoch={projection_epoch} disk_revision={projected_revision:?} outcome=yielded elapsed_ms={}",
+                projection_started.elapsed().as_millis()
+            );
             drop(lease);
             retry_delay = Duration::from_millis(75);
             continue;
@@ -512,10 +539,15 @@ async fn run_workspace_switch_projection(
                     }
                 }
                 drop(lease);
+                failures = 0;
                 retry_delay = Duration::from_millis(75);
             }
-            Ok(ToggleProjectionAttempt::Reconciled(mut result, invalid)) => {
-                log::debug!("WorkspaceProjection game_id={game_id} epoch={projection_epoch} disk_revision={projected_revision:?} outcome={:?} mode={scope_mode} elapsed_ms={}", result.status, projection_started.elapsed().as_millis());
+            Ok(ToggleProjectionAttempt::Reconciled(result, invalid)) => {
+                log::debug!(
+                    "WorkspaceProjection game_id={game_id} epoch={projection_epoch} disk_revision={projected_revision:?} outcome={:?} mode={scope_mode} elapsed_ms={}",
+                    result.status,
+                    projection_started.elapsed().as_millis()
+                );
                 if result.status == DiskReconcileStatus::SourceUnavailable {
                     let message = result.error_message.as_deref().unwrap_or(
                         "Projection source is unavailable; verified disk changes remain committed",
@@ -543,17 +575,33 @@ async fn run_workspace_switch_projection(
                             );
                         }
                     }
+                    if ensure_projection_epoch(
+                        &app.state::<ConfigService>(),
+                        game_id,
+                        &projection_epoch,
+                    )
+                    .is_ok()
+                    {
+                        if let Err(error) = app.emit("disk_reconcile:result", &result) {
+                            log::warn!(
+                                "Could not emit rename confirmation projection result for '{game_id}': {error}"
+                            );
+                        }
+                    }
                     drop(lease);
-                    retry_delay = if affected.is_empty() {
-                        next_projection_retry_delay(&mut failures, retry_delay)
+                    if affected.is_empty() {
+                        retry_delay = next_projection_retry_delay(&mut failures, retry_delay);
                     } else {
-                        Duration::from_millis(75)
-                    };
+                        failures = 0;
+                        retry_delay = Duration::from_millis(75);
+                    }
                     continue;
                 }
                 if !invalid.is_empty() {
                     let message = "Owned disk rename is not indexed; resolve the affected folder conflict before capturing a collection";
-                    log::warn!("Preserving disk commits with incomplete owned projection for '{game_id}': {message}");
+                    log::warn!(
+                        "Preserving disk commits with incomplete owned projection for '{game_id}': {message}"
+                    );
                     for id in invalid {
                         if let Err(journal_error) =
                             coordinator.isolate_projection_for_repair(&id, message)
@@ -564,29 +612,14 @@ async fn run_workspace_switch_projection(
                         }
                     }
                     drop(lease);
+                    failures = 0;
                     retry_delay = Duration::from_millis(75);
                     continue;
                 }
-                let authority_accepted = if let Some(authority) = &trusted_authority {
-                    state.mark_trusted_internal_mutation_reconciled(
-                        authority,
-                        &result,
-                        &changed_paths,
-                    )
-                } else if let Some((mods_root, watcher_session, observed_generation)) =
-                    &authority_marker
-                {
-                    state.mark_authority_reconciled(
-                        game_id,
-                        mods_root,
-                        *watcher_session,
-                        *observed_generation,
-                        &result,
-                        &changed_paths,
-                    )
-                } else {
-                    false
-                };
+                let authority_accepted = !result.warnings.iter().any(|warning| {
+                    warning.kind
+                        == crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileWarningKind::AuthorityPending
+                });
                 if !authority_accepted {
                     log::debug!(
                         "Workspace disk projection for '{game_id}' awaits current watcher authority"
@@ -595,10 +628,6 @@ async fn run_workspace_switch_projection(
                     retry_delay = next_projection_retry_delay(&mut failures, retry_delay);
                     continue;
                 }
-                result.warnings.retain(|warning| {
-                    warning.kind
-                        != crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileWarningKind::AuthorityPending
-                });
                 let acknowledged_revision = match projection_revision_before_repairs(
                     &coordinator,
                     game_id,
@@ -628,8 +657,13 @@ async fn run_workspace_switch_projection(
                 let settlement =
                     checkpoint.and_then(|()| coordinator.complete_disk_projection(&pending_ids));
                 #[cfg(debug_assertions)]
-                log::info!("toggle projection settlement game_id={} operations={} success={} journal_snapshot_ms={}",
-                    game_id, pending_ids.len(), settlement.is_ok(), settlement_started.elapsed().as_millis());
+                log::info!(
+                    "toggle projection settlement game_id={} operations={} success={} journal_snapshot_ms={}",
+                    game_id,
+                    pending_ids.len(),
+                    settlement.is_ok(),
+                    settlement_started.elapsed().as_millis()
+                );
                 if let Err(error) = settlement {
                     log::error!(
                         "Could not complete workspace disk projection for '{game_id}': {error}"
@@ -638,11 +672,30 @@ async fn run_workspace_switch_projection(
                     retry_delay = next_projection_retry_delay(&mut failures, retry_delay);
                     continue;
                 }
-                if let Some(session) = watcher.current_session_for_root(&root) {
-                    watcher
-                        .suppressor
-                        .mark_rename_echoes_reconciled_through(&session, echo_watermark);
-                }
+                let sync_request = if result.scan_scope
+                    == crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileScanScope::Full
+                {
+                    crate::modules::system::api::app::post_apply::RuntimeSyncRequest::Full
+                } else {
+                    let changed_paths = pending
+                        .iter()
+                        .flat_map(|operation| &operation.steps)
+                        .filter(|step| {
+                            step.status != crate::modules::mutation::journal::StepStatus::Skipped
+                        })
+                        .flat_map(|step| [&step.old_path, &step.new_path])
+                        .flatten()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .collect::<Vec<_>>();
+                    crate::modules::reconciliation::adapters::tauri::runtime_sync::runtime_sync_request_for_changed_paths(
+                        pool,
+                        game_id,
+                        &root,
+                        &changed_paths,
+                        &result.changed_roots,
+                    )
+                    .await
+                };
                 match ensure_projection_epoch(
                     &app.state::<ConfigService>(),
                     game_id,
@@ -650,7 +703,9 @@ async fn run_workspace_switch_projection(
                 ) {
                     Ok(()) => {
                         if let Err(error) = app.emit("disk_reconcile:result", &result) {
-                            log::warn!("Could not emit completed workspace projection for '{game_id}': {error}");
+                            log::warn!(
+                                "Could not emit completed workspace projection for '{game_id}': {error}"
+                            );
                         }
                     }
                     Err(error) => log::warn!(
@@ -658,23 +713,29 @@ async fn run_workspace_switch_projection(
                     ),
                 }
                 drop(lease);
-                publish_completed_toggle_projection(
+                publish_completed_toggle_projection_with_request(
                     app,
                     pool,
                     game_id,
                     &projection_epoch,
                     acknowledged_revision,
+                    sync_request,
                 );
                 retry_delay = Duration::from_millis(75);
                 failures = 0;
             }
             Err(error) => {
-                log::debug!("WorkspaceProjection game_id={game_id} epoch={projection_epoch} disk_revision={projected_revision:?} outcome=retry mode={scope_mode} elapsed_ms={}", projection_started.elapsed().as_millis());
+                log::debug!(
+                    "WorkspaceProjection game_id={game_id} epoch={projection_epoch} disk_revision={projected_revision:?} outcome=retry mode={scope_mode} elapsed_ms={}",
+                    projection_started.elapsed().as_millis()
+                );
                 log::error!("Workspace disk projection remains pending for '{game_id}': {error}");
                 if let Err(journal_error) =
                     coordinator.note_disk_projection_failure(&pending_ids, &error.to_string())
                 {
-                    log::error!("Could not record pending projection failure for '{game_id}': {journal_error}");
+                    log::error!(
+                        "Could not record pending projection failure for '{game_id}': {journal_error}"
+                    );
                 }
                 drop(lease);
                 retry_delay = next_projection_retry_delay(&mut failures, retry_delay);

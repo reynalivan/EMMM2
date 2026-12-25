@@ -1,4 +1,8 @@
 use super::*;
+use crate::modules::workspace::application::scanner::watcher::lifecycle::{
+    activation_result_is_accepted, initial_activation_waits_for_barrier,
+    pending_watcher_catch_up_plan, try_clean_activation_recovery_result,
+};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
@@ -415,6 +419,7 @@ async fn aborting_receiver_owner_releases_the_resolved_onboarding_claim() {
             xxmi_launcher_exe: None,
             launch_args: None,
             warnings: Vec::new(),
+            pre_launch: None,
         }])
         .await
         .expect("onboarding snapshot");
@@ -1343,7 +1348,9 @@ async fn superseded_activation_retry_preserves_dirty_plan_and_projects_receiver_
 
 #[tokio::test]
 async fn slow_inactive_prewarm_does_not_block_activation() {
-    let state = crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState::new();
+    let state =
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState::new(
+        );
     let guard = state.activation_guard().await;
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let prewarm = tokio::time::timeout(
@@ -1399,10 +1406,10 @@ async fn inactive_watcher_takeover_keeps_a_buffered_debounce_event() {
 async fn clean_active_watcher_survives_inactive_handoff_without_prewarm() {
     use crate::modules::mutation::coordinator::MutationCoordinator;
     use crate::modules::mutation::journal::OperationJournal;
-    use crate::modules::reconciliation::application::disk_reconcile::orchestrator::{
+    use crate::modules::reconciliation::api::disk_reconcile::orchestrator::{
         AuthorityCatchUp, DiskReconcileState, InitialRecoveryOutcome, InitialRecoveryReadiness,
     };
-    use crate::modules::reconciliation::application::disk_reconcile::types::{
+    use crate::modules::reconciliation::api::disk_reconcile::types::{
         DiskReconcileReason, DiskReconcileResult, DiskReconcileScanScope, DiskReconcileStatus,
     };
 
@@ -1557,8 +1564,8 @@ async fn clean_active_watcher_survives_inactive_handoff_without_prewarm() {
 async fn cached_activation_ignores_other_game_lock_but_rejects_target_changes() {
     use crate::modules::mutation::coordinator::MutationCoordinator;
     use crate::modules::mutation::journal::{OperationJournal, OperationPlan, PlannedStep};
-    use crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState;
-    use crate::modules::reconciliation::application::disk_reconcile::types::{
+    use crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState;
+    use crate::modules::reconciliation::api::disk_reconcile::types::{
         DiskReconcileReason, DiskReconcileResult, DiskReconcileScanScope, DiskReconcileStatus,
     };
 
@@ -1627,7 +1634,7 @@ async fn cached_activation_ignores_other_game_lock_but_rejects_target_changes() 
     state.finish_initial_recovery(
             "game-1",
             ready_generation,
-            crate::modules::reconciliation::application::disk_reconcile::orchestrator::InitialRecoveryOutcome::Completed(
+            crate::modules::reconciliation::api::disk_reconcile::orchestrator::InitialRecoveryOutcome::Completed(
                 Box::new(baseline.clone()),
             ),
         );
@@ -1647,7 +1654,7 @@ async fn cached_activation_ignores_other_game_lock_but_rejects_target_changes() 
     );
     assert!(matches!(
         state.initial_recovery_readiness("game-1"),
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::InitialRecoveryReadiness::Ready { generation }
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::InitialRecoveryReadiness::Ready { generation }
             if generation == ready_generation
     ));
     let cached = || {
@@ -1724,7 +1731,7 @@ async fn cached_activation_ignores_other_game_lock_but_rejects_target_changes() 
     );
     assert!(matches!(
         state.initial_recovery_readiness("game-1"),
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::InitialRecoveryReadiness::Ready { generation }
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::InitialRecoveryReadiness::Ready { generation }
             if generation == activation.recovery_generation && generation == ready_generation
     ));
     drop(guard);
@@ -1825,7 +1832,7 @@ async fn cached_activation_ignores_other_game_lock_but_rejects_target_changes() 
     assert!(
         matches!(
             state.initial_recovery_readiness("game-1"),
-            crate::modules::reconciliation::application::disk_reconcile::orchestrator::InitialRecoveryReadiness::Syncing { generation }
+            crate::modules::reconciliation::api::disk_reconcile::orchestrator::InitialRecoveryReadiness::Syncing { generation }
                 if generation == recovery_generation
         ),
         "rejected publication must not finish the recovery gate"

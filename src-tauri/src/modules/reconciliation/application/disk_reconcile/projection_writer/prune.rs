@@ -5,13 +5,14 @@ use crate::shared::errors::AppError;
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::modules::workspace::domain::normalizer::normalize_display_name;
+use crate::modules::workspace::api::domain::normalizer::normalize_display_name;
 
 use super::index::DbIndex;
 use super::keys::root_key_for_folder_path;
 use super::state::ProjectionWriteState;
 
 pub(super) struct PruneScope<'a> {
+    pub scoped: bool,
     pub scope_root_keys: &'a HashSet<String>,
     pub force_full: bool,
     pub protected_object_keys: &'a HashSet<String>,
@@ -23,11 +24,19 @@ pub(super) async fn prune_missing_objects(
     game_id: &str,
     index: &DbIndex,
     scope: &PruneScope<'_>,
+    already_pruned_mod_ids: &HashSet<String>,
     state: &mut ProjectionWriteState<'_>,
 ) -> Result<(), AppError> {
+    let mut mods_by_object: Option<
+        std::collections::HashMap<
+            &str,
+            Vec<&crate::modules::library::api::sqlite::mods::ReconcileModRow>,
+        >,
+    > = None;
     for db_object in &index.objects {
-        let in_scope =
-            scope.force_full || scope.scope_root_keys.contains(&db_object.folder_path_key);
+        let in_scope = !scope.scoped
+            || scope.force_full
+            || scope.scope_root_keys.contains(&db_object.folder_path_key);
         if !in_scope
             || scope
                 .protected_object_keys
@@ -37,7 +46,33 @@ pub(super) async fn prune_missing_objects(
             continue;
         }
 
-        crate::modules::catalog::adapters::sqlite::object::delete_object_and_mods_by_folder(
+        let grouped = mods_by_object.get_or_insert_with(|| {
+            let mut map: std::collections::HashMap<
+                &str,
+                Vec<&crate::modules::library::api::sqlite::mods::ReconcileModRow>,
+            > = std::collections::HashMap::new();
+            for row in &index.mods {
+                if !already_pruned_mod_ids.contains(&row.id) {
+                    if let Some(object_id) = row.object_id.as_deref() {
+                        map.entry(object_id).or_default().push(row);
+                    }
+                }
+            }
+            map
+        });
+        if let Some(children) = grouped.get(db_object.id.as_str()) {
+            for db_mod in children {
+                let impact = crate::modules::collections::api::collection::handle_mod_missing_tx(
+                    &mut *conn,
+                    game_id,
+                    &db_mod.folder_path,
+                )
+                .await?;
+                state.collection_reference_impact.merge(impact);
+                state.change_summary.record_mod_removed(&db_mod.actual_name);
+            }
+        }
+        crate::modules::catalog::api::sqlite::object::delete_object_and_mods_by_folder(
             &mut *conn,
             game_id,
             &db_object.folder_path,
@@ -64,13 +99,14 @@ pub(super) async fn prune_missing_mods(
     index: &DbIndex,
     scope: &PruneScope<'_>,
     state: &mut ProjectionWriteState<'_>,
-) -> Result<(), AppError> {
+) -> Result<HashSet<String>, AppError> {
     let mut candidates = Vec::new();
     for db_mod in &index.mods {
         let Some(db_root_key) = root_key_for_folder_path(&db_mod.folder_path) else {
             continue;
         };
-        let in_scope = scope.force_full || scope.scope_root_keys.contains(&db_root_key);
+        let in_scope =
+            !scope.scoped || scope.force_full || scope.scope_root_keys.contains(&db_root_key);
         if !in_scope
             || scope.protected_object_keys.contains(&db_root_key)
             || scope.protected_mod_keys.contains(&db_mod.folder_path_key)
@@ -83,7 +119,7 @@ pub(super) async fn prune_missing_mods(
     }
 
     if candidates.is_empty() {
-        return Ok(());
+        return Ok(HashSet::new());
     }
 
     let check_paths = candidates
@@ -105,7 +141,7 @@ pub(super) async fn prune_missing_mods(
             continue;
         }
 
-        let impact = crate::modules::collections::application::collection::handle_mod_missing_tx(
+        let impact = crate::modules::collections::api::collection::handle_mod_missing_tx(
             &mut *conn,
             game_id,
             &db_mod.folder_path,
@@ -114,17 +150,19 @@ pub(super) async fn prune_missing_mods(
         state.collection_reference_impact.merge(impact);
 
         missing_ids.push(db_mod.id.clone());
+        if let Some(object_id) = db_mod.object_id.as_ref() {
+            state.touched_object_ids.insert(object_id.clone());
+        }
         state.folders_changed = true;
         state.change_summary.record_mod_removed(&db_mod.actual_name);
     }
 
+    let mut pruned_ids = HashSet::new();
     if !missing_ids.is_empty() {
-        crate::modules::library::adapters::sqlite::mods::delete_mods_by_ids_tx(
-            &mut *conn,
-            &missing_ids,
-        )
-        .await?;
+        crate::modules::library::api::sqlite::mods::delete_mods_by_ids_tx(&mut *conn, &missing_ids)
+            .await?;
+        pruned_ids.extend(missing_ids);
     }
 
-    Ok(())
+    Ok(pruned_ids)
 }

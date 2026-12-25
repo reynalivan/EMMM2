@@ -82,6 +82,7 @@ fn ensure_object_root_containment(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) async fn heal_object_root_path(
     pool: &sqlx::SqlitePool,
     game_id: &str,
@@ -93,7 +94,7 @@ pub(super) async fn heal_object_root_path(
         return Ok(());
     }
 
-    crate::modules::catalog::adapters::sqlite::object::update_object_runtime_folder_path(
+    crate::modules::catalog::api::sqlite::object::update_object_runtime_folder_path(
         pool,
         game_id,
         old_folder_path,
@@ -110,13 +111,13 @@ pub(super) async fn heal_object_root_path(
     )
     .await?;
 
-    if crate::modules::collections::application::collection::classify_collection_path_transition(
+    if crate::modules::collections::api::collection::classify_collection_path_transition(
         old_folder_path,
         new_folder_path,
-    ) == crate::modules::collections::application::collection::CollectionPathTransitionKind::SemanticMoveOrRename
+    ) == crate::modules::collections::api::collection::CollectionPathTransitionKind::SemanticMoveOrRename
     {
         let mut tx = pool.begin().await?;
-        crate::modules::collections::application::collection::handle_object_renamed_tx(
+        crate::modules::collections::api::collection::handle_object_renamed_tx(
             &mut tx,
             game_id,
             old_folder_path,
@@ -136,18 +137,18 @@ pub(super) async fn resolve_object_root_path(
     object_id: &str,
 ) -> Result<
     (
-        crate::modules::workspace::application::scanner::core::types::GameObject,
+        crate::modules::workspace::api::scanner::core::types::GameObject,
         String,
         String,
     ),
     AppError,
 > {
     let object =
-        crate::modules::catalog::adapters::sqlite::object::get_game_object_by_id(pool, object_id)
+        crate::modules::catalog::api::sqlite::object::get_game_object_by_id(pool, object_id)
             .await?
             .filter(|object| object.game_id == game_id)
             .ok_or_else(|| AppError::NotFound(format!("Object not found: {object_id}")))?;
-    let mods_path = crate::modules::games::adapters::sqlite::game::get_mod_path(pool, game_id)
+    let mods_path = crate::modules::games::api::sqlite::game::get_mod_path(pool, game_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Game not found".to_string()))?;
     let mods_root = Path::new(&mods_path);
@@ -178,13 +179,13 @@ pub(crate) async fn resolve_object_root_paths(
     object_ids: &[String],
 ) -> Result<
     Vec<(
-        crate::modules::workspace::application::scanner::core::types::GameObject,
+        crate::modules::workspace::api::scanner::core::types::GameObject,
         String,
         String,
     )>,
     AppError,
 > {
-    let objects = crate::modules::catalog::adapters::sqlite::object::get_game_objects_by_ids(
+    let objects = crate::modules::catalog::api::sqlite::object::get_game_objects_by_ids(
         pool, game_id, object_ids,
     )
     .await?;
@@ -192,7 +193,7 @@ pub(crate) async fn resolve_object_root_paths(
         .into_iter()
         .map(|object| (object.id.clone(), object))
         .collect::<HashMap<_, _>>();
-    let mods_path = crate::modules::games::adapters::sqlite::game::get_mod_path(pool, game_id)
+    let mods_path = crate::modules::games::api::sqlite::game::get_mod_path(pool, game_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Game not found".to_string()))?;
     let mods_root = Path::new(&mods_path);

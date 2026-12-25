@@ -1,0 +1,69 @@
+{
+  "title": "MOD受信トレイ",
+  "subtitle": "ダウンロードしたMODをライブラリに配置する前に確認",
+  "watcher_failed": "受信トレイの自動更新は利用できません: {{error}}",
+  "no_game": {
+    "title": "先にゲームを選択してください",
+    "description": "MOD受信トレイはゲームごとに個別に設定されます。"
+  },
+  "tabs": {
+    "label": "受信トレイの状態",
+    "ready": "準備完了",
+    "processed": "処理済み"
+  },
+  "actions": {
+    "settings": "受信トレイ設定",
+    "open_inbox": "受信トレイを開く",
+    "refresh": "更新",
+    "retry": "再試行",
+    "select_all": "すべて選択",
+    "create_folder": "フォルダを作成",
+    "choose_location": "場所を選択",
+    "cancel": "キャンセル"
+  },
+  "missing": {
+    "title": "MOD受信トレイフォルダがまだありません",
+    "description": "デフォルトフォルダを作成するか、設定から別の場所を選択してください。"
+  },
+  "ready": {
+    "select_all": "準備完了の項目をすべて選択",
+    "select_entry": "{{name}}を選択",
+    "review_selected": "選択項目を確認 ({{count}})",
+    "preparing_review": "確認画面を準備中…",
+    "resume_review": "確認を再開",
+    "in_review": "確認中",
+    "size_unknown": "サイズ不明",
+    "empty_title": "受信トレイは空です",
+    "empty_description": "ここに追加されたフォルダやアーカイブは自動的に表示されます。"
+  },
+  "processed": {
+    "select_all": "処理済みの元ファイルをすべて選択",
+    "select_source": "{{name}}を選択",
+    "delete_selected": "選択項目を削除 ({{count}})",
+    "source_retained": "元ファイル保持",
+    "source_deleted": "元ファイル削除済み",
+    "source_moved": "元ファイルをModsへ移動済み",
+    "destination_unavailable": "移動先が利用できません",
+    "destination_label": "移動先",
+    "no_destinations": "この元ファイルの移動先は記録されていません。",
+    "show_all_destinations": "すべての移動先 ({{count}}) を表示",
+    "open_in_app": "アプリで開く",
+    "open_in_explorer": "エクスプローラーで開く",
+    "open_in_app_label": "{{name}}をアプリで開く",
+    "open_in_explorer_label": "{{name}}をエクスプローラーで開く",
+    "empty_title": "処理済みのインポートはまだありません",
+    "empty_description": "完了したインポート履歴がここに残ります。"
+  },
+  "delete": {
+    "title": "{{count}}件の処理済み元ファイルを削除しますか？",
+    "description": "選択された保持済みの元ファイルはごみ箱に移動されます。配置先のMODとインポート履歴は削除されません。",
+    "confirm": "元ファイルを削除"
+  },
+  "errors": {
+    "load": "MOD受信トレイを読み込めませんでした: {{error}}",
+    "create_folder": "MOD受信トレイを作成できませんでした: {{error}}",
+    "create_batch": "インポート確認を開始できませんでした: {{error}}",
+    "delete_sources": "処理済み元ファイルを削除できませんでした: {{error}}",
+    "open_destination": "移動先を開けませんでした: {{error}}"
+  }
+}

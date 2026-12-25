@@ -96,7 +96,7 @@ impl std::str::FromStr for ImportSourceKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
 pub enum StableCategory {
     Character,
     Weapon,
@@ -716,7 +716,7 @@ pub struct ImportItem {
 /// persisted atomically so a visible review never combines old and new facts.
 #[derive(Debug, Clone)]
 pub(crate) struct AnalysisResult {
-    pub inspection: crate::modules::catalog::application::match_engine::types::SourceInspection,
+    pub inspection: crate::modules::catalog::api::match_engine::types::SourceInspection,
     pub category_suggestions: Vec<CategorySuggestion>,
     pub selected_category: StableCategory,
     pub selected_sub_category: Option<String>,
@@ -833,9 +833,19 @@ pub struct SetImportItemDecisionInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
+pub struct SetImportBatchDecisionsInput {
+    pub batch_id: String,
+    pub decisions: Vec<SetImportItemDecisionInput>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub struct CommitImportBatchInput {
     pub batch_id: String,
     pub item_ids: Vec<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub relink_collection_references: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]

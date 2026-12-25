@@ -9,7 +9,7 @@ use super::phase1_candidate_filtering;
 use crate::modules::duplicates::application::dedup::signals::weights as w;
 use crate::modules::duplicates::application::dedup::size_ratio;
 use crate::modules::duplicates::application::dedup::snapshot::{FileEntry, ModSnapshot};
-use crate::modules::workspace::application::scanner::core::walker::ModCandidate;
+use crate::modules::workspace::api::scanner::core::walker::ModCandidate;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
@@ -45,6 +45,7 @@ fn snapshot(index: usize, file_count: usize, total_size_bytes: u64) -> ModSnapsh
             rel_path: format!("file{n}.dds"),
             abs_path: PathBuf::from(format!("mod{index}/file{n}.dds")),
             size_bytes: 1,
+            modified_ns: 0,
             extension: "dds".to_string(),
         })
         .collect();

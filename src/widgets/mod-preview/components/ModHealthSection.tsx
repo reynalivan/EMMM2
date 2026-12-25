@@ -1,7 +1,31 @@
-import { useMemo, useState } from 'react';
-import { AlertTriangle, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Columns2,
+  ChevronRight,
+  GitMerge,
+  Layers,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { ModViewerExternalReview } from '@/entities/mod';
+import { resolveModHealthIssueTranslationCode } from '@/entities/mod';
+import { IniQuickFixPreview } from '@/features/conflict-report';
+import { TextureToolsModal } from '@/features/texture-tools';
+import {
+  commands,
+  type IniRepairPreviewDto,
+  type NamespaceRenamePreviewDto,
+} from '@/shared/api/tauri/bindings';
+import type { ModPerfTier } from '@/shared/api/tauri/bindings.gen';
+import { formatAppError } from '@/shared/lib/appError';
+import { publishQueryInvalidations } from '@/shared/lib/queryRefresh';
+import { useToastStore } from '@/shared/ui/toast';
+import { LogicCompareModal, type LogicCompareEntry } from './LogicCompareModal';
+import { MultiIniMergeModal } from './MultiIniMergeModal';
+import { ModPerfBadge, ModPerfSummaryCard } from './ModPerfIndicator';
 
 export type ModHealthSupportLevel = 'full' | 'experimental' | 'baseline';
 export type ModHealthSeverity = 'error' | 'warning' | 'info';
@@ -31,6 +55,21 @@ export interface ModHealthAssetEntry {
   relativePath: string;
   sizeBytes: number;
   sourceFiles: string[];
+  assetRole?: string | null;
+}
+
+export interface ModPerfProfileData {
+  tier: ModPerfTier;
+  estVramBytes: number;
+  meshBufferBytes: number;
+  textureCount: number;
+  largeTextureCount: number;
+  missingMipmapCount: number;
+  peakTextureDim: number;
+  iniHookCount: number;
+  canOptimizeTextures: boolean;
+  recommendedMaxDim: number | null;
+  estSavableVramBytes: number;
 }
 
 export interface ModHealthPanelData {
@@ -44,29 +83,81 @@ export interface ModHealthPanelData {
   };
   assetEntries: ModHealthAssetEntry[];
   controls: ModHealthControl[];
+  perfProfile?: ModPerfProfileData | null;
 }
-
-export type { ModViewerExternalReview } from '@/entities/mod';
 
 interface ModHealthSectionProps {
   report: ModHealthPanelData | null | undefined;
   isLoading: boolean;
   errorMessage?: string | null;
+  gameId?: string | null;
+  folderPath?: string | null;
+  modsRoot?: string | null;
   onRecheck: () => void;
-  externalReview?: ModViewerExternalReview | null;
-  onDismissReview?: () => void;
   onOpenIssueFile?: (filePath: string) => void;
 }
 
-type DetailTab = 'issues' | 'assets' | 'controls';
+const REPAIRABLE_ISSUE_CODES = new Set([
+  'condition_unbalanced',
+  'condition_order',
+  'ini_syntax_error',
+]);
 
-const EXTERNAL_CHANGE_CATEGORIES: ModViewerExternalReview['changes'][number]['category'][] = [
-  'ini',
-  'dds',
-  'backup',
-  'metadata',
-  'other',
-];
+function toModsRelativeFolder(
+  modsRoot: string | null | undefined,
+  folderPath: string | null | undefined,
+): string | null {
+  if (!modsRoot || !folderPath) return null;
+  const normRoot = modsRoot.replace(/\\/g, '/').replace(/\/+$/, '');
+  const normFolder = folderPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!normFolder.toLowerCase().startsWith(`${normRoot.toLowerCase()}/`)) return null;
+  return normFolder.slice(normRoot.length + 1) || null;
+}
+
+function buildLogicCompareEntries(controls: ModHealthControl[]): LogicCompareEntry[] {
+  return controls
+    .filter((c) => c.kind === 'key_toggle' || c.kind === 'menu_toggle')
+    .map((ctrl) => {
+      const ident = ctrl.name.replace(/[^A-Za-z0-9_]/g, '_') || 'Toggle';
+      const origLines = [`[${ctrl.name}]`];
+      if (ctrl.key) origLines.push(`key = ${ctrl.key}`);
+      if (ctrl.back) origLines.push(`back = ${ctrl.back}`);
+      if (ctrl.values.length > 0) origLines.push(`values = ${ctrl.values.join(', ')}`);
+
+      const genLines = [`[CommandListCycle${ident}]`, `$ks_step_${ident} = $ks_step_${ident} + 1`];
+      if (ctrl.values.length > 0) {
+        genLines.push(`if $ks_step_${ident} >= ${ctrl.values.length}`);
+        genLines.push(`  $ks_step_${ident} = 0`);
+        genLines.push('endif');
+        ctrl.values.forEach((v, i) => {
+          genLines.push(`${i === 0 ? 'if' : 'elif'} $ks_step_${ident} == ${i}`);
+          genLines.push(`  ; apply ${v}`);
+        });
+        genLines.push('endif');
+      }
+      return {
+        title: `${ctrl.name}${ctrl.key ? ` (${ctrl.key})` : ''}`,
+        originalIni: origLines.join('\n'),
+        generatedIni: genLines.join('\n'),
+      };
+    });
+}
+
+function toModsRelativeIniPath(
+  modsRoot: string | null | undefined,
+  folderPath: string | null | undefined,
+  issueFilePath: string | null | undefined,
+): string | null {
+  if (!modsRoot || !folderPath || !issueFilePath) return null;
+  const normRoot = modsRoot.replace(/\\/g, '/').replace(/\/+$/, '');
+  const normFolder = folderPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!normFolder.toLowerCase().startsWith(`${normRoot.toLowerCase()}/`)) return null;
+  const relFolder = normFolder.slice(normRoot.length + 1);
+  const relFile = issueFilePath.replace(/\\/g, '/').replace(/^\/+/, '');
+  return relFolder ? `${relFolder}/${relFile}` : relFile;
+}
+
+type DetailTab = 'issues' | 'assets';
 
 function issueClass(severity: ModHealthSeverity): string {
   if (severity === 'error') return 'text-error';
@@ -78,14 +169,169 @@ export default function ModHealthSection({
   report,
   isLoading,
   errorMessage,
+  gameId,
+  folderPath,
+  modsRoot,
   onRecheck,
-  externalReview,
-  onDismissReview,
   onOpenIssueFile,
 }: ModHealthSectionProps) {
-  const { t } = useTranslation('preview');
+  const { t } = useTranslation(['preview', 'settings']);
+  const queryClient = useQueryClient();
+  const addToast = useToastStore((state) => state.addToast);
+  const invalidateDiagnostics = () => {
+    if (!gameId) return Promise.resolve();
+    return publishQueryInvalidations(
+      queryClient,
+      [
+        ['workspaceModDiagnostics', gameId],
+        ['runtimeLibraryStatus', gameId],
+      ],
+      'active',
+    );
+  };
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [optimizeOpen, setOptimizeOpen] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<DetailTab>('issues');
+  const relativeModFolder = useMemo(
+    () => toModsRelativeFolder(modsRoot, folderPath),
+    [modsRoot, folderPath],
+  );
+  const logicCompareEntries = useMemo(
+    () => (report ? buildLogicCompareEntries(report.controls) : []),
+    [report],
+  );
+  const [busyFixKey, setBusyFixKey] = useState<string | null>(null);
+  const [renamePreview, setRenamePreview] = useState<{
+    filePath: string;
+    data: NamespaceRenamePreviewDto;
+  } | null>(null);
+  const [repairPreview, setRepairPreview] = useState<{
+    filePath: string;
+    data: IniRepairPreviewDto;
+  } | null>(null);
+  const contextGenerationRef = useRef(0);
+
+  useEffect(() => {
+    contextGenerationRef.current += 1;
+    setRenamePreview(null);
+    setRepairPreview(null);
+    setDetailsOpen(false);
+    setOptimizeOpen(false);
+    setMergeOpen(false);
+    setCompareOpen(false);
+    setBusyFixKey(null);
+  }, [gameId, folderPath]);
+
+  const runFix = async (key: string, task: (isStale: () => boolean) => Promise<void>) => {
+    const generation = contextGenerationRef.current;
+    const isStale = () => contextGenerationRef.current !== generation;
+    setBusyFixKey(key);
+    try {
+      await task(isStale);
+    } catch (error) {
+      if (!isStale()) addToast('error', formatAppError(error));
+    } finally {
+      if (!isStale()) setBusyFixKey(null);
+    }
+  };
+
+  const handlePreviewRename = (relIniPath: string) => {
+    if (!gameId) return;
+    return runFix(`rename:${relIniPath}`, async (isStale) => {
+      const data = await commands.previewRenameModNamespace(gameId, relIniPath, null);
+      if (isStale()) return;
+      setRepairPreview(null);
+      setRenamePreview({ filePath: relIniPath, data });
+    });
+  };
+
+  const handleApplyRename = () => {
+    if (!gameId || !renamePreview) return;
+    return runFix(`apply-rename:${renamePreview.filePath}`, async (isStale) => {
+      const result = await commands.applyRenameModNamespace(
+        gameId,
+        renamePreview.filePath,
+        renamePreview.data.new_namespace,
+      );
+      if (isStale()) return;
+      addToast(
+        'success',
+        t('settings:maintenance.mod_diagnostics.rename_namespace_done', {
+          old: result.old_namespace,
+          new: result.new_namespace,
+          count: result.modified_files.length,
+        }),
+      );
+      setRenamePreview(null);
+      onRecheck();
+      void invalidateDiagnostics();
+    });
+  };
+
+  const handlePreviewRepair = (relIniPath: string) => {
+    if (!gameId) return;
+    return runFix(`repair:${relIniPath}`, async (isStale) => {
+      const data = await commands.previewSafeIniRepair(gameId, relIniPath);
+      if (isStale()) return;
+      if (data.fix_count === 0 && !data.has_backup) {
+        addToast('info', t('settings:maintenance.mod_diagnostics.repair_ini_none'));
+        return;
+      }
+      setRenamePreview(null);
+      setRepairPreview({ filePath: relIniPath, data });
+    });
+  };
+
+  const handleApplyRepair = () => {
+    if (!gameId || !repairPreview) return;
+    return runFix(`apply-repair:${repairPreview.filePath}`, async (isStale) => {
+      const result = await commands.applySafeIniRepair(gameId, repairPreview.filePath);
+      if (isStale()) return;
+      addToast(
+        'success',
+        t('settings:maintenance.mod_diagnostics.repair_ini_done', {
+          path: result.relative_path,
+          count: result.fix_count,
+        }),
+      );
+      setRepairPreview(null);
+      onRecheck();
+      void invalidateDiagnostics();
+    });
+  };
+
+  const handleRestoreRepair = () => {
+    if (!gameId || !repairPreview) return;
+    return runFix(`restore-repair:${repairPreview.filePath}`, async (isStale) => {
+      const restored = await commands.restoreSafeIniRepair(gameId, repairPreview.filePath);
+      if (isStale()) return;
+      addToast(
+        'success',
+        t('settings:maintenance.mod_diagnostics.restore_backup_done', { path: restored }),
+      );
+      setRepairPreview(null);
+      onRecheck();
+      void invalidateDiagnostics();
+    });
+  };
+
+  const handleMoveBundledLibrary = (relIniPath: string) => {
+    if (!gameId) return;
+    return runFix(`move:${relIniPath}`, async (isStale) => {
+      const result = await commands.moveBundledLibraryToBufferValues(gameId, relIniPath);
+      if (isStale()) return;
+      addToast(
+        'success',
+        t('settings:maintenance.mod_diagnostics.moved_to_buffer_values', {
+          files: result.moved_files.join(', '),
+        }),
+      );
+      onRecheck();
+      void invalidateDiagnostics();
+    });
+  };
   const errorCount = useMemo(
     () => report?.issues.filter((issue) => issue.severity === 'error').length ?? 0,
     [report],
@@ -94,126 +340,284 @@ export default function ModHealthSection({
     () => report?.issues.filter((issue) => issue.severity === 'warning').length ?? 0,
     [report],
   );
-  const externalChangesByCategory = useMemo(
-    () =>
-      EXTERNAL_CHANGE_CATEGORIES.map((category) => ({
-        category,
-        changes: externalReview?.changes.filter((change) => change.category === category) ?? [],
-      })).filter((group) => group.changes.length > 0),
-    [externalReview],
+  const infoCount = useMemo(
+    () => report?.issues.filter((issue) => issue.severity === 'info').length ?? 0,
+    [report],
   );
-  const externalChangeCount = externalReview?.changes.length ?? 0;
-  const hasIssues = errorCount > 0 || warningCount > 0;
-  const HealthIcon = hasIssues ? ShieldAlert : ShieldCheck;
+  const hasBlockingIssues = errorCount > 0 || warningCount > 0;
+  const hasAnyFindings = hasBlockingIssues || infoCount > 0;
+  const HealthIcon = hasBlockingIssues ? ShieldAlert : ShieldCheck;
+  const perf = report?.perfProfile ?? null;
+  const canOpenOptimize = Boolean(perf && perf.canOptimizeTextures && gameId && folderPath);
+  const showQuickOptimize = Boolean(canOpenOptimize && perf && perf.tier !== 'light');
 
   if (!report && !isLoading && !errorMessage) return null;
 
+  const singleIssue = report && report.issues.length === 1 ? report.issues[0] : null;
+  const singleIssueRelIni =
+    singleIssue && gameId && singleIssue.filePath?.toLowerCase().endsWith('.ini')
+      ? toModsRelativeIniPath(modsRoot, folderPath, singleIssue.filePath)
+      : null;
+  const singleCanMove = Boolean(
+    singleIssueRelIni &&
+    singleIssue?.code === 'library_bundled_in_mod' &&
+    !singleIssueRelIni.toLowerCase().startsWith('buffervalues/'),
+  );
+  const singleCanRename = Boolean(
+    singleIssueRelIni && singleIssue?.code === 'duplicate_mod_namespace',
+  );
+  const singleCanRepair = Boolean(
+    singleIssueRelIni && singleIssue && REPAIRABLE_ISSUE_CODES.has(singleIssue.code),
+  );
+  const totalAssets = report
+    ? report.assets.referenced + report.assets.inactiveOnly + report.assets.orphan
+    : 0;
+  const showAssetsTab = Boolean(
+    report && (totalAssets > 0 || report.assets.externalReference > 0 || perf),
+  );
+  const effectiveTab: DetailTab = activeTab === 'assets' && !showAssetsTab ? 'issues' : activeTab;
+  const firstIssue = report?.issues[0] ?? null;
+  const firstIssueCodeKey = firstIssue
+    ? resolveModHealthIssueTranslationCode(firstIssue.code)
+    : null;
+  const firstIssueSummary = firstIssue
+    ? firstIssueCodeKey
+      ? t(`mod_health.issue_codes.${firstIssueCodeKey}`, { defaultValue: firstIssue.message })
+      : firstIssue.message
+    : '';
+  const extraIssueCount = report ? Math.max(report.issues.length - 1, 0) : 0;
+
   return (
-    <section className="mt-3 border-t border-base-content/8 pt-2">
-      <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1">
+    <section className="mb-3 space-y-2 border-t border-base-content/8 pt-3">
+      <div className="flex min-h-6 items-center gap-2">
         <HealthIcon
           size={14}
           className={
-            errorCount > 0 ? 'text-error' : warningCount > 0 ? 'text-warning' : 'text-success'
+            errorCount > 0
+              ? 'text-error'
+              : warningCount > 0
+                ? 'text-warning'
+                : infoCount > 0
+                  ? 'text-info'
+                  : 'text-success'
           }
           aria-hidden="true"
         />
         <h3 className="text-xs font-semibold text-base-content/80">{t('mod_health.title')}</h3>
-        {report && (
-          <span className="rounded bg-base-content/5 px-1.5 py-0.5 text-xs text-base-content/65">
-            {t(`mod_health.support.${report.supportLevel}`)}
-          </span>
-        )}
-        {isLoading ? (
-          <span className="text-xs text-base-content/65">{t('mod_health.loading')}</span>
-        ) : errorMessage ? (
-          <span className="min-w-0 flex-1 truncate text-xs text-error" title={errorMessage}>
-            {t('mod_health.error', { error: errorMessage })}
-          </span>
-        ) : report && hasIssues ? (
-          <span className="flex items-center gap-1 text-xs">
-            {errorCount > 0 && (
-              <span className="text-error">
-                {t('mod_health.error_count', { count: errorCount })}
-              </span>
-            )}
-            {errorCount > 0 && warningCount > 0 && (
-              <span className="text-base-content/35" aria-hidden="true">
-                ·
-              </span>
-            )}
-            {warningCount > 0 && (
-              <span className="text-warning">
-                {t('mod_health.warning_count', { count: warningCount })}
-              </span>
-            )}
-          </span>
-        ) : report ? (
-          <span className="text-xs text-success">{t('mod_health.no_issues')}</span>
-        ) : null}
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <div className="ml-auto flex items-center gap-1">
+          {logicCompareEntries.length > 0 && (
+            <button
+              className="btn btn-ghost btn-xs btn-square h-6 min-h-6 w-6"
+              type="button"
+              onClick={() => setCompareOpen(true)}
+              aria-label={t('keybind_preview.trigger_tooltip', 'Preview keybinds')}
+              title={t('keybind_preview.trigger_tooltip', 'Preview keybinds')}
+            >
+              <Columns2 size={12} />
+            </button>
+          )}
+          {gameId && relativeModFolder && (
+            <button
+              className="btn btn-ghost btn-xs btn-square h-6 min-h-6 w-6"
+              type="button"
+              onClick={() => setMergeOpen(true)}
+              aria-label={t('ini_merge.trigger_tooltip', 'Combine INI files')}
+              title={t('ini_merge.trigger_tooltip', 'Combine INI files')}
+            >
+              <GitMerge size={12} />
+            </button>
+          )}
           <button
-            className="btn btn-ghost btn-xs btn-square"
+            className="btn btn-ghost btn-xs btn-square h-6 min-h-6 w-6"
             type="button"
             onClick={onRecheck}
             disabled={isLoading}
             aria-label={t('mod_health.recheck')}
             title={t('mod_health.recheck')}
           >
-            <RefreshCw size={13} />
-          </button>
-          <button
-            className="btn btn-ghost btn-xs min-h-7 px-2 text-xs"
-            type="button"
-            onClick={() => setDetailsOpen(true)}
-            disabled={!report}
-          >
-            {t('mod_health.view_details')}
+            <RefreshCw size={12} />
           </button>
         </div>
       </div>
 
-      {externalReview && (
-        <div className="mt-3 border-l-2 border-warning/60 pl-2.5">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h4 className="flex items-center gap-1.5 text-xs font-medium text-warning">
-                <AlertTriangle size={13} />
-                <span className="truncate">{t('mod_health.external_review.title')}</span>
-                <span className="text-base-content/50">{externalChangeCount}</span>
-              </h4>
-            </div>
-            <button
-              className="btn btn-ghost btn-xs"
-              type="button"
-              onClick={onDismissReview}
-              aria-label={t('mod_health.external_review.dismiss')}
+      {isLoading ? (
+        <p className="text-xs text-base-content/60">{t('mod_health.loading')}</p>
+      ) : errorMessage ? (
+        <p className="truncate text-xs text-error" title={errorMessage}>
+          {t('mod_health.error', { error: errorMessage })}
+        </p>
+      ) : report ? (
+        <div className="space-y-2">
+          {/* Card 1: Perf tier (left) + file count & secondary Optimize (right) */}
+          <div className="flex flex-nowrap items-center justify-between gap-2 rounded-xl border border-base-content/10 bg-base-200/30 px-3 py-2">
+            {perf && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab(showAssetsTab ? 'assets' : 'issues');
+                  setDetailsOpen(true);
+                }}
+                className="flex min-w-0 shrink-0 items-center text-left transition-opacity hover:opacity-85"
+              >
+                <ModPerfBadge perf={perf} showOptimize={false} onOptimize={() => undefined} />
+              </button>
+            )}
+            <div
+              className={`flex shrink-0 items-center gap-2 ${perf ? 'ml-auto' : 'w-full justify-between'}`}
             >
-              {t('mod_health.external_review.dismiss')}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab(showAssetsTab ? 'assets' : 'issues');
+                  setDetailsOpen(true);
+                }}
+                className="flex shrink-0 items-center gap-1.5 text-left transition-opacity hover:opacity-85"
+              >
+                <Layers size={13} className="shrink-0 text-base-content/50" aria-hidden="true" />
+                <span className="shrink-0 text-xs font-semibold tabular-nums text-base-content/90">
+                  {t('preview:mod_health.asset_count', {
+                    count: totalAssets,
+                    defaultValue: totalAssets === 1 ? '{{count}} file' : '{{count}} files',
+                  })}
+                </span>
+              </button>
+              {showQuickOptimize && perf ? (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-secondary h-6 min-h-6 shrink-0 gap-1 rounded-md px-2 text-[11px] font-medium"
+                  onClick={() => setOptimizeOpen(true)}
+                >
+                  <Sparkles size={11} aria-hidden="true" />
+                  {t('mod_health.perf.optimize_btn')}
+                </button>
+              ) : (
+                <ChevronRight
+                  size={13}
+                  className="shrink-0 text-base-content/35"
+                  aria-hidden="true"
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Card 2: Separate clickable Issues summary */}
+          <div
+            className={`rounded-xl border px-3 py-2 transition-colors ${
+              errorCount > 0
+                ? 'border-error/25 bg-error/[0.06] hover:bg-error/[0.09]'
+                : warningCount > 0
+                  ? 'border-warning/25 bg-warning/[0.05] hover:bg-warning/[0.08]'
+                  : 'border-base-content/10 bg-base-200/30 hover:bg-base-200/50'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('issues');
+                setDetailsOpen(true);
+              }}
+              className="flex w-full items-center justify-between gap-2 text-left text-xs"
+            >
+              {!hasAnyFindings || !firstIssue ? (
+                <span className="flex items-center gap-2 font-medium text-success">
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-success"
+                    aria-hidden="true"
+                  />
+                  {t('mod_health.no_issues')}
+                </span>
+              ) : (
+                <span className="flex min-w-0 flex-1 items-center gap-2">
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      errorCount > 0 ? 'bg-error' : warningCount > 0 ? 'bg-warning' : 'bg-info'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 flex-1 truncate">
+                    <span
+                      className={`font-semibold tabular-nums ${
+                        errorCount > 0
+                          ? 'text-error'
+                          : warningCount > 0
+                            ? 'text-warning'
+                            : 'text-info'
+                      }`}
+                    >
+                      {t('preview:mod_health.issue_count_prefix', {
+                        count: report.issues.length,
+                        defaultValue:
+                          report.issues.length === 1 ? '{{count}} issue:' : '{{count}} issues:',
+                      })}{' '}
+                    </span>
+                    <span className="text-base-content/85" title={firstIssue.message}>
+                      {firstIssueSummary}
+                    </span>
+                  </span>
+                  {extraIssueCount > 0 && (
+                    <span className="badge badge-ghost badge-xs shrink-0 font-normal tabular-nums text-base-content/60">
+                      {t('preview:mod_health.more_issues', {
+                        count: extraIssueCount,
+                        defaultValue: '+{{count}} more',
+                      })}
+                    </span>
+                  )}
+                </span>
+              )}
+              <ChevronRight
+                size={13}
+                className="shrink-0 text-base-content/35"
+                aria-hidden="true"
+              />
             </button>
+
+            {singleIssue &&
+              (singleCanMove || singleCanRename || singleCanRepair) &&
+              singleIssueRelIni && (
+                <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1.5">
+                  {singleCanMove && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-xs"
+                      disabled={busyFixKey === `move:${singleIssueRelIni}`}
+                      onClick={() => void handleMoveBundledLibrary(singleIssueRelIni)}
+                    >
+                      {t('settings:diagnostics.actions.fix', 'Fix')}
+                    </button>
+                  )}
+                  {singleCanRename && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-xs"
+                      disabled={busyFixKey === `rename:${singleIssueRelIni}`}
+                      onClick={() => {
+                        setActiveTab('issues');
+                        setDetailsOpen(true);
+                        void handlePreviewRename(singleIssueRelIni);
+                      }}
+                    >
+                      {t('settings:diagnostics.actions.fix', 'Fix')}
+                    </button>
+                  )}
+                  {singleCanRepair && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-xs"
+                      disabled={busyFixKey === `repair:${singleIssueRelIni}`}
+                      onClick={() => {
+                        setActiveTab('issues');
+                        setDetailsOpen(true);
+                        void handlePreviewRepair(singleIssueRelIni);
+                      }}
+                    >
+                      {t('settings:diagnostics.actions.fix', 'Fix')}
+                    </button>
+                  )}
+                </div>
+              )}
           </div>
-          <div className="mt-1.5 max-h-32 space-y-1.5 overflow-y-auto text-xs text-base-content/75">
-            {externalChangesByCategory.map((group) => (
-              <div key={group.category}>
-                <p className="font-medium text-base-content/60">
-                  {t(`mod_health.external_review.category.${group.category}`)}
-                </p>
-                <ul className="mt-1 space-y-1">
-                  {group.changes.map((change) => (
-                    <li key={`${change.kind}:${change.relativePath}`}>
-                      {t(`mod_health.external_review.change.${change.kind}`)} ·{' '}
-                      {change.relativePath}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
-          {externalReview.collectionImpact && (
-            <p className="mt-1.5 text-xs text-warning">{externalReview.collectionImpact}</p>
-          )}
         </div>
-      )}
+      ) : null}
 
       {detailsOpen && report && (
         <dialog
@@ -221,7 +625,7 @@ export default function ModHealthSection({
           className="modal modal-bottom sm:modal-middle"
           onClose={() => setDetailsOpen(false)}
         >
-          <div className="modal-box max-w-2xl border border-base-content/10 bg-base-100 shadow-none">
+          <div className="modal-box max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-2xl overflow-y-auto border border-base-content/10 bg-base-100 shadow-none">
             <div className="mb-4 flex items-center justify-between gap-3">
               <h4 className="text-lg font-semibold">{t('mod_health.details_title')}</h4>
               <button
@@ -232,59 +636,144 @@ export default function ModHealthSection({
                 {t('actions.close')}
               </button>
             </div>
-            <div role="tablist" className="tabs tabs-bordered">
-              {(['issues', 'assets', 'controls'] as const).map((tab) => (
-                <button
-                  key={tab}
-                  role="tab"
-                  type="button"
-                  className={`tab ${activeTab === tab ? 'tab-active' : ''}`}
-                  aria-selected={activeTab === tab}
-                  onClick={() => setActiveTab(tab)}
-                >
-                  {t(`mod_health.tabs.${tab}`)}
-                </button>
-              ))}
-            </div>
+            {(() => {
+              const tabs: DetailTab[] = showAssetsTab ? ['issues', 'assets'] : ['issues'];
+              return (
+                <div role="tablist" className="tabs tabs-bordered">
+                  {tabs.map((tab) => (
+                    <button
+                      key={tab}
+                      role="tab"
+                      type="button"
+                      className={`tab ${effectiveTab === tab ? 'tab-active' : ''}`}
+                      aria-selected={effectiveTab === tab}
+                      onClick={() => setActiveTab(tab)}
+                    >
+                      {t(`mod_health.tabs.${tab}`)}
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
 
-            {activeTab === 'issues' && (
+            {effectiveTab === 'issues' && (
               <div className="mt-4 space-y-3">
+                <IniQuickFixPreview
+                  renamePreview={renamePreview}
+                  repairPreview={repairPreview}
+                  busyKeys={busyFixKey ? new Set([busyFixKey]) : new Set()}
+                  onCancelRename={() => setRenamePreview(null)}
+                  onApplyRename={() => void handleApplyRename()}
+                  onCancelRepair={() => setRepairPreview(null)}
+                  onApplyRepair={() => void handleApplyRepair()}
+                  onRestoreRepair={() => void handleRestoreRepair()}
+                />
+
                 {report.issues.length === 0 ? (
                   <p className="text-sm text-base-content/60">{t('mod_health.no_issues')}</p>
                 ) : (
-                  report.issues.map((issue) => (
-                    <article
-                      key={`${issue.code}:${issue.filePath}:${issue.line}`}
-                      className="rounded-lg bg-base-200/60 p-3"
-                    >
-                      <p className={`text-sm font-medium ${issueClass(issue.severity)}`}>
-                        {issue.message}
-                      </p>
-                      {issue.filePath && (
-                        <div className="mt-1 flex items-center justify-between gap-2 text-xs text-base-content/60">
-                          <span>
-                            {issue.filePath}
-                            {issue.line === null ? '' : `:${issue.line}`}
+                  report.issues.map((issue) => {
+                    const codeKey = resolveModHealthIssueTranslationCode(issue.code);
+                    const relIniPath =
+                      gameId && issue.filePath?.toLowerCase().endsWith('.ini')
+                        ? toModsRelativeIniPath(modsRoot, folderPath, issue.filePath)
+                        : null;
+                    const canRenameNs = Boolean(
+                      relIniPath && issue.code === 'duplicate_mod_namespace',
+                    );
+                    const canRepairIni = Boolean(
+                      relIniPath && REPAIRABLE_ISSUE_CODES.has(issue.code),
+                    );
+                    const canMoveBundled = Boolean(
+                      relIniPath &&
+                      issue.code === 'library_bundled_in_mod' &&
+                      !relIniPath.toLowerCase().startsWith('buffervalues/'),
+                    );
+                    return (
+                      <article
+                        key={`${issue.code}:${issue.filePath ?? ''}:${issue.line ?? 0}:${issue.message}`}
+                        className="rounded-lg bg-base-200/60 p-3"
+                      >
+                        <div className="mb-1 flex items-center gap-2">
+                          <span
+                            className="badge badge-xs badge-outline"
+                            title={issue.code}
+                            data-issue-code={issue.code}
+                          >
+                            {codeKey ? t(`mod_health.issue_codes.${codeKey}`) : issue.code}
                           </span>
-                          {issue.filePath.toLowerCase().endsWith('.ini') && onOpenIssueFile && (
-                            <button
-                              type="button"
-                              className="link link-primary shrink-0"
-                              onClick={() => onOpenIssueFile(issue.filePath!)}
-                            >
-                              {t('mod_health.open_ini')}
-                            </button>
-                          )}
                         </div>
-                      )}
-                    </article>
-                  ))
+                        <p className={`text-sm font-medium ${issueClass(issue.severity)}`}>
+                          {issue.message}
+                        </p>
+                        {issue.filePath && (
+                          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-base-content/60">
+                            <span>
+                              {issue.filePath}
+                              {issue.line === null ? '' : `:${issue.line}`}
+                            </span>
+                            <div className="flex shrink-0 items-center gap-2">
+                              {canMoveBundled && relIniPath && (
+                                <button
+                                  type="button"
+                                  className="btn btn-outline btn-xs"
+                                  disabled={busyFixKey === `move:${relIniPath}`}
+                                  onClick={() => void handleMoveBundledLibrary(relIniPath)}
+                                >
+                                  {t('settings:maintenance.mod_diagnostics.move_to_buffer_values')}
+                                </button>
+                              )}
+                              {canRenameNs && relIniPath && (
+                                <button
+                                  type="button"
+                                  className="btn btn-outline btn-xs"
+                                  disabled={busyFixKey === `rename:${relIniPath}`}
+                                  onClick={() => void handlePreviewRename(relIniPath)}
+                                >
+                                  {t('settings:maintenance.mod_diagnostics.rename_namespace')}
+                                </button>
+                              )}
+                              {canRepairIni && relIniPath && (
+                                <button
+                                  type="button"
+                                  className="btn btn-outline btn-xs"
+                                  disabled={busyFixKey === `repair:${relIniPath}`}
+                                  onClick={() => void handlePreviewRepair(relIniPath)}
+                                >
+                                  {t('settings:maintenance.mod_diagnostics.repair_ini')}
+                                </button>
+                              )}
+                              {issue.filePath.toLowerCase().endsWith('.ini') && onOpenIssueFile && (
+                                <button
+                                  type="button"
+                                  className="link link-primary shrink-0"
+                                  onClick={() => onOpenIssueFile(issue.filePath!)}
+                                >
+                                  {t('mod_health.open_ini')}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })
                 )}
               </div>
             )}
 
-            {activeTab === 'assets' && (
+            {effectiveTab === 'assets' && (
               <div className="mt-4 space-y-4">
+                {perf && (
+                  <ModPerfSummaryCard
+                    perf={perf}
+                    canOptimize={canOpenOptimize}
+                    onOptimize={() => {
+                      setDetailsOpen(false);
+                      setOptimizeOpen(true);
+                    }}
+                  />
+                )}
                 <dl className="grid grid-cols-2 gap-3 text-sm">
                   <div>
                     <dt className="text-base-content/60">{t('mod_health.assets.referenced')}</dt>
@@ -314,9 +803,21 @@ export default function ModHealthSection({
                       >
                         <div className="flex items-center justify-between gap-3">
                           <span className="truncate">{asset.relativePath}</span>
-                          <span className="badge badge-ghost badge-sm">
-                            {t(`mod_health.assets.${asset.category}`)}
-                          </span>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {asset.assetRole && (
+                              <span
+                                className="badge badge-outline badge-xs text-base-content/75"
+                                title={asset.assetRole}
+                              >
+                                {t(`mod_health.asset_roles.${asset.assetRole}`, {
+                                  defaultValue: asset.assetRole,
+                                })}
+                              </span>
+                            )}
+                            <span className="badge badge-ghost badge-sm">
+                              {t(`mod_health.assets.${asset.category}`)}
+                            </span>
+                          </div>
                         </div>
                         {asset.sourceFiles.length > 0 && (
                           <p className="mt-1 truncate text-xs text-base-content/60">
@@ -329,43 +830,6 @@ export default function ModHealthSection({
                 )}
               </div>
             )}
-
-            {activeTab === 'controls' && (
-              <div className="mt-4 space-y-3">
-                {report.controls.length === 0 ? (
-                  <p className="text-sm text-base-content/60">{t('mod_health.no_controls')}</p>
-                ) : (
-                  report.controls.map((control) => (
-                    <article
-                      key={`${control.kind}:${control.name}`}
-                      className="rounded-lg bg-base-200/60 p-3"
-                    >
-                      <div className="flex items-center justify-between gap-3">
-                        <p className="font-medium">{control.name}</p>
-                        <span className="badge badge-ghost badge-sm">
-                          {t(`mod_health.control_kind.${control.kind}`)}
-                        </span>
-                      </div>
-                      {(control.key || control.back) && (
-                        <p className="mt-1 text-xs text-base-content/65">
-                          {[control.key, control.back].filter(Boolean).join(' / ')}
-                        </p>
-                      )}
-                      {control.values.length > 0 && (
-                        <p className="mt-1 text-xs text-base-content/65">
-                          {control.values.join(', ')}
-                        </p>
-                      )}
-                      {control.defaultValue && (
-                        <p className="mt-1 text-xs text-base-content/65">
-                          {t('mod_health.default_value', { value: control.defaultValue })}
-                        </p>
-                      )}
-                    </article>
-                  ))
-                )}
-              </div>
-            )}
           </div>
           <form method="dialog" className="modal-backdrop">
             <button type="submit" onClick={() => setDetailsOpen(false)}>
@@ -373,6 +837,39 @@ export default function ModHealthSection({
             </button>
           </form>
         </dialog>
+      )}
+
+      {optimizeOpen && gameId && folderPath && (
+        <TextureToolsModal
+          open={optimizeOpen}
+          gameId={gameId}
+          targetPath={folderPath}
+          initialMaxDim={perf?.recommendedMaxDim ?? 2048}
+          autoScan
+          onChanged={onRecheck}
+          onClose={() => setOptimizeOpen(false)}
+        />
+      )}
+
+      {mergeOpen && gameId && relativeModFolder && (
+        <MultiIniMergeModal
+          open={mergeOpen}
+          gameId={gameId}
+          relativeModFolder={relativeModFolder}
+          onApplied={() => {
+            invalidateDiagnostics();
+            onRecheck();
+          }}
+          onClose={() => setMergeOpen(false)}
+        />
+      )}
+
+      {compareOpen && (
+        <LogicCompareModal
+          open={compareOpen}
+          entries={logicCompareEntries}
+          onClose={() => setCompareOpen(false)}
+        />
       )}
     </section>
   );

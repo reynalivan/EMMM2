@@ -1,5 +1,7 @@
 import { browser, $, $$, expect } from '@wdio/globals';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import type {
   BrowserBookmark,
@@ -21,7 +23,7 @@ import {
   seedGamesAndOpenDashboard,
 } from '../support/app.js';
 import { getObjects, reconcile, waitForWorkspaceCoreReady } from '../support/data.js';
-import { invokeInApp } from '../support/ipc.js';
+import { invokeInApp, invokeWithChannel } from '../support/ipc.js';
 import { buttonXpath, clickWhenClickable, expectWorkspaceView } from '../support/ui.js';
 
 const WAIT_TIMEOUT = 30_000;
@@ -46,7 +48,10 @@ async function inboxSnapshot(fixture: SecondaryFixture): Promise<ModInboxSnapsho
 }
 
 async function startFixture(label: string, withDuplicates = false): Promise<SecondaryFixture> {
-  const game = await createMockGame(`QASecondary_${label}`);
+  const game = await createMockGame(
+    `QASecondary_${label}`,
+    path.join(os.tmpdir(), `EMMM_QASecondary_${label}_${randomUUID()}`, 'GIMI'),
+  );
   scheduleMockGameRemoval(game);
   if (withDuplicates) {
     await addMockMod(game, 'QACloneObject', 'QACloneA');
@@ -56,7 +61,7 @@ async function startFixture(label: string, withDuplicates = false): Promise<Seco
     [{ game, name: `QA Secondary ${label}` }],
     WAIT_TIMEOUT,
   );
-  const inbox = path.join(game.root, 'QAInbox');
+  const inbox = path.join(game.fixtureRoot, 'QAInbox');
   await configureGameInbox(gameId, inbox, 'seed_inbox.save_settings');
   await waitForWorkspaceCoreReady(gameId, WAIT_TIMEOUT);
   await browser.url(APP_URL);
@@ -114,7 +119,7 @@ async function scanAndReadReport(fixture: SecondaryFixture): Promise<DupScanRepo
 
 async function openResolution(): Promise<WebdriverIO.Element> {
   await click(textButton('Apply 1 Action'));
-  const dialog = await $('[role="dialog"][aria-labelledby="resolution-modal-title"]');
+  const dialog = await $('dialog[aria-labelledby="resolution-modal-title"]');
   await dialog.waitForDisplayed({ timeout: WAIT_TIMEOUT });
   await expect(await dialog.$('#resolution-modal-title')).toHaveText('Confirm Resolution');
   return dialog.getElement();
@@ -173,7 +178,7 @@ describe('Native secondary client UI smoke — generated QA fixtures', () => {
     expect((await fs.stat(fixture.inbox)).isDirectory()).toBe(true);
     expect((await inboxSnapshot(fixture)).rootState).toBe('ready');
     await expect(await $('input[aria-label="Select all ready entries"]')).toBeDisabled();
-    await expect(await $(textButton('Review selected (0)'))).toBeDisabled();
+    await expect(await $(textButton('Review selected (0)'))).not.toExist();
     await click('button[role="tab"][aria-label="Processed"]');
     await expect(await $('h2=No processed imports yet')).toBeDisplayed();
     await expect(await $('input[aria-label="Select all processed sources"]')).toBeDisabled();
@@ -243,9 +248,11 @@ describe('Native secondary client UI smoke — generated QA fixtures', () => {
     const created = await invokeInApp<ImportBatch>('create_mod_inbox_batch', {
       input: { gameId: fixture.gameId, entryKeys: [entry.entryKey] },
     });
-    const analyzed = await invokeInApp<ImportBatch>('analyze_import_batch', {
-      batchId: created.id,
-    });
+    const { value: analyzed } = await invokeWithChannel<ImportBatch>(
+      'analyze_import_batch_with_options',
+      { input: { batchId: created.id, password: null, unpackNested: true } },
+      'onProgress',
+    );
     for (const item of analyzed.items) {
       if (item.status === 'awaiting_category') {
         await invokeInApp('set_import_item_classification', {
@@ -364,12 +371,12 @@ describe('Native secondary client UI smoke — generated QA fixtures', () => {
     );
     if (!retainedMember) throw new Error('Native duplicate report omitted generated QACloneA');
     for (const label of ['Medium', 'Low']) {
-      await click(`//button[@role="tab" and normalize-space(.)="${label}"]`);
+      await click(`//button[@role="tab" and starts-with(normalize-space(.), "${label}")]`);
       await expect(await $('h3=No duplicates found in this category')).toBeDisplayed();
     }
-    await click('//button[@role="tab" and normalize-space(.)="High"]');
+    await click('//button[@role="tab" and starts-with(normalize-space(.), "High")]');
     await expect(await $('table[aria-label="Duplicate Scan Results"]')).toBeDisplayed();
-    await click('//button[@role="tab" and normalize-space(.)="All"]');
+    await click('//button[@role="tab" and starts-with(normalize-space(.), "All")]');
     await click('[role="button"][aria-label$=": QACloneA"]');
     let resolution = await openResolution();
     await expect(resolution).toHaveText(/QACloneA/);
@@ -388,7 +395,7 @@ describe('Native secondary client UI smoke — generated QA fixtures', () => {
     await click('button[title="Ignored (1)"]');
     const ignored = await $('dialog[aria-labelledby="ignored-pairs-title"]');
     await ignored.waitForDisplayed({ timeout: WAIT_TIMEOUT });
-    const row = await ignored.$('.//tr[.//td[normalize-space(.)="QACloneA"]]');
+    const row = await ignored.$('.//tr[.//td[.//div[normalize-space(.)="QACloneA"]]]');
     await row.waitForDisplayed({ timeout: WAIT_TIMEOUT });
     await row.moveTo();
     await row.$(textButton('Recover')).waitForClickable({ timeout: WAIT_TIMEOUT });
@@ -554,8 +561,8 @@ describe('Native secondary client UI smoke — generated QA fixtures', () => {
     await expectTabCount(initial);
     await expect(await $('section[aria-label="New Tab"]')).toBeDisplayed();
     for (const value of [
-      'https://',
       'http://127.0.0.1:9/QA-no-navigation',
+      'https://127.0.0.1:9/QA-no-navigation',
       'https://qa-user@127.0.0.1/QA-no-navigation',
     ]) {
       const draft = await $('#browser-url-input');
@@ -600,7 +607,7 @@ describe('Native secondary client UI smoke — generated QA fixtures', () => {
     await click('button[aria-label="Refresh downloads"]');
     await $('button[aria-label="Refresh downloads"]').waitForEnabled({ timeout: WAIT_TIMEOUT });
     await expect(await $('h2=No downloads yet')).toBeDisplayed();
-    await click(textButton('Discover'));
+    await click(textButton('Web Browser'));
     await expectView('browser');
     await click('button[aria-label="Open Downloads panel"]');
     let panel = await $('aside[aria-label="Downloads"]');

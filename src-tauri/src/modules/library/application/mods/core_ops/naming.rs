@@ -1,5 +1,6 @@
 //! Folder-name normalization and rename-conflict detection.
 
+use crate::platform::fs::file_utils::is_reserved_windows_name;
 use crate::shared::errors::AppError;
 use std::path::{Path, PathBuf};
 
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 /// smuggled into this value.
 pub(crate) fn validate_folder_base_name(name: &str) -> Result<(), AppError> {
     validate_folder_name_component(name)?;
-    if crate::modules::workspace::domain::normalizer::is_disabled_folder(name) {
+    if crate::modules::workspace::api::domain::normalizer::is_disabled_folder(name) {
         return Err(AppError::Io(
             "Folder base name must not include the DISABLED prefix".to_string(),
         ));
@@ -35,19 +36,7 @@ pub(crate) fn validate_folder_name_component(name: &str) -> Result<(), AppError>
         ));
     }
 
-    let device = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_uppercase();
-    let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || device
-            .strip_prefix("COM")
-            .or_else(|| device.strip_prefix("LPT"))
-            .is_some_and(|number| {
-                matches!(number, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
-            });
-    if reserved {
+    if is_reserved_windows_name(name) {
         return Err(AppError::Io(
             "Folder name is reserved by Windows".to_string(),
         ));
@@ -58,7 +47,7 @@ pub(crate) fn validate_folder_name_component(name: &str) -> Result<(), AppError>
 
 pub fn standardize_prefix(folder_name: &str, target_enabled: bool) -> String {
     let clean_name =
-        crate::modules::workspace::domain::normalizer::normalize_display_name(folder_name);
+        crate::modules::workspace::api::domain::normalizer::normalize_display_name(folder_name);
     let valid_name = if clean_name.is_empty() {
         folder_name.trim()
     } else {
@@ -78,7 +67,7 @@ pub(crate) fn find_existing_sibling_case_insensitive(
     source_path: &Path,
 ) -> Option<PathBuf> {
     let target_identity =
-        crate::modules::workspace::domain::normalizer::normalize_display_name(target_name);
+        crate::modules::workspace::api::domain::normalizer::normalize_display_name(target_name);
     std::fs::read_dir(parent).ok()?.flatten().find_map(|entry| {
         let path = entry.path();
         if path == source_path {
@@ -87,8 +76,10 @@ pub(crate) fn find_existing_sibling_case_insensitive(
         let name = entry.file_name().to_string_lossy().to_string();
         let collision = name.eq_ignore_ascii_case(target_name)
             || entry.file_type().ok().is_some_and(|kind| kind.is_dir())
-                && crate::modules::workspace::domain::normalizer::normalize_display_name(&name)
-                    .eq_ignore_ascii_case(&target_identity);
+                && crate::modules::workspace::api::domain::normalizer::normalize_display_name(
+                    &name,
+                )
+                .eq_ignore_ascii_case(&target_identity);
         if !collision {
             return None;
         }
@@ -149,8 +140,10 @@ impl SiblingNameIndex {
                     .ok()
                     .filter(|kind| kind.is_dir())
                     .map(|_| {
-                        crate::modules::workspace::domain::normalizer::normalize_display_name(&name)
-                            .to_string()
+                        crate::modules::workspace::api::domain::normalizer::normalize_display_name(
+                            &name,
+                        )
+                        .to_string()
                     });
                 SiblingNameEntry {
                     path,
@@ -197,7 +190,7 @@ impl SiblingNameIndex {
         source_path: Option<&Path>,
     ) -> Option<PathBuf> {
         let target_identity =
-            crate::modules::workspace::domain::normalizer::normalize_display_name(target_name);
+            crate::modules::workspace::api::domain::normalizer::normalize_display_name(target_name);
         self.entries.iter().find_map(|entry| {
             let exact_collision = entry.name.eq_ignore_ascii_case(target_name);
             let identity_collision = entry

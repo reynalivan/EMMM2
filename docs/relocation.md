@@ -4,15 +4,15 @@ EMMM2 should use Feature-Sliced Design (FSD) in the frontend and a domain-orient
 
 The best structure for EMMM2 is:
 
-| Area                    | Target architecture                                                                 |
-| ----------------------- | ----------------------------------------------------------------------------------- |
-| Frontend                | **Enforced Feature-Sliced Design**                                                  |
-| Backend                 | **Domain/capability-based modular monolith**                                         |
-| Internal backend module | **Application + Domain + Ports/Adapters**, only when complexity warrants it          |
-| Tauri                   | **Thin inbound adapter and composition root**                                       |
-| Data consistency        | **Recoverable mutation workflow + operation journal + reconciliation**              |
-| Async frontend data     | **TanStack Query**                                                                  |
-| Client-only state       | **Small Zustand stores owned by the relevant domain/widget**                        |
+| Area                    | Target architecture                                                         |
+| ----------------------- | --------------------------------------------------------------------------- |
+| Frontend                | **Enforced Feature-Sliced Design**                                          |
+| Backend                 | **Domain/capability-based modular monolith**                                |
+| Internal backend module | **Application + Domain + Ports/Adapters**, only when complexity warrants it |
+| Tauri                   | **Thin inbound adapter and composition root**                               |
+| Data consistency        | **Recoverable mutation workflow + operation journal + reconciliation**      |
+| Async frontend data     | **TanStack Query**                                                          |
+| Client-only state       | **Small Zustand stores owned by the relevant domain/widget**                |
 
 ---
 
@@ -853,35 +853,35 @@ This better fits EMMM2's hybrid truth model and the `recovery`, `disk_reconcile`
 | `src/features/runtime-sync`                 | `src/app/runtime/queryEventBridge`                         |
 | `src/features/workspace-runtime`            | `entities/workspace`, widget model, and reconcile features |
 | `src/stores`                                | Distributed to their respective owners                     |
-| `src/types`                                 | Distributed to `entities/*/model`                           |
+| `src/types`                                 | Distributed to `entities/*/model`                          |
 | Generic `components/hooks/utils`            | `ui/model/lib/api` based on responsibility                 |
 
 ---
 
 # 12. Mapping the current backend to the target
 
-| Current                               | Target                                                                 |
-| ------------------------------------- | ---------------------------------------------------------------------- |
-| `commands/*`                          | `modules/*/adapters/inbound/tauri.rs`                                  |
-| `repo/*`                              | `modules/*/adapters/outbound/sqlx_*.rs`                                |
-| `domain/*`                            | `modules/*/domain`                                                     |
-| Business code in `services/*`         | `modules/*/application`                                                |
-| Generic I/O in `services/fs_utils`    | `platform/fs`                                                          |
-| `services/images`                     | `platform/image` or a library outbound adapter                         |
-| `services/update`                     | `modules/system` and `modules/catalog`                                 |
-| `services/match_engine`               | `modules/ingestion`                                                    |
-| `services/import_batch`               | `modules/ingestion`                                                    |
-| `services/mods`                       | `modules/library`                                                      |
-| `services/objects`                    | `modules/catalog`                                                      |
-| `services/collection*`                | `modules/collections`                                                  |
-| `services/scanner/dedup`              | `modules/storage_optimizer`                                            |
-| `services/scanner/deep_matcher`       | `modules/ingestion`                                                    |
-| `services/workspace*`                 | `modules/workspace`                                                    |
-| `services/projected_state`            | `modules/workspace`                                                    |
-| `services/disk_reconcile`             | `modules/workspace/application/reconcile`                              |
-| `pipeline/*`                          | `modules/collections/application/apply` if only for collection pipeline |
-| `common/*`                            | Owning module or `shared` if truly generic                             |
-| `types/dup_scan.rs`                   | `modules/storage_optimizer/domain` or `dto`                            |
+| Current                            | Target                                                                  |
+| ---------------------------------- | ----------------------------------------------------------------------- |
+| `commands/*`                       | `modules/*/adapters/inbound/tauri.rs`                                   |
+| `repo/*`                           | `modules/*/adapters/outbound/sqlx_*.rs`                                 |
+| `domain/*`                         | `modules/*/domain`                                                      |
+| Business code in `services/*`      | `modules/*/application`                                                 |
+| Generic I/O in `services/fs_utils` | `platform/fs`                                                           |
+| `services/images`                  | `platform/image` or a library outbound adapter                          |
+| `services/update`                  | `modules/system` and `modules/catalog`                                  |
+| `services/match_engine`            | `modules/ingestion`                                                     |
+| `services/import_batch`            | `modules/ingestion`                                                     |
+| `services/mods`                    | `modules/library`                                                       |
+| `services/objects`                 | `modules/catalog`                                                       |
+| `services/collection*`             | `modules/collections`                                                   |
+| `services/scanner/dedup`           | `modules/storage_optimizer`                                             |
+| `services/scanner/deep_matcher`    | `modules/ingestion`                                                     |
+| `services/workspace*`              | `modules/workspace`                                                     |
+| `services/projected_state`         | `modules/workspace`                                                     |
+| `services/disk_reconcile`          | `modules/workspace/application/reconcile`                               |
+| `pipeline/*`                       | `modules/collections/application/apply` if only for collection pipeline |
+| `common/*`                         | Owning module or `shared` if truly generic                              |
+| `types/dup_scan.rs`                | `modules/storage_optimizer/domain` or `dto`                             |
 
 ---
 

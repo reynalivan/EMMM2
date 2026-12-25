@@ -160,28 +160,31 @@ pub async fn resolve_safety_targets(
     game_id: &str,
     selected_paths: &[crate::platform::fs::guard::ValidatedPath],
 ) -> Result<ResolvedSafetyTargets, AppError> {
-    let mods_root = crate::modules::games::adapters::sqlite::game::get_mod_path(pool, game_id)
+    let mods_root = crate::modules::games::api::sqlite::game::get_mod_path(pool, game_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Game not found or has no mods_path".to_string()))?;
-    let stored_paths =
-        crate::modules::library::adapters::sqlite::mods::get_folder_paths_for_game(pool, game_id)
-            .await?;
-
-    let root_str = mods_root.clone();
+    let canonical_root = Path::new(&mods_root)
+        .canonicalize()
+        .unwrap_or_else(|_| PathBuf::from(&mods_root));
+    let root_display = canonical_root.to_string_lossy().to_string();
     let selected_owned: Vec<(String, String)> = selected_paths
         .iter()
         .map(|s| {
             let s_str = s.to_string_lossy().to_string();
-            let key = crate::shared::path_key::folder_path_key(&s_str, Some(&root_str));
+            let key = crate::shared::path_key::folder_path_key(&s_str, Some(&root_display));
             (s.original().to_string(), key)
         })
         .collect();
+    let selected_keys: Vec<String> = selected_owned.iter().map(|(_, key)| key.clone()).collect();
+    let stored_paths =
+        crate::modules::library::adapters::sqlite::mods::get_folder_paths_in_subtrees(
+            pool,
+            game_id,
+            &selected_keys,
+        )
+        .await?;
 
     tokio::task::spawn_blocking(move || {
-        let root = Path::new(&mods_root)
-            .canonicalize()
-            .unwrap_or_else(|_| PathBuf::from(&mods_root));
-        let root_display = root.to_string_lossy().to_string();
         let candidates: Vec<(String, String, String)> = stored_paths
             .into_iter()
             .map(|stored_path| {
@@ -189,7 +192,7 @@ pub async fn resolve_safety_targets(
                 let disk_path = if stored.is_absolute() {
                     stored.to_path_buf()
                 } else {
-                    root.join(stored)
+                    canonical_root.join(stored)
                 };
                 let disk_str = disk_path.to_string_lossy().to_string();
                 let key =
@@ -198,31 +201,41 @@ pub async fn resolve_safety_targets(
             })
             .collect();
 
+        // Index candidates by their exact key and every ancestor prefix for O(N + M) lookup.
+        let mut by_prefix: std::collections::HashMap<String, Vec<usize>> =
+            std::collections::HashMap::with_capacity(candidates.len());
+        for (idx, (_, _, mod_key)) in candidates.iter().enumerate() {
+            let mut cur = mod_key.as_str();
+            loop {
+                by_prefix.entry(cur.to_string()).or_default().push(idx);
+                let Some((parent, _)) = cur.rsplit_once('/') else {
+                    break;
+                };
+                cur = parent;
+            }
+        }
+
         let mut seen = HashSet::new();
         let mut targets = Vec::new();
         let mut failures = Vec::new();
         for (original, selected_key) in &selected_owned {
-            let mut matched = false;
-            let prefix = format!("{selected_key}/");
-            for (stored_path, disk_path, mod_key) in &candidates {
-                if mod_key != selected_key && !mod_key.starts_with(&prefix) {
-                    continue;
-                }
-                matched = true;
-                if seen.insert(mod_key.clone()) {
-                    targets.push(SafetyTarget {
-                        disk_path: disk_path.clone(),
-                        stored_path: stored_path.clone(),
-                    });
-                }
-            }
-            if !matched {
+            let Some(indices) = by_prefix.get(selected_key.as_str()) else {
                 failures.push(BulkActionError {
                     path: original.clone(),
                     error: AppError::NotFound(
                         "No indexed mod exists at or below this folder".to_string(),
                     ),
                 });
+                continue;
+            };
+            for &idx in indices {
+                let (stored_path, disk_path, mod_key) = &candidates[idx];
+                if seen.insert(mod_key.clone()) {
+                    targets.push(SafetyTarget {
+                        disk_path: disk_path.clone(),
+                        stored_path: stored_path.clone(),
+                    });
+                }
             }
         }
 
@@ -359,7 +372,7 @@ async fn relative_to_mods_root(
     paths: &[ValidatedPath],
     successful_paths: &[String],
 ) -> Result<Vec<String>, AppError> {
-    let game_mod_path = crate::modules::games::adapters::sqlite::game::get_mod_path(pool, game_id)
+    let game_mod_path = crate::modules::games::api::sqlite::game::get_mod_path(pool, game_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Game not found or has no mods_path".to_string()))?;
 

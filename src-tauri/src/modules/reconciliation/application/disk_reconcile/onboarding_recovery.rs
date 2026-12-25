@@ -12,7 +12,7 @@ const MAX_REMOVE_RETRIES: usize = 8;
 
 pub async fn load_pending_game_ids(pool: &SqlitePool) -> Result<Vec<String>, AppError> {
     let Some(serialized) =
-        crate::modules::system::adapters::sqlite::settings::get_setting(pool, PENDING_GAME_IDS_KEY)
+        crate::modules::system::api::sqlite::settings::get_setting(pool, PENDING_GAME_IDS_KEY)
             .await?
     else {
         return Ok(Vec::new());
@@ -28,15 +28,12 @@ pub async fn replace_pending_game_ids(
 ) -> Result<(), AppError> {
     validate_game_ids(game_ids)?;
     if game_ids.is_empty() {
-        crate::modules::system::adapters::sqlite::settings::delete_setting(
-            pool,
-            PENDING_GAME_IDS_KEY,
-        )
-        .await?;
+        crate::modules::system::api::sqlite::settings::delete_setting(pool, PENDING_GAME_IDS_KEY)
+            .await?;
         return Ok(());
     }
     let serialized = serde_json::to_string(game_ids)?;
-    crate::modules::system::adapters::sqlite::settings::set_setting(
+    crate::modules::system::api::sqlite::settings::set_setting(
         pool,
         PENDING_GAME_IDS_KEY,
         &serialized,
@@ -47,11 +44,9 @@ pub async fn replace_pending_game_ids(
 
 pub async fn remove_pending_game_id(pool: &SqlitePool, game_id: &str) -> Result<(), AppError> {
     for _ in 0..MAX_REMOVE_RETRIES {
-        let Some(previous) = crate::modules::system::adapters::sqlite::settings::get_setting(
-            pool,
-            PENDING_GAME_IDS_KEY,
-        )
-        .await?
+        let Some(previous) =
+            crate::modules::system::api::sqlite::settings::get_setting(pool, PENDING_GAME_IDS_KEY)
+                .await?
         else {
             return Ok(());
         };

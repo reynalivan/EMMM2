@@ -6,7 +6,7 @@ export interface CompletedFolderConflict {
   display_name: string;
 }
 
-export function folderConflictFingerprint(group: FolderNameConflictGroup): string {
+function folderConflictFingerprint(group: FolderNameConflictGroup): string {
   const candidates = group.candidates
     .map((candidate) => `${candidate.path}:${candidate.is_enabled ? 1 : 0}`)
     .sort()

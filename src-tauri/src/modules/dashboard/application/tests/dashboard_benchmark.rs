@@ -1,14 +1,22 @@
-use super::{harvest_active_keybindings_for_mods, ActiveKeyBinding};
-use crate::modules::system::domain::mod_path::ModFolderPath;
+use super::{harvest_active_keybindings_for_mods_cached, ActiveKeyBinding};
+use crate::modules::system::api::domain::mod_path::ModFolderPath;
 use sqlx::sqlite::SqliteConnectOptions;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 type KeybindingRow = (String, ModFolderPath, Option<String>, Option<String>);
 
-fn measure(root: &Path, rows: &[KeybindingRow]) -> (Duration, Vec<ActiveKeyBinding>) {
+fn measure(
+    game_id: &str,
+    root: &Path,
+    rows: &[KeybindingRow],
+) -> (Duration, Vec<ActiveKeyBinding>) {
+    let empty_cache = HashMap::new();
     let started = Instant::now();
-    let bindings = harvest_active_keybindings_for_mods(root, rows.to_vec()).expect("harvest");
+    let (bindings, _) =
+        harvest_active_keybindings_for_mods_cached(game_id, root, rows.to_vec(), &empty_cache)
+            .expect("harvest");
     (started.elapsed(), bindings)
 }
 
@@ -80,7 +88,7 @@ async fn benchmark_effective_keybinding_filter_readonly() {
     assert_eq!(selected, expected_rows);
     pool.close().await;
 
-    let (_, baseline) = measure(&root, &rows);
+    let (_, baseline) = measure(&game_id, &root, &rows);
     let expected = baseline
         .into_iter()
         .filter(|binding| {
@@ -93,16 +101,23 @@ async fn benchmark_effective_keybinding_filter_readonly() {
     let expected = serde_json::to_value(expected).expect("binding signature");
     for trial in 0..5 {
         let (all_time, filtered_time, bindings) = if trial % 2 == 0 {
-            let (all_time, _) = measure(&root, &rows);
-            let (filtered_time, bindings) = measure(&root, &filtered);
+            let (all_time, _) = measure(&game_id, &root, &rows);
+            let (filtered_time, bindings) = measure(&game_id, &root, &filtered);
             (all_time, filtered_time, bindings)
         } else {
-            let (filtered_time, bindings) = measure(&root, &filtered);
-            let (all_time, _) = measure(&root, &rows);
+            let (filtered_time, bindings) = measure(&game_id, &root, &filtered);
+            let (all_time, _) = measure(&game_id, &root, &rows);
             (all_time, filtered_time, bindings)
         };
         assert_eq!(serde_json::to_value(&bindings).expect("bindings"), expected);
-        eprintln!("keybinding_filter_readonly trial={} original_roots={} filtered_roots={} original_us={} filtered_us={} retained_bindings={}",
-            trial + 1, rows.len(), filtered.len(), all_time.as_micros(), filtered_time.as_micros(), bindings.len());
+        eprintln!(
+            "keybinding_filter_readonly trial={} original_roots={} filtered_roots={} original_us={} filtered_us={} retained_bindings={}",
+            trial + 1,
+            rows.len(),
+            filtered.len(),
+            all_time.as_micros(),
+            filtered_time.as_micros(),
+            bindings.len()
+        );
     }
 }

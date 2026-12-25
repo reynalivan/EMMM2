@@ -7,9 +7,9 @@ use crate::modules::mutation::coordinator::MutationCoordinator;
 use crate::shared::errors::AppError;
 
 pub(super) async fn record_collection_operation(
-    telemetry: &Option<crate::modules::system::application::telemetry::TelemetryStore>,
+    telemetry: &Option<crate::modules::system::api::telemetry::TelemetryStore>,
     enabled: bool,
-    operation: crate::modules::system::application::telemetry::TelemetryOperation,
+    operation: crate::modules::system::api::telemetry::TelemetryOperation,
     succeeded: bool,
     started_at: std::time::Instant,
 ) {
@@ -19,10 +19,10 @@ pub(super) async fn record_collection_operation(
     let Some(telemetry) = telemetry else {
         return;
     };
-    let event = crate::modules::system::application::telemetry::TelemetryEvent::new(
+    let event = crate::modules::system::api::telemetry::TelemetryEvent::new(
         operation,
-        crate::modules::system::application::telemetry::TelemetryOutcome::Success,
-        crate::modules::system::application::telemetry::TelemetryErrorCode::None,
+        crate::modules::system::api::telemetry::TelemetryOutcome::Success,
+        crate::modules::system::api::telemetry::TelemetryErrorCode::None,
     )
     .with_duration(started_at.elapsed());
     let _ = telemetry
@@ -39,17 +39,17 @@ pub(super) async fn ensure_current_runtime_snapshot_preflight(
     pool: &SqlitePool,
     game_id: &str,
 ) -> Result<(), AppError> {
-    let result = crate::modules::reconciliation::application::disk_reconcile::emit::mutation_preflight_report_for_paths(
+    let result = crate::modules::reconciliation::api::disk_reconcile::emit::mutation_preflight_report_for_paths(
         app, pool, game_id, None,
     )
     .await?;
     if result.status
-        == crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileStatus::AppliedWithFolderConflicts
+        == crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileStatus::AppliedWithFolderConflicts
     {
         let active_paths = collection::active_runtime_snapshot_scope_paths(pool, game_id).await?;
         if current_runtime_snapshot_conflicts_block(&result.folder_conflicts, &active_paths) {
             return Err(
-                crate::modules::reconciliation::application::disk_reconcile::emit::folder_conflict_mutation_error(),
+                crate::modules::reconciliation::api::disk_reconcile::emit::folder_conflict_mutation_error(),
             );
         }
     }
@@ -79,15 +79,15 @@ pub(crate) async fn acquire_current_snapshot_lease(
     coordinator: &MutationCoordinator,
     game_id: &str,
 ) -> Result<
-    crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease,
+    crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskMutationLease,
     AppError,
 > {
     let disk_reconcile = app.state::<
-        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     >();
     for _ in 0..3 {
         let source_epoch = crate::modules::reconciliation::api::projection_source_epoch(
-            &app.state::<crate::modules::settings::application::config::ConfigService>(),
+            &app.state::<crate::modules::settings::api::config::ConfigService>(),
             game_id,
         )?;
         let pending_before = coordinator.pending_toggle_disk_commit_ids(game_id)?;
@@ -124,15 +124,15 @@ pub(crate) async fn acquire_current_snapshot_lease(
 }
 
 pub(super) struct CurrentSnapshotGuard {
-    _mutation: crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease,
+    _mutation: crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskMutationLease,
     _admission: crate::modules::mutation::api::ImmutableMutationPermit,
 }
 
 fn current_runtime_snapshot_conflicts_block(
-    conflicts: &[crate::modules::reconciliation::application::disk_reconcile::types::FolderNameConflictGroup],
+    conflicts: &[crate::modules::reconciliation::api::disk_reconcile::types::FolderNameConflictGroup],
     active_paths: &[String],
 ) -> bool {
-    crate::modules::reconciliation::application::disk_reconcile::emit::conflicts_intersect_paths(
+    crate::modules::reconciliation::api::disk_reconcile::emit::conflicts_intersect_paths(
         conflicts,
         active_paths,
     )

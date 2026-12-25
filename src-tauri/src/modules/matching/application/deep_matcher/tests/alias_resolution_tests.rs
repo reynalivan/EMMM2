@@ -5,7 +5,7 @@ use crate::modules::matching::application::deep_matcher::models::types::{
 };
 use crate::modules::matching::application::deep_matcher::state::master_db::MasterDb;
 use crate::modules::matching::application::deep_matcher::{match_folder_phased, Confidence};
-use crate::modules::workspace::application::scanner::core::walker::{FolderContent, ModCandidate};
+use crate::modules::workspace::api::scanner::core::walker::{FolderContent, ModCandidate};
 
 fn build_test_db() -> MasterDb {
     MasterDb::new(vec![
@@ -191,4 +191,47 @@ fn test_alias_resolution_conflict_traps() {
     assert_eq!(result.status, MatchStatus::NeedsReview);
     let best = result.best.expect("Should have best candidate");
     assert_eq!(best.name, "Traveler (Anemo)");
+}
+
+#[test]
+fn test_entry_aliases_trigger_alias_strict_match() {
+    let db = MasterDb::new(vec![DbEntry {
+        name: "Albedo".to_string(),
+        aliases: vec!["Kreideprinz".to_string()],
+        object_type: "Character".to_string(),
+        entry_kind: Default::default(),
+        custom_skins: vec![],
+        thumbnail_path: None,
+        metadata: None,
+        hash_db: Default::default(),
+        runtime_targets: vec![],
+    }]);
+
+    let candidate = ModCandidate {
+        path: "mods/[Mod] Kreideprinz v2".into(),
+        raw_name: "[Mod] Kreideprinz v2".to_string(),
+        display_name: "[Mod] Kreideprinz v2".to_string(),
+        is_disabled: false,
+    };
+    let content = FolderContent {
+        subfolder_names: vec![],
+        files: vec![],
+        ini_files: vec![],
+    };
+
+    let result = match_folder_phased(
+        &candidate,
+        &db,
+        &content,
+        &IniTokenizationConfig::default().prepare(),
+        &AiRerankConfig::default(),
+    );
+
+    assert_eq!(result.status, MatchStatus::AutoMatched);
+    let best = result.best.expect("best candidate");
+    assert_eq!(best.name, "Albedo");
+    assert!(best.reasons.iter().any(|r| matches!(
+        r,
+        crate::modules::matching::application::deep_matcher::Reason::AliasStrict { .. }
+    )));
 }

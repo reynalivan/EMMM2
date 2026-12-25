@@ -32,13 +32,10 @@ pub async fn resolve_mod_path_for_object(
         return Some(path.to_string_lossy().to_string());
     }
 
-    // Filesystem is source of truth — delete the stale row
-    let _ = crate::modules::library::adapters::sqlite::mods::delete_mod_by_id(pool, &mod_id).await;
-
-    log::warn!(
-        "Deleted stale mod {} (folder gone): {}",
-        mod_id,
-        stored_path
+    // This is a read-only lookup: Disk Reconcile owns row deletion, so a missing folder
+    // (for example mid-rename or mid-toggle) must never drop the row and its user flags.
+    log::debug!(
+        "Mod {mod_id} folder is missing on disk, leaving index cleanup to reconcile: {stored_path}"
     );
     None
 }

@@ -129,14 +129,24 @@ describe('FolderGridSyncToast', () => {
     expect(screen.queryByText(/^\d.*(?:folders|mods processed)$/)).not.toBeInTheDocument();
   });
 
-  it('keeps the recovery warning and fades out when syncing ends', () => {
+  it('keeps the recovery warning visible for the minimum duration before fading out', () => {
     const { rerender } = render(<FolderGridSyncToast recoveryStatus="syncing" />);
     act(() => vi.advanceTimersByTime(250));
     expect(screen.getByRole('status')).toHaveTextContent('Editing is temporarily unavailable.');
 
     rerender(<FolderGridSyncToast recoveryStatus="ready" />);
+    expect(screen.getByTestId('workspace-reconcile-sync-toast')).toHaveClass('opacity-100');
+    act(() => vi.advanceTimersByTime(500));
     expect(screen.getByTestId('workspace-reconcile-sync-toast')).toHaveClass('opacity-0');
     act(() => vi.advanceTimersByTime(150));
+    expect(screen.queryByTestId('workspace-reconcile-sync-toast')).not.toBeInTheDocument();
+  });
+
+  it('does not flash when a sync completes before the show delay', () => {
+    const { rerender } = render(<FolderGridSyncToast recoveryStatus="syncing" />);
+    act(() => vi.advanceTimersByTime(100));
+    rerender(<FolderGridSyncToast recoveryStatus="ready" />);
+
     expect(screen.queryByTestId('workspace-reconcile-sync-toast')).not.toBeInTheDocument();
   });
 });

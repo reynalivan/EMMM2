@@ -1,5 +1,5 @@
 use super::*;
-use crate::modules::workspace::domain::task::{TaskStatus, TASK_TYPE_APPLY_COLLECTION};
+use crate::modules::workspace::api::domain::task::{TaskStatus, TASK_TYPE_APPLY_COLLECTION};
 
 #[tokio::test]
 async fn collection_regression_preserves_open_task_rollback_snapshot() {
@@ -23,7 +23,7 @@ async fn collection_regression_preserves_open_task_rollback_snapshot() {
         collection::runtime::set_active(&ctx.pool, "game-1", Some(&saved.id))
             .await
             .unwrap();
-        crate::modules::workspace::adapters::sqlite::task::create_task_with_rollback_intent(
+        crate::modules::workspace::api::sqlite::task::create_task_with_rollback_intent(
             &ctx.pool,
             "open-task",
             "game-1",
@@ -36,7 +36,7 @@ async fn collection_regression_preserves_open_task_rollback_snapshot() {
         .unwrap();
         if status == TaskStatus::Running {
             assert!(
-                crate::modules::workspace::adapters::sqlite::task::compare_and_set_status(
+                crate::modules::workspace::api::sqlite::task::compare_and_set_status(
                     &ctx.pool,
                     "open-task",
                     TaskStatus::Pending,
@@ -51,7 +51,7 @@ async fn collection_regression_preserves_open_task_rollback_snapshot() {
             .unwrap()
             .unwrap();
 
-        let error = delete_collection(&ctx.pool, &saved.id)
+        let error = delete_collection(&ctx.pool, "game-1", &saved.id)
             .await
             .expect_err("an open task's rollback snapshot must not be deleted");
         assert!(
@@ -77,13 +77,11 @@ async fn collection_regression_preserves_open_task_rollback_snapshot() {
             runtime.active_collection_id.as_deref(),
             Some(saved.id.as_str())
         );
-        let task = crate::modules::workspace::adapters::sqlite::task::get_task_by_id(
-            &ctx.pool,
-            "open-task",
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let task =
+            crate::modules::workspace::api::sqlite::task::get_task_by_id(&ctx.pool, "open-task")
+                .await
+                .unwrap()
+                .unwrap();
         assert_eq!(task.status, status);
         assert_eq!(
             task.rollback_collection_id.as_deref(),
@@ -103,7 +101,7 @@ async fn collection_regression_allows_deletion_after_recovery_task_settles() {
         collection::runtime::set_active(&ctx.pool, "game-1", Some(&saved.id))
             .await
             .unwrap();
-        crate::modules::workspace::adapters::sqlite::task::create_task_with_rollback_intent(
+        crate::modules::workspace::api::sqlite::task::create_task_with_rollback_intent(
             &ctx.pool,
             "settled-task",
             "game-1",
@@ -115,7 +113,7 @@ async fn collection_regression_allows_deletion_after_recovery_task_settles() {
         .await
         .unwrap();
         assert!(
-            crate::modules::workspace::adapters::sqlite::task::compare_and_set_status(
+            crate::modules::workspace::api::sqlite::task::compare_and_set_status(
                 &ctx.pool,
                 "settled-task",
                 TaskStatus::Pending,
@@ -125,7 +123,9 @@ async fn collection_regression_allows_deletion_after_recovery_task_settles() {
             .unwrap()
         );
 
-        delete_collection(&ctx.pool, &saved.id).await.unwrap();
+        delete_collection(&ctx.pool, "game-1", &saved.id)
+            .await
+            .unwrap();
 
         assert!(collection::get_by_id(&ctx.pool, &saved.id)
             .await
@@ -158,7 +158,7 @@ async fn deleting_active_collection_clears_baseline_without_creating_a_draft() {
         .await
         .expect("set active baseline");
 
-    delete_collection(&ctx.pool, &active.id)
+    delete_collection(&ctx.pool, "game-1", &active.id)
         .await
         .expect("delete active collection");
 
@@ -210,7 +210,7 @@ async fn deleting_inactive_collection_preserves_active_baseline_and_draft() {
         .expect("set draft");
     tx.commit().await.expect("commit runtime transaction");
 
-    delete_collection(&ctx.pool, &inactive.id)
+    delete_collection(&ctx.pool, "game-1", &inactive.id)
         .await
         .expect("delete inactive collection");
 
@@ -236,8 +236,27 @@ async fn deleting_draft_directly_is_rejected() {
         .await
         .expect("create draft");
 
-    let error = delete_collection(&ctx.pool, &draft.id)
+    let error = delete_collection(&ctx.pool, "game-1", &draft.id)
         .await
         .expect_err("draft deletion must use clear last changes");
     assert!(matches!(error, CollectionError::Validation(_)));
+}
+
+#[tokio::test]
+async fn deleting_collection_with_wrong_game_id_is_rejected() {
+    let ctx = init_test_db().await;
+    seed_game(&ctx.pool, "game-1", Some("E:/Mods")).await;
+    seed_game(&ctx.pool, "game-2", Some("F:/Mods")).await;
+    let saved = collection::create(&ctx.pool, "col-1", "game-1", "Baseline", true, false)
+        .await
+        .expect("create collection");
+
+    let error = delete_collection(&ctx.pool, "game-2", &saved.id)
+        .await
+        .expect_err("cross-game delete must be rejected");
+    assert!(matches!(error, CollectionError::Validation(_)));
+    assert!(collection::get_by_id(&ctx.pool, &saved.id)
+        .await
+        .expect("query collection")
+        .is_some());
 }

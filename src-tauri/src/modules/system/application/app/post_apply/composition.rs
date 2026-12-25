@@ -163,18 +163,42 @@ pub(super) async fn prepare_full_mod_composition(
 
     let (mods_root_key, capability_slots) = composition_cache_identity(mods_root, capabilities);
     let mut mods = BTreeMap::new();
-    for (index, entry) in enabled_mods.into_iter().enumerate() {
-        if !composition_checkpoint(is_current, game_id, "full_harvest", index)? {
+    let mut chunk_offset = 0usize;
+    let mut enabled_iter = enabled_mods;
+    while !enabled_iter.is_empty() {
+        if !composition_checkpoint(is_current, game_id, "full_harvest", chunk_offset)? {
             return Ok(None);
         }
-        let harvest = harvest_runtime_mod(mods_root, &entry.folder_path, capabilities).await?;
-        mods.insert(
-            entry.id,
-            CachedModContribution {
-                folder_path: entry.folder_path,
-                harvest,
-            },
-        );
+        let split_at = enabled_iter.len().min(RUNTIME_SUPERSESSION_CHECK_INTERVAL);
+        let tail = enabled_iter.split_off(split_at);
+        let chunk = std::mem::replace(&mut enabled_iter, tail);
+        let mods_root_owned = mods_root.to_path_buf();
+        let caps_owned = capabilities.clone();
+        let harvested_chunk = tokio::task::spawn_blocking(move || {
+            use rayon::prelude::*;
+            chunk
+                .into_par_iter()
+                .map(|entry| {
+                    let abs_path = entry.folder_path.resolve(&mods_root_owned);
+                    let harvest = harvester::harvest_mod(&abs_path, &caps_owned)?;
+                    Ok::<_, AppError>((
+                        entry.id,
+                        CachedModContribution {
+                            folder_path: entry.folder_path,
+                            harvest,
+                        },
+                    ))
+                })
+                .collect::<Result<Vec<_>, AppError>>()
+        })
+        .await
+        .map_err(|error| {
+            AppError::Io(format!("KeyViewer batch harvest worker failed: {error}"))
+        })??;
+        chunk_offset += harvested_chunk.len();
+        for (id, contribution) in harvested_chunk {
+            mods.insert(id, contribution);
+        }
     }
     let harvested_mods = mods.len();
     if !composition_checkpoint(is_current, game_id, "full_complete", harvested_mods)? {
@@ -190,7 +214,6 @@ pub(super) async fn prepare_full_mod_composition(
         harvested_mods,
     }))
 }
-
 
 pub(super) async fn prepare_mod_composition(
     pool: &SqlitePool,

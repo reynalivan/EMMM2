@@ -5,8 +5,7 @@ use tempfile::TempDir;
 async fn regression_bulk_info_writes_validated_relative_paths_under_mods_root() {
     let (pool, _temp, mod_path) = seeded_mod().await;
     let config =
-        crate::modules::settings::application::config::ConfigService::new_for_test_async(pool)
-            .await;
+        crate::modules::settings::api::config::ConfigService::new_for_test_async(pool).await;
     let paths =
         crate::platform::fs::guard::validate_paths(&config, "g1", &["Alice/Blue".to_string()])
             .unwrap();
@@ -33,10 +32,9 @@ async fn regression_bulk_info_writes_validated_relative_paths_under_mods_root() 
 #[tokio::test]
 async fn favorite_and_pin_round_trip_relative_paths_in_files_and_database() {
     let (pool, _temp, mod_path) = seeded_mod().await;
-    let config = crate::modules::settings::application::config::ConfigService::new_for_test_async(
-        pool.clone(),
-    )
-    .await;
+    let config =
+        crate::modules::settings::api::config::ConfigService::new_for_test_async(pool.clone())
+            .await;
     let paths =
         crate::platform::fs::guard::validate_paths(&config, "g1", &["Alice/Blue".to_string()])
             .unwrap();
@@ -103,7 +101,7 @@ async fn seeded_mod() -> (sqlx::SqlitePool, TempDir, String) {
         &crate::test_utils::TestGameFixture {
             id: "g1",
             name: "Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: temp.path().to_string_lossy().as_ref(),
             mods_path: Some(mods_root.to_string_lossy().as_ref()),
         },
@@ -130,7 +128,7 @@ async fn seeded_mod() -> (sqlx::SqlitePool, TempDir, String) {
             object_id: Some("o1"),
             actual_name: "Blue",
             folder_path: "Alice/Blue",
-            status: crate::modules::games::domain::models::ItemStatus::Enabled,
+            status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
             is_safe: true,
             object_type: Some("Character"),
             mods_path: Some(mods_root.to_string_lossy().as_ref()),
@@ -144,10 +142,9 @@ async fn seeded_mod() -> (sqlx::SqlitePool, TempDir, String) {
 #[tokio::test]
 async fn bulk_pin_mirrors_the_flag_to_database_and_info_json() {
     let (pool, _temp, mod_path) = seeded_mod().await;
-    let config = crate::modules::settings::application::config::ConfigService::new_for_test_async(
-        pool.clone(),
-    )
-    .await;
+    let config =
+        crate::modules::settings::api::config::ConfigService::new_for_test_async(pool.clone())
+            .await;
     let paths =
         crate::platform::fs::guard::validate_paths(&config, "g1", std::slice::from_ref(&mod_path))
             .unwrap();
@@ -185,10 +182,9 @@ async fn favorite_file_is_rolled_back_when_database_update_fails() {
     .await
     .unwrap();
 
-    let config = crate::modules::settings::application::config::ConfigService::new_for_test_async(
-        pool.clone(),
-    )
-    .await;
+    let config =
+        crate::modules::settings::api::config::ConfigService::new_for_test_async(pool.clone())
+            .await;
     let paths =
         crate::platform::fs::guard::validate_paths(&config, "g1", std::slice::from_ref(&mod_path))
             .unwrap();
@@ -217,7 +213,7 @@ async fn bulk_safety_expands_nested_parent_and_supports_unsafe_to_safe_reversal(
         &crate::test_utils::TestGameFixture {
             id: "g-safety",
             name: "Game",
-            game_type: crate::modules::games::domain::models::GameType::Gimi,
+            game_type: crate::modules::games::api::domain::models::GameType::Gimi,
             path: temp.path().to_string_lossy().as_ref(),
             mods_path: Some(mods_root.to_string_lossy().as_ref()),
         },
@@ -236,7 +232,7 @@ async fn bulk_safety_expands_nested_parent_and_supports_unsafe_to_safe_reversal(
                 object_id: None,
                 actual_name: name,
                 folder_path: path,
-                status: crate::modules::games::domain::models::ItemStatus::Enabled,
+                status: crate::modules::games::api::domain::models::ItemStatus::Enabled,
                 is_safe: false,
                 object_type: Some("Other"),
                 mods_path: Some(mods_root.to_string_lossy().as_ref()),
@@ -245,7 +241,7 @@ async fn bulk_safety_expands_nested_parent_and_supports_unsafe_to_safe_reversal(
         .await
         .unwrap();
     }
-    let config = crate::modules::settings::application::config::ConfigService::new_for_test_async(
+    let config = crate::modules::settings::api::config::ConfigService::new_for_test_async(
         context.pool.clone(),
     )
     .await;

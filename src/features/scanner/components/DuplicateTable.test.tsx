@@ -382,4 +382,86 @@ describe('DuplicateTable', () => {
       expect(screen.getByText('Keep C: Mod E')).toBeInTheDocument();
     });
   });
+
+  describe('Storage optimizer enhancements', () => {
+    it('aligns High/Medium labels with 100% exact threshold and exposes Hardlink only for 100% groups', () => {
+      const onSelectionChange = vi.fn();
+      render(
+        <DuplicateTable
+          groups={mockGroups}
+          selections={new Map()}
+          onSelectionChange={onSelectionChange}
+        />,
+      );
+
+      expect(screen.getByText('High')).toBeInTheDocument();
+      expect(screen.getByText('Medium')).toBeInTheDocument();
+      expect(screen.getByText('Hardlink -> Keep A: Mod A - Original')).toBeInTheDocument();
+      expect(screen.queryByText('Hardlink -> Keep A: Mod C')).toBeNull();
+
+      const selects = screen.getAllByRole('combobox', { name: /Action/i });
+      fireEvent.change(selects[0]!, { target: { value: 'hardlink:/path/mod-a' } });
+      expect(onSelectionChange).toHaveBeenCalledWith('group-1', {
+        type: 'Hardlink',
+        targetPath: '/path/mod-a',
+      });
+    });
+
+    it('lets users clear a group selection, view Enabled/Disabled & collection badges, and inspect files', () => {
+      const onSelectionChange = vi.fn();
+      const onInspectGroup = vi.fn();
+      const contexts = new Map([
+        ['path/mod-a', { folderKey: 'path/mod-a', modId: null, collectionNames: ['Abyss Team'] }],
+      ]);
+      const disabledGroup: DupScanGroup = {
+        ...mockGroups[0]!,
+        groupId: 'group-ctx',
+        members: [
+          mockGroups[0]!.members[0]!,
+          {
+            ...mockGroups[0]!.members[1]!,
+            folderPath: '/path/DISABLED Mod B',
+            displayName: 'Mod B',
+          },
+        ],
+      };
+
+      render(
+        <DuplicateTable
+          groups={[disabledGroup]}
+          selections={new Map([['group-ctx', { type: 'Keep', targetPath: '/path/mod-a' }]])}
+          onSelectionChange={onSelectionChange}
+          memberContexts={contexts}
+          onInspectGroup={onInspectGroup}
+        />,
+      );
+
+      expect(screen.getByText('Enabled')).toBeInTheDocument();
+      expect(screen.getByText('Disabled')).toBeInTheDocument();
+      expect(screen.getByText('Abyss Team')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /Compare Files/i }));
+      expect(onInspectGroup).toHaveBeenCalledWith('group-ctx');
+
+      fireEvent.click(screen.getByRole('button', { name: /Clear Selection/i }));
+      expect(onSelectionChange).toHaveBeenCalledWith('group-ctx', null);
+    });
+
+    it('renders file counts and opens zoom lightbox preview from thumbnail', () => {
+      const onSelectionChange = vi.fn();
+      render(
+        <DuplicateTable
+          groups={[mockGroups[0]!]}
+          selections={new Map()}
+          onSelectionChange={onSelectionChange}
+        />,
+      );
+
+      expect(screen.getAllByText('10 files').length).toBeGreaterThan(0);
+
+      fireEvent.click(screen.getByRole('button', { name: /Zoom preview: Mod A - Original/i }));
+      expect(screen.getByRole('dialog', { name: 'Mod A - Original' })).toBeInTheDocument();
+      expect(onSelectionChange).not.toHaveBeenCalled();
+    });
+  });
 });

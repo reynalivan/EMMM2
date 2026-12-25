@@ -1,0 +1,350 @@
+{
+  "page": {
+    "title": "컬렉션",
+    "desc": "저장된 모드 로드아웃을 관리합니다.",
+    "no_active_game": {
+      "title": "활성 게임 없음",
+      "desc": "먼저 게임을 선택한 다음 컬렉션을 여세요."
+    },
+    "actions": {
+      "undo": "적용 실행 취소",
+      "undo_title": "마지막으로 적용한 컬렉션을 되돌립니다",
+      "save_current": "현재 상태 저장"
+    }
+  },
+  "tab": {
+    "safe": "SAFE",
+    "unsafe": "UNSAFE"
+  },
+  "list": {
+    "empty": "{{mode}} 컬렉션이 없습니다",
+    "empty_desc": "오른쪽 상단의 \"현재 상태 저장\"을 클릭해 첫 번째 {{mode}} 컬렉션을 만드세요.",
+    "table": {
+      "name": "이름",
+      "mods": "모드",
+      "actions": "작업"
+    },
+    "item": {
+      "active": "활성",
+      "undo": "실행 취소",
+      "rename": "이름 변경",
+      "apply": "적용",
+      "delete": "컬렉션 삭제",
+      "mod_count": "모드 {{count}}개",
+      "current_runtime": "현재 변경 사항",
+      "unsaved": "저장되지 않은 변경 사항",
+      "modified": "수정됨",
+      "modified_from": "{{name}}에서 변경됨",
+      "matches_runtime": "현재 런타임과 일치",
+      "save_changes": "변경 사항 저장",
+      "shortcut_hint": "프리셋 단축키: {{key}}",
+      "set_shortcut": "단축키 설정",
+      "reset_modified": "초기화",
+      "reset_modified_hint": "활성 모드를 이 저장된 컬렉션 상태로 되돌립니다"
+    },
+    "load_failed": "컬렉션을 불러오지 못했습니다",
+    "active_filtered": "활성 로드아웃이 현재 안전 필터 밖에 있습니다.",
+    "show_active": "활성 항목 표시",
+    "modal": {
+      "delete_title": "컬렉션 삭제",
+      "delete_confirm": "\"{{name}}\"을(를) 삭제할까요? 이 작업은 되돌릴 수 없습니다."
+    },
+    "empty_all": "컬렉션이 없습니다",
+    "empty_all_desc": "오른쪽 상단의 \"현재 상태 저장\"을 클릭해 첫 번째 컬렉션을 만드세요."
+  },
+  "last_changes": {
+    "title": "마지막 변경 사항",
+    "description": "컬렉션을 전환하기 전에 수정되었거나 저장되지 않은 모드 상태가 보존되었습니다.",
+    "save_as": "컬렉션으로 저장",
+    "restore": "복원",
+    "clear": "지우기",
+    "restored": "마지막 변경 사항을 복원했습니다",
+    "cleared": "마지막 변경 사항을 지웠습니다",
+    "remove_missing_confirm": "이 컬렉션에서 누락된 모드 {{count}}개를 제거할까요?"
+  },
+  "compare": {
+    "title": "컬렉션과 비교",
+    "short": "비교",
+    "no_peers": "차이점을 비교하려면 다른 컬렉션을 만드세요.",
+    "select_label": "대상 컬렉션",
+    "run": "비교",
+    "identical": "두 컬렉션에 동일한 모드가 포함되어 있습니다.",
+    "added": "대상에만 +{{count}}개",
+    "removed": "현재에만 -{{count}}개"
+  },
+  "preview": {
+    "locked_update_hint": "변경 사항을 저장하기 전에 이 컬렉션의 잠금을 해제하세요.",
+    "title": "컬렉션 미리보기",
+    "no_selection": "내용을 보려면 컬렉션을 선택하세요.",
+    "empty": "이 컬렉션은 비어 있습니다.",
+    "stats": {
+      "mods": "모드",
+      "objects": "캐릭터",
+      "variants": "변형"
+    },
+    "sync_ini_preferences": "배리언트 선택 기억",
+    "lock_collection": "잠금",
+    "export_modpack": "모드팩 내보내기",
+    "export_short": "내보내기",
+    "unlock_collection": "잠금 해제",
+    "locked_badge": "잠김",
+    "locked_hint": "읽기 전용 컬렉션: 편집, 교체, 삭제하려면 먼저 잠금을 해제하세요",
+    "replace_missing": "교체",
+    "replace_missing_title": "누락된 모드 교체",
+    "replace_missing_desc": "이 컬렉션의 \"{{name}}\"을(를) 대체할 설치된 모드를 선택하세요.",
+    "replace_missing_select": "대체 모드",
+    "replace_missing_submit": "구성원 교체",
+    "replace_missing_empty": "교체할 수 있는 설치된 모드가 없습니다.",
+    "toast_locked": "컬렉션이 잠겼습니다 (읽기 전용)",
+    "toast_unlocked": "컬렉션 잠금이 해제되었습니다",
+    "toast_replaced_member": "컬렉션에서 누락된 모드를 교체했습니다",
+    "sync_ini_preferences_hint": "이 컬렉션과 함께 모드별 d3dx_user.ini 변형 선택 항목을 저장하고 복원합니다",
+    "ini_keys_menu": "배리언트 및 키",
+    "swaplock_policy_label": "적용 시 자동 SwapLock",
+    "swaplock_modes": {
+      "inherit": "현재 상태 유지",
+      "lock_gameplay": "게임플레이 키 잠금",
+      "lock_all": "모든 모드 키 잠금",
+      "unlocked": "컬렉션 키 잠금 해제"
+    },
+    "save_active_looks": "활성 상태 저장 (컬렉션)",
+    "swaplock_guard": "SwapLock 보호 (컬렉션)"
+  },
+  "export_modal": {
+    "title": "모드팩 내보내기 ({{count}})",
+    "pack_name": "팩 이름",
+    "format": "형식",
+    "format_zip": "ZIP 압축 파일",
+    "format_folder": "정리된 폴더",
+    "destination": "대상 폴더",
+    "destination_placeholder": "Mods 외부의 내보내기 폴더를 선택하세요…",
+    "browse": "찾아보기…",
+    "organize_by_object": "오브젝트별 정리",
+    "strip_internal": "내부 파일 제거",
+    "force_enabled_names": "활성화된 이름으로 내보내기",
+    "include_unsafe": "비안전 모드 포함",
+    "ready_summary": "준비됨: 모드 {{count}}개 · {{size}}",
+    "skipped_summary": "건너뜀: 누락 {{missing}}개 · 비안전 {{unsafe}}개",
+    "exported_summary": "모드 {{count}}개 내보냄 ({{size}})",
+    "open_output": "출력 폴더 열기",
+    "copy_share_code": "공유 코드 복사",
+    "share_code_copied": "공유 코드가 복사되었습니다",
+    "share_code_failed": "공유 코드 복사 실패",
+    "preview": "미리보기",
+    "cancel_export": "내보내기 취소",
+    "exporting": "내보내는 중…",
+    "export": "내보내기",
+    "exported_toast": "모드 {{count}}개를 내보냈습니다"
+  },
+  "share_import": {
+    "import_btn": "코드 가져오기",
+    "title": "모드 목록 가져오기",
+    "desc": "컬렉션의 공유 코드를 붙여넣어 모드를 미리 보고 여세요.",
+    "placeholder": "여기에 공유 코드 붙여넣기...",
+    "paste": "붙여넣기",
+    "reset": "지우기",
+    "decoded_summary": "{{game}}용 모드 {{count}}개",
+    "load_remaining": "정보 불러오기 ({{count}})",
+    "loading_info": "모드 정보 불러오는 중...",
+    "installed": "설치됨",
+    "unavailable": "사용 불가",
+    "open_in_discover": "보기",
+    "install_missing": "누락 항목 설치 ({{count}})",
+    "decoding": "불러오는 중…",
+    "decode": "미리 보기",
+    "game_mismatch": "이 공유 코드는 \"{{codeGame}}\"용으로, 활성 게임({{activeGame}})과 다릅니다."
+  },
+  "apply": {
+    "swaplock_policy_notice": "적용 시 SwapLock 자동 정책: {{mode}}",
+    "title_loading": "컬렉션 적용: ...",
+    "title": "컬렉션 적용: {{name}}",
+    "desc": "활성 로드아웃을 전환하려고 합니다. 진행하기 전에 대상 상태를 검토하세요.",
+    "failed": {
+      "title": "미리보기 실패",
+      "close": "닫기"
+    },
+    "missing": {
+      "title": "누락된 모드 감지됨",
+      "desc": "다음 모드는 이 컬렉션에서 참조되지만 디스크에서 찾을 수 없습니다. 삭제되었거나 이동되었을 수 있습니다.",
+      "anyway_q": "그래도 컬렉션을 적용할까요?",
+      "back": "미리보기로 돌아가기",
+      "confirm": "무시하고 적용 (누락 건너뛰기)",
+      "applying": "적용 중...",
+      "cold_found_title": "콜드 스토리지에서 누락된 모드 {{count}}개를 찾았습니다",
+      "cold_found_desc": "이 모드들은 디스크 공간을 절약하기 위해 보관되어 있습니다. 자동으로 복원하고 컬렉션 적용을 계속할까요?",
+      "cold_restore_apply": "보관된 모드 {{count}}개 복원 및 적용"
+    },
+    "panels": {
+      "before": "현재 활성 상태 (이전)",
+      "after": "대상 컬렉션 (이후)",
+      "mod_count": "모드 {{count}}개",
+      "empty_before": "현재 활성화된 모드가 없습니다.",
+      "empty_after": "컬렉션이 비어 있습니다."
+    },
+    "diff": {
+      "view_label": "컬렉션 비교 보기",
+      "full_collection": "전체 컬렉션",
+      "changes_only": "변경 사항만",
+      "safe_mode_on": "안전 모드 켜짐",
+      "disable_count": "비활성화 예정",
+      "enable_count": "활성화 예정",
+      "unchanged_count": "활성 유지",
+      "safe_mode_exclusions": "비안전 또는 미분류 모드 {{count}}개는 안전 모드에서 비활성화 상태로 유지됩니다.",
+      "will_enable": "활성화 예정",
+      "will_disable": "비활성화 예정",
+      "excluded_safe_mode": "안전 모드에서 제외됨",
+      "empty_disable": "비활성화될 모드가 없습니다.",
+      "empty_enable": "활성화될 모드가 없습니다.",
+      "missing": "디스크에 없음",
+      "object_changes": "오브젝트: {{enabled}}개 켜짐, {{disabled}}개 꺼짐."
+    },
+    "actions": {
+      "cancel": "취소",
+      "confirm": "적용 확인",
+      "loading": "미리보기 불러오는 중..."
+    },
+    "summary": {
+      "mods": "활성 루트",
+      "objects_on": "켜진 오브젝트",
+      "enabled": "활성화됨",
+      "disabled": "비활성화됨"
+    },
+    "success": {
+      "title": "컬렉션 적용됨",
+      "desc": "컬렉션 런타임이 새로고침되었습니다.",
+      "runtime": "런타임 스냅샷"
+    },
+    "partial": {
+      "title": "사용 가능한 파일 적용됨",
+      "desc": "일부 저장된 파일이 누락되었습니다. 원본 컬렉션을 업데이트하기 전까지 현재 상태는 저장되지 않은 상태로 남습니다.",
+      "keep_unsaved": "미저장 유지",
+      "update_original": "원본 컬렉션 업데이트"
+    }
+  },
+  "save": {
+    "save_active_looks_opt": "현재 인게임 상태를 모드 INI 기본값으로 영구 저장",
+    "title": "새 컬렉션으로 저장",
+    "desc": "현재 모드 로드아웃에서 새 컬렉션을 만듭니다.",
+    "label": "컬렉션 이름",
+    "placeholder": "예: 나선 비경 1",
+    "actions": {
+      "cancel": "취소",
+      "save": "컬렉션 저장",
+      "saving": "저장 중..."
+    },
+    "default_name": "프리셋 {{date}}",
+    "snapshot_title": "스냅샷을 새 컬렉션으로 저장",
+    "snapshot_desc": "선택한 저장된 스냅샷에서 새 이름의 컬렉션을 만듭니다.",
+    "save_active_looks_failed": "컬렉션은 저장되었지만 현재 외형을 저장하지 못했습니다: {{error}}"
+  },
+  "shortcut": {
+    "title": "컬렉션 단축키",
+    "desc_prefix": "게임 중",
+    "desc_suffix": "을(를) 적용할 전역 단축키를 지정하세요."
+  },
+  "recovery": {
+    "title": "중단된 작업 감지됨",
+    "desc": "EMMM이 이전의 중요한 컬렉션 작업이 완료되기 전에 중단된 것을 감지했습니다.",
+    "close_backdrop": "배경 닫기",
+    "close_lower": "닫기",
+    "pending": "대기 중인 작업 ({{count}})",
+    "important": "중요",
+    "warning": "이 작업들을 지우면 앱을 다시 사용할 수 있습니다. 게임 파일이 올바른 상태인지 확인하려면 중단된 컬렉션 적용을 수동으로 다시 시도하세요.",
+    "labels": {
+      "id": "ID:",
+      "type": "유형:",
+      "target": "대상:"
+    },
+    "actions": {
+      "ignore": "작업 무시",
+      "ignoring": "무시하는 중...",
+      "rollback": "롤백",
+      "rolling_back": "롤백 중...",
+      "resume": "작업 재개",
+      "resuming": "재개 중..."
+    },
+    "toast": {
+      "ignored": "중단된 작업을 무시하고 실패로 표시했습니다.",
+      "ignore_failed": "작업 무시 실패: {{error}}",
+      "rolled_back": "중단된 작업을 마지막 안정 상태로 롤백했습니다.",
+      "rollback_failed": "롤백 실패: {{error}}",
+      "resumed": "중단된 작업을 성공적으로 재개하고 완료했습니다.",
+      "resume_failed": "재개 실패: {{error}}"
+    }
+  },
+  "randomizer": {
+    "title": "스마트 랜덤 추천",
+    "desc": "포함할 오브젝트 카테고리를 선택한 뒤 추천을 굴리세요.",
+    "no_eligible": "선택한 범위에 적합한 모드가 없습니다. 필터를 확인하거나 비활성화된 모드가 있는지 확인하세요.",
+    "apply_no_change": "{{name}}을(를) 활성화할 수 없습니다.",
+    "consulting": "랜덤의 신에게 물어보는 중...",
+    "reroll": "모두 다시 굴리기",
+    "roll": "운 시험하기",
+    "apply": "적용 ({{count}})",
+    "applying": "적용 중...",
+    "select_all": "모두 선택",
+    "deselect_all": "모두 선택 해제",
+    "selection_status": "{{total}}개 중 {{selected}}개 선택됨",
+    "empty_desc": "'운 시험하기'를 클릭해 추천을 생성하세요.",
+    "scope_title": "추첨 범위",
+    "scope_character": "캐릭터",
+    "scope_weapon": "무기",
+    "scope_ui": "UI",
+    "scope_other": "기타",
+    "scope_unclassified": "미분류",
+    "scope_required": "굴리기 전에 최소 하나의 범위를 선택하세요.",
+    "backup_enabled": "현재 활성화된 모드를 새 컬렉션으로 백업",
+    "backup_unavailable": "백업할 활성 모드가 없습니다.",
+    "backup_name_placeholder": "백업 컬렉션 이름",
+    "backup_created": "백업 컬렉션 생성됨: {{name}}",
+    "backup_reused": "기존 백업 컬렉션 사용: {{name}}",
+    "mode_exclusive": "교체",
+    "mode_additive": "추가",
+    "current_mods": "현재: {{names}}",
+    "keep_current": "현재 유지",
+    "keeping_current": "현재 유지 중",
+    "keep_current_object_hint": "스킨 슬롯을 유지하면 다시 뽑을 때 해당 오브젝트 전체가 제외됩니다.",
+    "review_changes": "변경 사항 검토 ({{count}})",
+    "reviewing": "검토 중...",
+    "review_title": "적용할 변경 사항",
+    "review_totals": "활성화 {{enable}}개, 비활성화 {{disable}}개, 유지 {{keep}}개.",
+    "review_replace": "{{name}}(으)로 교체 (비활성화 {{count}}개)",
+    "review_add": "{{name}} 추가",
+    "include_vanilla": "바닐라 (모드 없음) 확률 포함",
+    "vanilla_name": "바닐라 (활성 모드 비활성화)",
+    "review_vanilla": "바닐라로 초기화 (비활성화 {{count}}개)",
+    "warning_unsafe": "비안전 모드: {{names}}",
+    "warning_conflicts": "검토가 필요한 런타임 충돌 {{count}}개가 있습니다.",
+    "warning_acknowledge": "이 경고를 이해했습니다.",
+    "confirm_apply": "확인 및 적용 ({{count}})"
+  },
+  "toast": {
+    "created": "컬렉션 생성됨: {{name}}",
+    "updated": "컬렉션 업데이트됨: {{name}}",
+    "deleted": "컬렉션이 삭제되었습니다",
+    "applied": "컬렉션 적용됨 (변경 {{count}}개)",
+    "applied_with_state": "컬렉션 적용됨 (변경 {{count}}개) -> {{name}}",
+    "reload_hint": "적용됨. 게임에서 {{key}} 키를 눌러 다시 불러오세요"
+  },
+  "mod_row": {
+    "unknown": "알 수 없는 모드",
+    "nested": "중첩된 모드"
+  },
+  "tree": {
+    "disabled": "비활성화됨",
+    "disabled_by_container": "컨테이너에 의해 비활성화됨",
+    "inactive_section": "비활성 컨테이너",
+    "inactive_section_desc": "이 비활성 컨테이너 아래의 활성화된 하위 항목은 현재 로드아웃에 영향을 주지 않습니다.",
+    "uncategorized": "미분류",
+    "object_off": "오브젝트 꺼짐",
+    "types": {
+      "variant_container": "변형 컨테이너",
+      "mod_pack_root": "모드 팩 루트",
+      "flat_mod_root": "플랫 모드 루트",
+      "container_folder": "컨테이너 폴더"
+    }
+  },
+  "actions": {
+    "save_current": "저장"
+  }
+}

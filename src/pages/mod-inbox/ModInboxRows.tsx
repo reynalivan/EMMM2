@@ -40,6 +40,9 @@ export function ReadyEntryRow({
           {entry.archiveFormat && (
             <span className="badge badge-ghost badge-sm uppercase">{entry.archiveFormat}</span>
           )}
+          {entry.pendingBatchId && (
+            <span className="badge badge-warning badge-sm badge-soft">{t('ready.in_review')}</span>
+          )}
         </div>
         <p
           className="mt-1 truncate text-xs text-base-content/45"
@@ -100,7 +103,7 @@ export function ProcessedSourceRow({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-semibold">{source.name}</h3>
+            <h3 className="truncate font-semibold">{source.name}</h3>
             <span className={`badge badge-sm ${sourceRetained ? 'badge-success' : 'badge-ghost'}`}>
               {sourceStatus}
             </span>
@@ -135,7 +138,9 @@ export function ProcessedSourceRow({
                   </p>
                   <p className="truncate text-xs text-base-content/50">{destination.plannedName}</p>
                 </div>
-                <span className="badge badge-outline badge-sm">{destination.status}</span>
+                <span className="badge badge-outline badge-sm capitalize">
+                  {destination.status.replace(/_/g, ' ')}
+                </span>
                 <button
                   type="button"
                   className="btn btn-ghost btn-xs gap-1"

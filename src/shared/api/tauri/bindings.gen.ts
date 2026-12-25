@@ -18,6 +18,25 @@ async exitApp() : Promise<Result<null, AppError>> {
 }
 },
 /**
+ * Reports whether the current process is running with elevated Windows
+ * Administrator privileges (which causes UIPI to block Explorer drag-and-drop).
+ */
+async getElevationStatus() : Promise<boolean> {
+    return await TAURI_INVOKE("get_elevation_status");
+},
+/**
+ * Relaunches EMMM without Administrator elevation via `explorer.exe` and exits
+ * the current elevated instance.
+ */
+async relaunchUnelevated() : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("relaunch_unelevated") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Check if the app has any games configured (determines which screen to show on startup).
  */
 async checkConfigStatus() : Promise<Result<ConfigStatus, AppError>> {
@@ -58,6 +77,89 @@ async discardPendingCrashReport() : Promise<Result<null, AppError>> {
 async recordNativeErrorMetric(operation: string, errorCode: string, expectedRevision: number | null) : Promise<Result<null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("record_native_error_metric", { operation, errorCode, expectedRevision }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async takePendingDeepLink() : Promise<DeepLinkIntentDto | null> {
+    return await TAURI_INVOKE("take_pending_deep_link");
+},
+async listDailySnapshotsCmd() : Promise<Result<DailySnapshotSummaryDto[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_daily_snapshots_cmd") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async captureDailySnapshotNowCmd() : Promise<Result<DailySnapshotSummaryDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("capture_daily_snapshot_now_cmd") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async restoreDailySnapshotCmd(filename: string) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_daily_snapshot_cmd", { filename }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async scheduleDailySnapshotRestoreCmd(filename: string) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("schedule_daily_snapshot_restore_cmd", { filename }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getPendingDailySnapshotRestoreCmd() : Promise<Result<string | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_pending_daily_snapshot_restore_cmd") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async cancelPendingDailySnapshotRestoreCmd() : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_pending_daily_snapshot_restore_cmd") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async exportProfileBackupCmd(destPath: string, selection: ProfileBundleSelectionDto) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("export_profile_backup_cmd", { destPath, selection }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewProfileBackupCmd(sourcePath: string) : Promise<Result<ProfileBackupPreviewDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_profile_backup_cmd", { sourcePath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async applyProfileBackupCmd(request: ApplyProfileBackupRequestDto) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("apply_profile_backup_cmd", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async exportDiagnosticBundleCmd(destPath: string) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("export_diagnostic_bundle_cmd", { destPath }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -219,6 +321,48 @@ async resetDatabase() : Promise<Result<null, AppError>> {
 async checkConfiguredPathExistsCmd(target: ConfiguredPathTarget) : Promise<boolean> {
     return await TAURI_INVOKE("check_configured_path_exists_cmd", { target });
 },
+async runCustomExternalTool(gameId: string, toolId: string, targetPath: string | null) : Promise<Result<CustomExternalToolLaunchResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("run_custom_external_tool", { gameId, toolId, targetPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Scan a game's `mods_root` for bundled `.exe` helper tools, linking each to its deepest mod folder.
+ */
+async discoverInModToolsCmd(gameId: string) : Promise<Result<DiscoveredInModToolDto[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_in_mod_tools_cmd", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Toggle whether a discovered in-mod `.exe` tool path is hidden in a game's blacklist.
+ */
+async setInModToolBlacklistedCmd(gameId: string, exePath: string, blacklisted: boolean) : Promise<Result<string[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_in_mod_tool_blacklisted_cmd", { gameId, exePath, blacklisted }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Determine whether a 1-click GameBanana link should install new, update an existing linked mod,
+ * or inform the user the exact file ID is already installed.
+ */
+async resolveOneClickLinkCmd(gameId: string, gbModId: number, fileId: number | null) : Promise<Result<OneClickRouteDecision, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("resolve_one_click_link_cmd", { gameId, gbModId, fileId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * Auto-detect games by scanning an XXMI root folder.
  * Validates each subfolder, saves valid games to ConfigService.
@@ -239,9 +383,44 @@ async discoverGameExecutables(request: DiscoverGameExecutablesRequest) : Promise
     else return { status: "error", error: e  as any };
 }
 },
+async cancelGameExecutableDiscovery() : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_game_executable_discovery") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async validateGameExecutable(request: ValidateGameExecutableRequest) : Promise<Result<GameExecutableCandidate, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("validate_game_executable", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async resolveLoaderRootCmd(path: string) : Promise<Result<LoaderRootResolution, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("resolve_loader_root_cmd", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getDefaultXxmiInstallDir() : Promise<XxmiDefaultInstallDirDto> {
+    return await TAURI_INVOKE("get_default_xxmi_install_dir");
+},
+async installPortableXxmiCmd(destination: string | null) : Promise<Result<XxmiInstallResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("install_portable_xxmi_cmd", { destination }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async cancelXxmiInstall() : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_xxmi_install") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -284,6 +463,17 @@ async saveOnboardingGames(games: GameConfig[]) : Promise<Result<null, AppError>>
 async getGames() : Promise<Result<GameConfig[], AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_games") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Return IDs of configured games whose resolved process executable is currently running.
+ */
+async getRunningGameIds() : Promise<Result<string[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_running_game_ids") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -509,19 +699,6 @@ async pinObject(id: string, pin: boolean) : Promise<Result<null, AppError>> {
 }
 },
 /**
- * Detect shader/buffer hash conflicts across INI files.
- *
- * # Covers: US-2.Z, TC-2.4-01
- */
-async detectConflictsCmd(iniPaths: string[]) : Promise<Result<ConflictInfo[], AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("detect_conflicts_cmd", { iniPaths }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
  * Detect conflicts by scanning the entire mods folder for INI files.
  *
  * More efficient for frontend usage as it avoids passing thousands of paths.
@@ -539,7 +716,9 @@ async detectConflictsInFolderCmd(modsPath: string) : Promise<Result<ConflictInfo
  * Lazily resolve thumbnail for a single mod folder.
  * Called per-card from the frontend after the folder list is rendered.
  * Delegates to ThumbnailCache::resolve() which caps concurrency (4 max),
- * checks folder-keyed L1, and falls back to FS traversal + image processing.
+ * checks folder-keyed L1, falls back to FS traversal + image processing,
+ * and finally resolves a non-destructive read-only catalog/INI-hash portrait
+ * if no local thumbnail exists on disk.
  */
 async getModThumbnail(gameId: string, folderPath: string) : Promise<Result<string | null, AppError>> {
     try {
@@ -549,9 +728,46 @@ async getModThumbnail(gameId: string, folderPath: string) : Promise<Result<strin
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Batch variant of [`get_mod_thumbnail`]: resolves up to `MAX_THUMBNAIL_BATCH` folders in
+ * one IPC round-trip. Results keep the input order; a folder that fails validation or
+ * resolution yields `None` so one bad path never fails the whole batch.
+ */
+async getModThumbnails(gameId: string, folderPaths: string[]) : Promise<Result<(string | null)[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_mod_thumbnails", { gameId, folderPaths }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async openInExplorer(gameId: string, path: string) : Promise<Result<null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("open_in_explorer", { gameId, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async revealExportOutput(path: string) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("reveal_export_output", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async detectExternalCodeEditors() : Promise<Result<DetectedCodeEditor[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("detect_external_code_editors") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async openInCodeEditor(gameId: string, path: string, editor: ExternalCodeEditor) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_in_code_editor", { gameId, path, editor }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -654,6 +870,17 @@ async renameModFolder(folderPath: string, newName: string, gameId: string, recov
 async bulkToggleMods(gameId: string, paths: string[], enable: boolean, operationId: string, intentRevision: number | null, expectedIdentities: ([string, string])[] | null, recoveryIds: string[] | null) : Promise<Result<BulkResult, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("bulk_toggle_mods", { gameId, paths, enable, operationId, intentRevision, expectedIdentities, recoveryIds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Disables all currently enabled non-system mods belonging to an object while leaving the object folder untouched.
+ */
+async disableObjectMods(gameId: string, objectId: string) : Promise<Result<BulkResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("disable_object_mods", { gameId, objectId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -767,6 +994,14 @@ async setModCategory(gameId: string, folderPath: string, category: string) : Pro
     else return { status: "error", error: e  as any };
 }
 },
+async setModTargetSkin(gameId: string, modId: string, targetSkin: string | null) : Promise<Result<string | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_mod_target_skin", { gameId, modId, targetSkin }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async setObjectModsCategory(gameId: string, objectId: string, category: string) : Promise<Result<number, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_object_mods_category", { gameId, objectId, category }) };
@@ -826,25 +1061,47 @@ async deleteMod(path: string, gameId: string, recoveryId: string | null) : Promi
     else return { status: "error", error: e  as any };
 }
 },
-async openRecycleBin() : Promise<Result<null, AppError>> {
+async scanEmptyModFolders(gameId: string) : Promise<Result<EmptyModFolderEntry[], AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("open_recycle_bin") };
+    return { status: "ok", data: await TAURI_INVOKE("scan_empty_mod_folders", { gameId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
-async listModIniFiles(gameId: string, folderPath: string) : Promise<Result<IniFileEntry[], AppError>> {
+/**
+ * Moves confirmed empty or sidecar-only folders into the OS Recycle Bin under transactional mutation guards.
+ */
+async cleanEmptyModFolders(gameId: string, paths: string[]) : Promise<Result<CleanEmptyFoldersResult, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("list_mod_ini_files", { gameId, folderPath }) };
+    return { status: "ok", data: await TAURI_INVOKE("clean_empty_mod_folders", { gameId, paths }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
-async readModIni(gameId: string, folderPath: string, fileName: string) : Promise<Result<IniDocument, AppError>> {
+async previewModpackExport(request: ModpackExportRequest) : Promise<Result<ModpackExportPreview, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("read_mod_ini", { gameId, folderPath, fileName }) };
+    return { status: "ok", data: await TAURI_INVOKE("preview_modpack_export", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async executeModpackExport(request: ModpackExportRequest) : Promise<Result<ModpackExportResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("execute_modpack_export", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async cancelModpackExport() : Promise<void> {
+    await TAURI_INVOKE("cancel_modpack_export");
+},
+async decodeModpackShareCode(code: string) : Promise<Result<ModpackSharePayload, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("decode_modpack_share_code", { code }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -861,6 +1118,46 @@ async readModIniDocuments(gameId: string, folderPath: string) : Promise<Result<I
 async writeModIni(gameId: string, folderPath: string, fileName: string, expectedSourceHash: string, lineUpdates: IniLineUpdate[]) : Promise<Result<CommittedMutationResult, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("write_mod_ini", { gameId, folderPath, fileName, expectedSourceHash, lineUpdates }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async listIniBackups(gameId: string, folderPath: string, fileName: string) : Promise<Result<IniBackupEntry[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_ini_backups", { gameId, folderPath, fileName }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async restoreIniBackup(gameId: string, folderPath: string, fileName: string, generation: number, expectedLiveHash: string | null) : Promise<Result<CommittedMutationResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_ini_backup", { gameId, folderPath, fileName, generation, expectedLiveHash }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async analyzeModComponentsCmd(gameId: string, folderPath: string) : Promise<Result<ModComponentsAnalysis, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("analyze_mod_components_cmd", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async rekeyCycleVarCmd(gameId: string, folderPath: string, varName: string, keyInput: string) : Promise<Result<RekeyCycleResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rekey_cycle_var_cmd", { gameId, folderPath, varName, keyInput }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async applyKeybindScopeCmd(gameId: string, folderPath: string, options: SlotGuardOptions) : Promise<Result<KeybindScopeModResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("apply_keybind_scope_cmd", { gameId, folderPath, options }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -890,6 +1187,114 @@ async saveModPreviewImage(gameId: string, folderPath: string, objectName: string
     else return { status: "error", error: e  as any };
 }
 },
+async importModPreviewFromUrl(gameId: string, folderPath: string, objectName: string, imageUrl: string) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("import_mod_preview_from_url", { gameId, folderPath, objectName, imageUrl }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async startScreenshotCapture(gameId: string, modPath: string, watchDir: string | null) : Promise<Result<ScreenshotCaptureStatusDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_screenshot_capture", { gameId, modPath, watchDir }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Import a verified staged screenshot directly into the mod folder on the Rust side
+ * and unconditionally delete the staged copy afterward.
+ */
+async importStagedScreenshot(gameId: string, modPath: string, objectName: string, stagedPath: string) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("import_staged_screenshot", { gameId, modPath, objectName, stagedPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async stopScreenshotCapture() : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_screenshot_capture") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getScreenshotCaptureStatus() : Promise<Result<ScreenshotCaptureStatusDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_screenshot_capture_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewOptimizePlan(config: PreviewOptimizeConfig) : Promise<Result<PreviewOptimizePlanDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_optimize_plan", { config }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewOptimizeRun(config: PreviewOptimizeConfig) : Promise<Result<PreviewOptimizeSummaryDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_optimize_run", { config }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewOptimizeCancel() : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_optimize_cancel") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverBackfillLinkedMods(request: DiscoverBackfillRequest) : Promise<Result<DiscoverBackfillSummaryDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_backfill_linked_mods", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverCancelBackfill() : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_cancel_backfill") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async createPreviewMetadataBackup(gameId: string) : Promise<Result<PreviewBackupSummaryDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_preview_metadata_backup", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async listPreviewMetadataBackups(gameId: string) : Promise<Result<PreviewBackupSummaryDto[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_preview_metadata_backups", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async restorePreviewMetadataBackup(gameId: string, filename: string) : Promise<Result<PreviewBackupRestoreReportDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_preview_metadata_backup", { gameId, filename }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async removeModPreviewImage(gameId: string, folderPath: string, imagePath: string) : Promise<Result<null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("remove_mod_preview_image", { gameId, folderPath, imagePath }) };
@@ -906,9 +1311,867 @@ async clearModPreviewImages(gameId: string, folderPath: string) : Promise<Result
     else return { status: "error", error: e  as any };
 }
 },
+async getModPreferences(gameId: string, folderPath: string) : Promise<Result<ModPreferencesDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_mod_preferences", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async updateModPreferences(gameId: string, folderPath: string, entries: ModPreferenceUpdateEntry[]) : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_mod_preferences", { gameId, folderPath, entries }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async resetModUserIniVarsCmd(gameId: string, folderPath: string) : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("reset_mod_user_ini_vars_cmd", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async purgeOrphanedUserIniVarsCmd(gameId: string) : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("purge_orphaned_user_ini_vars_cmd", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async enableModIniPersistCmd(gameId: string, folderPath: string) : Promise<Result<PersistUpgradeReportDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("enable_mod_ini_persist_cmd", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async saveModPreferencesToIniCmd(gameId: string, folderPath: string, entries: ModPreferenceUpdateEntry[]) : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_mod_preferences_to_ini_cmd", { gameId, folderPath, entries }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async restoreModIniOrigBackupsCmd(gameId: string, folderPath: string) : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_mod_ini_orig_backups_cmd", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async scanUnpersistedGameModsCmd(gameId: string) : Promise<Result<BulkPersistReportDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("scan_unpersisted_game_mods_cmd", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async enableAllModsPersistCmd(gameId: string) : Promise<Result<BulkPersistReportDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("enable_all_mods_persist_cmd", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async scanActiveModsSaveDiffCmd(gameId: string, collectionId: string | null) : Promise<Result<BulkSaveStateReportDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("scan_active_mods_save_diff_cmd", { gameId, collectionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async saveAllActiveModsPreferencesCmd(gameId: string, collectionId: string | null) : Promise<Result<BulkSaveStateReportDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_all_active_mods_preferences_cmd", { gameId, collectionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getSwaplockStatusCmd(gameId: string, folderPath: string | null, collectionId: string | null) : Promise<Result<SwapLockStatusDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_swaplock_status_cmd", { gameId, folderPath, collectionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async applySwaplockCmd(gameId: string, folderPath: string | null, collectionId: string | null, input: SwapLockApplyInput) : Promise<Result<SwapLockReportDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("apply_swaplock_cmd", { gameId, folderPath, collectionId, input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async unlockSwaplockCmd(gameId: string, folderPath: string | null, collectionId: string | null) : Promise<Result<SwapLockReportDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("unlock_swaplock_cmd", { gameId, folderPath, collectionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async captureModUserIniStashCmd(gameId: string, folderPath: string, purgeFromUserIni: boolean) : Promise<Result<ModPersistStashReportDto | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("capture_mod_user_ini_stash_cmd", { gameId, folderPath, purgeFromUserIni }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async restoreModUserIniStashCmd(gameId: string, folderPath: string) : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_mod_user_ini_stash_cmd", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async syncModLiveStateHelperCmd(gameId: string, folderPath: string, enabled: boolean) : Promise<Result<LiveMirrorVar[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sync_mod_live_state_helper_cmd", { gameId, folderPath, enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getPreviewVariantPath(gameId: string, folderPath: string, imagePath: string, kind: PreviewVariantKind) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_preview_variant_path", { gameId, folderPath, imagePath, kind }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async clearTranslationCacheCmd() : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_translation_cache_cmd") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Compute total regular-file byte size inside a validated mod folder (capped, no symlink follow).
+ */
+async getModFolderSizeBytes(gameId: string, folderPath: string) : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_mod_folder_size_bytes", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Persist a tri-state local NSFW override (`auto` / `sfw` / `nsfw`) in `<mod>/info.json`
+ * and mirror explicit `sfw`/`nsfw` choices into `is_safe`.
+ */
+async setModNsfwOverrideCmd(gameId: string, folderPath: string, overrideState: NsfwOverride) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_mod_nsfw_override_cmd", { gameId, folderPath, overrideState }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Read persisted personal note and tri-state NSFW override from `<mod>/info.json`.
+ */
+async getModQuickMetaCmd(gameId: string, folderPath: string) : Promise<Result<ModQuickMetaDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_mod_quick_meta_cmd", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async analyzeModHealth(gameId: string, folderPath: string) : Promise<Result<ModHealthReport, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("analyze_mod_health", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async auditGameModDiagnostics(gameId: string) : Promise<Result<GameModDiagnosticsReport, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("audit_game_mod_diagnostics", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async auditGameHeavyMods(gameId: string) : Promise<Result<GameHeavyModsReportDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("audit_game_heavy_mods", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async scanModResourceDedupe(gameId: string, folderPath: string) : Promise<Result<ResourceDedupeReport, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("scan_mod_resource_dedupe", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async pruneModNoopSwitches(gameId: string, folderPath: string) : Promise<Result<PruneNoopSwitchesResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("prune_mod_noop_switches", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getMcpStatus() : Promise<Result<McpStatusDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_mcp_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async updateMcpConfig(nextConfig: McpSettings) : Promise<Result<McpStatusDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_mcp_config", { nextConfig }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async runMcpSelfCheck() : Promise<Result<McpSelfCheckResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("run_mcp_self_check") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async clearMcpAuditLog() : Promise<Result<McpStatusDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_mcp_audit_log") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async classifyBundleFrameworks(gameId: string, bundlePaths: string[]) : Promise<Result<BundleFolderClassificationDto[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("classify_bundle_frameworks", { gameId, bundlePaths }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async detectPackPartsCmd(gameId: string, folderPath: string) : Promise<Result<PackPartSummary[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("detect_pack_parts_cmd", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewRenameModNamespace(gameId: string, relativeIniPath: string, newNamespace: string | null) : Promise<Result<NamespaceRenamePreviewDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_rename_mod_namespace", { gameId, relativeIniPath, newNamespace }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async applyRenameModNamespace(gameId: string, relativeIniPath: string, newNamespace: string | null) : Promise<Result<NamespaceRenameApplyResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("apply_rename_mod_namespace", { gameId, relativeIniPath, newNamespace }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewSafeIniRepair(gameId: string, relativeIniPath: string) : Promise<Result<IniRepairPreviewDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_safe_ini_repair", { gameId, relativeIniPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async applySafeIniRepair(gameId: string, relativeIniPath: string) : Promise<Result<IniRepairApplyResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("apply_safe_ini_repair", { gameId, relativeIniPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async restoreSafeIniRepair(gameId: string, relativeIniPath: string) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_safe_ini_repair", { gameId, relativeIniPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewMultiIniMerge(gameId: string, relativeModFolder: string, outputIniName: string | null) : Promise<Result<MultiIniMergePreviewDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_multi_ini_merge", { gameId, relativeModFolder, outputIniName }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async applyMultiIniMerge(gameId: string, relativeModFolder: string, outputIniName: string | null, disableSources: boolean) : Promise<Result<MultiIniMergeApplyResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("apply_multi_ini_merge", { gameId, relativeModFolder, outputIniName, disableSources }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getRuntimeLibraryStatus(gameId: string) : Promise<Result<RuntimeLibraryStatusDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_runtime_library_status", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setRuntimeIncludeEnabled(gameId: string, target: RuntimeToggleTarget, enabled: boolean) : Promise<Result<RuntimeToggleResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_runtime_include_enabled", { gameId, target, enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async checkManagedLibraryUpdates(gameId: string) : Promise<Result<ManagedLibraryUpdateDto[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("check_managed_library_updates", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async installManagedRuntimeLibrary(gameId: string, libraryId: string) : Promise<Result<ManagedLibraryInstallResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("install_managed_runtime_library", { gameId, libraryId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async resolveShadowingLibrary(gameId: string, relativeModIniPath: string) : Promise<Result<ShadowingResolutionDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("resolve_shadowing_library", { gameId, relativeModIniPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async moveBundledLibraryToBufferValues(gameId: string, relativeModIniPath: string) : Promise<Result<BundledLibraryMoveDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("move_bundled_library_to_buffer_values", { gameId, relativeModIniPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async listFrameDumps(gameId: string) : Promise<Result<FrameDumpSummaryDto[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_frame_dumps", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async inspectFrameDump(gameId: string, dumpName: string) : Promise<Result<FrameDumpReportDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("inspect_frame_dump", { gameId, dumpName }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteFrameDumps(gameId: string, dumpNames: string[], permanent: boolean) : Promise<Result<DeleteFrameDumpResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_frame_dumps", { gameId, dumpNames, permanent }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewModMerge(gameId: string, sourceFolders: string[], outputName: string, cycleKey: string) : Promise<Result<ModMergePreviewDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_mod_merge", { gameId, sourceFolders, outputName, cycleKey }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async executeModMerge(gameId: string, sourceFolders: string[], outputName: string, cycleKey: string, disableSources: boolean) : Promise<Result<ModMergeResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("execute_mod_merge", { gameId, sourceFolders, outputName, cycleKey, disableSources }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async rollbackModMerge(gameId: string, mergedFolder: string) : Promise<Result<ModMergeRollbackResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rollback_mod_merge", { gameId, mergedFolder }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewAutoVariant(gameId: string, rules: AutoVariantRuleDto[]) : Promise<Result<AutoVariantPreviewDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_auto_variant", { gameId, rules }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async applyAutoVariant(gameId: string, folderPath: string, rules: AutoVariantRuleDto[], allowMissingLibraries: boolean) : Promise<Result<AutoVariantPreviewDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("apply_auto_variant", { gameId, folderPath, rules, allowMissingLibraries }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async removeAutoVariant(gameId: string, folderPath: string) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_auto_variant", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewQuickIniPatch(gameId: string, folderPath: string, kind: QuickIniPatchKind, outlineValue: string | null) : Promise<Result<QuickPatchPreviewDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_quick_ini_patch", { gameId, folderPath, kind, outlineValue }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async applyQuickIniPatch(gameId: string, folderPath: string, kind: QuickIniPatchKind, outlineValue: string | null) : Promise<Result<QuickPatchApplyResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("apply_quick_ini_patch", { gameId, folderPath, kind, outlineValue }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async restoreQuickIniPatch(gameId: string, folderPath: string) : Promise<Result<string[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_quick_ini_patch", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewAnimationController(gameId: string, folderPath: string, startFrame: number, endFrame: number, fps: number) : Promise<Result<AnimationControllerPreviewDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_animation_controller", { gameId, folderPath, startFrame, endFrame, fps }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async applyAnimationController(gameId: string, folderPath: string, startFrame: number, endFrame: number, fps: number, disableMergedIni: boolean) : Promise<Result<AnimationControllerResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("apply_animation_controller", { gameId, folderPath, startFrame, endFrame, fps, disableMergedIni }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewMergedAssetRepair(gameId: string, mergedFolder: string) : Promise<Result<MergedAssetRepairReportDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_merged_asset_repair", { gameId, mergedFolder }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async executeMergedAssetRepair(gameId: string, mergedFolder: string) : Promise<Result<MergedAssetRepairReportDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("execute_merged_asset_repair", { gameId, mergedFolder }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getIniSyntaxHighlights(gameId: string, folderPath: string, fileName: string) : Promise<Result<[string, IniHighlightTokenDto[]], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_ini_syntax_highlights", { gameId, folderPath, fileName }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async bisectGetSession(gameId: string) : Promise<Result<BisectSession | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("bisect_get_session", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async bisectStart(request: StartBisectRequest) : Promise<Result<BisectSession, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("bisect_start", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async bisectSubmitVerdict(gameId: string, sessionId: string, expectedVersion: number, fixed: boolean) : Promise<Result<BisectSession, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("bisect_submit_verdict", { gameId, sessionId, expectedVersion, fixed }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async bisectUndoStep(gameId: string, sessionId: string, expectedVersion: number) : Promise<Result<BisectSession, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("bisect_undo_step", { gameId, sessionId, expectedVersion }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async bisectFinalize(gameId: string, sessionId: string, keepCulpritDisabled: boolean) : Promise<Result<BisectSession, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("bisect_finalize", { gameId, sessionId, keepCulpritDisabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async bisectAbort(gameId: string, sessionId: string) : Promise<Result<RecoveryReport, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("bisect_abort", { gameId, sessionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async textureToolsPreviewBatch(gameId: string, targetPath: string, maxDimension: number) : Promise<Result<TextureBatchPlan, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("texture_tools_preview_batch", { gameId, targetPath, maxDimension }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async textureToolsExecuteBatch(gameId: string, jobId: string, targetPath: string, entries: TexturePlanEntry[], options: TextureBatchOptions) : Promise<Result<TextureBatchResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("texture_tools_execute_batch", { gameId, jobId, targetPath, entries, options }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async textureToolsCancelBatch(jobId: string) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("texture_tools_cancel_batch", { jobId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async textureToolsRestoreBackups(gameId: string, targetPath: string) : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("texture_tools_restore_backups", { gameId, targetPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async textureToolsInspectBackups(gameId: string, targetPath: string) : Promise<Result<TextureBackupSummary, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("texture_tools_inspect_backups", { gameId, targetPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async textureToolsDeleteBackups(gameId: string, targetPath: string) : Promise<Result<TextureBackupSummary, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("texture_tools_delete_backups", { gameId, targetPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async glossySkinStatus(gameId: string, modPath: string) : Promise<Result<GlossyActiveState | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("glossy_skin_status", { gameId, modPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async glossySkinPreview(gameId: string, modPath: string) : Promise<Result<GlossyPreviewPlan, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("glossy_skin_preview", { gameId, modPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async glossySkinPreviewLightmaps(gameId: string, modPath: string, targetRelPaths: string[], params: GlossySkinParams) : Promise<Result<Partial<{ [key in string]: string }>, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("glossy_skin_preview_lightmaps", { gameId, modPath, targetRelPaths, params }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async glossySkinApply(gameId: string, modPath: string, targetRelPaths: string[], params: GlossySkinParams) : Promise<Result<GlossyApplyResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("glossy_skin_apply", { gameId, modPath, targetRelPaths, params }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async glossyDetectMaterialClusters(gameId: string, modPath: string, targetRelPath: string, k: number | null, selectedIds: number[] | null) : Promise<Result<MaterialSegmentResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("glossy_detect_material_clusters", { gameId, modPath, targetRelPath, k, selectedIds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async glossyPickUvCluster(gameId: string, modPath: string, targetRelPath: string, u: number, v: number, tolerance: number | null) : Promise<Result<UvPickResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("glossy_pick_uv_cluster", { gameId, modPath, targetRelPath, u, v, tolerance }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async glossySkinRevert(gameId: string, modPath: string) : Promise<Result<GlossyRevertResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("glossy_skin_revert", { gameId, modPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async studioVariantsList(gameId: string, modPath: string) : Promise<Result<StudioVariantsManifest, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("studio_variants_list", { gameId, modPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async studioVariantUpsert(gameId: string, modPath: string, input: StudioVariantUpsertInput) : Promise<Result<StudioVariantOpResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("studio_variant_upsert", { gameId, modPath, input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async studioVariantDelete(gameId: string, modPath: string, variantId: string) : Promise<Result<StudioVariantOpResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("studio_variant_delete", { gameId, modPath, variantId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async studioVariantSetHotkeys(gameId: string, modPath: string, cycleKey: string, cycleBack: string) : Promise<Result<StudioVariantOpResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("studio_variant_set_hotkeys", { gameId, modPath, cycleKey, cycleBack }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async bodyShapeStatus(gameId: string, modPath: string) : Promise<Result<BodyShapeActiveState | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("body_shape_status", { gameId, modPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async bodyShapePreview(gameId: string, modPath: string) : Promise<Result<BodyShapePreviewPlan, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("body_shape_preview", { gameId, modPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async bodyShapePreviewMeshes(gameId: string, modPath: string, targetRelPaths: string[], params: BodyShapeParams) : Promise<Result<BodyShapePreviewMesh[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("body_shape_preview_meshes", { gameId, modPath, targetRelPaths, params }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async bodyShapeApply(gameId: string, modPath: string, targetRelPaths: string[], params: BodyShapeParams) : Promise<Result<BodyShapeApplyResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("body_shape_apply", { gameId, modPath, targetRelPaths, params }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async bodyShapeRevert(gameId: string, modPath: string) : Promise<Result<BodyShapeRevertResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("body_shape_revert", { gameId, modPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async detectModShaderfixesCmd(gameId: string, modFolder: string) : Promise<Result<ShaderFixCandidate[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("detect_mod_shaderfixes_cmd", { gameId, modFolder }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async installModShaderfixesCmd(gameId: string, modId: string, modFolder: string, allowOverwriteConflicts: boolean) : Promise<Result<ShaderFixInstallReport, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("install_mod_shaderfixes_cmd", { gameId, modId, modFolder, allowOverwriteConflicts }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async uninstallModShaderfixesCmd(gameId: string, modId: string) : Promise<Result<ShaderFixUninstallReport, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("uninstall_mod_shaderfixes_cmd", { gameId, modId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async resolveMod3dManifestCmd(gameId: string, folderPath: string) : Promise<Result<Mod3dManifest, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("resolve_mod_3d_manifest_cmd", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async readMod3dBufferBase64Cmd(gameId: string, folderPath: string, relPath: string) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("read_mod_3d_buffer_base64_cmd", { gameId, folderPath, relPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async resolveMod3dTexturePreviewCmd(gameId: string, folderPath: string, relPath: string, maxDimension: number, fixZeroAlpha: boolean) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("resolve_mod_3d_texture_preview_cmd", { gameId, folderPath, relPath, maxDimension, fixZeroAlpha }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async importMod3dFaceFromFrameDumpCmd(gameId: string, characterName: string, dumpDir: string | null, modFolderPath: string | null) : Promise<Result<FrameDumpImportResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("import_mod_3d_face_from_frame_dump_cmd", { gameId, characterName, dumpDir, modFolderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async downloadMod3dFaceAssetsCmd(gameId: string, folderPath: string) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("download_mod_3d_face_assets_cmd", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getMod3dBaseAssetsCacheStatsCmd() : Promise<Result<BaseAssetsCacheStats, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_mod_3d_base_assets_cache_stats_cmd") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async clearMod3dBaseAssetsCacheCmd() : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_mod_3d_base_assets_cache_cmd") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getMod3dSnapshotPathCmd(gameId: string, folderPath: string, fingerprint: string, presetId: string) : Promise<Result<string | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_mod_3d_snapshot_path_cmd", { gameId, folderPath, fingerprint, presetId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async saveMod3dSnapshotCmd(gameId: string, folderPath: string, fingerprint: string, presetId: string, imageBase64: string) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_mod_3d_snapshot_cmd", { gameId, folderPath, fingerprint, presetId, imageBase64 }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async detectBlenderPathCmd() : Promise<Result<string | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("detect_blender_path_cmd") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async openModInBlenderCmd(gameId: string, folderPath: string, blenderPath: string | null) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_mod_in_blender_cmd", { gameId, folderPath, blenderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getLearnedHashStatsCmd(gameId: string) : Promise<Result<LearnedHashStatsDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_learned_hash_stats_cmd", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async clearLearnedObjectHashesCmd(gameId: string) : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_learned_object_hashes_cmd", { gameId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -938,9 +2201,9 @@ async listImportBatches(gameId: string | null) : Promise<Result<ImportBatch[], A
     else return { status: "error", error: e  as any };
 }
 },
-async analyzeImportBatch(batchId: string) : Promise<Result<ImportBatch, AppError>> {
+async getLatestResumableImportBatch(gameId: string) : Promise<Result<ImportBatch | null, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("analyze_import_batch", { batchId }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_latest_resumable_import_batch", { gameId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1002,6 +2265,14 @@ async setImportItemDecision(input: SetImportItemDecisionInput) : Promise<Result<
     else return { status: "error", error: e  as any };
 }
 },
+async setImportBatchDecisions(input: SetImportBatchDecisionsInput) : Promise<Result<ImportBatch, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_import_batch_decisions", { input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async renameImportItemPlan(input: RenameImportItemInput) : Promise<Result<ImportItem, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("rename_import_item_plan", { input }) };
@@ -1053,6 +2324,14 @@ async commitImportBatch(input: CommitImportBatchInput) : Promise<Result<ImportBa
 async getModInbox(gameId: string) : Promise<Result<ModInboxSnapshot, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_mod_inbox", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setModInboxPath(gameId: string, path: string | null) : Promise<Result<AppSettings, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_mod_inbox_path", { gameId, path }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1216,6 +2495,30 @@ async setAutoCloseLauncher(enabled: boolean) : Promise<Result<null, AppError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async setTheme(theme: string) : Promise<Result<AppSettings, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_theme", { theme }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setLanguage(language: string) : Promise<Result<AppSettings, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_language", { language }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setDisplayComfort(comfort: DisplayComfortConfig) : Promise<Result<AppSettings, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_display_comfort", { comfort }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * Persist explicit diagnostics consent. Opting out clears every queued
  * aggregate and crash envelope before the setting change is reported as done.
@@ -1228,17 +2531,17 @@ async setTelemetryEnabled(enabled: boolean) : Promise<Result<AppSettings, AppErr
     else return { status: "error", error: e  as any };
 }
 },
-async setModViewerExecutable(path: string | null) : Promise<Result<AppSettings, AppError>> {
+async setMod3dBaseAssetsConfig(dir: string | null, autoDownload: boolean) : Promise<Result<AppSettings, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("set_mod_viewer_executable", { path }) };
+    return { status: "ok", data: await TAURI_INVOKE("set_mod_3d_base_assets_config", { dir, autoDownload }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
-async launchModViewer(gameId: string, modFolder: string, compatibilityPlan: ModViewerCompatibilityPlan | null) : Promise<Result<ModViewerLaunchOutcome, AppError>> {
+async saveCustomTools(tools: CustomToolDefinition[]) : Promise<Result<AppSettings, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("launch_mod_viewer", { gameId, modFolder, compatibilityPlan }) };
+    return { status: "ok", data: await TAURI_INVOKE("save_custom_tools", { tools }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1372,14 +2675,6 @@ async createCollection(gameId: string, name: string, saveMode: CreateCollectionM
     else return { status: "error", error: e  as any };
 }
 },
-async saveCurrentRuntimeAsCollection(gameId: string, name: string) : Promise<Result<CollectionSummary, AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_current_runtime_as_collection", { gameId, name }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
 async applyCollection(gameId: string, collectionId: string, ignoreMissing: boolean | null, recoveryId: string | null) : Promise<Result<ApplyResult, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("apply_collection", { gameId, collectionId, ignoreMissing, recoveryId }) };
@@ -1388,9 +2683,9 @@ async applyCollection(gameId: string, collectionId: string, ignoreMissing: boole
     else return { status: "error", error: e  as any };
 }
 },
-async updateCollection(gameId: string, id: string, name: string | null) : Promise<Result<CollectionSummary, AppError>> {
+async updateCollection(gameId: string, id: string, name: string | null, syncIniPreferences: boolean | null, swaplockMode: CollectionSwapLockMode | null) : Promise<Result<CollectionSummary, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("update_collection", { gameId, id, name }) };
+    return { status: "ok", data: await TAURI_INVOKE("update_collection", { gameId, id, name, syncIniPreferences, swaplockMode }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1399,6 +2694,22 @@ async updateCollection(gameId: string, id: string, name: string | null) : Promis
 async replaceCollectionWithCurrentState(gameId: string, collectionId: string) : Promise<Result<CollectionSummary, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("replace_collection_with_current_state", { gameId, collectionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setCollectionLocked(gameId: string, collectionId: string, isLocked: boolean) : Promise<Result<CollectionSummary, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_collection_locked", { gameId, collectionId, isLocked }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async replaceCollectionModMember(gameId: string, collectionId: string, oldModPath: string, newModId: string) : Promise<Result<CollectionSummary, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("replace_collection_mod_member", { gameId, collectionId, oldModPath, newModId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1428,9 +2739,9 @@ async clearLastChanges(gameId: string) : Promise<Result<null, AppError>> {
     else return { status: "error", error: e  as any };
 }
 },
-async deleteCollection(id: string) : Promise<Result<null, AppError>> {
+async deleteCollection(gameId: string, id: string) : Promise<Result<null, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("delete_collection", { id }) };
+    return { status: "ok", data: await TAURI_INVOKE("delete_collection", { gameId, id }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1463,6 +2774,17 @@ async getCollectionPreview(collectionId: string, gameId: string) : Promise<Resul
 async previewApplyCollection(gameId: string, collectionId: string) : Promise<Result<ApplyPreview, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("preview_apply_collection", { gameId, collectionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Compare two saved collections directly (preset-to-preset diff of mod membership and states).
+ */
+async diffCollectionPresetsCmd(sourceCollectionId: string, targetCollectionId: string) : Promise<Result<CollectionPresetDiffDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("diff_collection_presets_cmd", { sourceCollectionId, targetCollectionId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1580,6 +2902,110 @@ async dupScanGetReport(gameId: string) : Promise<Result<DupScanReport | null, Ap
     else return { status: "error", error: e  as any };
 }
 },
+async dupScanGetMemberContexts(gameId: string) : Promise<Result<DupMemberContext[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("dup_scan_get_member_contexts", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async dupInspectGroup(gameId: string, groupId: string) : Promise<Result<DupGroupInspection, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("dup_inspect_group", { gameId, groupId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async dupScanInternalAssets(gameId: string) : Promise<Result<DupInternalAssetGroup[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("dup_scan_internal_assets", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async dupHardlinkInternalAsset(gameId: string, keeperPath: string, duplicatePaths: string[]) : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("dup_hardlink_internal_asset", { gameId, keeperPath, duplicatePaths }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async dupPreviewIniDdsRefs(gameId: string, modPath: string) : Promise<Result<IniDdsRemapGroupDto[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("dup_preview_ini_dds_refs", { gameId, modPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async storageGetSpaceExplorer(gameId: string) : Promise<Result<SpaceExplorerReportDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_get_space_explorer", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async storageScanJunkOrphans(gameId: string) : Promise<Result<JunkOrphanReportDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_scan_junk_orphans", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async storageTrashJunkOrphans(gameId: string, paths: string[]) : Promise<Result<JunkOrphanTrashResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_trash_junk_orphans", { gameId, paths }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async storageSetNtfsCompression(gameId: string, targetPath: string, compress: boolean, algo: NtfsCompressionAlgo | null) : Promise<Result<NtfsCompressionResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_set_ntfs_compression", { gameId, targetPath, compress, algo }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async coldStorageGetOverview(gameId: string, minIdleDays: number | null) : Promise<Result<ColdStorageOverviewDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cold_storage_get_overview", { gameId, minIdleDays }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async coldStorageCompressMods(gameId: string, modIds: string[], preset: ColdCompressionPreset | null) : Promise<Result<ColdStorageActionResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cold_storage_compress_mods", { gameId, modIds, preset }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async coldStorageRestoreMod(gameId: string, modId: string, enableAfter: boolean) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cold_storage_restore_mod", { gameId, modId, enableAfter }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async coldStorageSweepNow(gameId: string) : Promise<Result<ColdStorageActionResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cold_storage_sweep_now", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async dupResolveBatch(requests: ResolutionRequest[], gameId: string) : Promise<Result<ResolutionSummary, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("dup_resolve_batch", { requests, gameId }) };
@@ -1620,6 +3046,14 @@ async installAppUpdate(expectedVersion: string | null, onProgress: TAURI_CHANNEL
     else return { status: "error", error: e  as any };
 }
 },
+async verifyAppIntegrity() : Promise<Result<IntegrityVerificationResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("verify_app_integrity") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * Validate and commit runtime-control settings without persisting a partial
  * shortcut while OS registration is still allowed to fail. Every configured
@@ -1652,6 +3086,143 @@ async getReloadKey() : Promise<Result<string, AppError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async toggleSafeMode(gameId: string) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("toggle_safe_mode", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async triggerModKeybind(gameId: string, binding: string) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("trigger_mod_keybind", { gameId, binding }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getPendingGameReload(gameId: string) : Promise<boolean> {
+    return await TAURI_INVOKE("get_pending_game_reload", { gameId });
+},
+async dismissPendingGameReload(gameId: string) : Promise<boolean> {
+    return await TAURI_INVOKE("dismiss_pending_game_reload", { gameId });
+},
+async reloadGameConfigConfirmed() : Promise<Result<ReloadConfirmationOutcome, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("reload_game_config_confirmed") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async toggleIngameOverlay() : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("toggle_ingame_overlay") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async hideIngameOverlay() : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("hide_ingame_overlay") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async saveOverlayBounds(width: number, height: number, x: number, y: number) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_overlay_bounds", { width, height, x, y }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async resetOverlayPosition() : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("reset_overlay_position") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setOverlayLayoutMode(mode: OverlayLayoutMode) : Promise<Result<OverlayBootstrapDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_overlay_layout_mode", { mode }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async selectOverlayGame(gameId: string) : Promise<Result<OverlayBootstrapDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("select_overlay_game", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async focusMainWindowFromOverlay() : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("focus_main_window_from_overlay") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async saveOverlayGamepadConfig(expectedRevision: number, overlay: OverlayConfig, gamepad: GamepadConfig) : Promise<Result<OverlayBootstrapDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_overlay_gamepad_config", { expectedRevision, overlay, gamepad }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getOverlayState() : Promise<Result<OverlayBootstrapDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_overlay_state") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Lists harvested Unicode keybinds & cross-mod conflicts for enabled mods of a game, respecting Safe Mode.
+ */
+async getOverlayKeybinds(gameId: string) : Promise<Result<OverlayKeybindsDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_overlay_keybinds", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Press a validated mod hotkey binding remotely from the in-game overlay
+ * (verifies it matches a harvested enabled mod keybind and enforces the shared
+ * 500ms anti-spam cooldown window).
+ */
+async overlayPressModHotkey(binding: string) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("overlay_press_mod_hotkey", { binding }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Read up to 16 KiB of README.md / README.txt inside a validated mod folder for overlay/preview info.
+ */
+async readModReadmeSnippet(gameId: string, folderPath: string) : Promise<Result<string | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("read_mod_readme_snippet", { gameId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getHotkeyNotice() : Promise<Result<HotkeyNotice | null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_hotkey_notice") };
@@ -1675,6 +3246,17 @@ async hotkeyNoticeReady(id: string) : Promise<Result<null, AppError>> {
 async browserOpenTab(url: string, sessionId: string | null) : Promise<Result<string, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("browser_open_tab", { url, sessionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Open a strict GameBanana authentication tab (`gb-auth-*`) in the embedded browser.
+ */
+async browserOpenAuthTab(url: string, sessionId: string | null) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("browser_open_auth_tab", { url, sessionId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1752,6 +3334,18 @@ async browserSetZoom(label: string, zoom: number) : Promise<Result<null, AppErro
 async browserFindInPage(label: string, query: string) : Promise<Result<null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("browser_find_in_page", { label, query }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Capture a freeze-frame JPEG data URL of a browser tab so overlays can render
+ * cleanly over the visible page on Windows without turning the browser blank.
+ */
+async browserCaptureTabPreview(label: string) : Promise<Result<string | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("browser_capture_tab_preview", { label }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1966,6 +3560,50 @@ async browserResumeDownload(id: string) : Promise<Result<null, AppError>> {
 }
 },
 /**
+ * Return whether all managed downloads are currently globally suspended.
+ */
+async browserGetDownloadsSuspended() : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("browser_get_downloads_suspended") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Suspend or resume all managed downloads without clearing per-item manual pauses.
+ */
+async browserSetDownloadsSuspended(suspended: boolean) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("browser_set_downloads_suspended", { suspended }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Set the managed download bandwidth limit in bytes/sec (`0` = unlimited) and persist it.
+ */
+async browserSetDownloadBandwidthLimit(bytesPerSecond: number) : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("browser_set_download_bandwidth_limit", { bytesPerSecond }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Reorder a queued download before `before_id` (or to the front when `None`).
+ */
+async browserReorderQueuedDownload(id: string, beforeId: string | null) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("browser_reorder_queued_download", { id, beforeId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Start a download only after the user accepts its short-lived confirmation.
  */
 async browserConfirmDownload(requestId: string) : Promise<Result<null, AppError>> {
@@ -2074,6 +3712,396 @@ async browserClearOldDownloads() : Promise<Result<number, AppError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Read the opt-in download cache limit in GiB (`0` = unlimited).
+ */
+async browserGetMaxCacheSizeGb() : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("browser_get_max_cache_size_gb") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Save the opt-in download cache limit in GiB (`0` = unlimited).
+ */
+async browserSetMaxCacheSizeGb(maxGb: number) : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("browser_set_max_cache_size_gb", { maxGb }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Prune oldest completed download files until total size fits under the configured GiB cap.
+ */
+async browserPruneDownloadCache() : Promise<Result<DownloadCachePruneResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("browser_prune_download_cache") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverGetCategories(gameId: string) : Promise<Result<DiscoverCategoryDto[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_get_categories", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverGetSubcategories(parentCategoryId: number) : Promise<Result<DiscoverCategoryDto[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_get_subcategories", { parentCategoryId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverGetSearchSuggestions(gameId: string, query: string) : Promise<Result<string[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_get_search_suggestions", { gameId, query }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverGetFileContents(fileId: number) : Promise<Result<string[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_get_file_contents", { fileId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverGetFeed(request: DiscoverFeedRequest) : Promise<Result<DiscoverFeedResponse, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_get_feed", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverGetModDetail(modId: number) : Promise<Result<DiscoverModDetailDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_get_mod_detail", { modId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverDownloadModFile(request: DiscoverDownloadRequest) : Promise<Result<BrowserDownloadDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_download_mod_file", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverListKnownGbIds(gameId: string) : Promise<Result<number[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_list_known_gb_ids", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverCheckModUpdates(gameId: string, modIds: string[] | null, force: boolean | null) : Promise<Result<ModUpdateCheckSummaryDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_check_mod_updates", { gameId, modIds, force }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverListModUpdates(gameId: string) : Promise<Result<ModUpdateCheckDto[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_list_mod_updates", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverDismissModUpdate(modId: string) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_dismiss_mod_update", { modId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverDownloadModUpdateFile(modId: string, fileId: number) : Promise<Result<BrowserDownloadDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_download_mod_update_file", { modId, fileId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverUpdateMod(gameId: string, modId: string, fileId: number | null, carryover: UpdateCarryoverOptions | null) : Promise<Result<DiscoverModUpdateResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_update_mod", { gameId, modId, fileId, carryover }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverListModBackups(gameId: string) : Promise<Result<DiscoverModBackupDto[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_list_mod_backups", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverDeleteModBackup(gameId: string, backupId: string) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_delete_mod_backup", { gameId, backupId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverDeleteAllModBackups(gameId: string) : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_delete_all_mod_backups", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverRestoreModBackup(gameId: string, backupId: string) : Promise<Result<DiscoverModRestoreResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_restore_mod_backup", { gameId, backupId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverGetPostReplies(postId: number, page: number | null) : Promise<Result<DiscoverCommentDto[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_get_post_replies", { postId, page }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverResolveAuthorId(username: string) : Promise<Result<DiscoverAuthorMatchDto | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_resolve_author_id", { username }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverGetModLink(gameId: string, modId: string | null, folderPath: string | null) : Promise<Result<ModGbLinkDto | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_get_mod_link", { gameId, modId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverLinkLocalMod(gameId: string, modId: string | null, folderPath: string | null, urlOrId: string, fileId: number | null) : Promise<Result<ModGbLinkDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_link_local_mod", { gameId, modId, folderPath, urlOrId, fileId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverUnlinkLocalMod(gameId: string, modId: string | null, folderPath: string | null) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_unlink_local_mod", { gameId, modId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverMatchUpdateCandidates(sourceSize: number | null, sourceLines: string[], candidates: DiscoverFileEntryDto[], candidateListings: Partial<{ [key in string]: string[] }>) : Promise<Result<ArchiveCandidateMatchDto[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_match_update_candidates", { sourceSize, sourceLines, candidates, candidateListings }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discoverListPendingGameUpdates(gameId: string | null) : Promise<PendingGameUpdateDto[]> {
+    return await TAURI_INVOKE("discover_list_pending_game_updates", { gameId });
+},
+async discoverCancelPendingGameUpdate(queueId: string) : Promise<boolean> {
+    return await TAURI_INVOKE("discover_cancel_pending_game_update", { queueId });
+},
+async discoverFlushReadyGameUpdates() : Promise<Result<string[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_flush_ready_game_updates") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Snapshot the mod's current local edits as accepted so update checks stop flagging it
+ * until the user edits files again later.
+ */
+async discoverAcceptLocalChanges(gameId: string, modId: string, folderPath: string) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_accept_local_changes", { gameId, modId, folderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Arm or disarm one-shot auto-ignore for the next arriving update on this mod.
+ */
+async discoverSetPrearmedIgnore(modId: string, prearmed: boolean) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_set_prearmed_ignore", { modId, prearmed }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async listActionHistory(filter: ActionHistoryFilter) : Promise<Result<ActionHistoryPage, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_action_history", { filter }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getActionHistoryDetail(historyId: string) : Promise<Result<ActionHistoryDetail, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_action_history_detail", { historyId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewUndoHistoryAction(historyId: string) : Promise<Result<UndoPreviewReport, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_undo_history_action", { historyId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async undoHistoryAction(historyId: string, options: UndoExecutionOptions) : Promise<Result<UndoActionResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("undo_history_action", { historyId, options }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewRedoHistoryAction(historyId: string) : Promise<Result<UndoPreviewReport, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_redo_history_action", { historyId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async redoHistoryAction(historyId: string, options: UndoExecutionOptions) : Promise<Result<UndoActionResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("redo_history_action", { historyId, options }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async listActionCheckpoints(gameId: string) : Promise<Result<ActionCheckpointSummary[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_action_checkpoints", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async createManualCheckpoint(gameId: string, label: string) : Promise<Result<ActionCheckpointSummary, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_manual_checkpoint", { gameId, label }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewCheckpointRestore(checkpointId: string) : Promise<Result<CheckpointRestorePreview, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_checkpoint_restore", { checkpointId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async restoreActionCheckpoint(checkpointId: string, options: CheckpointRestoreOptions) : Promise<Result<CheckpointRestoreResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_action_checkpoint", { checkpointId, options }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteActionCheckpoint(checkpointId: string) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_action_checkpoint", { checkpointId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setActionCheckpointPinned(checkpointId: string, isPinned: boolean) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_action_checkpoint_pinned", { checkpointId, isPinned }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async listCollectionRevisions(gameId: string, collectionId: string | null) : Promise<Result<CollectionRevisionSummary[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_collection_revisions", { gameId, collectionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async restoreCollectionRevision(revisionId: string) : Promise<Result<CollectionSummary, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_collection_revision", { revisionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async diffIniBackup(gameId: string, folderPath: string, fileName: string, generation: number) : Promise<Result<IniBackupDiff, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("diff_ini_backup", { gameId, folderPath, fileName, generation }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async restoreKeyviewerBackup(gameId: string) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_keyviewer_backup", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async openRecycleBin() : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_recycle_bin") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -2087,13 +4115,21 @@ async browserClearOldDownloads() : Promise<Result<number, AppError>> {
 
 /** user-defined types **/
 
+export type ActionCheckpointSummary = { id: string; game_id: string | null; trigger_kind: string; label: string; is_pinned: boolean; size_bytes: number; mod_count: number; object_count: number; collection_count: number; created_at: string }
+export type ActionHistoryDetail = { entry: ActionHistoryEntry; steps: ActionHistoryStep[] }
+export type ActionHistoryEntry = { id: string; game_id: string; category: HistoryCategory; action_kind: string; summary_text: string; summary_params_json: string; status: HistoryStatus; can_undo: boolean; item_count: number; checkpoint_id: string | null; undo_parent_id: string | null; delegated_rollback_ref: string | null; contains_unsafe: boolean; created_at: string; undone_at: string | null }
+export type ActionHistoryFilter = { game_id: string; category: HistoryCategory | null; search: string | null; only_undoable: boolean | null; only_redoable?: boolean | null; limit: number; offset: number }
+export type ActionHistoryPage = { items: ActionHistoryEntry[]; total: number; has_more: boolean }
+export type ActionHistoryStep = { id: string; history_id: string; sequence: number; step_kind: string; target_scope: string; old_path: string | null; new_path: string | null; quarantine_path: string | null; expected_identity: string | null; before_json: string | null; after_json: string | null; status: StepStatus }
 /**
  * A keybinding entry extracted from an enabled mod's INI file.
  */
-export type ActiveKeyBinding = { mod_name: string; folder_path: string; object_type: string | null; matched_alias_name: string | null; section_name: string; key: string | null; back: string | null; control_kind: ActiveKeyControlKind; value_summary: string | null }
+export type ActiveKeyBinding = { mod_name: string; folder_path: string; object_type: string | null; matched_alias_name: string | null; section_name: string; key: string | null; back: string | null; control_kind: ActiveKeyControlKind; value_summary: string | null; control_label?: string | null }
 export type ActiveKeyControlKind = "key_binding" | "key_toggle"
 export type AiConfig = { enabled: boolean; has_api_key: boolean; base_url: string | null }
 export type AnalyzeImportBatchOptions = { batchId: string; password: string | null; unpackNested: boolean | null }
+export type AnimationControllerPreviewDto = { source_file: string; output_file: string; start_frame: number; end_frame: number; fps: number; preview_ini: string }
+export type AnimationControllerResultDto = { output_file: string; disabled_source: string | null }
 /**
  * Unified error type for Tauri command boundaries.
  * Each domain error converts into this for consistent frontend handling.
@@ -2117,8 +4153,8 @@ export type AppSettings = {
 /**
  * Optimistic-concurrency token for whole-settings IPC saves.
  */
-revision?: number; theme: string; language: string; games: GameConfig[]; active_game_id: string | null; safety: SafetyConfig; ai: AiConfig; auto_close_launcher: boolean; hotkeys?: HotkeyConfig; keyviewer?: KeyViewerConfig; external_tools?: ExternalToolsConfig; diagnostics?: DiagnosticsSettings }
-export type AppUpdateInfo = { version: string; currentVersion: string; body: string | null }
+revision?: number; theme: string; language: string; games: GameConfig[]; active_game_id: string | null; safety: SafetyConfig; ai: AiConfig; auto_close_launcher: boolean; hotkeys?: HotkeyConfig; keyviewer?: KeyViewerConfig; external_tools?: ExternalToolsConfig; diagnostics?: DiagnosticsSettings; cold_storage?: ColdStorageConfig; display_comfort?: DisplayComfortConfig; overlay?: OverlayConfig; gamepad?: GamepadConfig; screenshot_capture_dir?: string | null; discover_auto_update?: DiscoverAutoUpdateConfig; discover_blacklist?: DiscoverBlacklistConfig; tray?: TrayConfig; download_bandwidth_limit_bps?: number; history?: HistorySettings; mcp?: McpSettings }
+export type AppUpdateInfo = { version: string; currentVersion: string; body: string | null; canSelfUpdate: boolean; installDir: string; manualUpdateReason: string | null }
 export type AppUpdateProgress = { event: "Started"; data: { contentLength: number | null } } | { event: "Progress"; data: { chunkLength: number } } | { event: "Finished" }
 export type ApplyGameModsDirectoryRequest = { game_id: string; candidate_path: string; expected_fingerprint: string; confirm_empty: boolean; different_confirmation_game_name: string | null }
 export type ApplyGameModsDirectoryResult = { game: GameConfig; inspection: GameModsDirectoryInspection; reconcile: DiskReconcileResult; emmm_data_moved: boolean; watcher_warning: string | null }
@@ -2137,19 +4173,88 @@ target_tree_nodes: PreviewTreeNode[];
  * The target that the apply pipeline will actually use after Safe Mode filtering.
  */
 effective_target_tree_nodes: PreviewTreeNode[]; current_state_name: string | null; current_state_is_unsaved: boolean; current_projected_state: ProjectedCollectionState; target_projected_state: ProjectedCollectionState; effective_target_projected_state: ProjectedCollectionState; safe_mode_enabled: boolean }
+export type ApplyProfileBackupRequestDto = { source_path: string; apply_settings: boolean; apply_games: boolean; apply_collections: boolean; replace_existing_collections: boolean; apply_gb_links: boolean; remaps: GamePathRemapDto[] }
 export type ApplyProgressSnapshot = { game_id: string; phase: string; completed: number; total: number; current_item: string | null; warnings: string[]; final_state_name: string | null; success: boolean }
-export type ApplyRandomizedLoadoutInput = { game_id: string; mod_ids: string[]; safety_filter: RandomizerSafetyFilter; scope: RandomizerScope; backup: RandomizedLoadoutBackupInput | null; preview_fingerprint: string }
+export type ApplyRandomizedLoadoutInput = { game_id: string; mod_ids: string[]; safety_filter: RandomizerSafetyFilter; scope: RandomizerScope; backup: RandomizedLoadoutBackupInput | null; preview_fingerprint: string; vanilla_object_ids?: string[] }
 export type ApplyRandomizedLoadoutResult = { impact: WorkspaceImpact; backup: RandomizedLoadoutBackupResult | null; sync_warning: CommittedMutationSyncWarning | null; history_warning: string | null }
 /**
  * Result of applying a collection.
  */
 export type ApplyResult = { mods_enabled: number; mods_disabled: number; warnings: string[]; final_state_name: string | null; partial_apply: boolean; skipped_missing_paths: string[]; runtime_path_rewrites: WorkspacePathRewrite[]; sync_warning: CommittedMutationSyncWarning | null }
+export type ArchiveCandidateMatchDto = { file_id: number; file_name: string; path_jaccard: number; name_source_kept: number; ini_jaccard: number; folder_token_jaccard: number; composite_score: number; candidate_nested_archive: boolean; veto_reason: UpdateSafetyVetoReason | null }
 export type ArchiveErrorKind = "dictionary_too_large" | "unsupported_compression"
+export type AutoVariantLibraryKind = "tracking" | "region" | "health_bar" | "offset"
+export type AutoVariantPreviewDto = { generated_ini: string; missing_libraries: string[]; target_file: string }
+export type AutoVariantRuleDto = { library: AutoVariantLibraryKind; operator: string; value: string; target_variant: number }
+export type BaseAssetsCacheStats = { character_count: number; file_count: number; total_bytes: number }
+export type BisectHistoryEntry = { version: number; disabled_batch: string[]; remaining: string[]; verdict_fixed: boolean | null }
+export type BisectScope = "mod" | "ini"
+export type BisectSession = { session_id: string; game_id: string; scope: BisectScope; root_path: string; status: BisectStatus; version: number; initial_candidates: string[]; remaining: string[]; current_disabled_batch: string[]; pinned_exclusions: string[]; culprit: string | null; history: BisectHistoryEntry[]; started_at_utc: string }
+export type BisectStatus = "running" | "found" | "cancelled"
+export type BlackEdgeSuppression = "off" | "auto_high" | "always"
+export type BodyShapeActiveState = { chest: number; waist_belly: number; hips: number; thighs: number; anti_clip_conform?: boolean; recompute_normals?: boolean; variant_mode?: boolean; variant_hotkey?: string | null; extreme_mode?: boolean; chest_multiplier?: number; chest_jiggle?: number }
+export type BodyShapeApplyResult = { applied: number; skipped: number; failed: number; errors: string[]; warnings: string[] }
+export type BodyShapeDetectMode = "bone_guided" | "spatial_fallback"
+export type BodyShapeParams = {
+/**
+ * Chest / bust expand (`-30..=60` normal, `-30..=120` when `extreme_mode` is true).
+ */
+chest?: number;
+/**
+ * Waist / belly morph (`-35..=45`; negative = slimmer waist, positive = fuller belly).
+ */
+waist_belly?: number;
+/**
+ * Hips / glutes expand (`-25..=60`).
+ */
+hips?: number;
+/**
+ * Thighs expand (`-25..=60`).
+ */
+thighs?: number;
+/**
+ * Blend smooth Wendland C2 volumetric falloff so tight outfits conform without clipping.
+ */
+anti_clip_conform?: boolean;
+/**
+ * Recompute smooth area-weighted vertex normals from paired `.ib` triangles.
+ */
+recompute_normals?: boolean;
+/**
+ * When `true`, writes deformed `Position*.buf` into `.emmm_bodyshape_variant/` + toggle INI.
+ */
+variant_mode?: boolean; variant_hotkey?: string | null;
+/**
+ * Legacy extreme toggle (treated as `2x` if `chest_multiplier <= 1`).
+ */
+extreme_mode?: boolean;
+/**
+ * Chest expansion multiplier (`1`, `2`, or `4`). Values `> 1` unlock `-30..=120`
+ * while keeping all arm/hand/back guards active.
+ */
+chest_multiplier?: number;
+/**
+ * Chest jiggle bone weight boost (`0..=100`, shifts torso weights toward chest bones).
+ */
+chest_jiggle?: number }
+export type BodyShapePreviewMesh = { rel_path: string; vertex_count: number;
+/**
+ * Little-endian `f32` triples (`vertex_count * 3 * 4` bytes) encoded as standard base64.
+ */
+positions_b64: string;
+/**
+ * Little-endian `f32` triples (`vertex_count * 3 * 4` bytes) encoded as standard base64.
+ */
+normals_b64: string }
+export type BodyShapePreviewPlan = { game_type: number; supported: boolean; unsupported_reason: string | null; has_any_backup: boolean; active_state: BodyShapeActiveState | null; entries: BodyShapeTargetEntry[] }
+export type BodyShapeRegionInfo = { detected_mode: BodyShapeDetectMode; chest_bones: number[]; waist_bones: number[]; hips_bones: number[]; thigh_bones: number[] }
+export type BodyShapeRevertResult = { restored: number; failed: number; errors: string[] }
+export type BodyShapeTargetEntry = { rel_path: string; paired_blend_rel_path: string | null; paired_ib_rel_path: string | null; paired_ib_rel_paths?: string[]; vertex_count: number; stride: number; has_backup: boolean; recommended: boolean; regions: BodyShapeRegionInfo }
 export type BrowserBookmark = { id: string; url: string; title: string; favicon: string | null; created_at: number; updated_at: number }
 /**
  * DTO for the frontend download list.
  */
-export type BrowserDownloadDto = { id: string; game_id: string; session_id: string | null; filename: string; file_path: string | null; source_url: string | null; status: string; bytes_total: number | null; bytes_received: number; error_msg: string | null; can_resume: boolean | null; tab_label: string | null; queue_order: number; started_at: string; finished_at: string | null }
+export type BrowserDownloadDto = { id: string; game_id: string; session_id: string | null; filename: string; file_path: string | null; source_url: string | null; status: string; bytes_total: number | null; bytes_received: number; error_msg: string | null; can_resume: boolean | null; tab_label: string | null; queue_order: number; started_at: string; finished_at: string | null; gamebanana_item_id: number | null; thumbnail_path: string | null; category_name: string | null; file_missing?: boolean }
 /**
  * Errors from the in-app browser: webview lifecycle, downloads, and the
  * import pipeline that turns a download into a placed mod.
@@ -2159,7 +4264,12 @@ export type BrowserHistoryEntry = { url: string; hostname: string; title: string
 export type BrowserPrivacySummary = { bookmarks: number; history_entries: number; saved_permissions: number }
 export type BrowserSessionTab = { position: number; url: string; title: string; active: boolean }
 export type BulkActionError = { path: string; error: AppError }
-export type BulkResult = { success: string[]; failures: BulkActionError[]; cancelled: boolean; processed_count: number; unprocessed_count: number; collection_impact: CollectionReferenceImpact; path_rewrites: WorkspacePathRewrite[]; sync_warning: CommittedMutationSyncWarning | null; runtime_sync_generation: number | null; disk_revision: number | null; source_epoch?: string | null; expected_identities?: ([string, string])[] | null }
+export type BulkPersistReportDto = { scanned_mods: number; affected_mods: number; unpersisted_vars: number; updated_files: number; updated_vars: number; skipped_files: string[]; mod_names: string[] }
+export type BulkResult = { success: string[]; failures: BulkActionError[]; cancelled: boolean; processed_count: number; unprocessed_count: number; collection_impact: CollectionReferenceImpact; path_rewrites: WorkspacePathRewrite[]; sync_warning: CommittedMutationSyncWarning | null; runtime_sync_generation: number | null; disk_revision: number | null; source_epoch?: string | null; expected_identities?: ([string, string])[] | null; history_id?: string | null }
+export type BulkSaveStateReportDto = { scanned_mods: number; affected_mods: number; changed_vars: number; updated_files: number; updated_vars: number; skipped_files: string[]; diffs: SaveStateVarDiffDto[] }
+export type BundleFolderClassificationDto = { path: string; kind: BundleFolderKind; declared_namespaces: string[]; caller_paths: string[]; matching_installed_paths: string[] }
+export type BundleFolderKind = "standalone_mod" | "framework_candidate" | "shared_framework"
+export type BundledLibraryMoveDto = { library_id: string; moved_files: string[]; target_dir: string }
 export type CanonicalClassificationCatalogEntry = { entryKey: string; name: string; category: StableCategory; metadata: JsonValue; thumbnailPath: string | null; aliases: string[] }
 export type CanonicalSuggestion = { entryKey: string; name: string; matchedAlias: string | null; confidencePercentage: number; confidenceTier: ConfidenceTier; matchStatus?: ImportMatchStatus; evidence: MatchEvidence[] }
 export type CatalogImportPreview = { stagingToken: string; sourceKind: string; sourceLabel: string; sourceUrl: string | null; releaseTag: string | null; review: CatalogPackReview; replacesActivePack: boolean }
@@ -2187,35 +4297,59 @@ subcategories?: string[] }
  */
 export type CategorySlice = { category: string; count: number }
 export type CategorySuggestion = { category: StableCategory; subCategory: string | null; confidencePercentage: number; confidenceTier: ConfidenceTier; evidence: MatchEvidence[]; metadata: JsonValue }
+export type CheckpointRestoreOptions = { restore_mod_states?: boolean; restore_object_metadata?: boolean; restore_collections?: boolean }
+export type CheckpointRestorePreview = { checkpoint_id: string; label: string; mods_to_enable: number; mods_to_disable: number; missing_mods: string[]; cold_storage_skipped: string[]; locked_collections_skipped: string[]; objects_to_revert: number; collections_to_restore: number; safe_mode_excluded: number; warnings: string[] }
+export type CheckpointRestoreResult = { checkpoint_id: string; history_id: string; toggled_count: number; reverted_objects: number; restored_collections: number; warnings: string[] }
+export type CleanEmptyFolderFailure = { path: string; error: string }
+export type CleanEmptyFoldersResult = { deleted_paths: string[]; failed: CleanEmptyFolderFailure[]; sync_warning: CommittedMutationSyncWarning | null }
+export type ColdCompressionPreset = "fast" | "max" | "zstd"
+export type ColdStorageActionResultDto = { processed: number; failed: number; reclaimedBytes: number; errors: string[] }
+export type ColdStorageArchiveDto = { modId: string; gameId: string; modName: string; originalRelPath: string; archiveRelPath: string; isSafe: boolean; originalBytes: number; compressedBytes: number; fileCount: number; storageState: ColdStorageState; archivedAt: string }
+export type ColdStorageCandidateDto = { modId: string; modName: string; folderPath: string; relativePath: string; isSafe: boolean; sizeBytes: number; disabledAt: string | null; idleDays: number }
+/**
+ * Opt-in configuration for compressing idle `DISABLED ` mods into `.emmm-cold/`.
+ */
+export type ColdStorageConfig = { enabled?: boolean; idle_days?: number; auto_sweep_minutes?: number }
+export type ColdStorageOverviewDto = { candidates: ColdStorageCandidateDto[]; archives: ColdStorageArchiveDto[]; totalCandidateBytes: number; totalOriginalBytes: number; totalCompressedBytes: number; totalReclaimedBytes: number }
+export type ColdStorageState = "compressing" | "cold" | "restoring"
 /**
  * Errors specific to collection operations.
  */
 export type CollectionError = { FileLock: { path: string; recovery_id: string } } | { NotFound: { id: string } } | { DuplicateName: { name: string } } | { MissingMods: { count: number; paths: string[] } } | { Validation: string } | { Db: string } | { RuntimeState: RuntimeStateError } | { Io: string } | { FileInUse: { path: string; processes: string[] } } | { PathBusy: { path: string } }
+export type CollectionIniVarChangeDto = { key: string; source_value: string | null; target_value: string | null }
 /**
  * A single mod member of a collection (from `collection_mods`).
  */
 export type CollectionMod = { kind: MemberKind; collection_id: string; mod_id: string | null; mod_path: string; mod_path_key: string | null; object_id: string; display_name: string | null; preview_path: string | null; node_type: string | null; warnings: string[]; is_enabled: boolean; is_safe: boolean; safety_source: string | null }
 /**
+ * Lightweight mod state item used for preset-to-preset collection comparison.
+ */
+export type CollectionModStateEntry = { mod_key: string; mod_name: string; enabled: boolean }
+/**
  * A single object member of a collection (from `collection_objects`).
  */
 export type CollectionObject = { kind: MemberKind; collection_id: string; object_id: string; is_enabled: boolean; display_name: string | null; path_key: string | null }
 export type CollectionPathRewrite = { from: string; to: string }
+export type CollectionPresetDiffDto = { added_mods: CollectionModStateEntry[]; removed_mods: CollectionModStateEntry[]; state_changes: CollectionStateChangeDto[]; ini_var_changes: CollectionIniVarChangeDto[] }
 /**
  * Preview data for a collection.
  */
 export type CollectionPreview = { collection: CollectionSummary; tree_nodes: PreviewTreeNode[]; projected_state: ProjectedCollectionState }
 export type CollectionReferenceImpact = { affected_collection_count: number; affected_collection_names: string[]; rewritten_paths: CollectionPathRewrite[]; missing_paths: string[] }
+export type CollectionRevisionSummary = { id: string; collection_id: string; game_id: string; revision_kind: string; name: string; is_safe: boolean; is_locked: boolean; sync_ini_preferences: boolean; display_mod_count: number; history_id: string | null; created_at: string }
 /**
  * The compact runtime read model used by global collection status surfaces.
  * Full members and preview trees stay behind the collection preview queries.
  */
 export type CollectionRuntimeDescriptor = { game_id: string; active_collection_id: string | null; active_collection_name: string | null; runtime_status: RuntimeStatus; missing_count: number; safety: RuntimeSafetySummary; counts: RuntimeCounts; last_changes: LastChangesSnapshot | null }
 export type CollectionRuntimeSnapshot = { game_id: string; active_collection_id: string | null; active_collection_name: string | null; current_signature: string; is_dirty: boolean; runtime_status: RuntimeStatus; is_safe: boolean; is_safety_classified: boolean; missing_count: number; last_changes: LastChangesSnapshot | null; current_mods: CollectionMod[]; current_objects: CollectionObject[]; current_tree_nodes: PreviewTreeNode[]; projected_state: ProjectedCollectionState }
+export type CollectionStateChangeDto = { mod_key: string; mod_name: string; source_enabled: boolean; target_enabled: boolean }
 /**
  * Summary returned in list views.
  */
-export type CollectionSummary = { id: string; name: string; is_safe: boolean; is_safety_classified: boolean; is_active: boolean; signature: string | null; updated_at: string; mod_count: number }
-export type CommitImportBatchInput = { batchId: string; itemIds: string[] }
+export type CollectionSummary = { id: string; name: string; is_safe: boolean; is_safety_classified: boolean; is_active: boolean; signature: string | null; updated_at: string; mod_count: number; sync_ini_preferences?: boolean; swaplock_mode?: CollectionSwapLockMode; is_locked?: boolean }
+export type CollectionSwapLockMode = "inherit" | "lock_gameplay" | "lock_all" | "unlocked"
+export type CommitImportBatchInput = { batchId: string; itemIds: string[]; relinkCollectionReferences?: boolean }
 export type CommittedMutationResult = { sync_warning: CommittedMutationSyncWarning | null }
 export type CommittedMutationSyncWarning = { kind: CommittedMutationSyncWarningKind; message: string }
 /**
@@ -2224,12 +4358,13 @@ export type CommittedMutationSyncWarning = { kind: CommittedMutationSyncWarningK
  * successful disk effect without retrying the mutation itself.
  */
 export type CommittedMutationSyncWarningKind = "ReconcileFailed" | "ReconcileBlocked" | "CleanupPending" | "RuntimeSyncPending" | "ManualReloadRequired" | "WatcherUnavailable"
+export type ComponentVariantGroup = { id: string; label: string; files: string[]; active_file: string | null; hash_count: number }
 export type ConfidenceTier = "high" | "medium" | "low" | "no_match"
 /**
  * Startup config status returned to frontend
  */
 export type ConfigStatus = "FreshInstall" | "HasConfig"
-export type ConfiguredPathTarget = { kind: "mod_viewer_executable" } | { kind: "game_mods_root"; game_id: string }
+export type ConfiguredPathTarget = { kind: "mod_3d_base_assets_dir" } | { kind: "game_mods_root"; game_id: string }
 export type ConflictCertainty = "definite" | "potential"
 export type ConflictEvidence = { mod_path: string; source_path: string; section_name: string; namespace: string | null; condition: string | null; priority: number | null; match_first_index: number | null; shader_stage: string | null }
 /**
@@ -2278,6 +4413,7 @@ modified_at: number;
  * Total size in bytes
  */
 size_bytes: number }
+export type CoreLibraryStatusDto = { id: string; display_name: string; source: RuntimeLibrarySource; core_paths: string[]; mods_paths: string[]; shadowed_in_mods: boolean; duplicate_in_mods: boolean; copies: LibraryCopyInfoDto[] }
 /**
  * Input for creating a new collection.
  */
@@ -2291,6 +4427,7 @@ export type CreateObjectResult = { id: string; sync_warning: CommittedMutationSy
  * The source itself is never persisted: every variant becomes `preview_custom.png`.
  */
 export type CreateObjectThumbnail = { kind: "file"; source_path: string } | { kind: "clipboard"; image_data: number[] } | { kind: "url"; url: string }
+export type CustomExternalToolLaunchResult = { tool_id: string; tool_name: string; launched_elevated: boolean; auto_reconcile_after_exit: boolean }
 /**
  * A named skin/outfit with aliases.
  */
@@ -2300,6 +4437,10 @@ export type CustomSkin = { name: string; aliases?: string[]; thumbnail_skin_path
  */
 export type CustomSkinsPayload = StoredCustomSkin[]
 export type CustomTheme = { id: string; label: string; config: ThemeConfig }
+export type CustomToolDefinition = { id: string; name: string; executable: string; args?: string[]; working_dir_template?: string | null; scope?: CustomToolScope; run_as_admin?: boolean; auto_reconcile_after_exit?: boolean; kill_on_exit?: boolean }
+export type CustomToolScope = "mod" | "object" | "global"
+export type CustomUvSeed = { u: number; v: number; tolerance: number }
+export type DailySnapshotSummaryDto = { filename: string; created_at_utc: string; size_bytes: number; game_count: number; collection_count: number }
 /**
  * Full dashboard payload struct (mirrors the command type).
  */
@@ -2325,17 +4466,51 @@ hash_db?: Partial<{ [key in string]: string[] }>;
  * Optional catalog-declared runtime targets. Legacy hash_db is not runtime eligibility.
  */
 runtime_targets?: RuntimeTarget[] }
-export type DeleteModResult = { collection_impact: CollectionReferenceImpact; sync_warning: CommittedMutationSyncWarning | null }
+/**
+ * Sanitized custom-protocol deep-link intent extracted in Rust before notifying the frontend.
+ */
+export type DeepLinkIntentDto = { kind: "open_game"; game_target: string } | { kind: "open_discover_mod"; mod_id: number; file_id: number | null; game_hint: string | null }
+export type DeleteFrameDumpResultDto = { deleted_names: string[]; reclaimed_bytes: number; permanent: boolean }
+export type DeleteModResult = { collection_impact: CollectionReferenceImpact; sync_warning: CommittedMutationSyncWarning | null; history_id?: string | null }
 export type DeleteProcessedModInboxSourcesInput = { gameId: string; sourceIds: string[] }
 export type DestinationKind = "specific_target" | "existing_object" | "create_canonical"
 export type DestinationMatchMethod = "canonical_identity" | "exact_name" | "exact_alias" | "name_substring" | "alias_substring" | "token_substring" | "fuzzy_name" | "no_name_match"
 export type DestinationSuggestion = { kind: DestinationKind; objectId: string | null; canonicalEntryKey: string | null; folderName: string; targetPath: string; confidencePercentage: number; confidenceTier: ConfidenceTier; matchMethod?: DestinationMatchMethod; warning: string | null }
+export type DetectedCodeEditor = { id: ExternalCodeEditor; label: string; executable: string }
 /**
  * Explicit consent for the anonymous diagnostics channel. This contains no
  * endpoint, token, or user identity, all delivery configuration is build-time.
  */
 export type DiagnosticsSettings = { telemetry_enabled?: boolean }
+export type DiscoverAlternateSourceDto = { url: string; description: string | null }
+export type DiscoverAuthorMatchDto = { id: number; name: string; avatar_url: string | null }
+/**
+ * Opt-in calendar-day GameBanana update check schedule.
+ */
+export type DiscoverAutoUpdateConfig = { enabled?: boolean; interval_days?: number; last_run_utc_date?: string | null; check_all_games?: boolean }
+export type DiscoverBackfillRequest = { game_id: string; fetch_metadata: boolean; fetch_previews: boolean; overwrite_existing: boolean; max_previews_per_mod: number }
+export type DiscoverBackfillSummaryDto = { processed: number; total: number; previews_added: number; metadata_updated: number; skipped: number; failed: number; cancelled: boolean }
+/**
+ * Portable Discover author/keyword blacklist persisted inside AppSettings.
+ */
+export type DiscoverBlacklistConfig = { blocked_authors?: string[]; blocked_keywords?: string[] }
+export type DiscoverCategoryDto = { id: number; name: string; mapped_category: string; item_count: number; url: string | null; icon_url?: string | null; subcategory_count?: number; parent_id?: number | null }
+export type DiscoverCommentDto = { id: number; author_name: string; author_avatar: string | null; labels?: string[]; is_pinned?: boolean; stamp_score: number; date_added: number; reply_count?: number; body_html: string }
+export type DiscoverCreditGroupDto = { group_name: string; authors: string[] }
+export type DiscoverDownloadRequest = { game_id: string; mod_id: number; file_id: number; download_url: string; file_name: string; mod_name: string; author_name: string | null; category_name: string | null; thumbnail_url: string | null; preferred_object_id: string | null; file_md5?: string | null; date_added?: number | null; date_modified?: number | null; version?: string | null; replaces_mod_id?: string | null; expected_file_size?: number | null }
+export type DiscoverFeedRequest = { game_id: string; page: number | null; per_page: number | null; sort: string | null; category_id: number | null; search: string | null; author_id?: number | null; featured_only?: boolean | null }
+export type DiscoverFeedResponse = { items: DiscoverModSummaryDto[]; total: number; page: number; is_complete: boolean }
+export type DiscoverFileEntryDto = { id: number; file_name: string; filesize: number; download_url: string; download_count: number; md5: string | null; av_result: string | null; date_added: number; description?: string | null; version?: string | null; is_archived?: boolean; has_contents?: boolean; analysis_result?: string | null; analysis_verbose?: string | null; contains_exe?: boolean; analysis_warnings?: string[] }
 export type DiscoverGameExecutablesRequest = { game_types: number[]; xxmi_roots?: string[] }
+export type DiscoverLicenseChecklistDto = { yes?: string[]; ask?: string[]; no?: string[] }
+export type DiscoverModBackupDto = { backup_id: string; mod_id: string; mod_name: string; original_folder_name: string; backup_path: string; previous_version: string | null; gb_item_id: number | null; size_bytes: number; created_at: string }
+export type DiscoverModDetailDto = { id: number; name: string; profile_url: string; thumbnail_url: string | null; images: string[]; author_name: string; author_avatar: string | null; author_id?: number | null; author_url?: string | null; category_name: string; subcategory_name?: string | null; mapped_category: string; like_count: number; view_count: number; post_count: number; download_count?: number | null; date_added: number; date_modified: number; date_updated?: number; is_nsfw: boolean; is_obsolete?: boolean; was_featured: boolean; has_files: boolean; version: string | null; description_lines: string[]; description_html?: string | null; tags?: string[]; alternate_sources?: DiscoverAlternateSourceDto[]; requirements?: DiscoverRequirementDto[]; license_checklist?: DiscoverLicenseChecklistDto | null; embed_urls?: string[]; subscriber_count?: number | null; thanks_count?: number | null; is_withheld?: boolean; is_trashed?: boolean; credits?: DiscoverCreditGroupDto[]; updates?: DiscoverUpdateEntryDto[]; comments?: DiscoverCommentDto[]; files: DiscoverFileEntryDto[] }
+export type DiscoverModRestoreResultDto = { mod_id: string; mod_name: string; restored_folder_path: string; restored_version: string | null }
+export type DiscoverModSummaryDto = { id: number; name: string; profile_url: string; thumbnail_url: string | null; images: string[]; author_name: string; author_avatar: string | null; author_id?: number | null; author_url?: string | null; category_name: string; subcategory_name?: string | null; mapped_category: string; like_count: number; view_count: number; post_count: number; download_count?: number | null; date_added: number; date_modified: number; date_updated?: number; is_nsfw: boolean; is_obsolete?: boolean; was_featured: boolean; has_files: boolean; version: string | null }
+export type DiscoverModUpdateResultDto = { mod_id: string; mod_name: string; backup_path: string | null; updated_version: string | null; updated_file_id: number; updated_file_name: string; carryover?: UpdateCarryoverSummaryDto | null }
+export type DiscoverRequirementDto = { name: string; url: string | null; gb_item_id?: number }
+export type DiscoverUpdateEntryDto = { title: string; version: string | null; date_added: number; changes: string[] }
+export type DiscoveredInModToolDto = { exe_path: string; display_name: string; parent_mod_path: string | null; parent_mod_name: string | null; is_blacklisted: boolean }
 export type DiskReconcileChangeCounts = { added: number; removed: number; renamed: number; modified: number }
 export type DiskReconcileChangeSummary = { object_changes: DiskReconcileChangeCounts; mod_changes: DiskReconcileChangeCounts; object_sample_names: string[]; mod_sample_names: string[]; has_user_visible_changes: boolean }
 export type DiskReconcilePathKind = "Object" | "Mod"
@@ -2349,10 +4524,28 @@ reconcile_revision: number; reason: DiskReconcileReason; status: DiskReconcileSt
 /**
  * The filesystem discovery coverage that produced a reconcile result.
  */
-export type DiskReconcileScanScope = "Full" | "Scoped" | "None"
+export type DiskReconcileScanScope = "Full" | "Scoped" | "ThumbnailOnly" | "None"
 export type DiskReconcileStatus = "Applied" | "AppliedWithFolderConflicts" | "SourceUnavailable" | "NeedsRenameConfirmation"
 export type DiskReconcileWarning = { kind: DiskReconcileWarningKind; message: string }
-export type DiskReconcileWarningKind = "RuntimeEffectsPending" | "AuthorityPending"
+export type DiskReconcileWarningKind = "RuntimeEffectsPending" | "AuthorityPending" | "SafeModeBreach" | "IniEncodingFallback" | "CorruptIniFile"
+/**
+ * Display & motion comfort overrides applied immediately across theme runtime and QuickLiquid.
+ */
+export type DisplayComfortConfig = { ui_scale: number; glass_blur_intensity: number; reduce_motion_override: boolean }
+/**
+ * Summary returned after pruning completed download archives under the GiB cap.
+ */
+export type DownloadCachePruneResult = { deleted_count: number; reclaimed_bytes: number; total_bytes_remaining: number }
+export type DupFileDiffStatus = "identical" | "modified" | "unique" | "movedOrRenamed"
+export type DupGroupInspection = { groupId: string; confidenceScore: number; canHardlink: boolean; hardlinkBlockReason: string | null; sharedExactBytes: number; members: DupInspectedMember[]; files: DupInspectedFileDiff[] }
+export type DupInspectedFileDiff = { relPath: string; status: DupFileDiffStatus;
+/**
+ * Ordered to match `DupGroupInspection.members`. `None` when absent in that member.
+ */
+memberSizes: (number | null)[]; note: string | null }
+export type DupInspectedMember = { folderPath: string; displayName: string; isEnabled: boolean; collectionNames: string[]; totalSizeBytes: number; fileCount: number; modifiedAt: number | null }
+export type DupInternalAssetGroup = { groupId: string; modId: string | null; modDisplayName: string; modFolderPath: string; isSafe: boolean; fileSizeBytes: number; wastedBytes: number; keeperPath: string; duplicatePaths: string[]; canHardlink: boolean; hardlinkBlockReason: string | null }
+export type DupMemberContext = { folderKey: string; modId: string | null; collectionNames: string[] }
 /**
  * Streaming event contract for Epic 9 duplicate scan progress.
  */
@@ -2404,15 +4597,18 @@ export type DupScanSignal = { key: string; detail: string; score: number }
  * Info about an enabled duplicate/conflicting mod for a given object.
  */
 export type DuplicateModInfo = { mod_id: string; object_id: string; folder_path: string; actual_name: string; is_variant: boolean; parent_path: string }
+export type DuplicateResourceGroup = { hash: string; size_bytes: number; reclaimable_bytes: number; files: string[] }
+export type EmptyModFolderEntry = { path: string; relative_path: string; sidecar_files: string[] }
 /**
  * Controls whether a MasterDB entry can be selected as a concrete object.
  */
 export type EntryKind = "canonical" | "taxonomy"
+export type ExternalCodeEditor = "vs_code" | "notepad_plus_plus" | "sublime_text" | "zed"
 /**
  * User-selected optional executables for integrations that EMMM does not
  * download, bundle, or manage.
  */
-export type ExternalToolsConfig = { mod_viewer_executable?: string | null }
+export type ExternalToolsConfig = { mod_3d_base_assets_dir?: string | null; mod_3d_auto_download_base_assets?: boolean; custom_tools?: CustomToolDefinition[] }
 /**
  * Progress events streamed to frontend during archive extraction via `Channel<ExtractionEvent>`.
  */
@@ -2430,13 +4626,17 @@ export type FolderConflictMutationResult = { reconcile: DiskReconcileResult | nu
  * One requested new base name for every candidate in a conflict group.
  */
 export type FolderConflictRename = { path: string; base_name: string }
-export type FolderConflictSummary = { path: string; folder_name: string; is_enabled: boolean; total_size: number; file_count: number; partial: boolean; warnings: string[]; created_at: number | null; modified_at: number | null; files: string[]; thumbnail_path: string | null }
+export type FolderConflictSummary = { path: string; folder_name: string; is_enabled: boolean; total_size: number; file_count: number; partial: boolean; warnings: string[]; created_at: number | null; modified_at: number | null; files: string[]; thumbnail_path: string | null; content_fingerprint?: string | null }
 /**
  * A single item in a folder listing (used by the Scan Review hover tooltip).
  */
 export type FolderEntry = { name: string; is_dir: boolean }
 export type FolderNameConflictCandidate = { path: string; folder_name: string; base_name: string; is_enabled: boolean }
 export type FolderNameConflictGroup = { group_id: string; identity: string; display_name: string; candidates: FolderNameConflictCandidate[] }
+export type FrameDumpHashEntryDto = { hash: string; resource_kind: string; slot: string; file_count: number; sample_file: string; matched_object_name: string | null; matched_object_type: string | null }
+export type FrameDumpImportResult = { character_name: string; imported_files: number; source_dir: string }
+export type FrameDumpReportDto = { name: string; file_count: number; size_bytes: number; is_truncated: boolean; hashes: FrameDumpHashEntryDto[]; matched_objects: string[] }
+export type FrameDumpSummaryDto = { name: string; created_unix_ms: number | null; file_count: number; size_bytes: number; is_truncated: boolean }
 export type GameActivationPhase = "syncing" | "ready" | "source_unavailable" | "failed"
 export type GameActivationResult = { game_id: string | null; generation: number; phase: GameActivationPhase;
 /**
@@ -2447,20 +4647,22 @@ export type GameConfig = { id: string; name: string; game_type: number; instance
 /**
  * Optional per-game ReadyToMove inbox. When absent, the OS Downloads default is used.
  */
-ready_to_move_path?: string | null; launch_mode?: LaunchMode; game_exe: string | null; loader_exe: string | null; xxmi_launcher_exe?: string | null; launch_args: string | null;
+ready_to_move_path?: string | null; launch_mode?: LaunchMode; game_exe: string | null; loader_exe: string | null; xxmi_launcher_exe?: string | null; launch_args: string | null; pre_launch?: PreLaunchHookConfig | null;
 /**
  * Transient warnings from path validation. NOT persisted to DB.
  */
 warnings?: string[] }
-export type GameExecutableCandidate = { game_type: number; executable_path: string; install_root: string; process_executable_path: string; sources: GameExecutableSource[]; region: string | null; channel: string | null }
+export type GameExecutableCandidate = { game_type: number; executable_path: string; install_root: string; process_executable_path: string; sources: GameExecutableSource[]; region: string | null; channel: string | null; xxmi_importer_folder?: string | null; suggested_mods_path?: string | null; xxmi_launcher_exe?: string | null }
 export type GameExecutableDiscoveryIssue = { source: GameExecutableSource; code: GameExecutableIssueCode }
 export type GameExecutableDiscoveryResult = { candidates: GameExecutableCandidate[]; issues: GameExecutableDiscoveryIssue[]; complete: boolean }
 export type GameExecutableIssueCode = "access_denied" | "malformed_config" | "read_failed" | "resource_limit" | "deadline_exceeded" | "invalid_location"
 export type GameExecutableSource = "hoyoplay_registry" | "hoyoplay_config" | "kuro_config" | "xxmi_config" | "manual"
+export type GameHeavyModsReportDto = { scanned_mod_count: number; heavy_count: number; overkill_count: number; medium_count: number; total_est_vram_bytes: number; total_savable_vram_bytes: number; heavy_mods: HeavyModSummaryDto[] }
 /**
  * Result of a successful folder validation
  */
 export type GameInfo = { path: string; launcher_path: string | null; mods_path: string }
+export type GameModDiagnosticsReport = { scanned_ini_count: number; issues: ModHealthIssue[] }
 export type GameModsDirectoryCandidateSummary = { classification: GameModsDirectoryClassification; existing_object_count: number; existing_mod_count: number; candidate_object_count: number; candidate_mod_count: number; physical_entry_count: number; filesystem_identity_match_count: number; relative_path_match_count: number; requires_confirmation: boolean }
 export type GameModsDirectoryClassification = "Matching" | "NewLibrary" | "Empty" | "Different"
 export type GameModsDirectoryInspection = { game_id: string; candidate_path: string; fingerprint: string; summary: GameModsDirectoryCandidateSummary }
@@ -2468,6 +4670,7 @@ export type GameModsDirectoryInspection = { game_id: string; candidate_path: str
  * Represents a row in the `objects` table.
  */
 export type GameObject = { id: string; game_id: string; name: string; folder_path: string; folder_path_key: string; status: number; object_type: string; randomizer_mode: RandomizerMode | null; sub_category: string | null; tags: string; metadata: string; hash_db: HashDbPayload | null; custom_skins: CustomSkinsPayload | null; thumbnail_path: string | null; is_pinned: boolean; is_auto_sync: boolean; created_at: string }
+export type GamePathRemapDto = { game_id: string; path: string; mod_path: string }
 /**
  * Game schema defines available categories and filter fields per game type.
  * Loaded from bundled JSON resources, with fallback to defaults.
@@ -2493,11 +4696,28 @@ ini_key_whitelist?: string[];
  * Extensions to inspect while matching a mod folder.
  */
 match_extensions?: string[] }
+export type GamepadConfig = { enabled: boolean; toggle_overlay_combo: string; filter_active_combo: string; vibration_enabled: boolean; deadzone: number }
 export type GetObjectsResult = { objects: ObjectSummary[]; lost_objects: string[] }
+export type GlossyActiveState = { preset: GlossyPreset; grainy: boolean; red_intensity: number; blue_sharpness: number; black_edge_suppression?: BlackEdgeSuppression; skin_texture_overlay?: boolean; skin_tan_amount?: number; skin_tan_undertone?: SkinTanUndertone; auto_sync_face?: boolean; preserve_blush?: boolean; subtle_face_gloss?: boolean; skin_brighten_amount?: number; skin_contour_amount?: number; outfit_finish?: OutfitFinishPreset; wet_fx?: WetFxParams; recolor?: RecolorParams; recolor_layers?: RecolorParams[]; custom_uv_seed?: CustomUvSeed | null; selected_cluster_id?: number | null; cluster_k?: number | null; selected_cluster_ids?: number[]; stocking_tint_hex?: string | null; stocking_sheer?: number; variant_mode?: boolean; variant_hotkey?: string | null }
+export type GlossyApplyResult = { applied: number; skipped: number; failed: number; errors: string[]; warnings: string[] }
+export type GlossyPreset = "none" | "level_1" | "level_2" | "level_3" | "level_4" | "level_5" | "custom"
+export type GlossyPreviewPlan = { game_type: number; supported: boolean; unsupported_reason: string | null; has_any_backup: boolean; has_own_face_diffuse: boolean; auto_face_available: boolean; auto_face_source: string | null; auto_face_hash: string | null; face_hash_conflicts?: string[]; has_zzmi_slotfix?: boolean; has_unmatched_normal_map?: boolean; active_state: GlossyActiveState | null; entries: GlossyTargetEntry[] }
+export type GlossyRevertResult = { restored: number; failed: number; errors: string[] }
+export type GlossyScope = "auto_skin" | "whole_texture"
+export type GlossySkinParams = { preset: GlossyPreset; scope: GlossyScope; preserve_shadows: boolean; grainy: boolean; red_intensity: number; blue_sharpness: number; grain_spread: number; generate_mipmaps: boolean; black_edge_suppression?: BlackEdgeSuppression; skin_texture_overlay?: boolean; skin_tan_amount?: number; skin_tan_undertone?: SkinTanUndertone; auto_sync_face?: boolean; preserve_blush?: boolean; subtle_face_gloss?: boolean; skin_brighten_amount?: number; skin_contour_amount?: number; outfit_finish?: OutfitFinishPreset; wet_fx?: WetFxParams; recolor?: RecolorParams; recolor_layers?: RecolorParams[]; custom_uv_seed?: CustomUvSeed | null; selected_cluster_id?: number | null; cluster_k?: number | null; selected_cluster_ids?: number[]; stocking_tint_hex?: string | null; stocking_sheer?: number; variant_mode?: boolean; variant_hotkey?: string | null }
+export type GlossyTargetEntry = { rel_path: string; target_kind: GlossyTargetKind; paired_diffuse_rel_path: string | null; width: number; height: number; skin_coverage_pct: number; has_backup: boolean; recommended: boolean; mask_preview_data_url: string | null }
+export type GlossyTargetKind = "gimi_light_map" | "srmi_light_map" | "himi_light_map" | "zzmi_light_map" | "zzmi_material_map" | "face_diffuse" | "body_diffuse"
 /**
  * Strongly-typed payload for an object's known hashed files
  */
 export type HashDbPayload = Partial<{ [key in string]: string[] }>
+export type HeavyModSummaryDto = { relative_path: string; name: string; profile: ModPerfProfile }
+export type HistoryCategory = "move" | "toggle" | "collection" | "classification" | "import" | "delete" | "rename" | "tooling" | "backup"
+/**
+ * Retention and checkpoint settings for unified Action History.
+ */
+export type HistorySettings = { max_single_toggles?: number; max_structural_entries?: number; retention_days?: number; max_auto_checkpoints?: number; checkpoint_batch_threshold?: number }
+export type HistoryStatus = "undoable" | "undone" | "superseded" | "unavailable" | "info_only" | "failed"
 /**
  * Hotkey configuration — persisted in AppSettings.
  */
@@ -2517,7 +4737,23 @@ preset_status_overlay_enabled?: boolean;
 /**
  * Whether a transient native notice may be shown over the focused game.
  */
-game_notification_overlay_enabled?: boolean }
+game_notification_overlay_enabled?: boolean;
+/**
+ * Queue an F10 reload when mutations occur while game is unfocused and fire once on focus return.
+ */
+auto_reload_on_game_focus?: boolean;
+/**
+ * Opt-in (default OFF): temporarily focus the game window when manual reload is triggered.
+ */
+auto_focus_on_manual_reload?: boolean;
+/**
+ * Restore the previously focused window after sending a manual reload chord.
+ */
+restore_focus_after_reload?: boolean;
+/**
+ * Direct Collection shortcut bindings scoped per game.
+ */
+preset_shortcuts?: PresetHotkeyBinding[] }
 export type HotkeyNotice = { id: string; sequence: number; settings_revision: number; game_id: string; game_name: string; mods_path: string; root_identity: string; created_at_ms: number; expires_at_ms: number; kind: HotkeyNoticeKind; previous_collection: string | null; collection: string | null; safe_mode: boolean; message: string | null; runtime_generation: number | null; runtime_status: RuntimeSyncStatus | null; reload_binding: string | null; hotkeys: HotkeyConfig; keyviewer_enabled: boolean; language: string; theme: string }
 export type HotkeyNoticeKind = "collection_applied" | "safe_mode_changed" | "no_presets" | "failed"
 export type IgnoredConflict = { id: string; game_id: string; object_id: string; object_name: string | null; mod_ids: string; mod_names?: string[]; created_at: string }
@@ -2544,14 +4780,28 @@ export type ImportSourceKind = "folder" | "archive_root" | "browser_download" | 
 export type ImportSourcePreview = { itemId: string; thumbnailPath: string | null; imageThumbnails: string[]; entries: ImportSourcePreviewEntry[]; folderCount: number; fileCount: number; totalSizeBytes: number; truncated: boolean }
 export type ImportSourcePreviewEntry = { relativePath: string; kind: ImportSourcePreviewEntryKind; depth: number }
 export type ImportSourcePreviewEntryKind = "file" | "folder"
+export type IniBackupDiff = { file_name: string; backup_name: string; generation: number; live_hash: string; backup_hash: string; truncated: boolean; lines: IniDiffLine[] }
+export type IniBackupEntry = { backup_name: string; generation: number; size_bytes: number; modified_unix_ms: number; diff_preview: string; backup_hash: string }
+export type IniDdsReferenceDto = { iniRelPath: string; sectionName: string; filenameValue: string; resolvedRelPath: string }
+export type IniDdsRemapGroupDto = { blake3: string; fileSizeBytes: number; reclaimableBytes: number; canonicalRelPath: string; duplicateRelPaths: string[]; references: IniDdsReferenceDto[] }
+export type IniDiffLine = { kind: string; line_no_live: number | null; line_no_backup: number | null; content: string }
 export type IniDocument = { file_path: string; raw_lines: string[]; variables: IniVariable[]; key_bindings: KeyBinding[]; had_bom: boolean; encoding: IniEncoding; newline_style: NewlineStyle; line_terminators: LineTerminator[]; source_hash: string; mode: IniReadMode }
 export type IniDocumentEntry = { filename: string; document: IniDocument }
-export type IniEncoding = "Utf8" | "ShiftJis" | "Gbk" | "Utf16Le" | "LossyUtf8"
-export type IniFileEntry = { filename: string; path: string }
+export type IniEncoding = "Utf8" | "ShiftJis" | "Gbk" | "Utf16Le" | "Utf16Be" | "Windows1252" | "LossyUtf8"
+export type IniHighlightKind = "comment" | "section" | "keyword" | "variable" | "string" | "number" | "operator"
+export type IniHighlightTokenDto = { start: number; end: number; kind: IniHighlightKind }
 export type IniLineUpdate = { line_idx: number; content: string }
 export type IniReadMode = "Structured" | "RawFallback"
+export type IniRepairApplyResultDto = { relative_path: string; fix_count: number; backup_path: string }
+export type IniRepairFilePreviewDto = { relative_path: string; replacement_count: number; sample_diff: string[] }
+export type IniRepairPreviewDto = { relative_path: string; fix_count: number; sample_diff: string[]; has_backup: boolean }
 export type IniVariable = { qualifier: string | null; name: string; value: string; line_idx: number }
+export type IntegrityVerificationResult = { manifestFound: boolean; expectedCount: number; verifiedCount: number; issues: string[] }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
+export type JunkOrphanItemDto = { path: string; relPath: string; modName: string; kind: JunkOrphanKind; reason: string; sizeBytes: number }
+export type JunkOrphanKind = "junk" | "orphan"
+export type JunkOrphanReportDto = { items: JunkOrphanItemDto[]; totalJunkBytes: number; totalOrphanBytes: number; hiddenUnsafeCount: number }
+export type JunkOrphanTrashResultDto = { trashedCount: number; freedBytes: number; skippedCount: number; errors: string[] }
 export type KeyBinding = { section_name: string; key: string | null; back: string | null;
 /**
  * Original 3DMigoto binding semantic, such as `toggle` or `hold`.
@@ -2562,45 +4812,165 @@ binding_type: string | null;
  */
 condition: string | null; key_line_idx: number; back_line_idx: number }
 /**
+ * Display aspect ratio used to keep normalized overlay boxes proportional across widescreen monitors.
+ */
+export type KeyViewerAspectRatio = "standard_16x9" | "ultrawide_21x9" | "compact_16x10"
+export type KeyViewerBindingConflictDto = { canonical_key: string; display_binding: string; entries: string[] }
+/**
  * KeyViewer-specific configuration — persisted in AppSettings.
  */
 export type KeyViewerConfig = {
 /**
  * Whether KeyViewer generation is enabled.
  */
-enabled: boolean }
+enabled: boolean;
+/**
+ * Viewport corner where the KeyViewer character panel renders.
+ */
+overlay_position?: KeyViewerOverlayPosition;
+/**
+ * Text scale percentage (75..=140, default 92).
+ */
+overlay_scale_pct?: number;
+/**
+ * Compact keycap-first single-line formatting per binding (`[K / J]  Coat`).
+ */
+compact_text?: boolean;
+/**
+ * Show cycle option labels / `[N states]` summaries after bindings (off by default to keep overlay focused).
+ */
+show_cycle_summary?: boolean;
+/**
+ * Display aspect ratio for horizontal NDC width compensation.
+ */
+overlay_aspect_ratio?: KeyViewerAspectRatio;
+/**
+ * Panel width as viewport percentage (15..=40, default 20 at 16:9).
+ */
+overlay_width_pct?: number;
+/**
+ * Horizontal viewport nudge (-40..=40, 1% steps = 0.01 NDC).
+ */
+overlay_offset_x_pct?: number;
+/**
+ * Vertical viewport nudge (-40..=40, 1% steps = 0.01 NDC).
+ */
+overlay_offset_y_pct?: number;
+/**
+ * 3DMigoto binding used to advance to the next KeyViewer page in-game.
+ */
+page_next_key?: string;
+/**
+ * 3DMigoto binding used to return to the previous KeyViewer page in-game.
+ */
+page_prev_key?: string;
+/**
+ * Panel background opacity percentage (35..=98, default 92).
+ */
+overlay_bg_opacity_pct?: number;
+/**
+ * Color contrast theme for in-game KeyViewer text and background.
+ */
+overlay_theme?: KeyViewerOverlayTheme;
+/**
+ * Render mode for in-game KeyViewer (`text_only` PrintText vs `card_image` textured quad).
+ */
+render_mode?: KeyViewerRenderMode;
+/**
+ * Wrap KeyViewer `[Present]` rendering with an active-character frame guard (`$emmm_kv_frame_panel >= 0`).
+ */
+active_guard_enabled?: boolean;
+/**
+ * Emit `post $emmm_kv_active = 0` in `[Present]` to prevent cross-character overlay bleed.
+ */
+reset_active_on_present?: boolean;
+/**
+ * Emit persistent in-game drag variables (`$emmm_gui_mx`/`$emmm_gui_my`) and cursor fallback helper.
+ */
+ingame_drag_enabled?: boolean }
+export type KeyViewerOverlayPosition = "bottom_left" | "top_left" | "top_right" | "bottom_right"
+/**
+ * Visual contrast preset used when generating KeyViewer `TextParams`.
+ */
+export type KeyViewerOverlayTheme = "dark_glass" | "light_glass" | "amber_contrast"
 export type KeyViewerPreviewDto = { text_namespace: string; renderer_available: boolean; callback_slots: string[]; reload_binding: string | null; diagnostics: string[]; panels: KeyViewerPreviewPanelDto[]; unmatched_enabled_mods: string[] }
-export type KeyViewerPreviewPanelDto = { object_name: string; object_type: string; confidence: string; sentinel_tier: string; sentinel_count: number; source_mods: string[]; rendered_text: string }
-export type KeyViewerRuntimeDiagnostics = { last_sync_unix_ms: number | null; publication: RuntimeSyncPublicationStatus | null; reload: RuntimeReloadStatus | null; reload_binding: string | null; cleanup_automatic_disabled: boolean }
+export type KeyViewerPreviewPanelDto = { object_name: string; object_type: string; confidence: string; sentinel_tier: string; sentinel_count: number; source_mods: string[]; rendered_text: string; pages: string[]; page_count: number; conflicts?: KeyViewerBindingConflictDto[];
+/**
+ * Optional base64 PNG data URLs per page when `render_mode == card_image`.
+ */
+card_pages?: string[] }
+/**
+ * Renderer mode for the 3DMigoto in-game KeyViewer (`F7`).
+ */
+export type KeyViewerRenderMode = "text_only" | "card_image"
+export type KeyViewerRuntimeDiagnostics = { last_sync_unix_ms: number | null; publication: RuntimeSyncPublicationStatus | null; reload: RuntimeReloadStatus | null; reload_binding: string | null; cleanup_automatic_disabled: boolean; diagnostics?: string[] }
+export type KeybindScopeModResult = { changed_files: string[]; added_object_detected_const: number; injected_override_markers: number; injected_present_resets: number; scoped_key_sections: number; backup_created: boolean }
 export type LastChangesSnapshot = { source: LastChangesSource; collection_id: string | null; base_collection_id: string | null; can_restore: boolean }
 export type LastChangesSource = "live" | "draft"
 /**
  * Determines which executable owns a game's launch flow.
  */
 export type LaunchMode = "standalone" | "xxmi_managed"
+export type LearnedHashStatsDto = { count: number }
+export type LibraryCopyInfoDto = { location: RuntimeLibrarySource; relative_path: string; version: string | null; recommended: boolean }
 export type LineTerminator = "None" | "Lf" | "CrLf" | "Cr"
 export type LiquidAppearance = "light" | "dark" | "auto"
 export type LiquidMaterial = "clear" | "thin" | "regular" | "thick" | "ultra" | "adaptive"
 export type LiquidQuality = "high" | "medium" | "low"
 export type LiquidRoleConfig = { material?: LiquidMaterial | null; appearance?: LiquidAppearance | null; tint?: string | null; tint_opacity?: number | null; blur?: number | null; refraction_strength?: number | null; bezel_width?: number | null; chromatic_aberration?: number | null; edge_highlight?: number | null; specular_strength?: number | null; light_angle?: number | null; quality?: LiquidQuality | null }
 export type LiquidThemeConfig = { nav?: LiquidRoleConfig | null; control?: LiquidRoleConfig | null; indicator?: LiquidRoleConfig | null; overlay?: LiquidRoleConfig | null }
+export type LiveMirrorVar = { namespace_prefix: string; var_name: string; ini_rel_path: string }
+export type LoaderRootResolution = { requestedPath: string; resolvedPath: string; isValid: boolean; wasCorrected: boolean; reason: string }
+export type ManagedLibraryInstallResultDto = { library_id: string; target_dir: string; installed_files: string[]; backup_files: string[] }
+export type ManagedLibraryUpdateDto = { library_id: string; installed_version: string | null; upstream_version: string | null; update_available: boolean }
 export type MatchEvidence = { source: string; value: string; score: number }
+export type MaterialClusterInfo = { id: number; label: MaterialClusterLabel; coverage_pct: number; swatch_hex: string; mean_l: number; mean_c: number; mean_h: number }
+export type MaterialClusterLabel = "skin" | "hair" | "metallic" | "cloth"
+export type MaterialSegmentResult = { width: number; height: number; clusters: MaterialClusterInfo[]; preview_data_url: string }
+export type McpAuditEntry = { id: string; timestamp_utc: string; tool_name: string; safety: ToolSafety; target: string | null; status: McpAuditStatus; message: string; duration_ms: number }
+export type McpAuditStatus = "ok" | "error" | "denied"
+export type McpSelfCheckResult = { ok: boolean; protocol_version: string; tool_count: number; mutation_tools_enabled: boolean; games_detected: number; bridge_connected: boolean; message: string }
+/**
+ * Opt-in configuration for the Local AI MCP Server (`emmm-mcp`).
+ */
+export type McpSettings = { enabled?: boolean; allow_mutations?: boolean; allow_ini_mutations?: boolean; startup_timeout_sec?: number; tool_timeout_sec?: number; custom_executable_path?: string | null; custom_workspace_path?: string | null }
+export type McpStatusDto = { enabled: boolean; allow_mutations: boolean; allow_ini_mutations: boolean; startup_timeout_sec: number; tool_timeout_sec: number; custom_executable_path: string | null; custom_workspace_path: string | null; detected_executable_path: string; executable_exists: boolean; detected_app_data_dir: string; bridge_running: boolean; bridge_endpoint: string | null; exposed_tools: McpToolSummaryDto[]; recent_activity: McpAuditEntry[] }
+export type McpToolSummaryDto = { name: string; description: string; safety: ToolSafety; scope: MutationScope; enabled: boolean }
 /**
  * The kind of member in a collection.
  */
 export type MemberKind = "mod" | "object"
+export type MergeInvariantDto = { code: string; label: string; ok: boolean; detail: string }
+export type MergeStatsDto = { file_count: number; line_count: number; section_collisions: number; variable_collisions: number; rewritten_paths: number; rewritten_refs: number }
+export type MergeVariantPreviewDto = { index: number; source_folder: string; variant_dir: string; namespace: string; ini_count: number; hashes: string[] }
+export type MergedAssetRepairItemDto = { relative_dest: string; source_found: boolean; already_present: boolean }
+export type MergedAssetRepairReportDto = { copyable_count: number; copied_count: number; missing_count: number; items: MergedAssetRepairItemDto[] }
 /**
  * Errors specific to Metadata operations.
  */
 export type MetadataError = { FileLock: { path: string; recovery_id: string } } | { PathBusy: { path: string } } | { Security: string } | { NotFound: string } | { Io: string } | { Db: string } | { Validation: string }
-export type ModAssetEntry = { relative_path: string; size_bytes: number; source_files: string[] }
+export type Mod3dBufferRef = { resource_name: string; rel_path: string; size_bytes: number; stride: number | null; format: string | null }
+export type Mod3dFbxFaceFill = { fbx_rel_path: string; diffuse_rel_path?: string | null; character_name: string }
+export type Mod3dManifest = { folder_path: string; profile_id: Mod3dProfileId; fingerprint: string; draws: Mod3dMeshDraw[]; textures: Mod3dTextureBinding[]; has_emission_map: boolean; warnings: string[]; up_axis?: string; reconstruct_normal_z?: boolean; toggles?: Mod3dToggleOption[]; fallback_face_fbx?: Mod3dFbxFaceFill | null }
+export type Mod3dMeshDraw = { id: string; ini_rel_path: string; section_name: string; vertex_buffer: Mod3dBufferRef | null; texcoord_buffer: Mod3dBufferRef | null; blend_buffer: Mod3dBufferRef | null; index_buffer: Mod3dBufferRef | null; index_count: number | null; start_index: number; base_vertex: number; is_auto_draw: boolean; textures: Mod3dTextureBinding[]; condition?: string | null }
+/**
+ * Structural shading profile ID (decoupled from game-name branching in shaders).
+ */
+export type Mod3dProfileId = "gimi_toon" | "srmi_toon" | "zzmi_packed" | "wwmi_normal_data" | "generic_unlit"
+export type Mod3dTextureBinding = { role: Mod3dTextureRole; rel_path: string; abs_path: string }
+export type Mod3dTextureRole = "diffuse" | "normal_map" | "normal_data" | "light_map" | "material_map" | "emission_map" | "opacity_map"
+export type Mod3dToggleOption = { var_name: string; label: string; key?: string | null; values: number[]; default_value: number }
+export type ModAssetEntry = { relative_path: string; size_bytes: number; source_files: string[]; asset_role?: string | null }
 export type ModAssetManifest = { referenced: ModAssetEntry[]; inactive_only: ModAssetEntry[]; orphan: ModAssetEntry[]; external_reference: ModAssetEntry[]; counts: ModAssetManifestCounts }
 export type ModAssetManifestCounts = { referenced: number; inactive_only: number; orphan: number; external_reference: number }
+export type ModComponentEntry = { rel_path: string; name: string; enabled: boolean; is_backup: boolean; group_id: string | null; hashes: string[]; size_bytes: number }
+export type ModComponentsAnalysis = { components: ModComponentEntry[]; groups: ComponentVariantGroup[] }
 export type ModControl = { kind: ModControlKind; section: string; file_path: string; key: string | null; back: string | null; variable: string | null; values: string[]; default_value: string | null }
 export type ModControlKind = "key_toggle" | "menu_toggle" | "present" | "shape_variable"
 export type ModFileManifestEntry = { relative_path: string; size_bytes: number; blake3: string }
-export type ModHealthIssue = { severity: ModHealthSeverity; code: string; message: string; file_path: string | null; section: string | null; line: number | null }
-export type ModHealthReport = { support_level: ModHealthSupportLevel; issues: ModHealthIssue[]; manifest: ModAssetManifest; file_manifest: ModFileManifestEntry[]; controls: ModControl[] }
+export type ModGbLinkDto = { game_id: string; mod_path_key: string; gb_item_id: number | null; gb_file_id: number | null; profile_url: string | null; source: string; updated_at: string }
+export type ModHealthIssue = { severity: ModHealthSeverity; code: string; message: string; file_path: string | null; section: string | null; line: number | null; library_id?: string | null }
+export type ModHealthReport = { support_level: ModHealthSupportLevel; issues: ModHealthIssue[]; manifest: ModAssetManifest; file_manifest: ModFileManifestEntry[]; controls: ModControl[]; perf_profile?: ModPerfProfile | null }
 export type ModHealthSeverity = "error" | "warning" | "info"
 export type ModHealthSupportLevel = "basic" | "supported" | "experimental"
 export type ModInboxEntry = { entryKey: string; name: string; path: string; kind: ModInboxEntryKind; archiveFormat: string | null; sizeBytes: number | null; modifiedUnixMs: string; layout: ModInboxLayout; detectedRootCount: number; pendingBatchId: string | null }
@@ -2614,17 +4984,52 @@ export type ModInboxSnapshot = { gameId: string; rootPath: string; rootState: Mo
  * Matches the default template from Epic 4 cross-cutting requirements:
  * `{ actual_name, author, description, version, tags, is_safe, is_favorite }`
  */
-export type ModInfo = { actual_name?: string; author?: string; description?: string; version?: string; tags?: string[]; is_safe?: boolean; is_favorite?: boolean; is_pinned?: boolean; is_auto_sync?: boolean; preset_name?: string[]; metadata?: Partial<{ [key in string]: string }> }
+export type ModInfo = { actual_name?: string; author?: string; description?: string; version?: string; tags?: string[]; is_safe?: boolean; is_favorite?: boolean; is_pinned?: boolean; is_auto_sync?: boolean; preset_name?: string[]; metadata?: Partial<{ [key in string]: string }>; thumbnail_crop?: ThumbnailCrop | null; target_skin?: string | null; personal_note?: string | null; nsfw_override?: NsfwOverride | null }
 /**
  * Partial update struct — only fields that are `Some` will be updated.
  */
-export type ModInfoUpdate = { actual_name: string | null; author: string | null; description: string | null; version: string | null; tags: string[] | null; tags_add: string[] | null; tags_remove: string[] | null; is_safe: boolean | null; is_favorite: boolean | null; is_pinned: boolean | null; is_auto_sync: boolean | null; preset_name_add: string[] | null; preset_name_remove: string[] | null; metadata: Partial<{ [key in string]: string }> | null }
+export type ModInfoUpdate = { actual_name: string | null; author: string | null; description: string | null; version: string | null; tags: string[] | null; tags_add: string[] | null; tags_remove: string[] | null; is_safe: boolean | null; is_favorite: boolean | null; is_pinned: boolean | null; is_auto_sync: boolean | null; preset_name_add: string[] | null; preset_name_remove: string[] | null; metadata: Partial<{ [key in string]: string }> | null; metadata_remove?: string[] | null; thumbnail_crop?: ThumbnailCrop | null; clear_thumbnail_crop?: boolean | null; target_skin?: string | null; clear_target_skin?: boolean | null; personal_note?: string | null; nsfw_override?: NsfwOverride | null }
+export type ModMergePreviewDto = { output_folder: string; cycle_key: string; variants: MergeVariantPreviewDto[]; shared_hashes: string[]; warnings: string[]; preview_ini: string }
+export type ModMergeResultDto = { output_folder: string; disabled_sources: string[]; warnings: string[]; deduplicated_files: number; saved_bytes: number }
+export type ModMergeRollbackResultDto = { restored_sources: string[]; removed_merged_folder: string }
+export type ModPerfProfile = { tier: ModPerfTier; est_vram_bytes: number; mesh_buffer_bytes: number; texture_count: number; large_texture_count: number; missing_mipmap_count: number; peak_texture_dim: number; ini_hook_count: number; can_optimize_textures: boolean; recommended_max_dim: number | null; est_savable_vram_bytes: number }
+export type ModPerfTier = "light" | "medium" | "heavy" | "overkill"
+export type ModPersistStashReportDto = { stash_path: string; captured_vars: number; restored_vars: number }
+export type ModPreferenceControlKind = "toggle" | "cycle" | "number" | "text"
+export type ModPreferenceKeySummaryDto = { section_name: string; display_label: string; key: string | null; back: string | null; binding_type: string | null; is_disable_binding: boolean; value_summary: string | null; is_condition_met: boolean | null }
+export type ModPreferenceOptionDto = { value: string; label: string | null }
+export type ModPreferenceUpdateEntry = { key: string; value: string }
+export type ModPreferenceVarDto = { var_name: string; display_label: string; current_value: string; default_value: string; control_kind: ModPreferenceControlKind; allowed_options: ModPreferenceOptionDto[]; key_binding: string | null; raw_user_ini_key: string | null; is_dirty_in_user_ini: boolean; is_persisted: boolean; can_auto_persist: boolean; frame_reset_detected: boolean; ini_rel_path: string | null }
+export type ModPreferencesDto = { variables: ModPreferenceVarDto[]; key_cycles: ModPreferenceKeySummaryDto[]; has_user_ini: boolean; user_ini_path: string | null; disable_binding: string | null; unpersisted_count: number; has_orig_backup: boolean; has_stash: boolean; has_live_mirror: boolean }
 export type ModPreviewImage = { path: string; is_hidden: boolean }
-export type ModViewerCompatibilityPlan = { relative_ini_path: string; source_hash: string; section_name: string; prepared_section_name: string }
-export type ModViewerLaunchOutcome = { status: "started"; data: { receipt: ModViewerLaunchReceipt } } | { status: "compatibility_required"; data: { plan: ModViewerCompatibilityPlan } }
-export type ModViewerLaunchReceipt = { game_id: string; mod_folder: string; file_manifest: ModFileManifestEntry[] }
+export type ModQuickMetaDto = { personal_note: string | null; nsfw_override: NsfwOverride | null; is_safe: boolean }
+export type ModSpaceEntryDto = { modId: string | null; modName: string; folderPath: string; relativePath: string; isEnabled: boolean; isSafe: boolean; totalBytes: number; ddsBytes: number; bufBytes: number; junkBytes: number }
+export type ModUpdateCheckDto = { mod_id: string; mod_name: string; folder_path: string; is_safe: boolean; gb_item_id: number; local_version: string | null; remote_version: string | null; remote_date_modified: number | null; status: ModUpdateStatus; confidence: ModUpdateConfidence; diff: ModUpdateDiffDto; last_checked_at: string; last_error: string | null; modified_locally?: boolean; prearmed_next_update?: boolean; available_newer_files?: ModUpdateFileEntryDto[] }
+export type ModUpdateCheckSummaryDto = { checked: number; updates_found: number; errors: number; skipped_recent: number; items: ModUpdateCheckDto[] }
+export type ModUpdateConfidence = "file_hash" | "file_timestamp" | "timestamp_only"
+export type ModUpdateDiffDto = { added: ModUpdateFileEntryDto[]; changed: ModUpdateFileEntryDto[]; removed: ModUpdateFileEntryDto[] }
+export type ModUpdateFileChangeKind = "added" | "changed" | "removed"
+export type ModUpdateFileEntryDto = { file_id: number; file_name: string; filesize: number; download_url: string; md5: string | null; date_added: number; change_kind: ModUpdateFileChangeKind }
+export type ModUpdateStatus = "available" | "dismissed" | "up_to_date" | "error"
+export type ModpackExportFormat = "folder" | "zip"
+export type ModpackExportPreview = { mod_count: number; total_bytes: number; skipped_missing: number; skipped_unsafe: number; destination_path: string }
+export type ModpackExportRequest = { game_id: string; mod_paths: string[]; destination_dir: string; pack_name: string; format: ModpackExportFormat; organize_by_object?: boolean; strip_internal_files?: boolean; force_enabled_names?: boolean; include_unsafe?: boolean }
+export type ModpackExportResult = { output_path: string; exported_count: number; skipped_count: number; total_bytes: number; manifest_path: string | null; share_code: string | null }
+export type ModpackSharePayload = { v: number; g: string; ids: number[] }
 export type MoveModsToObjectInput = { game_id: string; folder_paths: string[]; target_object_id: string; target_subpath: string | null; status: string | null }
+export type MultiIniMergeApplyResultDto = { output_path: string; backup_files: string[]; disabled_source_files: string[]; stats: MergeStatsDto }
+export type MultiIniMergePreviewDto = { output_name: string; source_files: string[]; can_apply: boolean; invariants: MergeInvariantDto[]; stats: MergeStatsDto; sample_notes: string[] }
+export type MutationScope = "none" | "workspace" | "ini_cleanup"
+export type NamespaceRenameApplyResultDto = { old_namespace: string; new_namespace: string; modified_files: string[]; backup_files: string[] }
+export type NamespaceRenamePreviewDto = { old_namespace: string; new_namespace: string; files: IniRepairFilePreviewDto[]; total_replacements: number }
 export type NewlineStyle = "Lf" | "CrLf"
+export type NoopSwitchFinding = { ini_path: string; section_name: string; reason: string }
+/**
+ * Explicit tri-state NSFW override stored in `info.json`.
+ */
+export type NsfwOverride = "auto" | "sfw" | "nsfw"
+export type NtfsCompressionAlgo = "xpress_8k" | "lzx"
+export type NtfsCompressionResultDto = { targetPath: string; compressed: boolean; outputSummary: string }
 export type ObjectClassificationDecision = { kind: "canonical"; entryKey: string } | { kind: "manual"; category: StableCategory; subCategory: string | null; metadata: JsonValue }
 export type ObjectClassificationPreviewItem = { objectId: string; objectName: string; sourcePath: string; currentCategory: string; canonicalSuggestions: CanonicalSuggestion[]; fingerprint: SourceFingerprint }
 /**
@@ -2632,15 +5037,15 @@ export type ObjectClassificationPreviewItem = { objectId: string; objectName: st
  * the axes they actually constrain — the full seven-field literal was written
  * out at twenty sites.
  */
-export type ObjectFilter = { game_id: string; search_query: string | null; object_type: string | null; meta_filters: Partial<{ [key in string]: string[] }> | null; sort_by: string | null; status_filter: number | null }
+export type ObjectFilter = { game_id: string; search_query: string | null; object_type: string | null; meta_filters: Partial<{ [key in string]: string[] }> | null; sort_by: string | null; status_filter: number | null; has_updates_only?: boolean | null }
 export type ObjectIdentitySuggestionItem = { objectId: string; objectName: string; entryKey: string; entryName: string; confidencePercentage: number; evidence: MatchEvidence[]; thumbnailPath: string | null }
 export type ObjectIdentitySuggestionPage = { items: ObjectIdentitySuggestionItem[]; total: number; nextOffset: number | null }
 export type ObjectIdentitySuggestionStatus = { state: string; catalogId: string | null; catalogVersion: string | null; suggestedCount: number; checkedCount: number; totalCount: number; failedCount: number; hasKeyviewerTargets: boolean; message: string | null }
 /**
  * A named object's mod count for the selected game.
  */
-export type ObjectModCount = { object_name: string; thumbnail_path: string | null; count: number }
-export type ObjectSummary = { id: string; name: string; folder_path: string; matched_entry_key: string | null; matched_alias_name: string | null; matched_confidence: number | null; matched_reason: string | null; matched_source: string | null; object_type: string; randomizer_mode: RandomizerMode | null; sub_category: string | null; status: number; metadata: string; tags: string; hash_db: HashDbPayload | null; custom_skins: CustomSkinsPayload | null; is_pinned: boolean; is_auto_sync: boolean; thumbnail_path: string | null; created_at: string | null; mod_count: number; enabled_count: number; safe_mod_count: number; unsafe_mod_count: number; unclassified_mod_count: number; is_object_disabled: boolean; has_naming_conflict: boolean; active_mod_paths: string | null }
+export type ObjectModCount = { object_name: string; thumbnail_path: string | null; folder_path: string | null; count: number }
+export type ObjectSummary = { id: string; name: string; folder_path: string; matched_entry_key: string | null; matched_alias_name: string | null; matched_confidence: number | null; matched_reason: string | null; matched_source: string | null; object_type: string; randomizer_mode: RandomizerMode | null; sub_category: string | null; status: number; metadata: string; tags: string; hash_db: HashDbPayload | null; custom_skins: CustomSkinsPayload | null; is_pinned: boolean; is_auto_sync: boolean; thumbnail_path: string | null; created_at: string | null; mod_count: number; enabled_count: number; safe_mod_count: number; unsafe_mod_count: number; unclassified_mod_count: number; available_update_count: number; is_object_disabled: boolean; has_naming_conflict: boolean; active_mod_paths: string | null }
 export type OnboardingIndexingBackgroundGameStatus = { game_id: string; phase: OnboardingIndexingBackgroundPhase }
 /**
  * Lifecycle state for a game that continues onboarding indexing after the
@@ -2657,29 +5062,65 @@ export type OnboardingIndexingBackgroundStatus = { session_id: string; completed
  */
 export type OnboardingIndexingSession = { session_id: string }
 /**
+ * Routing outcome for a 1-click GameBanana deep link against already-installed mods.
+ */
+export type OneClickRouteDecision = { route: "install_new" } | { route: "update_existing"; local_mod_id: string } | { route: "already_installed"; local_mod_id: string }
+export type OutfitFinishPreset = "off" | "matte" | "satin" | "latex" | "metallic" | "stocking_sheen"
+export type OverlayBootstrapDto = { revision: number; active_game_id: string | null; active_game_name: string | null; safe_mode_active: boolean; language: string; theme: string; overlay: OverlayConfig; gamepad: GamepadConfig; games: OverlayGameSummaryDto[]; picker_mode: boolean }
+export type OverlayConfig = { enabled: boolean; shortcut: string; width: number; height: number; x: number | null; y: number | null; auto_switch_game: boolean; fallback_picker_outside_game: boolean; auto_pin: boolean; layout_mode: OverlayLayoutMode }
+export type OverlayGameSummaryDto = { id: string; name: string }
+export type OverlayKeybindEntryDto = { mod_name: string; mod_folder_path: string; section_name: string; control_label: string; key: string | null; back: string | null; binding_type: string | null; cycle_summary: string | null; is_conflict: boolean }
+export type OverlayKeybindsDto = { safe_mode_active: boolean; objects: OverlayObjectKeybindsDto[] }
+export type OverlayLayoutMode = "compact_grid" | "carousel"
+export type OverlayObjectKeybindsDto = { object_name: string; object_folder_path: string; conflict_count: number; entries: OverlayKeybindEntryDto[] }
+export type PackPartSummary = { name: string; path: string; is_enabled: boolean }
+/**
  * A compact, list-safe summary of a full payload manifest. The detailed file
  * entries remain in SQLite until the detail view requests them.
  */
 export type PayloadManifestSummary = { version: number; fileCount: number; totalSizeBytes: string; contentSha256: string }
 export type PendingCrashReportSummary = { error_code: string }
+export type PendingGameUpdateDto = { queue_id: string; game_id: string; mod_id: string; mod_name: string; file_id: number; download_url: string; archive_path: string | null; queued_at: string }
 export type PendingRuntimeEffects = { collections_dirty: boolean; overlay_refresh: boolean }
+export type PersistUpgradeReportDto = { updated_files: number; updated_vars: number; skipped_files: string[]; frame_reset_skipped: string[] }
 export type PipelineTask = { id: string; game_id: string; task_type: string; status: TaskStatus; target_id: string | null; rollback_collection_id: string | null; rollback_active_collection_id: string | null; final_active_collection_id: string | null; created_at: string; updated_at: string }
+/**
+ * Optional per-game pre-launch utility hook executed before XXMI or standalone game binaries.
+ */
+export type PreLaunchHookConfig = { enabled: boolean; executable_path: string; args?: string | null; working_dir?: string | null; wait_for_exit?: boolean; timeout_secs?: number; abort_launch_on_failure?: boolean; run_as_admin?: boolean }
+/**
+ * Direct per-collection global hotkey binding.
+ */
+export type PresetHotkeyBinding = { id: string; game_id: string; collection_id: string; shortcut: string; enabled?: boolean }
+export type PreviewBackupRestoreReportDto = { restored_count: number; skipped_missing: string[]; skipped_invalid: string[] }
+export type PreviewBackupSummaryDto = { filename: string; game_id: string; created_at_utc: string; file_count: number; archive_bytes: number }
 export type PreviewObjectClassificationBatchInput = { gameId: string; objectIds: string[] }
-export type PreviewRandomizedLoadoutInput = { game_id: string; mod_ids: string[]; safety_filter: RandomizerSafetyFilter; scope: RandomizerScope }
+export type PreviewOptimizeConfig = { game_id: string; max_dimension: number; reoptimize: boolean; create_backup: boolean; delete_originals: boolean; thread_count: number }
+export type PreviewOptimizePlanDto = { total_candidates: number; skipped_optimized: number; total_bytes_before: number; sample_paths: string[] }
+export type PreviewOptimizeSummaryDto = { processed: number; optimized: number; skipped: number; failed: number; bytes_before: number; bytes_after: number; cancelled: boolean; failures: string[] }
+export type PreviewRandomizedLoadoutInput = { game_id: string; mod_ids: string[]; safety_filter: RandomizerSafetyFilter; scope: RandomizerScope; vanilla_object_ids?: string[] }
 export type PreviewRelocationBatchInput = { gameId: string; sourcePaths: string[]; currentObjectId: string | null }
 export type PreviewTreeNode = { kind: PreviewTreeNodeKind; id: string; name: string; path: string | null; object_id: string | null; node_type: string | null; is_enabled: boolean; is_effectively_active: boolean; inactive_reason: string | null; show_inactive_chip: boolean; status_kind: string | null; collapse_children: boolean; warnings: string[]; mod_count: number | null; children: PreviewTreeNode[] }
 export type PreviewTreeNodeKind = "object" | "folder" | "mod"
+export type PreviewVariantKind = "censor" | "backdrop"
 export type ProcessedModInboxDestination = { objectId: string | null; objectName: string | null; placedPath: string; plannedName: string; status: ImportItemStatus }
 export type ProcessedModInboxSource = { sourceId: string; name: string; sourceKind: ModInboxEntryKind; originalPath: string; processedPath: string | null; processedAt: string; sourceDeletedAt: string | null; destinations: ProcessedModInboxDestination[] }
+export type ProfileBackupPreviewDto = { format_version: number; created_at_utc: string; app_version: string; has_settings: boolean; games_count: number; collections_count: number; gb_links_count: number; unmapped_games: UnmappedBackupGameDto[] }
+export type ProfileBundleSelectionDto = { include_settings: boolean; include_games: boolean; include_collections: boolean; include_gb_links: boolean }
 export type ProjectedActiveRoot = { object_id: string; root_key: string; display_name: string; root_type: string; source_path: string; thumbnail_hint: string | null; warnings: string[]; is_missing: boolean; is_safe: boolean; safety_source: string | null }
 export type ProjectedCollectionState = { object_states: ProjectedObjectState[]; active_roots: ProjectedActiveRoot[]; summary: ProjectedStateSummary }
 export type ProjectedObjectState = { object_id: string; display_name: string; path_key: string; is_enabled: boolean; active_root_count: number }
 export type ProjectedStateSummary = { object_count: number; enabled_object_count: number; active_root_count: number; missing_root_count: number }
-export type RandomModProposal = { object_id: string; object_name: string; object_type: string | null; mode: RandomizerLoadoutMode; is_safe: boolean; active_mod_names: string[]; mod_id: string; name: string; thumbnail_path: string | null; folder_path: string }
+export type PruneNoopSwitchesResult = { modified_files: number; removed_sections: number; backup_files: string[] }
+export type QuickIniPatchKind = "global_to_cn" | "cn_to_global" | "outline_thickness" | "transparency" | "legacy_hash_fix"
+export type QuickPatchApplyResultDto = { patched_files: string[]; backup_files: string[] }
+export type QuickPatchFilePreviewDto = { relative_path: string; replacement_count: number; sample_diff: string[] }
+export type QuickPatchPreviewDto = { kind: QuickIniPatchKind; files: QuickPatchFilePreviewDto[]; total_replacements: number; supported: boolean; message: string }
+export type RandomModProposal = { object_id: string; object_name: string; object_type: string | null; mode: RandomizerLoadoutMode; is_safe: boolean; active_mod_names: string[]; mod_id: string; name: string; thumbnail_path: string | null; folder_path: string; is_vanilla?: boolean; target_skin?: string | null }
 export type RandomizedLoadoutBackupInput = { collection_name: string }
 export type RandomizedLoadoutBackupResult = { collection_id: string; collection_name: string; reused: boolean }
 export type RandomizedLoadoutPreview = { fingerprint: string; items: RandomizedLoadoutPreviewItem[]; enable_count: number; disable_count: number; unsafe_mod_names: string[]; runtime_conflicts: ConflictInfo[] }
-export type RandomizedLoadoutPreviewItem = { object_id: string; object_name: string; object_type: string | null; mode: RandomizerLoadoutMode; selected_mod_name: string; selected_mod_id: string; active_mod_names: string[]; disable_count: number }
+export type RandomizedLoadoutPreviewItem = { object_id: string; object_name: string; object_type: string | null; mode: RandomizerLoadoutMode; selected_mod_name: string; selected_mod_id: string; active_mod_names: string[]; disable_count: number; is_vanilla?: boolean; target_skin?: string | null }
 export type RandomizerLoadoutMode = "exclusive" | "additive"
 export type RandomizerMode = "default" | "exclusive" | "additive"
 /**
@@ -2695,7 +5136,35 @@ export type RandomizerScope = { categories: StableCategory[]; include_unclassifi
  * A recently indexed mod for the activity widget.
  */
 export type RecentMod = { id: string; game_id: string; name: string; game_name: string; object_name: string | null; folder_path: string; indexed_at: string | null }
+export type RecolorParams = { target: RecolorTarget; preset: RecolorPreset;
+/**
+ * Hex string `#RRGGBB` used when `preset == Custom` (or preview swatch).
+ */
+target_hex: string;
+/**
+ * Blend strength `0..=100`.
+ */
+strength: number;
+/**
+ * Optional per-layer UV island seed allowing multiple independent `CustomUv` recolor layers.
+ */
+custom_uv_seed?: CustomUvSeed | null;
+/**
+ * Keep gold/silver metallic trim (`LightMap.R`) untouched when recoloring Outfit/Hair.
+ */
+preserve_metallic?: boolean;
+/**
+ * When `true` on `CustomUv`, protects the picked island from all other recolor layers
+ * instead of dyeing it (useful for eyes, white lace, or small accessories).
+ */
+exclude_mode?: boolean }
+export type RecolorPreset = "custom" | "black" | "white" | "blonde" | "pink" | "red" | "blue" | "purple" | "emerald"
+export type RecolorTarget = "off" | "hair" | "outfit" | "custom_uv"
 export type RecoveryAction = "RETRY" | "ROLLBACK" | "IGNORE"
+export type RecoveryConflict = { disabled_path: string; active_path: string; reason: string }
+export type RecoveryReport = { restored_count: number; dropped_identical_duplicates: number; conflicts: RecoveryConflict[] }
+export type RekeyCycleResult = { var_name: string; old_key: string | null; new_key: string; changed_files: string[]; skipped_already_set: boolean }
+export type ReloadConfirmationOutcome = { status: "confirmed_by_user_ini"; binding: string } | { status: "sent_unconfirmed"; binding: string } | { status: "elevation_blocked_manual_required"; binding: string | null; message: string } | { status: "game_not_running" }
 export type RelocationPreviewItem = { sourcePath: string; sourceName: string; category: StableCategory; suggestions: DestinationSuggestion[] }
 export type RenameConfirmationGroup = { group_id: string; kind: RenameConfirmationKind; reason: RenameConfirmationReason; scope_key: string; previous_paths: string[]; current_paths: string[]; previous_path_count: number; current_path_count: number; candidates_truncated: boolean }
 export type RenameConfirmationKind = "Object" | "Mod"
@@ -2703,11 +5172,12 @@ export type RenameConfirmationReason = "MissingIdentity" | "AmbiguousIdentity"
 export type RenameConfirmationResolution = { group_id: string; action: RenameConfirmationResolutionAction; previous_path: string | null; current_path: string | null }
 export type RenameConfirmationResolutionAction = "Rename" | "Separate"
 export type RenameImportItemInput = { itemId: string; plannedName: string }
-export type RenameResult = { old_path: string; new_path: string; new_name: string; collection_impact: CollectionReferenceImpact; sync_warning: CommittedMutationSyncWarning | null }
+export type RenameResult = { old_path: string; new_path: string; new_name: string; collection_impact: CollectionReferenceImpact; sync_warning: CommittedMutationSyncWarning | null; history_id?: string | null }
 export type ResolutionAction = "keepA" | "keepB" | "ignore" | "hardlink"
 export type ResolutionError = { groupId: string; action: ResolutionAction; message: string }
 export type ResolutionRequest = { groupId: string; action: ResolutionAction; folderA: string; folderB: string }
 export type ResolutionSummary = { total: number; successful: number; failed: number; errors: ResolutionError[] }
+export type ResourceDedupeReport = { scanned_files: number; duplicate_groups: DuplicateResourceGroup[]; total_duplicate_files: number; reclaimable_bytes: number; noop_switches: NoopSwitchFinding[] }
 export type ReviewGate = { reasons: ReviewReason[] }
 export type ReviewReason = { code: ReviewReasonCode; diagnosticCode: string | null }
 /**
@@ -2716,6 +5186,8 @@ export type ReviewReason = { code: ReviewReasonCode; diagnosticCode: string | nu
  */
 export type ReviewReasonCode = "identity_needs_confirmation" | "identity_no_match" | "package_bundle" | "incomplete_inspection" | "utility_requires_destination" | "patch_requires_review" | "foreign_game_package" | "target_has_additional_files" | "target_name_conflict" | "target_comparison_incomplete"
 export type RuntimeCounts = { active_mod_count: number; object_count: number; enabled_object_count: number }
+export type RuntimeLibrarySource = "core" | "mods" | "both" | "missing"
+export type RuntimeLibraryStatusDto = { importer_root: string; d3dx_ini_present: boolean; debugger_active: boolean; debugger_toggle_available: boolean; texfx_present: boolean; texfx_includes_enabled: boolean; libraries: CoreLibraryStatusDto[]; diagnostics: string[] }
 export type RuntimeReloadStatus = "not_required" | "sent" | "manual"
 /**
  * Identifies the 3DMigoto resource that a runtime target observes.
@@ -2744,6 +5216,8 @@ match_first_index?: number | null; provenance: RuntimeTargetProvenance }
  * Immutable catalog provenance for a runtime target.
  */
 export type RuntimeTargetProvenance = { source_repo: string; commit: string; path: string }
+export type RuntimeToggleResultDto = { target: RuntimeToggleTarget; enabled: boolean; backup_path: string | null; message: string }
+export type RuntimeToggleTarget = "debugger_ini" | "tex_fx_includes"
 export type SafetyConfig = { keywords: string[];
 /**
  * Per-game Safe Mode state. Classification remains unchanged; this only
@@ -2751,16 +5225,45 @@ export type SafetyConfig = { keywords: string[];
  */
 runtime_safe_mode_by_game?: Partial<{ [key in string]: boolean }> }
 export type SaveSettingsResult = { settings: AppSettings; sync_warning: CommittedMutationSyncWarning | null }
+export type SaveStateVarDiffDto = { mod_name: string; ini_rel_path: string; var_name: string; old_value: string; new_value: string }
 /**
  * Errors from scanning the mods tree: walking folders, matching against the
  * MasterDB, duplicate detection, and committing a scan into the index.
  */
 export type ScannerError = { Security: string } | { PathNotFound: { path: string } } | { NotADirectory: { path: string } } | { PathEscape: { path: string } } | { Parse: { what: string; detail: string } } | { Network: string } | { Io: string } | { Db: string } | { Validation: string }
+export type ScreenshotCaptureStatusDto = { active: boolean; game_id: string | null; mod_path: string | null; watch_dir: string | null }
 export type SearchResultEntry = { item: DbEntry; score: number }
+export type SetImportBatchDecisionsInput = { batchId: string; decisions: SetImportItemDecisionInput[] }
 export type SetImportItemClassificationInput = { itemId: string; category: StableCategory; subCategory: string | null; metadata: JsonValue }
 export type SetImportItemDecisionInput = { itemId: string; decision: ImportDecision; destinationObjectId: string | null; destinationPath: string | null; canonicalEntryKey: string | null; matchedAlias: string | null }
+export type ShaderFixCandidate = { rel_path: string; sha256: string; size_bytes: number; conflicts_existing: boolean; identical_existing: boolean }
+export type ShaderFixInstallReport = { installed_count: number; skipped_identical: number; skipped_conflicts: number; installed_paths: string[] }
+export type ShaderFixUninstallReport = { removed_count: number; retained_shared: string[]; retained_modified: string[] }
+export type ShadowingResolutionDto = { disabled_path: string; original_path: string }
+export type SkinTanUndertone = "warm" | "neutral" | "cool"
+export type SlotGuardOptions = {
+/**
+ * Optional 3DMigoto boolean expression identifying when this mod's slot is active
+ * (e.g. `$managed_slot_id == $\\emmm\\hero\\active_slot`).
+ */
+slot_guard_expr: string | null;
+/**
+ * When `true`, ensures `[Constants]` declares `global persist $object_detected = 0`,
+ * marks the first hashed `[TextureOverride*]` / `[ShaderOverride*]` with
+ * `$object_detected = 1`, and resets it in `[Present]`.
+ */
+inject_object_detected: boolean;
+/**
+ * When `true`, appends missing slot / `$object_detected` guards to every `[Key*]`
+ * section's `condition = ...` line (or inserts one if absent).
+ */
+scope_keybinds: boolean }
 export type SourceFingerprint = { path: string; modifiedUnixMs: string; sizeBytes: string; fileCount: number }
+export type SpaceExplorerReportDto = { totalBytes: number; hiddenUnsafeCount: number; categories: StorageCategoryBreakdownDto; mods: ModSpaceEntryDto[] }
 export type StableCategory = "Character" | "Weapon" | "UI" | "Other"
+export type StartBisectRequest = { game_id: string; scope: BisectScope; root_path: string; candidates: string[]; pinned_exclusions: string[] }
+export type StepStatus = "applied" | "undone" | "blocked" | "recycle_bin_missing"
+export type StorageCategoryBreakdownDto = { ddsBytes: number; bufBytes: number; previewBytes: number; backupJunkBytes: number; archiveBytes: number; otherBytes: number }
 /**
  * One custom skin/outfit stored on an object.
  *
@@ -2769,33 +5272,90 @@ export type StableCategory = "Character" | "Weapon" | "UI" | "Other"
  * depending on the matching application module.
  */
 export type StoredCustomSkin = { name: string; aliases?: string[]; thumbnail_skin_path?: string | null; rarity?: string | null }
+export type StudioVariantEntry = { id: string; name: string; glossy_params: GlossySkinParams; body_params?: BodyShapeParams | null; target_paths?: string[]; body_paths?: string[];
+/**
+ * Map of original mod relative path -> filename stored in `.emmm_variants/<id>/`.
+ */
+styled_files?: Partial<{ [key in string]: string }> }
+export type StudioVariantOpResult = { manifest: StudioVariantsManifest; warning: string | null }
+export type StudioVariantUpsertInput = { id: string | null; name: string; glossy_params: GlossySkinParams; body_params: BodyShapeParams | null; target_paths: string[]; body_paths: string[] }
+export type StudioVariantsManifest = { cycle_key?: string; cycle_back?: string; variants?: StudioVariantEntry[] }
 export type SuggestRandomModsInput = { game_id: string; safety_filter: RandomizerSafetyFilter; scope: RandomizerScope;
 /**
  * The last three selected ids per Object in the current modal session.
  */
-recent_mod_ids_by_object: Partial<{ [key in string]: string[] }>; excluded_object_ids?: string[] }
+recent_mod_ids_by_object: Partial<{ [key in string]: string[] }>; excluded_object_ids?: string[]; include_vanilla_chance?: boolean }
+export type SwapLockApplyInput = { toggle_key: string; filter: SwapLockKeyFilter; hud_notice: boolean }
+export type SwapLockKeyFilter = "all" | "gameplay_colliding"
+export type SwapLockReportDto = { scanned_mods: number; affected_mods: number; updated_files: number; processed_sections: number; already_locked_sections: number; skipped_non_colliding_sections: number; unlocked_sections: number; helper_written: boolean; helper_removed: boolean; mod_names: string[] }
+export type SwapLockStatusDto = { helper_exists: boolean; toggle_key: string; hud_notice: boolean; locked_mods: number; locked_sections: number; scanned_mods: number; can_hud_notice: boolean; sample_mod_names: string[] }
 export type TAURI_CHANNEL<TSend> = null
 export type TargetComparison = { outcome: TargetComparisonOutcome; targetPath: string; sameFiles: number; changedFiles: number; missingFiles: number; additionalFiles: number; suggestedSeparateName: string | null; reason: string }
 export type TargetComparisonOutcome = "already_installed" | "target_has_additional_files" | "same_name_different_content" | "incomplete"
 export type TargetMode = "auto" | "specific"
 export type TaskStatus = "PENDING" | "RUNNING" | "COMPLETED" | "FAILED"
+export type TextureBackupSummary = { file_count: number; total_bytes: number }
+export type TextureBatchOptions = { create_backup: boolean; allow_larger_output: boolean; generate_mipmaps: boolean; skip_linear_maps?: boolean; encode_bc7_diffuse?: boolean }
+export type TextureBatchPlan = { max_dimension: number; total_found: number; actionable_count: number; skipped_count: number; est_before_vram_bytes?: number; est_after_vram_bytes?: number; est_saved_vram_bytes?: number; est_before_file_bytes?: number; est_after_file_bytes?: number; entries: TexturePlanEntry[] }
+export type TextureBatchResult = { completed: number; skipped: number; failed: number; cancelled: boolean; errors: string[] }
+export type TexturePlanEntry = { path: string; rel_path: string; current_width: number; current_height: number; target_width: number | null; target_height: number | null; mipmap_count: number; fourcc: string | null; dxgi_format: number | null; file_size_bytes: number; linear_warning: boolean; role_hint: string | null; skip_reason: string | null; est_before_vram_bytes?: number; est_after_vram_bytes?: number; est_after_file_bytes?: number }
 export type ThemeBackground = { kind: ThemeBackgroundKind; value: string; dim_opacity: number }
 export type ThemeBackgroundKind = "solid" | "gradient" | "image"
 export type ThemeConfig = { colors: Partial<{ [key in string]: string }>; glass: Partial<{ [key in string]: string }>; liquid: LiquidThemeConfig; background: ThemeBackground }
 export type ThemeMetadata = { id: string; label: string }
+/**
+ * Normalized focal crop/zoom coordinates persisted non-destructively in `info.json`.
+ */
+export type ThumbnailCrop = { x: number; y: number; scale: number }
+export type ToolSafety = "read_only" | "mutating"
+/**
+ * Opt-in Windows system tray icon and hide-on-minimize/close preferences.
+ */
+export type TrayConfig = { show_tray_icon?: boolean; minimize_to_tray?: boolean; close_to_tray?: boolean; os_notifications_enabled?: boolean }
+export type UndoActionResult = { history_id: string; inverse_history_id: string | null; reverted_count: number; skipped_count: number; warnings: string[]; sync_warning: string | null }
+export type UndoExecutionOptions = { allow_partial?: boolean; skip_missing_recycle_bin?: boolean }
+export type UndoPreviewReport = { history_id: string; action_kind: string; summary_text: string; can_undo: boolean; blockers: string[]; warnings: string[]; delegated_command: string | null; has_recycle_bin_missing: boolean; safe_mode_blocked_count: number; planned_steps: UndoStepPreview[] }
+export type UndoStepPreview = { step_id: string; sequence: number; step_kind: string; label: string; can_undo: boolean; blocker: string | null; warning: string | null; requires_recycle_bin: boolean; recycle_bin_found: boolean | null }
+export type UnmappedBackupGameDto = { game_id: string; name: string; exported_path: string; exported_mod_path: string | null; path_exists: boolean; mod_path_exists: boolean }
+export type UpdateCarryoverOptions = { preserve_info_json: boolean; preserve_custom_preview: boolean; preserve_ini_keybinds: boolean }
+export type UpdateCarryoverSummaryDto = { preserved_info_json: boolean; preserved_custom_preview: boolean; carried_ini_keybinds: number; skipped_ini_conflicts: string[] }
 export type UpdateObjectInput = { name: string | null; object_type: string | null;
 /**
  * `Default` clears the nullable database override.
  */
 randomizer_mode: RandomizerMode | null; sub_category: string | null; metadata: JsonValue | null; hash_db: HashDbPayload | null; custom_skins: CustomSkinsPayload | null; thumbnail_path: string | null; is_auto_sync: boolean | null; is_pinned: boolean | null; tags: string[] | null }
+export type UpdateSafetyVetoReason = "unproven_size_growth" | "settings_only_for_asset_mod" | "ambiguous_duplicate_file_id"
+export type UvPickResult = { coverage_pct: number; swatch_hex: string; preview_data_url: string;
+/**
+ * Compact normalized seed `(u, v)` + tolerance persisted for apply/re-preview.
+ */
+seed_u: number; seed_v: number; tolerance: number }
 export type ValidateGameExecutableRequest = { game_type: number; executable_path: string }
+export type WetFxParams = { preset: WetPreset;
+/**
+ * Droplet density `0..=100`.
+ */
+density: number;
+/**
+ * Vertical sweat streak length `0..=100`.
+ */
+streak: number;
+/**
+ * Also darken & add subtle sheen to non-skin clothes.
+ */
+wet_clothes?: boolean;
+/**
+ * Conservative sheer damp blend on wet clothes (`0..=30`).
+ */
+sheer_damp?: number }
+export type WetPreset = "off" | "light_mist" | "sweaty" | "soaked"
 export type WhitelistEntry = { id: string; folderAId: string; folderBId: string; folderAName: string; folderBName: string; reason: string; ignoredAt: string }
 export type WorkspaceCapabilities = { can_toggle: boolean; can_rename: boolean; can_delete: boolean; can_move: boolean; can_toggle_safe: boolean; can_sync: boolean; can_enable_only_this: boolean; can_pin: boolean; can_edit_metadata: boolean; can_reveal_in_explorer: boolean; can_move_category: boolean; can_open_in_explorer: boolean }
 export type WorkspaceDisplayMode = "container_folder" | "mod_pack" | "variant" | "flat_mod" | "internal_assets" | "unknown"
 export type WorkspaceExplorer = { self_node_type: string | null; self_node_kind: WorkspaceNodeKind; self_display_mode: WorkspaceDisplayMode; self_type_chip: WorkspaceTypeChip | null; self_is_mod: boolean; self_is_enabled: boolean; self_identity?: string | null; self_is_effectively_active: boolean; self_owner_object_id: string | null; self_owner_object_folder_path: string | null; self_classification_reasons: string[]; children: WorkspaceExplorerNode[]; conflicts: ConflictGroup[]; ancestor_disabled_by: string | null; ancestor_disabled_path: string | null; ancestor_disabled_identity?: string | null; inactive_reason: WorkspaceReason | null }
 export type WorkspaceExplorerBulkAction = { kind: "toggle"; enable: boolean; operation_id: string } | { kind: "delete"; operation_id: string } | { kind: "update_info"; update: ModInfoUpdate } | { kind: "set_safety"; safe: boolean } | { kind: "set_favorite"; favorite: boolean } | { kind: "set_pin"; pin: boolean } | { kind: "move_to_object"; target_object_id: string; target_subpath: string | null; status: string | null }
 export type WorkspaceExplorerBulkInput = { selection: WorkspaceExplorerSelectionInput; action: WorkspaceExplorerBulkAction }
-export type WorkspaceExplorerNode = { node_type: string; classification_reasons: string[]; id: string | null; owner_object_id: string | null; owner_object_folder_path: string | null; name: string; folder_name: string; path: string; filesystem_identity?: string | null; is_enabled: boolean; is_directory: boolean; thumbnail_path: string | null; modified_at: number; size_bytes: number; has_info_json: boolean; is_favorite: boolean; is_misplaced: boolean; is_safe: boolean; is_safety_classified: boolean; contains_safe_mods: boolean; contains_unsafe_mods: boolean; metadata: Partial<{ [key in string]: string }> | null; category: string | null; conflict_group_id: string | null; conflict_state: string | null; warnings: string[]; node_kind: WorkspaceNodeKind; display_mode: WorkspaceDisplayMode; type_chip: WorkspaceTypeChip | null; display_name: string; is_effectively_active: boolean; ancestor_disabled: boolean; inactive_reason: WorkspaceReason | null; warning_state: WorkspaceWarningState; primary_warning: WorkspaceWarning | null; switch_state: WorkspaceSwitchState; switch_reason: WorkspaceReason | null; switch_policy_key: WorkspaceSwitchPolicyKey; capabilities: WorkspaceCapabilities; can_navigate: boolean }
+export type WorkspaceExplorerNode = { node_type: string; classification_reasons: string[]; id: string | null; owner_object_id: string | null; owner_object_folder_path: string | null; name: string; folder_name: string; path: string; filesystem_identity?: string | null; is_enabled: boolean; is_directory: boolean; thumbnail_path: string | null; modified_at: number; size_bytes: number; has_info_json: boolean; is_favorite: boolean; is_misplaced: boolean; is_safe: boolean; is_safety_classified: boolean; contains_safe_mods: boolean; contains_unsafe_mods: boolean; metadata: Partial<{ [key in string]: string }> | null; category: string | null; thumbnail_crop?: ThumbnailCrop | null; target_skin?: string | null; target_skin_source?: string | null; conflict_group_id: string | null; conflict_state: string | null; warnings: string[]; node_kind: WorkspaceNodeKind; display_mode: WorkspaceDisplayMode; type_chip: WorkspaceTypeChip | null; display_name: string; is_effectively_active: boolean; ancestor_disabled: boolean; inactive_reason: WorkspaceReason | null; warning_state: WorkspaceWarningState; primary_warning: WorkspaceWarning | null; switch_state: WorkspaceSwitchState; switch_reason: WorkspaceReason | null; switch_policy_key: WorkspaceSwitchPolicyKey; capabilities: WorkspaceCapabilities; can_navigate: boolean }
 export type WorkspaceExplorerPage = { items: WorkspaceExplorerNode[]; next_cursor: string | null; total_matching: number; query_fingerprint: string;
 /**
  * Opaque identity of the immutable backend listing used by this page.
@@ -2818,7 +5378,7 @@ export type WorkspaceMoveTarget = { object_id: string; object_name: string; obje
 export type WorkspaceNavigationSelection = { selected_object_folder_path: string | null; explorer_sub_path: string | null; current_path: string[]; reconciliation_status: WorkspaceSelectionReconciliationStatus; reconciliation_reason: WorkspaceSelectionReconciliationReason | null; affected_paths: string[] }
 export type WorkspaceNode = WorkspaceExplorerNode | WorkspaceObjectNode
 export type WorkspaceNodeKind = "object" | "container" | "terminal_mod" | "inactive_branch"
-export type WorkspaceObjectNode = ({ id: string; name: string; folder_path: string; matched_entry_key: string | null; matched_alias_name: string | null; matched_confidence: number | null; matched_reason: string | null; matched_source: string | null; object_type: string; randomizer_mode: RandomizerMode | null; sub_category: string | null; status: number; metadata: string; tags: string; hash_db: HashDbPayload | null; custom_skins: CustomSkinsPayload | null; is_pinned: boolean; is_auto_sync: boolean; thumbnail_path: string | null; created_at: string | null; mod_count: number; enabled_count: number; safe_mod_count: number; unsafe_mod_count: number; unclassified_mod_count: number; is_object_disabled: boolean; has_naming_conflict: boolean; active_mod_paths: string | null }) & { is_registered: boolean; node_kind: WorkspaceNodeKind; display_mode: WorkspaceDisplayMode; type_chip: WorkspaceTypeChip | null; display_name: string; is_effectively_active: boolean; inactive_reason: WorkspaceReason | null; warning_state: WorkspaceWarningState; primary_warning: WorkspaceWarning | null; switch_state: WorkspaceSwitchState; switch_reason: WorkspaceReason | null; switch_policy_key: WorkspaceSwitchPolicyKey; capabilities: WorkspaceCapabilities }
+export type WorkspaceObjectNode = ({ id: string; name: string; folder_path: string; matched_entry_key: string | null; matched_alias_name: string | null; matched_confidence: number | null; matched_reason: string | null; matched_source: string | null; object_type: string; randomizer_mode: RandomizerMode | null; sub_category: string | null; status: number; metadata: string; tags: string; hash_db: HashDbPayload | null; custom_skins: CustomSkinsPayload | null; is_pinned: boolean; is_auto_sync: boolean; thumbnail_path: string | null; created_at: string | null; mod_count: number; enabled_count: number; safe_mod_count: number; unsafe_mod_count: number; unclassified_mod_count: number; available_update_count: number; is_object_disabled: boolean; has_naming_conflict: boolean; active_mod_paths: string | null }) & { is_registered: boolean; node_kind: WorkspaceNodeKind; display_mode: WorkspaceDisplayMode; type_chip: WorkspaceTypeChip | null; display_name: string; is_effectively_active: boolean; inactive_reason: WorkspaceReason | null; warning_state: WorkspaceWarningState; primary_warning: WorkspaceWarning | null; switch_state: WorkspaceSwitchState; switch_reason: WorkspaceReason | null; switch_policy_key: WorkspaceSwitchPolicyKey; capabilities: WorkspaceCapabilities }
 export type WorkspaceParentEnableImpact = { path: string; name: string }
 export type WorkspaceParentEnableParent = { path: string; name: string }
 /**
@@ -2866,6 +5426,8 @@ export type WorkspaceWarning = { code: WorkspaceWarningCode; args: Partial<{ [ke
 export type WorkspaceWarningCode = "folder_warning" | "inactive_reason" | "naming_conflict"
 export type WorkspaceWarningState = "none" | "warning"
 export type WorkspaceWarningSummary = { state: WorkspaceWarningState; messages: WorkspaceWarning[] }
+export type XxmiDefaultInstallDirDto = { path: string | null }
+export type XxmiInstallResultDto = { install_root: string; launcher_exe: string; version: string | null; sha256_verified: boolean }
 
 /** tauri-specta globals **/
 

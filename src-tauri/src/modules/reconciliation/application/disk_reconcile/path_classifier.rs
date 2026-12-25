@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+pub use crate::platform::images::preview_visibility::VISIBILITY_FILE;
+
 fn top_level_root_from_path(path: &Path, mods_path: &Path) -> Option<String> {
     let path = crate::shared::path_key::physical_namespace_path(path).ok()?;
     let mods_path = crate::shared::path_key::physical_namespace_path(mods_path).ok()?;
@@ -17,15 +19,13 @@ pub fn is_thumbnail_path(path: &Path) -> bool {
     if path
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name.eq_ignore_ascii_case(crate::platform::images::preview_visibility::VISIBILITY_FILE))
+        .is_some_and(|name| {
+            name.eq_ignore_ascii_case(crate::platform::images::preview_visibility::VISIBILITY_FILE)
+        })
     {
         return true;
     }
-    let Some(ext) = path.extension().and_then(|value| value.to_str()) else {
-        return false;
-    };
-    let lower = ext.to_ascii_lowercase();
-    crate::platform::images::IMAGE_EXTENSIONS.contains(&lower.as_str())
+    crate::platform::images::has_supported_image_extension(path)
 }
 
 pub fn is_runtime_relevant_file(path: &Path) -> bool {

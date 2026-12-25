@@ -1,5 +1,7 @@
+use crate::modules::library::api::ini::document::MAX_INI_BYTES;
 use crate::modules::workspace::domain::classifier::{
-    classify_folder, classify_folder_strict_from_scan, scan_folder_strict, NodeType,
+    classify_folder, classify_folder_onboarding_from_scan, classify_folder_strict_from_scan,
+    scan_folder_strict, NodeType,
 };
 use std::fs;
 use tempfile::TempDir;
@@ -72,4 +74,106 @@ fn strict_classification_reuses_a_previously_scanned_directory() {
     assert_eq!(reused.0, NodeType::ModPackRoot);
     assert!(reused.2.is_empty());
     assert_eq!(scan.child_dirs, vec![mod_root.join("Assets")]);
+}
+
+#[test]
+fn detects_trailing_comment_sections_dot_relative_and_dotted_subfolders() {
+    let tmp = TempDir::new().unwrap();
+    let mod_root = tmp.path().join("DottedAssetMod");
+    fs::create_dir_all(mod_root.join("Textures").join("v1.0")).unwrap();
+    fs::write(
+        mod_root.join("mod.ini"),
+        "[TextureOverrideBody] ; inline comment\n\
+         filename = ./Textures/v1.0/body.dds\n\
+         [ShaderRegexOutline]\n\
+         [CommandListSwitch]\n\
+         [Include]\n",
+    )
+    .unwrap();
+
+    let (node_type, reasons, _warnings) = classify_folder(&mod_root);
+
+    assert_eq!(node_type, NodeType::FlatModRoot);
+    assert!(reasons
+        .iter()
+        .any(|reason| reason.contains("Mod ini: mod.ini")));
+    assert!(reasons.iter().any(|reason| reason.contains("Textures")));
+}
+
+#[test]
+fn skips_oversized_ini_files_above_max_ini_bytes() {
+    let tmp = TempDir::new().unwrap();
+    let mod_root = tmp.path().join("OversizedIni");
+    fs::create_dir_all(&mod_root).unwrap();
+    let file = fs::File::create(mod_root.join("huge.ini")).unwrap();
+    file.set_len(MAX_INI_BYTES + 1).unwrap();
+
+    let (node_type, _reasons, _warnings) = classify_folder(&mod_root);
+
+    assert_eq!(node_type, NodeType::ContainerFolder);
+}
+
+#[test]
+fn strict_and_onboarding_classification_support_windows_1252_and_non_blocking_bad_encoding() {
+    let tmp = TempDir::new().unwrap();
+
+    let win1252_dir = tmp.path().join("CitlaliMod");
+    fs::create_dir_all(&win1252_dir).unwrap();
+    let mut win1252_ini = b"; ".to_vec();
+    win1252_ini.extend_from_slice(&[0x93]);
+    win1252_ini.extend_from_slice(b"barefoot toggle");
+    win1252_ini.extend_from_slice(&[0x94, b'\n']);
+    win1252_ini.extend_from_slice(b"[TextureOverrideCitlali]\nhash = 1234abcd\n");
+    fs::write(win1252_dir.join("Citlali.ini"), win1252_ini).unwrap();
+
+    let win_scan = scan_folder_strict(&win1252_dir).unwrap();
+    let (win_node, _, win_warnings) = classify_folder_strict_from_scan(&win_scan).unwrap();
+    assert_eq!(win_node, NodeType::FlatModRoot);
+    assert!(win_warnings.is_empty());
+
+    let corrupt_dir = tmp.path().join("ExoticEncodingMod");
+    fs::create_dir_all(&corrupt_dir).unwrap();
+    let mut bad_bytes = vec![0x81_u8];
+    bad_bytes.extend_from_slice(b"\n[TextureOverrideBroken]\nhash = 9999\n");
+    fs::write(corrupt_dir.join("broken.ini"), bad_bytes).unwrap();
+
+    let bad_scan = scan_folder_strict(&corrupt_dir).unwrap();
+    assert!(classify_folder_strict_from_scan(&bad_scan).is_err());
+
+    let (onboard_node, _, onboard_warnings) =
+        classify_folder_onboarding_from_scan(&bad_scan).unwrap();
+    assert_eq!(onboard_node, NodeType::FlatModRoot);
+    assert!(onboard_warnings
+        .iter()
+        .any(|warning| warning.contains("Lossy INI encoding")));
+}
+
+#[test]
+fn ignores_os_desktop_ini_and_suppresses_warnings_for_disabled_items() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("MixedDisabled");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("desktop.ini"), [0xFF_u8, 0xFE, 0x81]).unwrap();
+    fs::write(dir.join("DISABLED_desktop.ini"), [0x81_u8]).unwrap();
+    fs::write(dir.join("DISABLEDMod.ini"), []).unwrap();
+
+    let scan = scan_folder_strict(&dir).unwrap();
+    let (node, _, warnings) = classify_folder_onboarding_from_scan(&scan).unwrap();
+    assert_eq!(node, NodeType::FlatModRoot);
+    assert!(
+        warnings.is_empty(),
+        "expected no warnings, got {warnings:?}"
+    );
+
+    fs::write(dir.join("active_empty.ini"), []).unwrap();
+    let scan_active = scan_folder_strict(&dir).unwrap();
+    let (_, _, active_warnings) = classify_folder_onboarding_from_scan(&scan_active).unwrap();
+    assert_eq!(active_warnings.len(), 1);
+    assert!(active_warnings[0].contains("Corrupt INI file: active_empty.ini"));
+
+    assert!(super::is_disabled_relative_path(
+        "Ambercn/DISABLED Amber_Mod"
+    ));
+    assert!(super::is_disabled_relative_path("DISABLED/nested/mod"));
+    assert!(!super::is_disabled_relative_path("Ambercn/Active_Mod"));
 }

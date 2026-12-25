@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import {
   useWorkspacePreview,
   useWorkspaceSelectionInput,
-  useWorkspaceStructure,
+  useWorkspaceViewModel,
 } from '@/features/workspace-runtime';
 import {
   useClearPreviewImages,
@@ -18,7 +18,6 @@ import {
   isWorkspaceExplorerNode,
   type WorkspaceExplorerNode,
   type WorkspacePreview,
-  type WorkspaceStructureViewModel,
 } from '@/entities/workspace';
 import type { IniDocumentLike } from '../utils/previewPanelUtils';
 import { DEFAULT_SOURCE_UNAVAILABLE_MESSAGE } from '@/features/workspace-runtime';
@@ -44,7 +43,6 @@ interface PreviewRuntimeState {
   resolvedTitle: string | null;
   resolvedSubtitle: string | null;
   sourceUnavailableMessage: string | null;
-  availableObjects: WorkspaceStructureViewModel['objects'];
   isPreviewLoading: boolean;
   previewError: unknown | null;
   retryPreview: () => Promise<unknown>;
@@ -63,7 +61,7 @@ interface PreviewRuntimeState {
 }
 
 export function usePreviewRuntime(showHiddenImages = false): PreviewRuntimeState {
-  const structureQuery = useWorkspaceStructure();
+  const structureQuery = useWorkspaceViewModel();
   const workspace = structureQuery.data;
   const currentSelection = useWorkspaceSelectionInput();
   const sourceUnavailableMessage =
@@ -101,7 +99,6 @@ export function usePreviewRuntime(showHiddenImages = false): PreviewRuntimeState
   const previewSummary = activePath ? (previewResult?.preview ?? null) : null;
   const selectedNode = previewSummary?.selected_node ?? null;
   const selectedFolder = isWorkspaceExplorerNode(selectedNode) ? selectedNode : null;
-  const availableObjects = workspace?.objects ?? [];
   const resolvedTitle = previewSummary?.display_title ?? selectedFolder?.display_name ?? null;
   const resolvedSubtitle = previewSummary?.display_subtitle ?? null;
   const isPreviewLoading = Boolean(
@@ -158,7 +155,6 @@ export function usePreviewRuntime(showHiddenImages = false): PreviewRuntimeState
     resolvedTitle,
     resolvedSubtitle,
     sourceUnavailableMessage,
-    availableObjects,
     isPreviewLoading,
     previewError,
     retryPreview: previewQuery.refetch,

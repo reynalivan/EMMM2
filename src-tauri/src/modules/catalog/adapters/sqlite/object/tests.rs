@@ -1,7 +1,7 @@
 use super::*;
 use crate::modules::catalog::domain::objects::ObjectFilter;
-use crate::modules::games::adapters::sqlite::game::{upsert_game, GameRow};
-use crate::modules::games::domain::models::{GameType, ItemStatus};
+use crate::modules::games::api::domain::models::{GameType, ItemStatus};
+use crate::modules::games::api::sqlite::game::{upsert_game, GameRow};
 use crate::test_utils::{
     insert_test_game, insert_test_mod, insert_test_object, TestGameFixture, TestModFixture,
     TestObjectFixture,
@@ -14,7 +14,7 @@ async fn get_filtered_objects_matches_scalar_and_array_metadata_case_insensitive
     let game = GameRow {
         id: "g_filters".into(),
         name: "Game Filters".into(),
-        game_type: crate::modules::games::domain::models::GameType::Gimi,
+        game_type: crate::modules::games::api::domain::models::GameType::Gimi,
         path: "C:\\GameFilters".into(),
         mods_path: Some("C:\\Mods".into()),
         ready_to_move_path: None,
@@ -24,6 +24,7 @@ async fn get_filtered_objects_matches_scalar_and_array_metadata_case_insensitive
         launch_mode: "standalone".into(),
         xxmi_launcher_exe: None,
         launch_args: None,
+        pre_launch_json: None,
     };
     upsert_game(&pool, &game).await.unwrap();
 
@@ -164,6 +165,19 @@ async fn deleting_object_treats_sql_like_wildcards_in_its_folder_as_literal() {
             "mod-sibling-underscore"
         ]
     );
+    let remaining_object_ids: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM objects ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .expect("read remaining objects");
+    assert_eq!(
+        remaining_object_ids,
+        vec![
+            "object-pattern-percent",
+            "object-sibling-percent",
+            "object-sibling-underscore"
+        ]
+    );
 
     let deleted = {
         let mut connection = pool.acquire().await.expect("acquire connection");
@@ -181,4 +195,139 @@ async fn deleting_object_treats_sql_like_wildcards_in_its_folder_as_literal() {
         remaining_mod_ids,
         vec!["mod-sibling-percent", "mod-sibling-underscore"]
     );
+    let remaining_object_ids: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM objects ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .expect("read remaining objects");
+    assert_eq!(
+        remaining_object_ids,
+        vec!["object-sibling-percent", "object-sibling-underscore"]
+    );
+}
+
+#[tokio::test]
+async fn get_filtered_objects_handles_null_metadata() {
+    let pool = crate::test_utils::init_test_db().await.pool;
+    insert_test_game(
+        &pool,
+        &TestGameFixture {
+            id: "g_bad_meta",
+            name: "Bad Meta",
+            game_type: GameType::Gimi,
+            path: "C:/Game",
+            mods_path: Some("C:/Mods"),
+        },
+    )
+    .await
+    .expect("seed game");
+
+    sqlx::query(
+        "INSERT INTO objects (id, game_id, name, name_key, folder_path, folder_path_key, status, object_type, tags, metadata)
+         VALUES
+           ('obj_null', 'g_bad_meta', 'NullMeta', 'nullmeta', 'NullMeta', 'nullmeta', 1, 'Character', '[]', NULL),
+           ('obj_valid', 'g_bad_meta', 'ValidMeta', 'validmeta', 'ValidMeta', 'validmeta', 1, 'Character', '[]', '{\"element\":\"Pyro\",\"rarity\":5}')",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed objects");
+
+    let page = get_filtered_objects(
+        &pool,
+        &ObjectFilter {
+            game_id: "g_bad_meta".to_string(),
+            sort_by: Some("rarity".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("rarity sort succeeds with null metadata");
+    assert_eq!(page.objects.len(), 2);
+    assert_eq!(page.objects[0].id, "obj_valid");
+    let null_obj = page
+        .objects
+        .iter()
+        .find(|obj| obj.id == "obj_null")
+        .expect("null object present");
+    assert_eq!(null_obj.metadata, "{}");
+
+    let filtered = get_filtered_objects(
+        &pool,
+        &ObjectFilter {
+            game_id: "g_bad_meta".to_string(),
+            meta_filters: Some(std::collections::HashMap::from([(
+                "element".to_string(),
+                vec!["pyro".to_string()],
+            )])),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("metadata filter succeeds with null metadata");
+    assert_eq!(filtered.objects.len(), 1);
+    assert_eq!(filtered.objects[0].id, "obj_valid");
+}
+
+#[tokio::test]
+async fn get_filtered_objects_escapes_like_wildcards_in_search_query() {
+    let pool = crate::test_utils::init_test_db().await.pool;
+    insert_test_game(
+        &pool,
+        &TestGameFixture {
+            id: "g_search_escape",
+            name: "Search Escape",
+            game_type: GameType::Gimi,
+            path: "C:/Game",
+            mods_path: Some("C:/Mods"),
+        },
+    )
+    .await
+    .expect("seed game");
+
+    for (id, name, tags) in [
+        ("obj_under", "a_b", r#"["tag_1"]"#),
+        ("obj_under_miss", "axb", r#"["tagx1"]"#),
+        ("obj_pct", "p%q", r#"["100%"]"#),
+        ("obj_pct_miss", "pzzq", r#"["1000"]"#),
+    ] {
+        sqlx::query(
+            "INSERT INTO objects (id, game_id, name, name_key, folder_path, folder_path_key, status, object_type, tags, metadata)
+             VALUES (?, 'g_search_escape', ?, ?, ?, ?, 1, 'Character', ?, '{}')",
+        )
+        .bind(id)
+        .bind(name)
+        .bind(name.to_lowercase())
+        .bind(name)
+        .bind(name.to_lowercase())
+        .bind(tags)
+        .execute(&pool)
+        .await
+        .expect("seed object");
+    }
+
+    for (query, expected_id) in [
+        ("a_b", "obj_under"),
+        ("tag_1", "obj_under"),
+        ("p%q", "obj_pct"),
+        ("100%", "obj_pct"),
+    ] {
+        let page = get_filtered_objects(
+            &pool,
+            &ObjectFilter {
+                game_id: "g_search_escape".to_string(),
+                search_query: Some(query.to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("search query succeeds");
+        assert_eq!(
+            page.objects
+                .iter()
+                .map(|o| o.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![expected_id],
+            "query {query:?} must match wildcard characters literally"
+        );
+    }
 }

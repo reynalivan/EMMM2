@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+'use no memo';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Check, ListChecks, Search, X } from 'lucide-react';
+import { ListChecks, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type {
+  BundleFolderKind,
   DestinationSuggestion,
   GameSchema,
   ImportBatch,
@@ -11,24 +14,37 @@ import type {
   ImportItem,
   ImportSourcePreview,
   JsonValue,
+  SetImportItemDecisionInput,
   StableCategory,
 } from '../../shared/api/tauri/bindings.gen';
 import type { ObjectSummary } from '@/entities/game-object';
-import { destinationDecision } from './utils/importBatchDecision';
+import { ImportBatchWizardFooter } from './components/ImportBatchWizardFooter';
 import { ImportBatchWizardItemRow } from './components/ImportBatchWizardItemRow';
+import { ImportBatchWizardResult } from './components/ImportBatchWizardResult';
+import { ImportBatchWizardToolbar } from './components/ImportBatchWizardToolbar';
+import { useImportBatchBulkActions } from './hooks/useImportBatchBulkActions';
+import { useDialogSync } from '@/shared/lib/hooks/useDialogSync';
 
 import {
   destinationMatch,
   filterMatches,
-  FILTERS,
   initiallySelectedItemIds,
+  isErrorItem,
   isUnresolved,
   needsMetadataRecovery,
   reviewWeight,
   type ConfidenceFilter,
   type SortMode,
 } from './importBatchWizardModel';
-import { ImportResultDialog } from './ImportResultDialog';
+
+function hasReplacesModId(item: ImportItem): boolean {
+  const meta = item.sourceMetadata;
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return false;
+  const gb = (meta as { [key: string]: JsonValue | undefined }).gamebanana;
+  if (!gb || typeof gb !== 'object' || Array.isArray(gb)) return false;
+  const replacesModId = (gb as { [key: string]: JsonValue | undefined }).replacesModId;
+  return typeof replacesModId === 'string' && replacesModId.trim().length > 0;
+}
 
 type Props = {
   batch: ImportBatch;
@@ -41,27 +57,32 @@ type Props = {
     category: StableCategory,
     subCategory: string | null,
     metadata: JsonValue,
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   onChooseDestination: (
     item: ImportItem,
     suggestion: DestinationSuggestion,
     decision: ImportDecision,
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   onChooseManualTarget: (
     item: ImportItem,
     objectId: string,
     decision?: ImportDecision,
-  ) => Promise<void>;
-  onSkip: (item: ImportItem) => Promise<void>;
-  onRename: (item: ImportItem, plannedName: string) => Promise<void>;
-  onRetry: (item: ImportItem) => Promise<void>;
+  ) => Promise<boolean | void>;
+  onSkip: (item: ImportItem) => Promise<boolean | void>;
+  onRename: (item: ImportItem, plannedName: string) => Promise<boolean | void>;
+  onRetry: (item: ImportItem) => Promise<boolean | void>;
   onOpenInExplorer: (item: ImportItem) => Promise<void>;
   onOpenDestination?: (item: ImportItem) => Promise<void>;
   onLoadSourcePreview?: (item: ImportItem) => Promise<ImportSourcePreview>;
-  onCommit: () => Promise<void>;
+  onCommit: (relinkCollectionReferences?: boolean) => Promise<void>;
+  relinkCollectionReferences?: boolean;
+  onRelinkCollectionReferencesChange?: (next: boolean) => void;
   onCancel: () => Promise<void>;
   onClose: () => void;
   onReviewRemaining?: () => void;
+  onRunBulkUpdates?: (operation: () => Promise<void>) => Promise<void>;
+  onChooseDecisionsBatch?: (decisions: SetImportItemDecisionInput[]) => Promise<boolean | void>;
+  frameworkKindsByItemId?: Record<string, BundleFolderKind>;
 };
 
 export function ImportBatchWizard({
@@ -76,36 +97,114 @@ export function ImportBatchWizard({
   onChooseManualTarget,
   onClose,
   onReviewRemaining,
+  onRunBulkUpdates,
+  onChooseDecisionsBatch,
   onCommit,
+  relinkCollectionReferences,
+  onRelinkCollectionReferencesChange,
   onLoadSourcePreview,
   onOpenDestination,
   onOpenInExplorer,
   onRename,
   onRetry,
   onSkip,
+  frameworkKindsByItemId,
 }: Props) {
   const { t } = useTranslation(['match_wizard', 'common']);
+  const [prevBatchId, setPrevBatchId] = useState(batch.id);
   const [filter, setFilter] = useState<ConfidenceFilter>('all');
   const [search, setSearch] = useState('');
+  const [localRelinkCollections, setLocalRelinkCollections] = useState(false);
+  if (prevBatchId !== batch.id) {
+    setPrevBatchId(batch.id);
+    setFilter('all');
+    setSearch('');
+    setLocalRelinkCollections(false);
+  }
+  const relinkCollections = relinkCollectionReferences ?? localRelinkCollections;
+  const setRelinkCollections = (next: boolean) => {
+    setLocalRelinkCollections(next);
+    onRelinkCollectionReferencesChange?.(next);
+  };
+  const hasReplacementItems = useMemo(() => batch.items.some(hasReplacesModId), [batch.items]);
   const [sort, setSort] = useState<SortMode>('review');
   const [committing, setCommitting] = useState(false);
   const commitInFlight = useRef(false);
   const selectedBatchId = useRef(batch.id);
-  const hasSeededDefaultSelection = useRef(initiallySelectedItemIds(batch.items).size > 0);
   const [selected, setSelected] = useState<Set<string>>(() =>
     initiallySelectedItemIds(batch.items),
   );
+  const hasSeededDefaultSelection = useRef(selected.size > 0);
   const listRef = useRef<HTMLDivElement>(null);
-  const processing = committing || batch.status === 'draft' || batch.status === 'analyzing';
+  const baseProcessing =
+    committing || busyItemId !== null || batch.status === 'draft' || batch.status === 'analyzing';
   const terminal = ['done', 'cancelled'].includes(batch.status);
-  const readyItems = batch.items.filter((item) => item.status === 'ready');
-  const recoveryItems = batch.items.filter(needsMetadataRecovery);
+  const {
+    readyItems,
+    recoveryItems,
+    unresolvedItems,
+    failedItems,
+    skippedCount,
+    errorCount,
+    filterCounts,
+  } = useMemo(() => {
+    const ready: ImportItem[] = [];
+    const recovery: ImportItem[] = [];
+    const unresolved: ImportItem[] = [];
+    const failed: ImportItem[] = [];
+    let skipped = 0;
+    let errors = 0;
+    const counts: Record<ConfidenceFilter, number> = {
+      all: batch.items.length,
+      high: 0,
+      medium: 0,
+      low: 0,
+      no_match: 0,
+      errors: 0,
+    };
+
+    for (const item of batch.items) {
+      if (item.status === 'ready') ready.push(item);
+      if (needsMetadataRecovery(item)) recovery.push(item);
+      if (isUnresolved(item)) unresolved.push(item);
+      if (item.status === 'failed') failed.push(item);
+      if (item.status === 'skipped') skipped += 1;
+      if (isErrorItem(item)) {
+        errors += 1;
+        counts.errors += 1;
+      } else {
+        const { tier } = destinationMatch(item);
+        counts[tier] += 1;
+      }
+    }
+
+    return {
+      readyItems: ready,
+      recoveryItems: recovery,
+      unresolvedItems: unresolved,
+      failedItems: failed,
+      skippedCount: skipped,
+      errorCount: errors,
+      filterCounts: counts,
+    };
+  }, [batch.items]);
   const actionableItems = recoveryItems.length > 0 ? recoveryItems : readyItems;
-  const unresolvedItems = batch.items.filter(isUnresolved);
-  const skippedCount = batch.items.filter((item) => item.status === 'skipped').length;
-  const errorCount = batch.items.filter(
-    (item) => (item.error && !needsMetadataRecovery(item)) || item.status === 'failed',
-  ).length;
+  const toggleSelected = useCallback((itemId: string) => {
+    setSelected((previous) => {
+      const next = new Set(previous);
+      if (next.has(itemId)) next.delete(itemId);
+      else next.add(itemId);
+      return next;
+    });
+  }, []);
+  const objectById = useMemo(
+    () => new Map(objects.map((object) => [object.id, object])),
+    [objects],
+  );
+  const itemById = useMemo(
+    () => new Map(batch.items.map((candidate) => [candidate.id, candidate])),
+    [batch.items],
+  );
   const normalizedSearch = search.trim().toLocaleLowerCase();
 
   const visibleItems = useMemo(() => {
@@ -141,21 +240,29 @@ export function ImportBatchWizard({
     estimateSize: () => 112,
     overscan: 8,
   });
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const showingResult = Boolean(report && report.batchId === batch.id);
+  useDialogSync(dialogRef, !showingResult);
   const virtualRows = rowVirtualizer.getVirtualItems();
   const firstVirtualRow = virtualRows[0];
   const lastVirtualRow = virtualRows[virtualRows.length - 1];
   const bottomSpacer = lastVirtualRow ? rowVirtualizer.getTotalSize() - lastVirtualRow.end : 0;
   const allVisibleSelected =
     visibleIds.length > 0 && visibleIds.every((itemId) => selected.has(itemId));
-  const headerSummary = [
-    t('summary.items', { count: batch.items.length }),
-    unresolvedItems.length > 0 && t('summary.needs_review', { count: unresolvedItems.length }),
-    readyItems.length > 0 && t('summary.ready', { count: readyItems.length }),
-    skippedCount > 0 && t('summary.skipped', { count: skippedCount }),
-    errorCount > 0 && t('filters.errors', { count: errorCount }),
-  ]
-    .filter((part): part is string => Boolean(part))
-    .join(' · ');
+  const isMultiItem = batch.items.length > 1;
+  const headerSummary =
+    batch.items.length === 1 && unresolvedItems.length === 1
+      ? t('summary.single_needs_review')
+      : [
+          t('summary.items', { count: batch.items.length }),
+          unresolvedItems.length > 0 &&
+            t('summary.needs_review', { count: unresolvedItems.length }),
+          readyItems.length > 0 && t('summary.ready', { count: readyItems.length }),
+          skippedCount > 0 && t('summary.skipped', { count: skippedCount }),
+          errorCount > 0 && t('summary.errors', { count: errorCount }),
+        ]
+          .filter((part): part is string => Boolean(part))
+          .join(' · ');
 
   useEffect(() => {
     const currentIds = new Set(batch.items.map((item) => item.id));
@@ -178,7 +285,8 @@ export function ImportBatchWizard({
   }, [batch.id, batch.items]);
 
   useEffect(() => {
-    if (report) return;
+    const dialog = dialogRef.current;
+    if (!dialog || report || !isMultiItem) return;
     const handleShortcut = (event: KeyboardEvent) => {
       const target = event.target;
       if (
@@ -193,45 +301,35 @@ export function ImportBatchWizard({
       if (event.shiftKey) setSelected(new Set());
       else setSelected(new Set(visibleIds));
     };
-    window.addEventListener('keydown', handleShortcut);
-    return () => window.removeEventListener('keydown', handleShortcut);
-  }, [report, visibleIds]);
+    dialog.addEventListener('keydown', handleShortcut);
+    return () => dialog.removeEventListener('keydown', handleShortcut);
+  }, [isMultiItem, report, showingResult, visibleIds]);
 
   const selectAllVisible = () => setSelected(new Set(visibleIds));
   const selectNone = () => setSelected(new Set());
 
-  const bulkProceed = async () => {
-    const processedIds = new Set<string>();
-    for (const item of batch.items.filter((candidate) => selected.has(candidate.id))) {
-      if (item.status === 'ready' && item.decision !== 'skip') {
-        processedIds.add(item.id);
-        continue;
-      }
-      const suggestion = item.destinationSuggestions[0];
-      if (suggestion) {
-        await onChooseDestination(item, suggestion, destinationDecision(batch, suggestion));
-        processedIds.add(item.id);
-      } else if (item.destinationObjectId) {
-        await onChooseManualTarget(item, item.destinationObjectId);
-        processedIds.add(item.id);
-      }
-    }
-    setSelected((previous) => new Set([...previous].filter((itemId) => !processedIds.has(itemId))));
-  };
-
-  const bulkSkip = async () => {
-    for (const item of batch.items.filter((candidate) => selected.has(candidate.id))) {
-      if (item.decision !== 'skip') await onSkip(item);
-    }
-    selectNone();
-  };
+  const { bulkBusy, bulkProceed, bulkSkip, skipFailed } = useImportBatchBulkActions({
+    batch,
+    selected,
+    setSelected,
+    failedItems,
+    processing: baseProcessing,
+    onChooseDestination,
+    onChooseManualTarget,
+    onSkip,
+    onRunBulkUpdates,
+    onChooseDecisionsBatch,
+  });
+  const processing = baseProcessing || bulkBusy;
+  const blockingProcessing =
+    committing || bulkBusy || batch.status === 'draft' || batch.status === 'analyzing';
 
   const commit = async () => {
     if (commitInFlight.current) return;
     commitInFlight.current = true;
     setCommitting(true);
     try {
-      await onCommit();
+      await onCommit(hasReplacementItems && relinkCollections);
     } finally {
       commitInFlight.current = false;
       setCommitting(false);
@@ -239,53 +337,31 @@ export function ImportBatchWizard({
   };
 
   if (report && report.batchId === batch.id) {
-    const incomplete = report.failed > 0 || report.collisions > 0 || report.metadataPending > 0;
-    const hasRemaining = batch.items.some(
-      (item) => !['done', 'skipped', 'cancelled'].includes(item.status),
-    );
     return (
-      <ImportResultDialog onClose={onClose}>
-        <div className="modal-box max-w-lg bg-base-200">
-          <h2 id="import-result-title" className="text-lg font-bold">
-            {t(incomplete || hasRemaining ? 'result.partial' : 'result.success')}
-          </h2>
-          <div
-            className={`mt-4 flex items-start gap-3 text-sm ${incomplete ? 'text-warning' : 'text-base-content'}`}
-            role="status"
-          >
-            {!incomplete && (
-              <Check size={20} className="shrink-0 text-success" aria-hidden="true" />
-            )}
-            <p>
-              {t('result_summary', {
-                moved: report.moved,
-                reallocated: report.reallocated,
-                created: report.createdCanonicalFolders,
-                skipped: report.skipped,
-                collisions: report.collisions,
-                pending: report.metadataPending,
-                failed: report.failed,
-              })}
-            </p>
-          </div>
-          <div className="modal-action">
-            {hasRemaining && onReviewRemaining && (
-              <button type="button" className="btn btn-ghost" onClick={onReviewRemaining}>
-                {t('result.review_remaining')}
-              </button>
-            )}
-            <button type="button" className="btn btn-primary" onClick={onClose} autoFocus>
-              {t('common:actions.close')}
-            </button>
-          </div>
-        </div>
-      </ImportResultDialog>
+      <ImportBatchWizardResult
+        batch={batch}
+        report={report}
+        onClose={onClose}
+        onReviewRemaining={onReviewRemaining}
+      />
     );
   }
 
   return (
-    <dialog open className="modal modal-open" aria-labelledby="match-wizard-title">
-      <div className="modal-box flex max-h-[min(92vh,58rem)] max-w-[88rem] flex-col bg-base-200 p-0">
+    <dialog
+      ref={dialogRef}
+      className="modal modal-bottom sm:modal-middle"
+      aria-labelledby="match-wizard-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!processing) onClose();
+      }}
+    >
+      <div
+        className={`modal-box flex max-h-[min(92vh,58rem)] flex-col border border-base-content/10 bg-base-200 p-0 shadow-none ${
+          isMultiItem ? 'w-[min(96vw,80rem)] max-w-[80rem]' : 'w-[min(96vw,56rem)] max-w-4xl'
+        }`}
+      >
         <header className="flex items-start justify-between gap-4 border-b border-base-300 px-5 py-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -309,7 +385,7 @@ export function ImportBatchWizard({
           </button>
         </header>
 
-        {processing ? (
+        {blockingProcessing ? (
           <div className="grid min-h-72 flex-1 place-items-center">
             <div className="text-center">
               <span className="loading loading-spinner loading-lg text-primary" />
@@ -320,127 +396,65 @@ export function ImportBatchWizard({
           </div>
         ) : (
           <>
-            <div className="border-b border-base-300 px-5 py-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="relative min-w-64 flex-1">
-                  <Search
-                    size={14}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40"
-                  />
-                  <input
-                    className="input input-sm input-bordered w-full pl-8"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    placeholder={t('search_placeholder')}
-                  />
-                </label>
-                <select
-                  className="select select-sm select-bordered"
-                  value={sort}
-                  onChange={(event) => setSort(event.target.value as SortMode)}
-                  aria-label={t('sort.label')}
-                >
-                  <option value="review">{t('sort.review')}</option>
-                  <option value="confidence_desc">{t('sort.confidence_desc')}</option>
-                  <option value="name">{t('sort.name')}</option>
-                </select>
-              </div>
+            {(isMultiItem || failedItems.length > 0) && (
+              <ImportBatchWizardToolbar
+                search={search}
+                onSearchChange={setSearch}
+                sort={sort}
+                onSortChange={setSort}
+                filter={filter}
+                onFilterChange={setFilter}
+                filterCounts={filterCounts}
+                failedCount={failedItems.length}
+                selectedCount={selected.size}
+                actionsDisabled={busyItemId !== null || processing}
+                onSkipFailed={() => void skipFailed()}
+                onBulkProceed={() => void bulkProceed()}
+                onBulkSkip={() => void bulkSkip()}
+              />
+            )}
 
-              <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                {FILTERS.map((candidate) => {
-                  const count = batch.items.filter((item) => filterMatches(item, candidate)).length;
-                  return (
-                    <button
-                      key={candidate}
-                      type="button"
-                      className={`btn btn-xs ${filter === candidate ? 'btn-primary' : 'btn-ghost'}`}
-                      onClick={() => setFilter(candidate)}
-                    >
-                      {t(`filters.${candidate}`)} <span className="opacity-60">{count}</span>
-                    </button>
-                  );
-                })}
-                <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-                  <div className="flex items-center rounded-lg border border-base-300 bg-base-100 p-0.5">
-                    <span className="pl-2 text-xs text-base-content/55">
-                      {t('selection.count', { count: selected.size })}
-                    </span>
-                    <span className="mx-1 h-4 w-px bg-base-300" />
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-xs"
-                      onClick={selectAllVisible}
-                      aria-keyshortcuts="Control+A Meta+A"
-                    >
-                      {t('selection.all')}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-xs"
-                      onClick={selectNone}
-                      aria-keyshortcuts="Control+Shift+A Meta+Shift+A"
-                    >
-                      {t('selection.none')}
-                    </button>
-                  </div>
-                  {selected.size > 0 && (
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        className="btn btn-success btn-xs"
-                        disabled={busyItemId !== null}
-                        onClick={() => void bulkProceed()}
-                      >
-                        {t('actions.set_proceed')}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-warning btn-xs"
-                        disabled={busyItemId !== null}
-                        onClick={() => void bulkSkip()}
-                      >
-                        {t('actions.set_skip')}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div
-              ref={listRef}
-              className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-3"
-            >
+            <div ref={listRef} className="min-h-0 flex-1 overflow-auto px-5 py-3">
               <div className="overflow-visible rounded-xl border border-base-300 bg-base-100">
-                <table className="table table-fixed table-sm w-full">
+                <table
+                  className={`table table-fixed table-sm w-full ${
+                    isMultiItem ? 'min-w-[48rem]' : 'min-w-0'
+                  }`}
+                >
                   <colgroup>
-                    <col className="w-10" />
-                    <col className="w-[30%]" />
-                    <col className="w-[36%]" />
-                    <col className="w-[18%]" />
-                    <col className="w-48" />
+                    {isMultiItem && <col className="w-10" />}
+                    <col className={isMultiItem ? 'w-[34%]' : 'w-[36%]'} />
+                    <col className={isMultiItem ? 'w-[38%]' : 'w-[38%]'} />
+                    <col className={isMultiItem ? 'w-[28%]' : 'w-[26%]'} />
                   </colgroup>
                   <thead className="sticky top-0 z-20 bg-base-100 shadow-[0_1px_0_hsl(var(--bc)/0.1)]">
                     <tr className="text-xs font-medium text-base-content/65">
-                      <th className="w-10 text-center">
-                        <input
-                          type="checkbox"
-                          className="checkbox checkbox-xs"
-                          checked={allVisibleSelected}
-                          onChange={() => (allVisibleSelected ? selectNone() : selectAllVisible())}
-                          aria-label={t('selection.all')}
-                        />
-                      </th>
+                      {isMultiItem && (
+                        <th className="w-10 text-center">
+                          <input
+                            type="checkbox"
+                            className="checkbox checkbox-xs"
+                            checked={allVisibleSelected}
+                            onChange={() =>
+                              allVisibleSelected ? selectNone() : selectAllVisible()
+                            }
+                            aria-label={t('selection.all')}
+                          />
+                        </th>
+                      )}
                       <th>{t('import_as_column')}</th>
                       <th>{t('columns.destination')}</th>
-                      <th>{t('match_column')}</th>
                       <th>{t('columns.decision')}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {firstVirtualRow && (
                       <tr aria-hidden="true">
-                        <td colSpan={5} className="p-0" style={{ height: firstVirtualRow.start }} />
+                        <td
+                          colSpan={isMultiItem ? 4 : 3}
+                          className="p-0"
+                          style={{ height: firstVirtualRow.start }}
+                        />
                       </tr>
                     )}
                     {virtualRows.map((virtualRow) => {
@@ -451,19 +465,16 @@ export function ImportBatchWizard({
                           batch={batch}
                           item={item}
                           objects={objects}
+                          objectById={objectById}
+                          itemById={itemById}
                           schema={schema}
-                          busy={busyItemId === item.id}
+                          busy={bulkBusy || busyItemId === item.id}
                           selected={selected.has(item.id)}
+                          showSelection={isMultiItem}
+                          frameworkKind={frameworkKindsByItemId?.[item.id] ?? null}
                           virtualIndex={virtualRow.index}
-                          measureElement={(element) => rowVirtualizer.measureElement(element)}
-                          onToggleSelected={() =>
-                            setSelected((previous) => {
-                              const next = new Set(previous);
-                              if (next.has(item.id)) next.delete(item.id);
-                              else next.add(item.id);
-                              return next;
-                            })
-                          }
+                          measureElement={rowVirtualizer.measureElement}
+                          onToggleSelected={toggleSelected}
                           onChooseDestination={onChooseDestination}
                           onChooseManualTarget={onChooseManualTarget}
                           onClassify={onClassify}
@@ -478,12 +489,19 @@ export function ImportBatchWizard({
                     })}
                     {bottomSpacer > 0 && (
                       <tr aria-hidden="true">
-                        <td colSpan={5} className="p-0" style={{ height: bottomSpacer }} />
+                        <td
+                          colSpan={isMultiItem ? 4 : 3}
+                          className="p-0"
+                          style={{ height: bottomSpacer }}
+                        />
                       </tr>
                     )}
                     {visibleItems.length === 0 && (
                       <tr>
-                        <td colSpan={5} className="py-12 text-center text-sm text-base-content/45">
+                        <td
+                          colSpan={isMultiItem ? 4 : 3}
+                          className="py-12 text-center text-sm text-base-content/45"
+                        >
                           {t('no_filtered_items')}
                         </td>
                       </tr>
@@ -495,48 +513,32 @@ export function ImportBatchWizard({
           </>
         )}
 
-        <footer className="flex items-center justify-between gap-3 border-t border-base-300 px-5 py-3">
-          <p className="text-xs text-base-content/60">
-            {terminal
-              ? t('footer.finished')
-              : unresolvedItems.length > 0
-                ? t('footer.resolve_first', { count: unresolvedItems.length })
-                : actionableItems.length > 0
-                  ? recoveryItems.length > 0
-                    ? t('footer.recovery', { count: recoveryItems.length })
-                    : t('footer.ready', { count: actionableItems.length })
-                  : t('footer.no_items')}
-          </p>
-          <div className="flex gap-2">
-            {!terminal && (
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={processing}
-                onClick={() => void onCancel()}
-              >
-                {t('common:actions.cancel')}
-              </button>
-            )}
-            {terminal ? (
-              <button type="button" className="btn btn-primary" onClick={onClose}>
-                {t('common:actions.close')}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={processing || actionableItems.length === 0 || unresolvedItems.length > 0}
-                onClick={() => void commit()}
-              >
-                {recoveryItems.length > 0
-                  ? t('actions.resume')
-                  : t('actions.import', { count: actionableItems.length })}
-              </button>
-            )}
-          </div>
-        </footer>
+        <ImportBatchWizardFooter
+          terminal={terminal}
+          processing={processing}
+          unresolvedCount={unresolvedItems.length}
+          actionableCount={actionableItems.length}
+          recoveryCount={recoveryItems.length}
+          hasReplacementItems={hasReplacementItems}
+          relinkCollections={relinkCollections}
+          onRelinkChange={setRelinkCollections}
+          onCancel={() => void onCancel()}
+          onClose={onClose}
+          onCommit={() => void commit()}
+        />
       </div>
+      <form method="dialog" className="modal-backdrop">
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden="true"
+          onClick={() => {
+            if (!processing) onClose();
+          }}
+        >
+          {t('common:actions.close')}
+        </button>
+      </form>
     </dialog>
   );
 }

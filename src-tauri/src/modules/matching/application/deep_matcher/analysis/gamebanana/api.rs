@@ -1,20 +1,16 @@
 //! Blocking, fail-safe GameBanana API client.
 
 use crate::shared::errors::ScannerError;
-use crate::shared::sync::lock;
-use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::io::Read;
+use std::sync::LazyLock;
+use std::time::Duration;
 
 use super::types::{GameBananaConfig, GameBananaGame, GameBananaRef, GameBananaResult};
 
 const API_TIMEOUT_SECS: u64 = 5;
 const RATE_LIMIT_MS: u64 = 1000;
-const AUTH_RETRY_COOLDOWN: Duration = Duration::from_secs(300);
+const MAX_GB_RESPONSE_BYTES: usize = 1024 * 1024;
 
-// Store the fetched token so we don't spam the Auth endpoint
-static GB_AUTH_TOKEN: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
-static GB_AUTH_COOLDOWN_UNTIL: LazyLock<Mutex<Option<Instant>>> =
-    LazyLock::new(|| Mutex::new(None));
 static GB_HTTP_CLIENT: LazyLock<Option<reqwest::blocking::Client>> = LazyLock::new(|| {
     reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(API_TIMEOUT_SECS))
@@ -60,6 +56,11 @@ pub fn fetch_gamebanana_metadata_with_timeout(
     let mut description_keywords = Vec::new();
 
     for (i, gb_ref) in refs.iter().enumerate() {
+        let Some(item_type) = allowed_item_type(&gb_ref.item_type) else {
+            log::warn!("GB: skipping disallowed item_type {:?}", gb_ref.item_type);
+            continue;
+        };
+
         if i > 0 {
             std::thread::sleep(Duration::from_millis(RATE_LIMIT_MS));
         }
@@ -69,7 +70,7 @@ pub fn fetch_gamebanana_metadata_with_timeout(
             if !validate_game_ownership(client, gb_ref, game, timeout) {
                 log::debug!(
                     "GB: skipping {}/{} — does not belong to game {}",
-                    gb_ref.item_type,
+                    item_type,
                     gb_ref.item_id,
                     game.slug(),
                 );
@@ -77,15 +78,11 @@ pub fn fetch_gamebanana_metadata_with_timeout(
             }
         }
 
-        // Primary: fetch file list via v11 endpoint
-        let mut file_list_url = format!(
+        // Primary: fetch file list via public Core/Item/Data endpoint
+        let file_list_url = format!(
             "https://api.gamebanana.com/Core/Item/Data?itemtype={}&itemid={}&fields=name,Files().aFiles(),RootCategory().name,description&return_keys=1",
-            gb_ref.item_type, gb_ref.item_id
+            item_type, gb_ref.item_id
         );
-
-        if let Some(token) = get_gb_auth_token(client, timeout) {
-            file_list_url.push_str(&format!("&_sToken={}", token));
-        }
 
         match fetch_json_value(client, &file_list_url, timeout) {
             Ok(json) => {
@@ -174,24 +171,35 @@ pub fn fetch_gamebanana_metadata_with_timeout(
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
+fn allowed_item_type(item_type: &str) -> Option<&'static str> {
+    match item_type {
+        "Mod" => Some("Mod"),
+        "Tool" => Some("Tool"),
+        "Script" => Some("Script"),
+        "Skin" => Some("Skin"),
+        _ => None,
+    }
+}
+
 /// Validate that a mod belongs to the expected game via Core/Item/Data.
 ///
-/// Returns `true` on success or on any failure (fail-open: don't block
-/// enrichment if validation itself fails).
+/// Returns `true` only when `Game().name` matches `expected_game.name()`.
+/// Returns `false` on mismatch, missing field, disallowed `item_type`, or any
+/// request/parse error (fail-closed).
 fn validate_game_ownership(
     client: &reqwest::blocking::Client,
     gb_ref: &GameBananaRef,
     expected_game: GameBananaGame,
     timeout: Duration,
 ) -> bool {
-    let mut url = format!(
+    let Some(item_type) = allowed_item_type(&gb_ref.item_type) else {
+        log::debug!("GB: validation failed-closed, disallowed item_type");
+        return false;
+    };
+    let url = format!(
         "https://api.gamebanana.com/Core/Item/Data?itemtype={}&itemid={}&fields=Game().name&return_keys=1",
-        gb_ref.item_type, gb_ref.item_id
+        item_type, gb_ref.item_id
     );
-
-    if let Some(token) = get_gb_auth_token(client, timeout) {
-        url.push_str(&format!("&_sToken={}", token));
-    }
 
     match fetch_json_value(client, &url, timeout) {
         Ok(json) => {
@@ -212,67 +220,14 @@ fn validate_game_ownership(
                     }
                 }
                 None => {
-                    log::debug!("GB: validation failed-open, could not parse Game().name");
-                    true // fail-open if field missing
+                    log::debug!("GB: validation failed-closed, missing Game().name");
+                    false
                 }
             }
         }
         Err(e) => {
-            log::debug!("GB: game validation failed (fail-open): {e}");
-            true // fail-open
-        }
-    }
-}
-
-fn get_gb_auth_token(client: &reqwest::blocking::Client, timeout: Duration) -> Option<String> {
-    if lock(&GB_AUTH_COOLDOWN_UNTIL)
-        .as_ref()
-        .is_some_and(|until| Instant::now() < *until)
-    {
-        return None;
-    }
-
-    {
-        let lock = lock(&GB_AUTH_TOKEN);
-        if let Some(token) = lock.as_ref() {
-            return Some(token.clone());
-        }
-    }
-
-    let app_id = std::env::var("GB_APP_ID").unwrap_or_default();
-    let user_id = std::env::var("GB_USER_ID").unwrap_or_default();
-    let api_password = std::env::var("GB_API_PASSWORD").unwrap_or_default();
-
-    if app_id.is_empty() || user_id.is_empty() || api_password.is_empty() {
-        log::debug!("GB: Auth credentials missing in environment, falling back to public API.");
-        *lock(&GB_AUTH_COOLDOWN_UNTIL) = Some(Instant::now() + AUTH_RETRY_COOLDOWN);
-        return None;
-    }
-
-    let url = format!(
-        "https://api.gamebanana.com/Core/App/Authenticate?app_id={}&userid={}&api_password={}",
-        urlencoding::encode(&app_id),
-        urlencoding::encode(&user_id),
-        urlencoding::encode(&api_password)
-    );
-
-    match fetch_json_value(client, &url, timeout) {
-        Ok(json) => {
-            if let Some(token) = json.get("_sToken").and_then(|v| v.as_str()) {
-                let token_str = token.to_string();
-                *lock(&GB_AUTH_TOKEN) = Some(token_str.clone());
-                log::info!("GB: Successfully authenticated as app {}", app_id);
-                Some(token_str)
-            } else {
-                log::warn!("GB: Authentication failed, token not found in response.");
-                *lock(&GB_AUTH_COOLDOWN_UNTIL) = Some(Instant::now() + AUTH_RETRY_COOLDOWN);
-                None
-            }
-        }
-        Err(e) => {
-            log::warn!("GB: Authentication request failed: {e}");
-            *lock(&GB_AUTH_COOLDOWN_UNTIL) = Some(Instant::now() + AUTH_RETRY_COOLDOWN);
-            None
+            log::debug!("GB: game validation failed (fail-closed): {e}");
+            false
         }
     }
 }
@@ -295,9 +250,27 @@ fn fetch_json_value(
         )));
     }
 
-    Ok(response
-        .json::<serde_json::Value>()
-        .map_err(reqwest::Error::without_url)?)
+    if let Some(len) = response.content_length() {
+        if len > MAX_GB_RESPONSE_BYTES as u64 {
+            return Err(ScannerError::Validation(format!(
+                "GameBanana API response too large ({len} bytes)"
+            )));
+        }
+    }
+
+    let mut body = Vec::new();
+    response
+        .take((MAX_GB_RESPONSE_BYTES + 1) as u64)
+        .read_to_end(&mut body)
+        .map_err(|e| ScannerError::Validation(format!("Failed reading GB API body: {e}")))?;
+    if body.len() > MAX_GB_RESPONSE_BYTES {
+        return Err(ScannerError::Validation(
+            "GameBanana API response exceeded size limit".to_string(),
+        ));
+    }
+
+    serde_json::from_slice::<serde_json::Value>(&body)
+        .map_err(|e| ScannerError::Validation(format!("Invalid GB API JSON: {e}")))
 }
 
 fn strip_extension(filename: &str) -> String {
@@ -331,16 +304,32 @@ fn strip_html_tags(html: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::{fetch_gamebanana_metadata, strip_extension, strip_html_tags};
+    use crate::modules::matching::application::deep_matcher::analysis::gamebanana::types::GameBananaConfig;
+
     #[test]
-    fn reqwest_errors_strip_credential_urls() {
-        let client = reqwest::blocking::Client::new();
-        let err = client
-            .get("http://127.0.0.1:1/Core/App/Authenticate?api_password=supersecret&_sToken=tok123")
-            .send()
-            .unwrap_err()
-            .without_url();
-        let msg = err.to_string();
-        assert!(!msg.contains("supersecret"), "leaked password: {msg}");
-        assert!(!msg.contains("tok123"), "leaked token: {msg}");
+    fn strip_helpers_clean_html_and_extensions() {
+        assert_eq!(strip_extension("ayaka_skin.zip"), "ayaka_skin");
+        assert_eq!(
+            strip_html_tags("<p>Hello &amp; <b>World</b></p>"),
+            "Hello & World"
+        );
+    }
+
+    #[test]
+    fn empty_refs_returns_default_without_network() {
+        let res = fetch_gamebanana_metadata(&[], &GameBananaConfig::default());
+        assert!(res.file_stems.is_empty());
+        assert!(res.mod_name.is_none());
+    }
+
+    #[test]
+    fn allowed_item_type_accepts_only_known_types() {
+        for allowed in ["Mod", "Tool", "Script", "Skin"] {
+            assert_eq!(super::allowed_item_type(allowed), Some(allowed));
+        }
+        assert_eq!(super::allowed_item_type("Mod&evil=1"), None);
+        assert_eq!(super::allowed_item_type("mod"), None);
+        assert_eq!(super::allowed_item_type(""), None);
     }
 }

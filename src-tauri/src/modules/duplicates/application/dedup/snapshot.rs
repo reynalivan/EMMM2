@@ -4,12 +4,14 @@
 //! this walk, the BLAKE3 hashing beside it, and the scoring model itself.
 //! Someone tuning the model should not have to scroll past file IO.
 
-use crate::modules::workspace::application::scanner::core::walker::ModCandidate;
+use crate::modules::workspace::api::scanner::core::walker::ModCandidate;
 use crate::shared::errors::ScannerError;
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
 
 #[derive(Debug, Clone)]
@@ -35,6 +37,7 @@ pub(crate) struct FileEntry {
     pub rel_path: String,
     pub abs_path: PathBuf,
     pub size_bytes: u64,
+    pub modified_ns: i64,
     pub extension: String,
 }
 
@@ -44,7 +47,22 @@ struct IniSignals {
     target_hashes: BTreeSet<String>,
 }
 
+pub(crate) fn is_core_mod_file(entry: &FileEntry) -> bool {
+    !matches!(
+        entry.extension.as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "ico" | "md" | "pdf" | "url" | "lnk"
+    ) && !entry.rel_path.eq_ignore_ascii_case("info.json")
+}
+
 pub(crate) fn collect_snapshot(candidate: &ModCandidate) -> Result<ModSnapshot, ScannerError> {
+    collect_snapshot_with_cancel(candidate, None)?
+        .ok_or_else(|| ScannerError::Io("Snapshot cancelled".to_string()))
+}
+
+pub(crate) fn collect_snapshot_with_cancel(
+    candidate: &ModCandidate,
+    cancel_flag: Option<&AtomicBool>,
+) -> Result<Option<ModSnapshot>, ScannerError> {
     let mut files = Vec::new();
     let mut total_size = 0_u64;
     let mut ini_headers = BTreeSet::new();
@@ -61,6 +79,9 @@ pub(crate) fn collect_snapshot(candidate: &ModCandidate) -> Result<ModSnapshot, 
                     || !entry.file_name().to_string_lossy().starts_with('.'))
         })
     {
+        if cancel_flag.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Ok(None);
+        }
         let entry = entry.map_err(|error| ScannerError::Io(error.to_string()))?;
         if !entry.file_type().is_file() {
             continue;
@@ -77,10 +98,11 @@ pub(crate) fn collect_snapshot(candidate: &ModCandidate) -> Result<ModSnapshot, 
             .extension()
             .map(|value| value.to_string_lossy().to_ascii_lowercase())
             .unwrap_or_default();
-        let size = entry
+        let metadata = entry
             .metadata()
-            .map_err(|error| ScannerError::Io(error.to_string()))?
-            .len();
+            .map_err(|error| ScannerError::Io(error.to_string()))?;
+        let size = metadata.len();
+        let modified_ns = metadata_modified_ns(&metadata);
         total_size = total_size.saturating_add(size);
         *extensions.entry(extension.clone()).or_insert(0) += 1;
         if extension == "ini" {
@@ -94,13 +116,14 @@ pub(crate) fn collect_snapshot(candidate: &ModCandidate) -> Result<ModSnapshot, 
             rel_path: rel,
             abs_path: path,
             size_bytes: size,
+            modified_ns,
             extension,
         });
     }
 
     let file_set: BTreeSet<String> = files.iter().map(|file| file.rel_path.clone()).collect();
 
-    Ok(ModSnapshot {
+    Ok(Some(ModSnapshot {
         normalized_name: normalize_name(&candidate.display_name),
         version_stripped_name: strip_version(&candidate.display_name),
         candidate: candidate.clone(),
@@ -111,7 +134,16 @@ pub(crate) fn collect_snapshot(candidate: &ModCandidate) -> Result<ModSnapshot, 
         keybindings,
         target_hashes,
         extensions,
-    })
+    }))
+}
+
+fn metadata_modified_ns(metadata: &fs::Metadata) -> i64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos().min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
 }
 
 pub(super) fn is_ignored_file_name(name: &OsStr) -> bool {
@@ -136,8 +168,7 @@ fn strip_version(name: &str) -> String {
 
 fn read_ini_signals(path: &Path) -> Result<IniSignals, ScannerError> {
     let bytes = fs::read(path)?;
-    let (content, _, _) =
-        crate::modules::library::application::ini::document::decode_ini_bytes(&bytes);
+    let (content, _, _) = crate::modules::library::api::ini::document::decode_ini_bytes(&bytes);
     let mut headers = BTreeSet::new();
     let mut keybindings = BTreeSet::new();
     let mut target_hashes = BTreeSet::new();

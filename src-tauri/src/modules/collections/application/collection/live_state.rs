@@ -154,15 +154,14 @@ pub(crate) async fn active_runtime_snapshot_scope_paths(
     pool: &SqlitePool,
     game_id: &str,
 ) -> Result<Vec<String>, CollectionError> {
-    let mods_path = crate::modules::games::adapters::sqlite::game::get_mod_path(pool, game_id)
+    let mods_path = crate::modules::games::api::sqlite::game::get_mod_path(pool, game_id)
         .await?
         .ok_or_else(|| {
             CollectionError::Validation(format!("Game '{game_id}' has no configured Mods path"))
         })?;
     let mods_root = Path::new(&mods_path);
     let active_paths =
-        crate::modules::library::adapters::sqlite::mods::get_enabled_mods_paths(pool, game_id)
-            .await?;
+        crate::modules::library::api::sqlite::mods::get_enabled_mods_paths(pool, game_id).await?;
 
     Ok(active_paths
         .into_iter()
@@ -185,10 +184,7 @@ pub(crate) async fn load_game_mods_path(
     pool: &SqlitePool,
     game_id: &str,
 ) -> Result<Option<String>, CollectionError> {
-    Ok(
-        crate::modules::games::adapters::sqlite::game::get_configured_mods_path(pool, game_id)
-            .await?,
-    )
+    Ok(crate::modules::games::api::sqlite::game::get_configured_mods_path(pool, game_id).await?)
 }
 
 pub(crate) struct LiveRuntimeSummary {

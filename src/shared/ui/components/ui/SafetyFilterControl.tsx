@@ -7,6 +7,7 @@ interface SafetyFilterControlProps {
   value: SafetyFilter;
   onChange: (value: SafetyFilter) => void;
   compact?: boolean;
+  align?: 'start' | 'end';
 }
 
 const FILTERS = [
@@ -19,6 +20,7 @@ export function SafetyFilterControl({
   value,
   onChange,
   compact = false,
+  align = 'end',
 }: SafetyFilterControlProps) {
   const { t } = useTranslation('common');
   const activeFilter = FILTERS.find((filter) => filter.value === value) ?? FILTERS[0];
@@ -32,7 +34,9 @@ export function SafetyFilterControl({
   };
 
   return (
-    <div className="dropdown dropdown-bottom dropdown-end">
+    <div
+      className={`dropdown dropdown-bottom ${align === 'start' ? 'dropdown-start' : 'dropdown-end'}`}
+    >
       <button
         type="button"
         tabIndex={0}

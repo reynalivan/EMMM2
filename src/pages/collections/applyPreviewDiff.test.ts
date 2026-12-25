@@ -109,4 +109,31 @@ describe('buildApplyPreviewDiff', () => {
     expect(changesOnly[0]?.children.map((node) => node.id)).toEqual(['root::old']);
     expect(changesOnly[0]?.mod_count).toBe(1);
   });
+
+  it('does not mark an already-disabled child as will_disable when parent object will enable', () => {
+    const disabledChild: PreviewTreeNode = {
+      ...mod('root::disabled-child'),
+      is_enabled: false,
+      is_effectively_active: false,
+    };
+    const currentObject: PreviewTreeNode = {
+      ...object([disabledChild]),
+      is_enabled: false,
+      is_effectively_active: false,
+    };
+    const targetObject: PreviewTreeNode = {
+      ...object([]),
+      is_enabled: true,
+      is_effectively_active: true,
+    };
+
+    const diff = buildApplyPreviewDiff({
+      current_tree_nodes: [currentObject],
+      target_tree_nodes: [targetObject],
+      effective_target_tree_nodes: [targetObject],
+    });
+
+    expect(diff.disableCount).toBe(0);
+    expect(diff.currentChanges.get(disabledChild.id)).toBeUndefined();
+  });
 });

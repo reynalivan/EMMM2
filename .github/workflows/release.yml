@@ -16,10 +16,6 @@ jobs:
     permissions:
       contents: write
     env:
-      EMMM_GRAFANA_OTLP_METRICS_ENDPOINT: ${{ secrets.EMMM_GRAFANA_OTLP_METRICS_ENDPOINT }}
-      EMMM_GRAFANA_OTLP_AUTHORIZATION: ${{ secrets.EMMM_GRAFANA_OTLP_AUTHORIZATION }}
-      VITE_GRAFANA_FARO_URL: ${{ secrets.VITE_GRAFANA_FARO_URL }}
-      VITE_GRAFANA_FARO_API_KEY: ${{ secrets.VITE_GRAFANA_FARO_API_KEY }}
       VITE_APP_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
@@ -83,13 +79,25 @@ jobs:
           if-no-files-found: warn
 
       - name: Validate Grafana observability configuration
-        if: ${{ env.EMMM_GRAFANA_OTLP_METRICS_ENDPOINT != '' || env.EMMM_GRAFANA_OTLP_AUTHORIZATION != '' || env.VITE_GRAFANA_FARO_URL != '' || env.VITE_GRAFANA_FARO_API_KEY != '' }}
+        shell: bash
         env:
-          EMMM_REQUIRE_GRAFANA_OBSERVABILITY: 'true'
-        run: pnpm validate:observability
+          EMMM_GRAFANA_OTLP_METRICS_ENDPOINT: ${{ secrets.EMMM_GRAFANA_OTLP_METRICS_ENDPOINT }}
+          EMMM_GRAFANA_OTLP_AUTHORIZATION: ${{ secrets.EMMM_GRAFANA_OTLP_AUTHORIZATION }}
+          VITE_GRAFANA_FARO_URL: ${{ secrets.VITE_GRAFANA_FARO_URL }}
+          VITE_GRAFANA_FARO_API_KEY: ${{ secrets.VITE_GRAFANA_FARO_API_KEY }}
+        run: |
+          if [[ -n "$EMMM_GRAFANA_OTLP_METRICS_ENDPOINT" || -n "$EMMM_GRAFANA_OTLP_AUTHORIZATION" || -n "$VITE_GRAFANA_FARO_URL" || -n "$VITE_GRAFANA_FARO_API_KEY" ]]; then
+            EMMM_REQUIRE_GRAFANA_OBSERVABILITY=true pnpm validate:observability
+          else
+            echo "Grafana observability is optional; configuration validation skipped."
+          fi
 
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1
         env:
+          EMMM_GRAFANA_OTLP_METRICS_ENDPOINT: ${{ secrets.EMMM_GRAFANA_OTLP_METRICS_ENDPOINT }}
+          EMMM_GRAFANA_OTLP_AUTHORIZATION: ${{ secrets.EMMM_GRAFANA_OTLP_AUTHORIZATION }}
+          VITE_GRAFANA_FARO_URL: ${{ secrets.VITE_GRAFANA_FARO_URL }}
+          VITE_GRAFANA_FARO_API_KEY: ${{ secrets.VITE_GRAFANA_FARO_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -98,3 +106,51 @@ jobs:
           releaseName: EMMM ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
           releaseDraft: true
           uploadUpdaterJson: true
+
+      - name: Generate and upload SHA-256 checksums
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+        run: |
+          $artifacts = Get-ChildItem -Path "src-tauri/target/release/bundle/msi/*.msi" -File -ErrorAction Stop
+          if (-not $artifacts) {
+            Write-Error "No MSI installers found under src-tauri/target/release/bundle/msi/."
+            exit 1
+          }
+          $lines = foreach ($file in ($artifacts | Sort-Object Name)) {
+            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+          [System.IO.File]::WriteAllText(
+            (Join-Path (Get-Location) "SHA256SUMS.txt"),
+            ($lines -join "`n") + "`n",
+            [System.Text.UTF8Encoding]::new($false)
+          )
+          gh release upload "$env:RELEASE_TAG" SHA256SUMS.txt --clobber
+
+      - name: Generate and upload per-file integrity manifest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+        run: |
+          $releaseRoot = Resolve-Path "src-tauri/target/release"
+          $targets = @(Get-ChildItem -Path $releaseRoot -File | Where-Object { $_.Extension -in @('.exe', '.dll') })
+          if (-not $targets -or $targets.Count -eq 0) {
+            Write-Error "No release binaries (.exe/.dll) found under src-tauri/target/release/."
+            exit 1
+          }
+          $prefixLen = $releaseRoot.Path.TrimEnd('\').Length + 1
+          $lines = foreach ($file in ($targets | Sort-Object FullName)) {
+            $rel = $file.FullName.Substring($prefixLen).Replace('\', '/')
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash *$rel"
+          }
+          $manifestPath = Join-Path (Get-Location) "EMMM.manifest.sha256"
+          [System.IO.File]::WriteAllText(
+            $manifestPath,
+            ($lines -join "`n") + "`n",
+            [System.Text.UTF8Encoding]::new($false)
+          )
+          gh release upload "$env:RELEASE_TAG" "$manifestPath" --clobber

@@ -268,7 +268,7 @@ async fn collection_safety_summary_tracks_current_member_classification_without_
     .expect("load runtime");
     assert_eq!(
         runtime.runtime_status,
-        crate::modules::workspace::domain::runtime_state::RuntimeStatus::Clean
+        crate::modules::workspace::api::domain::runtime_state::RuntimeStatus::Clean
     );
 }
 
@@ -468,6 +468,8 @@ async fn update_collection_returns_preview_tree_mod_count() {
             id: collection.id.clone(),
             game_id: "game-1".to_string(),
             name: Some("Renamed".to_string()),
+            sync_ini_preferences: None,
+            swaplock_mode: None,
         },
     )
     .await
@@ -645,7 +647,7 @@ async fn clear_last_changes_rejects_a_draft_referenced_by_an_open_apply() {
     )
     .await
     .expect("set draft pointer");
-    crate::modules::workspace::adapters::sqlite::task::create_task_with_rollback_intent(
+    crate::modules::workspace::api::sqlite::task::create_task_with_rollback_intent(
         &ctx.pool,
         "open-rollback",
         "game-clear-protected",

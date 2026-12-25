@@ -6,7 +6,7 @@ import {
 } from '@/shared/lib/appError';
 import { canonicalPathKey } from '@/shared/lib/pathKey';
 import { useAppStore } from '@/app/store';
-import i18next from '@/shared/lib/i18n';
+import i18next from '@/shared/i18n/config';
 import { commands } from '@/shared/api/tauri/bindings';
 
 const activeRetries = new Set<unknown>();
@@ -156,10 +156,15 @@ function openBulkRecoveryDialog<TVariables extends { paths: string[] }>(
       activeRetries.add(retryVariables);
       try {
         const next = await retry(retryVariables);
+        const failedPendingPaths = next.failures
+          .filter((failure) =>
+            pendingPaths.some((path) => canonicalPathKey(path) === canonicalPathKey(failure.path)),
+          )
+          .map((failure) => failure.path);
         const remaining = recoverableFailures(next.failures).filter((failure) =>
           pendingPaths.some((path) => canonicalPathKey(path) === canonicalPathKey(failure.path)),
         );
-        pendingPaths = remaining.map((failure) => failure.path);
+        pendingPaths = failedPendingPaths;
         pendingRecoveryIds = remaining.map((failure) => failure.recoveryId);
         for (const failure of remaining) recoveryIds.add(failure.recoveryId);
         if (remaining.length > 0) throw remaining[0].error;
