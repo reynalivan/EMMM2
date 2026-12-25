@@ -249,9 +249,11 @@ if (discoverStage) {
       const rotY = d * -4.2;
       const scale = 1 - absD * 0.068;
       const opacity = Math.max(0, 1 - Math.pow(absD, 1.45) * 1.05);
+      const blurPx = absD < 0.08 ? 0 : Math.min(8, (absD - 0.08) * 6.5);
 
       slide.style.transform = `perspective(1500px) translate3d(0, ${yPx.toFixed(1)}px, ${zPx.toFixed(1)}px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) scale(${scale.toFixed(4)})`;
       slide.style.opacity = opacity.toFixed(3);
+      slide.style.filter = blurPx === 0 ? 'none' : `blur(${blurPx.toFixed(2)}px)`;
       slide.style.zIndex = String(Math.round(20 - absD * 10));
       slide.style.pointerEvents = absD < 0.45 ? 'auto' : 'none';
     });
@@ -259,6 +261,10 @@ if (discoverStage) {
     const nearest = Math.round(scrollFloat);
     if (nearest !== activeSlide) {
       syncDiscoverMeta(nearest);
+      slides.forEach((slide, i) => {
+        slide.classList.toggle('is-active', i === nearest);
+        slide.setAttribute('data-pos', i < nearest ? 'prev' : i === nearest ? 'active' : 'next');
+      });
     }
   };
 
@@ -952,10 +958,15 @@ if (lainDeck) {
       const rotY = d * -28;
       const scale = Math.min(0.96, 0.84 + absD * 0.06);
       const opacity = Math.max(0, 1 - absD * 0.34);
+      const blurPx = absD < 0.12 ? 0 : Math.min(3.2, (absD - 0.12) * 1.45);
       const zIndex = Math.round(25 - absD * 6);
+      const diff = Math.round(d);
+      const rel = diff <= -2 ? -2 : diff >= 2 ? 2 : diff;
 
+      card.setAttribute('data-rel', String(rel));
       card.style.transform = `translate3d(${xPct.toFixed(2)}%, 0, ${zPx.toFixed(1)}px) rotateY(${rotY.toFixed(2)}deg) scale(${scale.toFixed(3)})`;
       card.style.opacity = opacity.toFixed(3);
+      card.style.filter = blurPx === 0 ? 'none' : `blur(${blurPx.toFixed(2)}px)`;
       card.style.zIndex = String(zIndex);
       card.style.pointerEvents = absD < 1.35 ? 'auto' : 'none';
     });
