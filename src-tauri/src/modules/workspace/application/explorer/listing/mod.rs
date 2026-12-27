@@ -1,7 +1,6 @@
 mod builder;
 mod owners;
 mod paged;
-mod scan;
 mod target;
 
 #[cfg(test)]
@@ -9,6 +8,7 @@ mod legacy;
 
 // Named rather than globbed so the module's public surface stays legible:
 // everything else in `listing` is internal to the pass, or test-only.
+pub use crate::shared::folder_policy::find_disabled_ancestor;
 pub use builder::build_mod_folder_from_path;
 pub use owners::enrich_mod_folder_for_game;
 pub use paged::{
@@ -16,7 +16,6 @@ pub use paged::{
     list_workspace_explorer_page, load_workspace_explorer_context,
     resolve_workspace_explorer_selection, validate_workspace_explorer_selection_identities,
 };
-pub use scan::find_disabled_ancestor;
 
 #[cfg(test)]
 pub use legacy::{

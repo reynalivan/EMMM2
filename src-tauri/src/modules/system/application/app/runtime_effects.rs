@@ -63,6 +63,7 @@ pub(crate) async fn settle_committed_runtime_effects(
     state: &DiskReconcileState,
     request: RuntimeSideEffects<'_>,
 ) -> RuntimeEffectsSettlement {
+    let activation_authority = state.activation_authority_for(request.game_id);
     settle_runtime_completion_with(
         state,
         request.game_id,
@@ -70,7 +71,7 @@ pub(crate) async fn settle_committed_runtime_effects(
             collections_dirty: request.collections_dirty,
             overlay_refresh: request.overlay_refresh,
         },
-        || finalize_runtime_side_effects_once(request),
+        || finalize_runtime_side_effects_once(request, activation_authority.clone()),
     )
     .await
 }
@@ -173,6 +174,9 @@ where
 
 async fn finalize_runtime_side_effects_once(
     request: RuntimeSideEffects<'_>,
+    activation_authority: Option<
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::ActivationAuthority,
+    >,
 ) -> Result<RuntimeEffectsCompletion, AppError> {
     let RuntimeSideEffects {
         pool,
@@ -199,6 +203,7 @@ async fn finalize_runtime_side_effects_once(
                 .cloned()
                 .map(crate::modules::system::domain::mod_path::ModFolderPath::from_stored)
                 .collect(),
+            activation_authority,
         )
         .await?
     } else {
@@ -207,6 +212,7 @@ async fn finalize_runtime_side_effects_once(
             config,
             game_id,
             overlay_cause,
+            activation_authority,
         )
         .await?
     };

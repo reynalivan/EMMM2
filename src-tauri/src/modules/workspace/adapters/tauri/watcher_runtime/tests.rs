@@ -420,6 +420,8 @@ async fn aborting_receiver_owner_releases_the_resolved_onboarding_claim() {
             launch_args: None,
             warnings: Vec::new(),
             pre_launch: None,
+            standalone_launch_target: Default::default(),
+            official_launcher_exe: None,
         }])
         .await
         .expect("onboarding snapshot");

@@ -83,6 +83,8 @@ async fn collect_overlay_keybinds_respects_safe_mode_unicode_and_cross_mod_confl
             xxmi_launcher_exe: None,
             launch_args: None,
             pre_launch: None,
+            standalone_launch_target: Default::default(),
+            official_launcher_exe: None,
             warnings: Vec::new(),
         }],
         safety: SafetyConfig {

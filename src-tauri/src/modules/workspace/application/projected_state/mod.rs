@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use crate::modules::collections::api::collection::preview_tree::resolve_preview_terminal_metadata;
+use crate::modules::collections::api::collection::preview_tree::resolve_preview_terminal_metadata_with_resolver;
 use crate::modules::collections::api::domain::collection::{
     CollectionMod, CollectionObject, ProjectedActiveRoot, ProjectedCollectionState,
     ProjectedObjectState, ProjectedStateSummary,
@@ -73,10 +73,17 @@ pub fn build_projected_state(
         .map(|object| (object.object_id.as_str(), object))
         .collect::<HashMap<_, _>>();
     let mut root_map = BTreeMap::<(String, String), ProjectedActiveRoot>::new();
+    let mut resolver =
+        crate::modules::workspace::domain::classifier::TerminalFolderResolver::default();
 
     for member in mods.iter().filter(|member| member.is_enabled) {
         let object = object_lookup.get(member.object_id.as_str()).copied();
-        let metadata = resolve_preview_terminal_metadata(object, member, mods_path);
+        let metadata = resolve_preview_terminal_metadata_with_resolver(
+            object,
+            member,
+            mods_path,
+            &mut resolver,
+        );
         let Some(root_type) = metadata.node_type.as_deref() else {
             continue;
         };
@@ -183,11 +190,18 @@ pub fn active_root_keys(
         .map(|object| (object.object_id.as_str(), object))
         .collect::<HashMap<_, _>>();
 
+    let mut resolver =
+        crate::modules::workspace::domain::classifier::TerminalFolderResolver::default();
     mods.iter()
         .filter(|member| member.is_enabled)
         .filter_map(|member| {
             let object = object_lookup.get(member.object_id.as_str()).copied();
-            let metadata = resolve_preview_terminal_metadata(object, member, mods_path);
+            let metadata = resolve_preview_terminal_metadata_with_resolver(
+                object,
+                member,
+                mods_path,
+                &mut resolver,
+            );
             let root_type = metadata.node_type.as_deref()?;
             if !is_visible_root_type(root_type) {
                 return None;

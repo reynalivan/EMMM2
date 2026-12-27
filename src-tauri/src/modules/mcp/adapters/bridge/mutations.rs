@@ -352,7 +352,9 @@ pub(super) async fn execute_mutation(
             let _lock = op_lock
                 .acquire_exempt(MutationExemption::LibraryMetadata)
                 .await?;
-            let _suppress = watcher.suppressor.suppress_paths([mods_root.as_path()]);
+            let ini_abs = mods_root.join(&rel_ini);
+            let suppress_target = ini_abs.parent().unwrap_or(&mods_root).to_path_buf();
+            let _suppress = watcher.suppressor.suppress_paths([&suppress_target]);
             let applied = tokio::task::spawn_blocking(move || {
                 crate::modules::library::api::mod_health::ini_repair::apply_safe_ini_repair(
                     &mods_root, &rel_ini,
@@ -768,6 +770,7 @@ pub(super) async fn execute_mutation(
                     app.clone(),
                     config,
                     op_lock,
+                    watcher,
                     req.game_id.clone(),
                     source_folders,
                     output_name,
@@ -795,6 +798,7 @@ pub(super) async fn execute_mutation(
                     app.clone(),
                     config,
                     op_lock,
+                    watcher,
                     req.game_id.clone(),
                     folder_path,
                     rules,
@@ -861,6 +865,7 @@ pub(super) async fn execute_mutation(
                 app.clone(),
                 config,
                 op_lock,
+                watcher,
                 cancel_state,
                 req.game_id.clone(),
                 job_id,
@@ -915,6 +920,7 @@ pub(super) async fn execute_mutation(
                 app.clone(),
                 config,
                 op_lock,
+                watcher,
                 request,
             )
             .await?;
@@ -932,7 +938,9 @@ pub(super) async fn execute_mutation(
             let fixed = req_bool(&req.arguments, "fixed")?;
             let res = crate::modules::library::adapters::tauri::bisect_cmds::bisect_submit_verdict(
                 app.clone(),
+                config,
                 op_lock,
+                watcher,
                 req.game_id.clone(),
                 session_id,
                 expected_version,
@@ -951,7 +959,9 @@ pub(super) async fn execute_mutation(
                 .unwrap_or(true);
             let res = crate::modules::library::adapters::tauri::bisect_cmds::bisect_finalize(
                 app.clone(),
+                config,
                 op_lock,
+                watcher,
                 req.game_id.clone(),
                 session_id,
                 keep_disabled,
@@ -1042,11 +1052,13 @@ pub(super) async fn execute_mutation(
         "analyze_import_batch" => {
             let input = parse_arg(&req.arguments, "input")?;
             let extraction_state = app.state::<crate::modules::ingestion::application::import_batch::extraction_state::ImportExtractionState>();
+            let target_manifest_index = app.state::<crate::modules::ingestion::application::import_batch::target_manifest_index::TargetManifestIndexState>();
             let channel = tauri::ipc::Channel::new(|_| Ok(()));
             let res = crate::modules::ingestion::adapters::tauri::tauri::analyze_import_batch_with_options(
                 app.clone(),
                 pool,
                 extraction_state,
+                target_manifest_index,
                 input,
                 channel,
             )
@@ -1587,6 +1599,7 @@ pub(super) async fn execute_mutation(
                 crate::modules::library::adapters::tauri::mod_tooling_cmds::rollback_mod_merge(
                     config,
                     op_lock,
+                    watcher,
                     req.game_id.clone(),
                     merged_folder,
                 )
@@ -1604,6 +1617,7 @@ pub(super) async fn execute_mutation(
                 crate::modules::library::adapters::tauri::mod_tooling_cmds::remove_auto_variant(
                     config,
                     op_lock,
+                    watcher,
                     req.game_id.clone(),
                     folder_path,
                 )
@@ -1656,6 +1670,7 @@ pub(super) async fn execute_mutation(
                 crate::modules::library::adapters::tauri::texture_tools_cmds::texture_tools_restore_backups(
                     config,
                     op_lock,
+                    watcher,
                     req.game_id.clone(),
                     target_path,
                 )

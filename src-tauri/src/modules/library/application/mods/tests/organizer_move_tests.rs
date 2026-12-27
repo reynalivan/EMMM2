@@ -487,6 +487,8 @@ async fn organizer_move_leaves_projection_and_collection_reference_for_terminal_
                 launch_args: None,
                 warnings: Vec::new(),
                 pre_launch: None,
+                standalone_launch_target: Default::default(),
+                official_launcher_exe: None,
             }],
             ..AppSettings::default()
         })
@@ -693,6 +695,8 @@ async fn prepare_move_mods_to_object_rejects_duplicate_destinations_and_allows_v
                 launch_args: None,
                 warnings: Vec::new(),
                 pre_launch: None,
+                standalone_launch_target: Default::default(),
+                official_launcher_exe: None,
             }],
             ..AppSettings::default()
         })

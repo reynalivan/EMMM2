@@ -17,6 +17,7 @@ use crate::modules::library::application::mod_merger::{
 };
 use crate::modules::mutation::coordinator::{MutationCoordinator, MutationExemption};
 use crate::modules::settings::api::config::ConfigService;
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::platform::fs::guard::validate_path;
 use crate::shared::errors::AppError;
 
@@ -58,6 +59,7 @@ pub async fn execute_mod_merge(
     app: tauri::AppHandle,
     config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     source_folders: Vec<String>,
     output_name: String,
@@ -68,6 +70,12 @@ pub async fn execute_mod_merge(
     let _guard = op_lock
         .acquire_exempt(MutationExemption::LibraryMetadata)
         .await?;
+    let mut suppress_targets: Vec<PathBuf> = source_folders
+        .iter()
+        .map(|rel| mods_root.join(rel))
+        .collect();
+    suppress_targets.push(mods_root.join(&output_name));
+    let _watcher_guard = watcher.suppressor.suppress_paths(&suppress_targets);
     let res = tokio::task::spawn_blocking(move || {
         mod_merger::execute_mod_merge(
             &mods_root,
@@ -105,6 +113,7 @@ pub async fn execute_mod_merge(
 pub async fn rollback_mod_merge(
     config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     merged_folder: String,
 ) -> Result<ModMergeRollbackResultDto, AppError> {
@@ -112,6 +121,7 @@ pub async fn rollback_mod_merge(
     let _guard = op_lock
         .acquire_exempt(MutationExemption::LibraryMetadata)
         .await?;
+    let _watcher_guard = watcher.suppressor.suppress_paths([&mods_root]);
     tokio::task::spawn_blocking(move || mod_merger::rollback_mod_merge(&mods_root, &merged_folder))
         .await?
 }
@@ -133,10 +143,12 @@ pub async fn preview_auto_variant(
 
 #[specta::specta]
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn apply_auto_variant(
     app: tauri::AppHandle,
     config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     folder_path: String,
     rules: Vec<AutoVariantRuleDto>,
@@ -146,6 +158,7 @@ pub async fn apply_auto_variant(
     let _guard = op_lock
         .acquire_exempt(MutationExemption::LibraryMetadata)
         .await?;
+    let _watcher_guard = watcher.suppressor.suppress_paths([&mod_root]);
     let mods_root = config.mods_root_for(&game_id);
     let importer_root = importer_root_for(&config, &game_id);
     let res = tokio::task::spawn_blocking(move || {
@@ -184,6 +197,7 @@ pub async fn apply_auto_variant(
 pub async fn remove_auto_variant(
     config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     folder_path: String,
 ) -> Result<bool, AppError> {
@@ -191,6 +205,7 @@ pub async fn remove_auto_variant(
     let _guard = op_lock
         .acquire_exempt(MutationExemption::LibraryMetadata)
         .await?;
+    let _watcher_guard = watcher.suppressor.suppress_paths([&mod_root]);
     tokio::task::spawn_blocking(move || auto_variant::remove_auto_variant(&mod_root)).await?
 }
 
@@ -212,10 +227,12 @@ pub async fn preview_quick_ini_patch(
 
 #[specta::specta]
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn apply_quick_ini_patch(
     app: tauri::AppHandle,
     config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     folder_path: String,
     kind: QuickIniPatchKind,
@@ -225,6 +242,7 @@ pub async fn apply_quick_ini_patch(
     let _guard = op_lock
         .acquire_exempt(MutationExemption::LibraryMetadata)
         .await?;
+    let _watcher_guard = watcher.suppressor.suppress_paths([&mod_root]);
     let res = tokio::task::spawn_blocking(move || {
         ini_patchers::apply_quick_ini_patch(&mod_root, kind, outline_value.as_deref())
     })
@@ -255,6 +273,7 @@ pub async fn apply_quick_ini_patch(
 pub async fn restore_quick_ini_patch(
     config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     folder_path: String,
 ) -> Result<Vec<String>, AppError> {
@@ -262,6 +281,7 @@ pub async fn restore_quick_ini_patch(
     let _guard = op_lock
         .acquire_exempt(MutationExemption::LibraryMetadata)
         .await?;
+    let _watcher_guard = watcher.suppressor.suppress_paths([&mod_root]);
     tokio::task::spawn_blocking(move || ini_patchers::restore_quick_ini_patch(&mod_root)).await?
 }
 
@@ -289,6 +309,7 @@ pub async fn apply_animation_controller(
     app: tauri::AppHandle,
     config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     folder_path: String,
     start_frame: u32,
@@ -300,6 +321,7 @@ pub async fn apply_animation_controller(
     let _guard = op_lock
         .acquire_exempt(MutationExemption::LibraryMetadata)
         .await?;
+    let _watcher_guard = watcher.suppressor.suppress_paths([&mod_root]);
     let result = tokio::task::spawn_blocking(move || {
         animation::apply_animation_controller(
             &mod_root,
@@ -359,6 +381,7 @@ pub async fn execute_merged_asset_repair(
     app: tauri::AppHandle,
     config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     merged_folder: String,
 ) -> Result<MergedAssetRepairReportDto, AppError> {
@@ -366,6 +389,8 @@ pub async fn execute_merged_asset_repair(
     let _guard = op_lock
         .acquire_exempt(MutationExemption::LibraryMetadata)
         .await?;
+    let target_root = mods_root.join(&merged_folder);
+    let _watcher_guard = watcher.suppressor.suppress_paths([&target_root]);
     let folder_for_job = merged_folder.clone();
     let result = tokio::task::spawn_blocking(move || {
         repair::execute_merged_asset_repair(&mods_root, &folder_for_job)

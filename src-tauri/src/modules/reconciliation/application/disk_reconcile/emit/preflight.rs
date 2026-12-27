@@ -61,8 +61,24 @@ pub async fn ensure_open_path_preflight(
         .ok_or_else(|| AppError::NotFound(format!("Game '{game_id}' not found")))?
         .mod_path;
     let census_path = mods_path.clone();
+    let target_root = path
+        .strip_prefix(&mods_path)
+        .ok()
+        .and_then(|rel| rel.components().next())
+        .and_then(|comp| match comp {
+            std::path::Component::Normal(os) => Some(os.to_string_lossy().into_owned()),
+            _ => None,
+        });
     let census = tokio::task::spawn_blocking(move || {
-        crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::collect_disk_identity_census(&census_path)
+        if let Some(root_name) = target_root {
+            crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::collect_disk_identity_census_for_roots(
+                &census_path,
+                &[root_name],
+                None,
+            )
+        } else {
+            crate::modules::reconciliation::application::disk_reconcile::disk_snapshot::collect_disk_identity_census(&census_path)
+        }
     })
     .await?
     .map_err(|error| AppError::Io(error.into_message()))?;

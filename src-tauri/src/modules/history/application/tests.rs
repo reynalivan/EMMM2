@@ -28,6 +28,8 @@ async fn seed_game(pool: &sqlx::SqlitePool, id: &str, mods_path: &str) {
             xxmi_launcher_exe: None,
             launch_args: None,
             pre_launch_json: None,
+            standalone_launch_target: "direct_exe".to_string(),
+            official_launcher_exe: None,
         },
     )
     .await

@@ -11,7 +11,7 @@ use crate::platform::fs::file_utils::is_reserved_windows_name;
 use crate::shared::errors::AppError;
 
 pub(super) fn base_name_without_disabled(name: &str) -> &str {
-    name.strip_prefix(crate::DISABLED_PREFIX).unwrap_or(name)
+    crate::shared::folder_policy::strip_disabled_prefix(name)
 }
 
 pub(super) fn plan_rename_undo_target(old_path: &Path, current_path: &Path) -> Option<PathBuf> {

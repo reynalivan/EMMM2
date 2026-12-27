@@ -5,19 +5,15 @@ use super::naming::{
     find_existing_destination_case_insensitive, rename_conflict_error, standardize_prefix,
     SiblingNameIndex,
 };
+use crate::modules::mutation::api::workspace_mutation::pinned_rename::PinnedRenamePlan;
 use crate::modules::workspace::api::scanner::watcher::WatcherState;
-use crate::platform::fs::retry::{blocking_error, RetryBudget};
+use crate::platform::fs::retry::RetryBudget;
 use crate::shared::errors::AppError;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
 pub struct ToggleRenamePlan {
-    old_path: PathBuf,
-    new_path: PathBuf,
-    expected_identity: String,
-    expected_parent_identity: String,
-    namespace_proof:
-        Option<std::sync::Arc<crate::platform::fs::file_utils::FilesystemNamespaceProof>>,
+    inner: PinnedRenamePlan,
 }
 
 impl ToggleRenamePlan {
@@ -25,26 +21,26 @@ impl ToggleRenamePlan {
         &mut self,
         proof: std::sync::Arc<crate::platform::fs::file_utils::FilesystemNamespaceProof>,
     ) {
-        self.namespace_proof = Some(proof);
+        self.inner.set_namespace_proof(proof);
     }
     pub fn old_path(&self) -> &Path {
-        &self.old_path
+        self.inner.old_path()
     }
 
     pub fn new_path(&self) -> &Path {
-        &self.new_path
+        self.inner.new_path()
     }
 
     pub fn expected_identity(&self) -> &str {
-        &self.expected_identity
+        self.inner.expected_identity()
     }
 
     pub fn apply(&self, noun: &str) -> Result<(), AppError> {
-        self.rename_checked(&self.old_path, &self.new_path, noun)
+        self.rename_checked(false, noun)
     }
 
     pub fn rollback(&self, noun: &str) -> Result<(), AppError> {
-        self.rename_checked(&self.new_path, &self.old_path, noun)
+        self.rename_checked(true, noun)
     }
 
     pub(crate) async fn apply_async(
@@ -69,59 +65,42 @@ impl ToggleRenamePlan {
         noun: &str,
         budget: &mut RetryBudget,
     ) -> Result<(), AppError> {
-        let result = budget
-            .run(|| {
-                let plan = self.clone();
-                async move {
-                    tokio::task::spawn_blocking(move || {
-                        let (source, destination) = if reverse {
-                            (&plan.new_path, &plan.old_path)
-                        } else {
-                            (&plan.old_path, &plan.new_path)
-                        };
-                        plan.rename_checked_io(source, destination)
-                    })
-                    .await
-                    .map_err(blocking_error)?
-                }
-            })
-            .await;
         let (source, destination) = if reverse {
-            (&self.new_path, &self.old_path)
+            (self.new_path(), self.old_path())
         } else {
-            (&self.old_path, &self.new_path)
+            (self.old_path(), self.new_path())
         };
-        result.map_err(|error| self.map_rename_failure(source, destination, noun, error))
-    }
-
-    fn rename_checked(
-        &self,
-        source: &Path,
-        destination: &Path,
-        noun: &str,
-    ) -> Result<(), AppError> {
-        self.rename_checked_io(source, destination)
+        self.inner
+            .execute_async(reverse, budget)
+            .await
             .map_err(|error| self.map_rename_failure(source, destination, noun, error))
     }
 
+    fn rename_checked(&self, reverse: bool, noun: &str) -> Result<(), AppError> {
+        let (source, destination) = if reverse {
+            (self.new_path(), self.old_path())
+        } else {
+            (self.old_path(), self.new_path())
+        };
+        self.inner
+            .execute_io(reverse)
+            .map_err(|error| self.map_rename_failure(source, destination, noun, error))
+    }
+
+    #[cfg(test)]
     fn rename_checked_io(&self, source: &Path, destination: &Path) -> std::io::Result<()> {
         self.rename_checked_io_with_hook(source, destination, || {})
     }
 
+    #[cfg(test)]
     fn rename_checked_io_with_hook(
         &self,
         source: &Path,
         destination: &Path,
         before_publication: impl FnOnce(),
     ) -> std::io::Result<()> {
-        crate::platform::fs::rename::rename_pinned_with_identity(
-            source,
-            destination,
-            &self.expected_identity,
-            &self.expected_parent_identity,
-            self.namespace_proof.as_deref(),
-            before_publication,
-        )
+        let reverse = source == self.new_path() && destination == self.old_path();
+        self.inner.execute_io_with_hook(reverse, before_publication)
     }
 
     fn map_rename_failure(
@@ -131,7 +110,7 @@ impl ToggleRenamePlan {
         noun: &str,
         error: std::io::Error,
     ) -> AppError {
-        if let Some(proof) = &self.namespace_proof {
+        if let Some(proof) = self.inner.namespace_proof() {
             if let Err(error) =
                 proof.validate_paths(&[source.to_path_buf(), destination.to_path_buf()])
             {
@@ -142,7 +121,7 @@ impl ToggleRenamePlan {
             .parent()
             .and_then(crate::platform::fs::file_utils::filesystem_identity)
             .as_deref()
-            != Some(self.expected_parent_identity.as_str())
+            != self.inner.expected_parent_identity()
         {
             return AppError::Validation(
                 "Toggle parent changed before lock diagnostics; refresh before retrying"
@@ -167,15 +146,14 @@ impl ToggleRenamePlan {
         }
         crate::platform::fs::retry::map_file_error_with_identity(
             source,
-            &self.expected_identity,
+            self.expected_identity(),
             &format!("rename {noun}"),
             error,
         )
     }
 
     pub fn rebase_paths(&mut self, rewrites: &[(PathBuf, PathBuf)]) {
-        self.old_path = crate::shared::path_key::rebase_path(self.old_path.clone(), rewrites);
-        self.new_path = crate::shared::path_key::rebase_path(self.new_path.clone(), rewrites);
+        self.inner.rebase_paths(rewrites);
     }
 }
 
@@ -230,11 +208,12 @@ pub fn plan_toggle_rename_with_sibling_index(
         })?;
 
     Ok(Some(ToggleRenamePlan {
-        old_path: src.to_path_buf(),
-        new_path,
-        expected_identity,
-        expected_parent_identity,
-        namespace_proof: None,
+        inner: PinnedRenamePlan::new(
+            src.to_path_buf(),
+            new_path,
+            expected_identity,
+            Some(expected_parent_identity),
+        ),
     }))
 }
 
@@ -257,7 +236,7 @@ pub async fn toggle_mod_inner(
     };
     plan.apply_async("mod folder", &mut RetryBudget::default())
         .await?;
-    let new_path = plan.new_path;
+    let new_path = plan.new_path().to_path_buf();
 
     log::info!(
         "Toggled mod: '{}' -> '{}'",

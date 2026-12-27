@@ -324,3 +324,13 @@ pub struct ApplyProgressSnapshot {
     pub final_state_name: Option<String>,
     pub success: bool,
 }
+
+/// Normalizes a collection member path by stripping `DISABLED ` prefixes from
+/// every segment while preserving forward-slash separators.
+pub fn logical_collection_path(path: &str) -> String {
+    path.split(['/', '\\'])
+        .filter(|segment| !segment.is_empty())
+        .map(crate::modules::workspace::api::domain::normalizer::normalize_display_name)
+        .collect::<Vec<_>>()
+        .join("/")
+}

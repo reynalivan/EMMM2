@@ -10,10 +10,7 @@ export { ensureWorkspaceProjectionListener } from '../actions/workspaceSwitchInt
 export { workspaceKeys } from '../hooks/useWorkspaceViewModel';
 export { normalizeWorkspacePath } from '../utils/pathRewrite';
 export * from '../optimistic/applyOptimisticEffects';
-export {
-  markPatchedToggleRewritesHandled,
-  patchExplorerPagesForToggleRewrites,
-} from '../optimistic/explorerPageRewrite';
+export { commitToggleRewrites } from '../optimistic/commitToggleRewrites';
 export * from '../optimistic/descriptor';
 export * from '../optimistic/descriptorBuilders';
 export * from '../state/workspaceDialogs';

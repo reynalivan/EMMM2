@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { commands } from '../../../shared/api/tauri/bindings';
 import { useActiveGame } from '@/entities/game';
-import { useAppStore } from '@/app/store';
-import { applyDiskReconcileResult } from '@/features/file-watcher';
+import { requestDiskReconcile } from '@/features/file-watcher';
 import { openObjectClassificationWizard } from '@/features/import-batches';
 
 export function useScanReviewFlow(objectIds: string[]) {
@@ -27,14 +25,14 @@ export function useScanReviewFlow(objectIds: string[]) {
     isSyncingRef.current = true;
     setIsSyncing(true);
     try {
-      const result = await commands.reconcileDiskStateCmd(
-        targetGame.id,
-        'ManualRepair',
-        null,
-        true,
-      );
-      if (useAppStore.getState().activeGameId !== targetGame.id) return;
-      applyDiskReconcileResult(result, queryClient, targetGame);
+      await requestDiskReconcile({
+        gameId: targetGame.id,
+        reason: 'ManualRepair',
+        scopePaths: null,
+        forceFull: true,
+        queryClient,
+        activeGame: targetGame,
+      });
     } catch (error) {
       console.error('Background index repair failed:', error);
     } finally {

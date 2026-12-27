@@ -61,7 +61,7 @@ async fn absolute_preview_follows_mod_rename_through_apply_path_validation() {
         );
     apply.target_mods =
         projected_state::mods_from_projected_state("saved", &preview.projected_state);
-    crate::modules::collections::application::apply::steps::validate_paths::validate(&mut apply)
+    crate::modules::collections::application::apply::apply_pipeline::validate_paths(&mut apply)
         .await
         .expect("renamed saved preview remains applicable");
     assert_eq!(apply.target_mods[0].mod_path, "AINOZ/新名");

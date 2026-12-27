@@ -46,39 +46,13 @@ pub async fn resolve_recovery_task(
         .find(|game| game.id == task.game_id)
         .map(|game| game.mod_path);
     let scoped_paths = if let Some(mods_path) = mods_path.as_deref() {
-        if let Some(paths) =
-            crate::modules::collections::application::collection::safe_mode_preflight_scope_paths(
-                pool.inner(),
-                &task_id,
-                mods_path,
-            )
-            .await?
-        {
-            Some(paths)
-        } else {
-            let collection_id = match action {
-                crate::modules::workspace::api::domain::task::RecoveryAction::Retry => {
-                    task.target_id.as_deref()
-                }
-                crate::modules::workspace::api::domain::task::RecoveryAction::Rollback => {
-                    task.rollback_collection_id.as_deref()
-                }
-                crate::modules::workspace::api::domain::task::RecoveryAction::Ignore => None,
-            };
-            if let Some(collection_id) = collection_id {
-                Some(
-                    crate::modules::collections::application::collection::collection_preflight_scope_paths(
-                        pool.inner(),
-                        &task.game_id,
-                        collection_id,
-                        mods_path,
-                    )
-                    .await?,
-                )
-            } else {
-                None
-            }
-        }
+        crate::modules::collections::application::collection::preflight_scope_for_task(
+            pool.inner(),
+            &task,
+            action,
+            mods_path,
+        )
+        .await?
     } else {
         None
     };

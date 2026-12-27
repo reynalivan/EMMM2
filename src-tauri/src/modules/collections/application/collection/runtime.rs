@@ -1,9 +1,12 @@
 use sqlx::SqlitePool;
 
-use super::live_state::{live_runtime_is_safe, load_game_mods_path, load_live_runtime_state};
+use super::live_state::{is_mod_effectively_active, load_game_mods_path, load_live_runtime_state};
 use super::projection::persist_projected_state;
+use super::SafetySummary;
 use crate::modules::collections::adapters::sqlite as collection;
-use crate::modules::collections::domain::collection::{CollectionMod, CollectionObject};
+use crate::modules::collections::domain::collection::{
+    CollectionMod, CollectionObject, ProjectedCollectionState,
+};
 use crate::modules::workspace::api::projected_state;
 use crate::shared::errors::CollectionError;
 
@@ -51,7 +54,11 @@ pub async fn capture_last_changes_if_needed(
     let draft_id = existing_draft_id
         .clone()
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let is_safe = live_runtime_is_safe(pool, game_id).await?;
+    let is_safe = SafetySummary::from_collection_mods(
+        mods.iter()
+            .filter(|member| is_mod_effectively_active(&member.mod_path)),
+    )
+    .is_safe();
     let persisted_mods = mods
         .into_iter()
         .map(|member| CollectionMod {
@@ -99,16 +106,43 @@ pub async fn capture_last_changes_if_needed(
     Ok(Some(draft_id))
 }
 
+/// Atomically clears the active draft pointer and deletes the draft row,
+/// always enforcing that no open recovery task references it as a rollback target.
+pub(crate) async fn consume_draft_tx(
+    conn: &mut sqlx::SqliteConnection,
+    game_id: &str,
+    draft_id: Option<&str>,
+) -> Result<(), CollectionError> {
+    if let Some(draft_id) = draft_id {
+        ensure_rollback_collection_is_unreferenced(conn, draft_id).await?;
+    }
+    collection::runtime::clear_draft_tx(conn, game_id).await?;
+    if let Some(draft_id) = draft_id {
+        collection::delete_tx(conn, draft_id).await?;
+    }
+    Ok(())
+}
+
+/// Atomically establishes a named collection as the active baseline, refreshes any
+/// active Safe Mode snapshot, and safely consumes the previous draft.
+pub(crate) async fn commit_active_baseline_tx(
+    conn: &mut sqlx::SqliteConnection,
+    game_id: &str,
+    collection_id: &str,
+    projected_state: &ProjectedCollectionState,
+    draft_id: Option<&str>,
+) -> Result<(), CollectionError> {
+    collection::runtime::set_active_tx(conn, game_id, Some(collection_id)).await?;
+    collection::safe_mode::refresh_snapshot_if_present_tx(conn, game_id, projected_state).await?;
+    consume_draft_tx(conn, game_id, draft_id).await
+}
+
 pub async fn clear_last_changes(pool: &SqlitePool, game_id: &str) -> Result<(), CollectionError> {
     let mut tx = pool.begin().await?;
     let draft_id = collection::runtime::get_tx(&mut tx, game_id)
         .await?
         .and_then(|value| value.draft_collection_id);
-    collection::runtime::clear_draft_tx(&mut tx, game_id).await?;
-    if let Some(draft_id) = draft_id {
-        ensure_rollback_collection_is_unreferenced(&mut tx, &draft_id).await?;
-        collection::delete_tx(&mut tx, &draft_id).await?;
-    }
+    consume_draft_tx(&mut tx, game_id, draft_id.as_deref()).await?;
     tx.commit().await?;
     Ok(())
 }

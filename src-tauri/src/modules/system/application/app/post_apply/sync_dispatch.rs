@@ -40,11 +40,12 @@ pub(super) fn refresh_context_from_persisted_settings(
 
 /// Backward-compatible full-recovery entrypoint for externally-triggered
 /// KeyViewer synchronization.
-pub async fn request_overlay_sync_for_game(
+pub(crate) async fn request_overlay_sync_for_game(
     pool: &SqlitePool,
     config: &crate::modules::settings::api::config::ConfigService,
     game_id: &str,
     cause: OverlaySyncCause,
+    activation_authority: Option<ActivationAuthority>,
 ) -> Result<RuntimeSyncResult, AppError> {
     request_overlay_sync_for_game_with_request(
         pool,
@@ -52,25 +53,7 @@ pub async fn request_overlay_sync_for_game(
         game_id,
         cause,
         RuntimeSyncRequest::Full,
-    )
-    .await
-}
-
-/// Incremental entrypoint for committed mod mutations. The database and disk
-/// mutation must be settled before enqueueing these outcomes.
-pub async fn request_overlay_sync_for_game_scoped(
-    pool: &SqlitePool,
-    config: &crate::modules::settings::api::config::ConfigService,
-    game_id: &str,
-    cause: OverlaySyncCause,
-    changes: Vec<RuntimeModChange>,
-) -> Result<RuntimeSyncResult, AppError> {
-    request_overlay_sync_for_game_with_request(
-        pool,
-        config,
-        game_id,
-        cause,
-        RuntimeSyncRequest::Scoped { changes },
+        activation_authority,
     )
     .await
 }
@@ -79,12 +62,13 @@ pub async fn request_overlay_sync_for_game_scoped(
 /// are stored paths relative to the game's Mods directory. Disable/rename
 /// callers must include the pre-mutation root so cached descendants can be
 /// evicted; include the post-mutation root too when it differs.
-pub async fn request_overlay_sync_for_game_scoped_roots(
+pub(crate) async fn request_overlay_sync_for_game_scoped_roots(
     pool: &SqlitePool,
     config: &crate::modules::settings::api::config::ConfigService,
     game_id: &str,
     cause: OverlaySyncCause,
     roots: Vec<ModFolderPath>,
+    activation_authority: Option<ActivationAuthority>,
 ) -> Result<RuntimeSyncResult, AppError> {
     request_overlay_sync_for_game_with_request(
         pool,
@@ -92,6 +76,7 @@ pub async fn request_overlay_sync_for_game_scoped_roots(
         game_id,
         cause,
         RuntimeSyncRequest::ScopedRoots { roots },
+        activation_authority,
     )
     .await
 }
@@ -102,6 +87,7 @@ pub(super) async fn request_overlay_sync_for_game_with_request(
     game_id: &str,
     cause: OverlaySyncCause,
     request: RuntimeSyncRequest,
+    activation_authority: Option<ActivationAuthority>,
 ) -> Result<RuntimeSyncResult, AppError> {
     let revision = reserve_overlay_sync_revision_for_cause(game_id, request, cause)?;
     let lock = sync_lock_for_game(game_id)?;
@@ -119,7 +105,7 @@ pub(super) async fn request_overlay_sync_for_game_with_request(
         settle_sync_request(game_id, revision)?;
         return Ok(superseded_sync_result(cause));
     }
-    let Some(activation_authority) = ActivationAuthority::current_for(game_id) else {
+    let Some(activation_authority) = activation_authority else {
         settle_sync_request(game_id, revision)?;
         return Ok(superseded_sync_result(cause));
     };
@@ -182,55 +168,6 @@ pub(super) async fn request_overlay_sync_for_game_at_revision(
         request,
     )
     .await
-}
-
-/// Retries only a failed pre-publication attempt. Input replay is never
-/// retried: `NeedsManualReload` is a user-visible result, not a failed write.
-pub async fn request_overlay_sync_with_retry_for_game(
-    pool: &SqlitePool,
-    config: &crate::modules::settings::api::config::ConfigService,
-    game_id: &str,
-    cause: OverlaySyncCause,
-) -> Result<RuntimeSyncResult, AppError> {
-    let first = request_overlay_sync_for_game(pool, config, game_id, cause).await?;
-    if first.requires_retry() {
-        request_overlay_sync_for_game(pool, config, game_id, cause).await
-    } else {
-        Ok(first)
-    }
-}
-
-pub async fn request_overlay_sync_with_retry_for_game_scoped(
-    pool: &SqlitePool,
-    config: &crate::modules::settings::api::config::ConfigService,
-    game_id: &str,
-    cause: OverlaySyncCause,
-    changes: Vec<RuntimeModChange>,
-) -> Result<RuntimeSyncResult, AppError> {
-    let first =
-        request_overlay_sync_for_game_scoped(pool, config, game_id, cause, changes.clone()).await?;
-    if first.requires_retry() {
-        request_overlay_sync_for_game_scoped(pool, config, game_id, cause, changes).await
-    } else {
-        Ok(first)
-    }
-}
-
-pub async fn request_overlay_sync_with_retry_for_game_scoped_roots(
-    pool: &SqlitePool,
-    config: &crate::modules::settings::api::config::ConfigService,
-    game_id: &str,
-    cause: OverlaySyncCause,
-    roots: Vec<ModFolderPath>,
-) -> Result<RuntimeSyncResult, AppError> {
-    let first =
-        request_overlay_sync_for_game_scoped_roots(pool, config, game_id, cause, roots.clone())
-            .await?;
-    if first.requires_retry() {
-        request_overlay_sync_for_game_scoped_roots(pool, config, game_id, cause, roots).await
-    } else {
-        Ok(first)
-    }
 }
 
 pub(crate) async fn request_overlay_sync_with_retry_for_game_at_revision(

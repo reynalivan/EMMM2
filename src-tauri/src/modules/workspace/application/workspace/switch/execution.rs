@@ -130,13 +130,7 @@ impl PreparedModSwitch {
 
         rewrites.extend(self.logical_rewrites.iter().cloned());
         let primary_path = Some(self.final_target_path.clone());
-        let mut seen = HashSet::new();
-        let changed_folder_paths = rewrites
-            .iter()
-            .flat_map(|rewrite| [rewrite.old_path.clone(), rewrite.new_path.clone()])
-            .chain(success)
-            .filter(|path| seen.insert(path.clone()))
-            .collect::<Vec<_>>();
+        let changed_folder_paths = collect_changed_folder_paths(&rewrites, &success);
         let status = if rewrites.is_empty() {
             WorkspaceSwitchStatus::Noop
         } else {
@@ -162,5 +156,60 @@ impl PreparedModSwitch {
             source_epoch: None,
             disk_revision: None,
         })
+    }
+}
+
+/// Collect one final physical path per changed folder (deduplicated by
+/// normalized folder identity) so downstream toast/counters never double-count
+/// both `old_path` and `new_path` of a single rename. Exact `(old, new)` pairs
+/// remain in `impact.rewrites`.
+fn collect_changed_folder_paths(
+    rewrites: &[WorkspacePathRewrite],
+    success: &[String],
+) -> Vec<String> {
+    let mut seen = HashSet::new();
+    rewrites
+        .iter()
+        .map(|rewrite| rewrite.new_path.clone())
+        .chain(success.iter().cloned())
+        .filter(|path| seen.insert(crate::shared::path_key::folder_path_key(path, None)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_mod_toggle_reports_one_changed_folder_path_not_two() {
+        let rewrites = vec![WorkspacePathRewrite {
+            old_path: r"E:\Mods\Amber\DISABLED Blue".to_string(),
+            new_path: r"E:\Mods\Amber\Blue".to_string(),
+        }];
+        let success = vec![r"E:\Mods\Amber\Blue".to_string()];
+
+        let changed = collect_changed_folder_paths(&rewrites, &success);
+        assert_eq!(changed, vec![r"E:\Mods\Amber\Blue".to_string()]);
+    }
+
+    #[test]
+    fn multiple_mod_toggles_report_exact_count() {
+        let rewrites = vec![
+            WorkspacePathRewrite {
+                old_path: r"E:\Mods\Amber\DISABLED Blue".to_string(),
+                new_path: r"E:\Mods\Amber\Blue".to_string(),
+            },
+            WorkspacePathRewrite {
+                old_path: r"E:\Mods\Amber\Red".to_string(),
+                new_path: r"E:\Mods\Amber\DISABLED Red".to_string(),
+            },
+        ];
+        let success = vec![
+            r"E:\Mods\Amber\Blue".to_string(),
+            r"E:\Mods\Amber\DISABLED Red".to_string(),
+        ];
+
+        let changed = collect_changed_folder_paths(&rewrites, &success);
+        assert_eq!(changed.len(), 2);
     }
 }

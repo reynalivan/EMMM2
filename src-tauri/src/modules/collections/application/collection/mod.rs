@@ -15,7 +15,7 @@ mod references_transitions;
 pub(in crate::modules::collections) mod runtime;
 mod safe_mode;
 mod safe_mode_references;
-mod safe_target;
+mod safety_policy;
 
 pub use apply::*;
 pub use crud::*;
@@ -28,7 +28,7 @@ pub(crate) use projection::*;
 pub use references::*;
 pub use runtime::*;
 pub(crate) use safe_mode::*;
-pub(crate) use safe_target::*;
+pub(crate) use safety_policy::*;
 
 #[cfg(test)]
 mod tests;

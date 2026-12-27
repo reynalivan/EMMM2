@@ -1,5 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { isDemoMode } from '@/shared/lib/appMode';
 import {
   commands,
@@ -28,142 +28,204 @@ function snapshotKey(sessionId: string, gameId: string): string {
   return JSON.stringify([sessionId, gameId]);
 }
 
-export function useBackgroundIndexingStatus(): BackgroundIndexingStatusState {
-  const [sessions, setSessions] = useState<OnboardingIndexingBackgroundStatus[]>([]);
-  const [snapshotProgressBySession, setSnapshotProgressBySession] = useState(
-    new Map<string, OnboardingIndexingSnapshotProgress>(),
-  );
-  const [isLoaded, setIsLoaded] = useState(false);
-  const [loadError, setLoadError] = useState(false);
-  const mountedRef = useRef(false);
-  const eventSequenceRef = useRef(0);
-  const refreshSequenceRef = useRef(0);
-  const latestEventsRef = useRef(
-    new Map<string, { sequence: number; status: OnboardingIndexingBackgroundStatus }>(),
-  );
+interface SharedIndexingSnapshot {
+  sessions: OnboardingIndexingBackgroundStatus[];
+  snapshotProgressBySession: Map<string, OnboardingIndexingSnapshotProgress>;
+  isLoaded: boolean;
+  loadError: boolean;
+}
 
-  const refresh = useCallback(async () => {
-    const refreshSequence = ++refreshSequenceRef.current;
-    const eventSequenceAtStart = eventSequenceRef.current;
-    try {
-      const statuses: OnboardingIndexingBackgroundStatus[] = isDemoMode
-        ? []
-        : await commands.getOnboardingIndexingBackgroundStatus();
-      if (!mountedRef.current || refreshSequence !== refreshSequenceRef.current) return;
-      const sessionsById = new Map(
-        (Array.isArray(statuses) ? statuses : []).map((status) => [status.session_id, status]),
-      );
-      for (const [sessionId, { sequence, status }] of latestEventsRef.current) {
-        if (sequence > eventSequenceAtStart) {
-          sessionsById.set(sessionId, status);
-        } else {
-          latestEventsRef.current.delete(sessionId);
-        }
-      }
-      setSessions([...sessionsById.values()]);
-      setLoadError(false);
-    } catch {
-      if (!mountedRef.current || refreshSequence !== refreshSequenceRef.current) return;
-      setLoadError(true);
-    } finally {
-      if (mountedRef.current && refreshSequence === refreshSequenceRef.current) {
-        setIsLoaded(true);
+const listeners = new Set<() => void>();
+let subscriberCount = 0;
+let eventSequence = 0;
+let refreshSequence = 0;
+const latestEvents = new Map<
+  string,
+  { sequence: number; status: OnboardingIndexingBackgroundStatus }
+>();
+let activeSubscriptionEpoch = 0;
+let unlistenStatus: (() => void) | undefined;
+let unlistenProgress: (() => void) | undefined;
+
+let snapshot: SharedIndexingSnapshot = {
+  sessions: [],
+  snapshotProgressBySession: new Map(),
+  isLoaded: false,
+  loadError: false,
+};
+
+function emitChange(): void {
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function setSnapshot(updater: (prev: SharedIndexingSnapshot) => SharedIndexingSnapshot): void {
+  const next = updater(snapshot);
+  if (next !== snapshot) {
+    snapshot = next;
+    emitChange();
+  }
+}
+
+async function refreshSharedStatus(): Promise<void> {
+  const currentRefresh = ++refreshSequence;
+  const eventSequenceAtStart = eventSequence;
+  try {
+    const statuses: OnboardingIndexingBackgroundStatus[] = isDemoMode
+      ? []
+      : await commands.getOnboardingIndexingBackgroundStatus();
+    if (subscriberCount === 0 || currentRefresh !== refreshSequence) return;
+    const sessionsById = new Map(
+      (Array.isArray(statuses) ? statuses : []).map((status) => [status.session_id, status]),
+    );
+    for (const [sessionId, { sequence, status }] of latestEvents) {
+      if (sequence > eventSequenceAtStart) {
+        sessionsById.set(sessionId, status);
+      } else {
+        latestEvents.delete(sessionId);
       }
     }
-  }, []);
+    setSnapshot((prev) => ({
+      ...prev,
+      sessions: [...sessionsById.values()],
+      loadError: false,
+      isLoaded: true,
+    }));
+  } catch {
+    if (subscriberCount === 0 || currentRefresh !== refreshSequence) return;
+    setSnapshot((prev) => ({
+      ...prev,
+      loadError: true,
+      isLoaded: true,
+    }));
+  }
+}
+
+function startSharedListeners(): void {
+  const epoch = ++activeSubscriptionEpoch;
+  if (isDemoMode) {
+    void refreshSharedStatus();
+    return;
+  }
+
+  void listen<OnboardingIndexingSnapshotProgress>(
+    'onboarding_indexing:snapshot_progress',
+    ({ payload }) => {
+      if (epoch !== activeSubscriptionEpoch) return;
+      setSnapshot((prev) => {
+        const key = snapshotKey(payload.session_id, payload.game_id);
+        const previous = prev.snapshotProgressBySession.get(key);
+        if (previous) {
+          if (SNAPSHOT_PHASE_ORDER[payload.phase] < SNAPSHOT_PHASE_ORDER[previous.phase]) {
+            return prev;
+          }
+          if (payload.phase === previous.phase) {
+            if (previous.elapsed_ms > payload.elapsed_ms) return prev;
+            if (
+              previous.elapsed_ms === payload.elapsed_ms &&
+              previous.completed_roots > payload.completed_roots
+            ) {
+              return prev;
+            }
+          }
+        }
+        const nextMap = new Map(prev.snapshotProgressBySession);
+        nextMap.set(key, payload);
+        return { ...prev, snapshotProgressBySession: nextMap };
+      });
+    },
+  )
+    .then((stop) => {
+      if (epoch === activeSubscriptionEpoch) unlistenProgress = stop;
+      else stop();
+    })
+    .catch((error: unknown) => {
+      if (epoch === activeSubscriptionEpoch) {
+        console.error('Failed to subscribe to onboarding indexing progress', error);
+      }
+    });
+
+  void listen<OnboardingIndexingBackgroundStatus>(
+    'onboarding_indexing:background_status',
+    ({ payload }) => {
+      if (epoch !== activeSubscriptionEpoch) return;
+      latestEvents.set(payload.session_id, {
+        sequence: ++eventSequence,
+        status: payload,
+      });
+      setSnapshot((prev) => {
+        const existingIndex = prev.sessions.findIndex(
+          (session) => session.session_id === payload.session_id,
+        );
+        const nextSessions =
+          existingIndex === -1
+            ? [...prev.sessions, payload]
+            : prev.sessions.map((s, idx) => (idx === existingIndex ? payload : s));
+        return {
+          ...prev,
+          sessions: nextSessions,
+          loadError: false,
+          isLoaded: true,
+        };
+      });
+    },
+  )
+    .then((stop) => {
+      if (epoch === activeSubscriptionEpoch) {
+        unlistenStatus = stop;
+        void refreshSharedStatus();
+      } else {
+        stop();
+      }
+    })
+    .catch((error: unknown) => {
+      if (epoch !== activeSubscriptionEpoch) return;
+      console.error('Failed to subscribe to background indexing status', error);
+      void refreshSharedStatus();
+    });
+}
+
+function stopSharedListeners(): void {
+  activeSubscriptionEpoch += 1;
+  unlistenStatus?.();
+  unlistenStatus = undefined;
+  unlistenProgress?.();
+  unlistenProgress = undefined;
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getSnapshot(): SharedIndexingSnapshot {
+  return snapshot;
+}
+
+export function useBackgroundIndexingStatus(): BackgroundIndexingStatusState {
+  const { sessions, snapshotProgressBySession, isLoaded, loadError } = useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    getSnapshot,
+  );
 
   useEffect(() => {
-    let mounted = true;
-    let unlisten: (() => void) | undefined;
-    let unlistenProgress: (() => void) | undefined;
-    mountedRef.current = true;
-
-    if (isDemoMode) {
-      void refresh();
-      return () => {
-        mountedRef.current = false;
-      };
+    subscriberCount += 1;
+    if (subscriberCount === 1) {
+      startSharedListeners();
     }
-
-    void listen<OnboardingIndexingSnapshotProgress>(
-      'onboarding_indexing:snapshot_progress',
-      ({ payload }) => {
-        if (!mounted) return;
-        setSnapshotProgressBySession((current) => {
-          const key = snapshotKey(payload.session_id, payload.game_id);
-          const previous = current.get(key);
-          if (previous) {
-            if (SNAPSHOT_PHASE_ORDER[payload.phase] < SNAPSHOT_PHASE_ORDER[previous.phase]) {
-              return current;
-            }
-            if (payload.phase === previous.phase) {
-              if (previous.elapsed_ms > payload.elapsed_ms) return current;
-              if (
-                previous.elapsed_ms === payload.elapsed_ms &&
-                previous.completed_roots > payload.completed_roots
-              ) {
-                return current;
-              }
-            }
-          }
-          const next = new Map(current);
-          next.set(key, payload);
-          return next;
-        });
-      },
-    )
-      .then((stop) => {
-        if (mounted) unlistenProgress = stop;
-        else stop();
-      })
-      .catch((error: unknown) => {
-        if (mounted) console.error('Failed to subscribe to onboarding indexing progress', error);
-      });
-
-    void listen<OnboardingIndexingBackgroundStatus>(
-      'onboarding_indexing:background_status',
-      ({ payload }) => {
-        if (!mounted) return;
-        latestEventsRef.current.set(payload.session_id, {
-          sequence: ++eventSequenceRef.current,
-          status: payload,
-        });
-        setSessions((current) => {
-          const existingIndex = current.findIndex(
-            (session) => session.session_id === payload.session_id,
-          );
-          if (existingIndex === -1) {
-            return [...current, payload];
-          }
-          const next = [...current];
-          next[existingIndex] = payload;
-          return next;
-        });
-        setLoadError(false);
-        setIsLoaded(true);
-      },
-    )
-      .then((stop) => {
-        if (mounted) {
-          unlisten = stop;
-          void refresh();
-        } else {
-          stop();
-        }
-      })
-      .catch((error: unknown) => {
-        if (!mounted) return;
-        console.error('Failed to subscribe to background indexing status', error);
-        void refresh();
-      });
-
     return () => {
-      mounted = false;
-      mountedRef.current = false;
-      unlisten?.();
-      unlistenProgress?.();
+      subscriberCount = Math.max(0, subscriberCount - 1);
+      if (subscriberCount === 0) {
+        stopSharedListeners();
+      }
     };
-  }, [refresh]);
+  }, []);
+
+  const refresh = refreshSharedStatus;
 
   const gamesById = useMemo(() => {
     const games = new Map<string, OnboardingIndexingBackgroundGameStatus>();

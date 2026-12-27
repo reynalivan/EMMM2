@@ -9,6 +9,7 @@ const mockUseSettings = vi.fn<() => { settings?: { display_comfort?: DisplayComf
 vi.mock('@/entities/settings', () => ({
   useResolvedTheme: () => mockUseResolvedTheme(),
   useSettings: () => mockUseSettings(),
+  useSettingsValue: () => mockUseSettings(),
 }));
 
 function ThemeProbe() {

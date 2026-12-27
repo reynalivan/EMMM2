@@ -375,7 +375,7 @@ pub(super) async fn read_disk_snapshot<T: DeserializeOwned>(
 }
 
 fn write_disk_snapshot_async<T: Serialize + Send + Sync + 'static>(path: PathBuf, data: T) {
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let env = DiskCacheEnvelope {
             saved_at_epoch_secs: epoch_secs_now(),
             data,

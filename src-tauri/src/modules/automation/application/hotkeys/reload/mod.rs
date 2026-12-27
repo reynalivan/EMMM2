@@ -48,6 +48,7 @@ fn check_and_stamp_reload_cooldown(game_id: &str) -> Result<(), AppError> {
 }
 
 pub fn trigger_reload_config(settings: &AppSettings) -> Result<String, AppError> {
+    require_focus(focus::is_active_game_focused(settings))?;
     if let Some(active_game) = settings.active_game() {
         check_and_stamp_reload_cooldown(&active_game.id)?;
     }
@@ -373,6 +374,8 @@ mod tests {
                 launch_args: None,
                 warnings: Vec::new(),
                 pre_launch: None,
+                standalone_launch_target: Default::default(),
+                official_launcher_exe: None,
             }],
             active_game_id: Some("game".to_string()),
             ..AppSettings::default()

@@ -53,6 +53,8 @@ async fn paste_thumbnail_restores_the_replaced_hidden_preview() {
         launch_args: None,
         warnings: Vec::new(),
         pre_launch: None,
+        standalone_launch_target: Default::default(),
+        official_launcher_exe: None,
     });
     config.save_settings(settings).unwrap();
     let mut encoded = std::io::Cursor::new(Vec::new());
@@ -103,6 +105,8 @@ async fn update_mod_thumbnail_rejects_unc_and_non_image_sources() {
             launch_args: None,
             warnings: Vec::new(),
             pre_launch: None,
+            standalone_launch_target: Default::default(),
+            official_launcher_exe: None,
         });
     config.save_settings(settings).unwrap();
 

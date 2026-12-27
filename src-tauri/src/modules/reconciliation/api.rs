@@ -5,7 +5,9 @@ pub use super::adapters::tauri::runtime_sync::{
     runtime_sync_request_for_roots, RuntimeSyncCause,
 };
 pub(crate) use super::adapters::tauri::toggle_commit::{
-    finalize_committed_toggle_projection, validate_or_degrade_storage_proof,
+    commit_toggle_disk_and_queue_projection, migrate_user_ini_for_renames,
+    prepare_trusted_toggle_echoes, rollback_unexecuted_toggle_lease,
+    validate_or_degrade_storage_proof,
 };
 pub(crate) use super::adapters::tauri::toggle_projection::{
     complete_reconciled_toggle_projection, ensure_projection_epoch, projection_source_epoch,

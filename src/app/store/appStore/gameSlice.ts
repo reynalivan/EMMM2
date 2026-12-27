@@ -4,7 +4,7 @@ import { commands } from '@/shared/api/tauri/bindings';
 import { formatAppError } from '@/shared/lib/appError';
 import { queryClient } from '@/shared/lib/queryClient';
 import { refreshStartupReadModels } from '@/shared/lib/queryRefresh';
-import { publishSettingsSnapshot } from '@/entities/settings';
+import { publishSettingsSnapshot, settingsQueryOptions } from '@/entities/settings';
 import { toast } from '@/shared/ui/toast';
 import type { AppSliceCreator } from './sliceTypes';
 import type { DiskReconcileResult } from '@/shared/api/tauri/bindings';
@@ -180,7 +180,7 @@ export const createGameSlice: AppSliceCreator<GameSlice> = (set, get) => ({
           });
 
       const [settingsResult, [runtimeListener, activationListener], unlisten] = await Promise.all([
-        commands.getSettings().then(
+        queryClient.fetchQuery({ ...settingsQueryOptions, staleTime: 0, retry: false }).then(
           (value) => ({ ok: true as const, value }),
           (error: unknown) => ({ ok: false as const, error }),
         ),

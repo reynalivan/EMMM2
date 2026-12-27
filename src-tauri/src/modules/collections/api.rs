@@ -1,5 +1,8 @@
 pub(crate) use super::adapters::sqlite;
-pub(crate) use super::adapters::tauri::tauri::acquire_current_snapshot_lease;
+pub(crate) use super::adapters::tauri::tauri::{
+    acquire_collection_apply_lease_for_app, emit_recovery_required_if_pending,
+    execute_safe_mode_toggle_for_app, finalize_collection_disk_apply_for_app,
+};
 pub use super::application::*;
 pub(crate) use super::domain;
 

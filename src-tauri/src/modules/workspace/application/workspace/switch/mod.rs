@@ -276,9 +276,9 @@ impl PreparedWorkspaceSwitch {
             Self::Object(prepared) => {
                 let outcome = prepared.execute_with_retry(watcher).await?;
                 let changed_folder_paths = if outcome.original_path == outcome.next_path {
-                    vec![outcome.next_path.clone()]
+                    Vec::new()
                 } else {
-                    vec![outcome.original_path.clone(), outcome.next_path.clone()]
+                    vec![outcome.next_path.clone()]
                 };
                 let status = if outcome.original_path == outcome.next_path {
                     WorkspaceSwitchStatus::Noop
@@ -331,10 +331,11 @@ impl PreparedWorkspaceSwitch {
                 for outcome in outcomes {
                     if outcome.original_path != outcome.next_path {
                         changed_object_ids.push(outcome.object_id);
-                        for path in [&outcome.original_path, &outcome.next_path] {
-                            if seen_paths.insert(path.clone()) {
-                                changed_folder_paths.push(path.clone());
-                            }
+                        if seen_paths.insert(crate::shared::path_key::folder_path_key(
+                            &outcome.next_path,
+                            None,
+                        )) {
+                            changed_folder_paths.push(outcome.next_path.clone());
                         }
                         rewrites.push(WorkspacePathRewrite {
                             old_path: outcome.original_path,

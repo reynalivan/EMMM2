@@ -135,6 +135,12 @@ async fn reconcile_startup_game(
             }) {
                 return Err(crate::shared::errors::AppError::Cancelled);
             }
+            // If `set_active_game` claimed this background game while waiting, yield cleanly.
+            if owner.generation.is_none()
+                && config.with_settings(|s| s.active_game_id.as_deref() == Some(game_id))
+            {
+                return Err(crate::shared::errors::AppError::Cancelled);
+            }
             if attempts >= 240 {
                 return Err(crate::shared::errors::AppError::Io(format!(
                     "Timed out waiting for background prewarm lock for game '{game_id}'"
@@ -148,6 +154,12 @@ async fn reconcile_startup_game(
     if owner.generation.is_some_and(|generation| {
         !disk_reconcile_state.initial_recovery_generation_is_pending(game_id, generation)
     }) {
+        return Err(crate::shared::errors::AppError::Cancelled);
+    }
+    if background
+        && owner.generation.is_none()
+        && config.with_settings(|s| s.active_game_id.as_deref() == Some(game_id))
+    {
         return Err(crate::shared::errors::AppError::Cancelled);
     }
     let active_now = config.get_settings().active_game_id.as_deref() == Some(game_id);
@@ -273,6 +285,9 @@ pub fn run_startup_reconcile(app: tauri::AppHandle) {
     use tauri::Manager;
 
     let pool = app.state::<sqlx::SqlitePool>().inner().clone();
+    let config = app.state::<crate::modules::settings::api::config::ConfigService>();
+    let watcher_state =
+        app.state::<crate::modules::workspace::api::scanner::watcher::WatcherState>();
 
     let pending_onboarding_game_ids = block_on(async {
         match initialize_mutation_coordinator(&app).await {
@@ -289,11 +304,16 @@ pub fn run_startup_reconcile(app: tauri::AppHandle) {
             }
         }
 
-        let (reclaimed_res, _, batch_res, pending_res) = tokio::join!(
+        let (reclaimed_res, _, _, batch_res, pending_res) = tokio::join!(
             crate::modules::workspace::api::sqlite::task::reclaim_interrupted_apply_tasks(
                 &pool,
             ),
             recover_interrupted_transfers(&pool),
+            crate::modules::games::api::vanilla_launch::recover_pending_vanilla_runs(
+                &pool,
+                &config,
+                Some(&watcher_state.suppressor),
+            ),
             crate::modules::ingestion::api::sqlite::import_batch::recover_interrupted_batch_states(&pool),
             crate::modules::reconciliation::api::disk_reconcile::onboarding_recovery::load_pending_game_ids(&pool),
         );
@@ -322,16 +342,19 @@ pub fn run_startup_reconcile(app: tauri::AppHandle) {
                 return Vec::new();
             }
         };
-        let configured_game_ids = app
-            .state::<crate::modules::settings::api::config::ConfigService>()
-            .with_settings(|settings| {
-                settings
-                    .games
-                    .iter()
-                    .filter(|game| !game.mod_path.as_os_str().is_empty())
-                    .map(|game| game.id.clone())
-                    .collect::<std::collections::HashSet<_>>()
-            });
+        let config_service = app.state::<crate::modules::settings::api::config::ConfigService>();
+        if !config_service.is_authoritative() {
+            log::warn!("startup: skipping pending onboarding pruning while ConfigService is non-authoritative");
+            return Vec::new();
+        }
+        let configured_game_ids = config_service.with_settings(|settings| {
+            settings
+                .games
+                .iter()
+                .filter(|game| !game.mod_path.as_os_str().is_empty())
+                .map(|game| game.id.clone())
+                .collect::<std::collections::HashSet<_>>()
+        });
         let valid_game_ids = pending_game_ids
             .iter()
             .filter(|game_id| configured_game_ids.contains(*game_id))

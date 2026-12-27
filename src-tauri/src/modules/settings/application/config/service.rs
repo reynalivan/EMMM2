@@ -127,8 +127,9 @@ impl ConfigService {
     }
 
     pub async fn reload_from_db(&self, pool: &SqlitePool) -> Result<AppSettings, AppError> {
-        let loaded = Self::load_from_db(pool).await?;
         let _writer = lock(&self.write_lock);
+        let pool = pool.clone();
+        let loaded = Self::run_async(async move { Self::load_from_db(&pool).await })?;
         let has_api_key = self.read_settings().ai.has_api_key;
         let mut next = loaded;
         next.ai.has_api_key = has_api_key;
@@ -176,21 +177,10 @@ impl ConfigService {
 
     /// Persist and update the managed download bandwidth cap (`0` = unlimited).
     pub fn set_download_bandwidth_limit_bps(&self, limit_bps: u64) -> Result<(), AppError> {
-        let _writer = lock(&self.write_lock);
-        let pool = self.pool.clone();
-        Self::run_async(async {
-            let mut tx = pool.begin().await?;
-            crate::modules::system::api::sqlite::settings::set_setting(
-                &mut *tx,
-                "download_bandwidth_limit_bps",
-                &limit_bps.to_string(),
-            )
-            .await?;
-            tx.commit().await?;
-            Ok::<(), AppError>(())
-        })?;
-        self.write_settings().download_bandwidth_limit_bps = limit_bps;
-        Ok(())
+        self.update_settings(|settings| {
+            settings.download_bandwidth_limit_bps = limit_bps;
+            Ok(())
+        })
     }
 
     /// Read a projection of the settings without cloning the whole struct.

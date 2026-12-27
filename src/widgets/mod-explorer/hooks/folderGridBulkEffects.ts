@@ -7,11 +7,9 @@ import {
   buildQueryRemovalDescriptor,
   buildRuntimeMutationDescriptor,
   buildWorkspacePathRewritesDescriptor,
-  markPatchedToggleRewritesHandled,
+  commitToggleRewrites,
   parseRenameConflict,
-  patchExplorerPagesForToggleRewrites,
   publishCollectionReferenceImpact,
-  scheduleWorkspaceSwitchRefresh,
   showWorkspaceRenameConflictDialog,
 } from '@/features/workspace-runtime';
 import { notifyCommittedMutationSyncWarning } from '@/shared/lib/committedMutationWarning';
@@ -46,7 +44,7 @@ export function applyBulkMutationEffects(params: {
 }): void {
   const { queryClient, gameId, action, result, hasPendingToggle, onToggleSettled } = params;
 
-  if (result.path_rewrites.length > 0) {
+  if (action.kind !== 'toggle' && result.path_rewrites.length > 0) {
     applyRuntimeEffects(
       queryClient,
       buildWorkspacePathRewritesDescriptor(result.path_rewrites, []),
@@ -67,15 +65,9 @@ export function applyBulkMutationEffects(params: {
   }
 
   if (action.kind === 'toggle') {
-    const patchedExplorerPages =
-      result.path_rewrites.length > 0
-        ? patchExplorerPagesForToggleRewrites(queryClient, result.path_rewrites)
-        : false;
-    if (patchedExplorerPages) {
-      markPatchedToggleRewritesHandled(gameId, result.path_rewrites);
-    }
-    const refresh = scheduleWorkspaceSwitchRefresh(queryClient, {
+    const { settled } = commitToggleRewrites(queryClient, {
       gameId,
+      rewrites: result.path_rewrites,
       sourceEpoch:
         'source_epoch' in result && typeof result.source_epoch === 'string'
           ? result.source_epoch
@@ -83,9 +75,8 @@ export function applyBulkMutationEffects(params: {
       diskRevision: result.disk_revision,
       affectedPaths: result.success,
       descriptor: buildRuntimeMutationDescriptor('folderSwitch'),
-      skipExplorerPages: patchedExplorerPages,
     });
-    refreshInBackground(refresh.then(onToggleSettled), 'workspace');
+    refreshInBackground(settled.then(onToggleSettled), 'workspace');
   } else {
     const refreshKey =
       action.kind in NON_TOGGLE_REFRESH_KEYS

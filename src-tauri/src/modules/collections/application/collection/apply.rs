@@ -78,6 +78,30 @@ pub struct ApplyCollectionRequest<'a> {
     pub settings: crate::modules::settings::api::config::AppSettings,
 }
 
+impl<'a> ApplyCollectionRequest<'a> {
+    /// Typed constructor for Safe Mode transitions so callers never pass dummy `""` collection IDs.
+    pub fn for_safe_mode(
+        pool: &'a SqlitePool,
+        game_id: &'a str,
+        mods_path: std::path::PathBuf,
+        suppressor: std::sync::Arc<
+            crate::modules::workspace::api::scanner::watcher::WatcherSuppressor,
+        >,
+        settings: crate::modules::settings::api::config::AppSettings,
+    ) -> Self {
+        Self {
+            pool,
+            game_id,
+            collection_id: "",
+            capture_last_changes: false,
+            mods_path,
+            suppressor,
+            ignore_missing: true,
+            settings,
+        }
+    }
+}
+
 #[cfg(test)]
 #[derive(Clone)]
 pub(crate) struct ApplyExecutionBarrier {

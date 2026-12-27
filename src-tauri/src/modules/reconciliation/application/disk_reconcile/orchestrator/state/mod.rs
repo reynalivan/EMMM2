@@ -12,12 +12,12 @@ pub(crate) use mutation_lease::ToggleStorageProof;
 
 use crate::shared::errors::AppError;
 use crate::shared::sync::lock;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
-use tokio::sync::{Mutex, Notify, OwnedMutexGuard};
+use tokio::sync::{Mutex, Notify, OwnedMutexGuard, Semaphore};
 
 use crate::modules::reconciliation::application::disk_reconcile::types::{
     DiskReconcileResult, PendingRuntimeEffects,
@@ -76,15 +76,6 @@ impl ActivationAuthority {
         (epoch.generation == self.generation && epoch.game_id.as_deref() == Some(&self.game_id))
             .then(commit)
     }
-
-    pub(crate) fn current_for(game_id: &str) -> Option<Self> {
-        let epoch = lock(&ACTIVATION_EPOCH);
-        (epoch.game_id.as_deref() == Some(game_id)).then(|| Self {
-            epoch: Arc::clone(&ACTIVATION_EPOCH),
-            generation: epoch.generation,
-            game_id: game_id.to_string(),
-        })
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,45 +97,42 @@ impl PendingRuntimeEffects {
     }
 }
 
-#[derive(Default)]
 pub struct DiskReconcileState {
     activation_lock: Mutex<()>,
     activation_intent: AtomicU64,
-    activation: std::sync::Mutex<ActivationCoordinatorState>,
+    activation: Arc<std::sync::Mutex<ActivationEpochState>>,
     locks: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
     games: std::sync::Mutex<HashMap<String, GameSyncState>>,
     initial_recovery: std::sync::Mutex<HashMap<String, Arc<InitialRecoveryGate>>>,
     authority: std::sync::Mutex<HashMap<String, GameAuthorityState>>,
     projection_wakes: std::sync::Mutex<HashMap<String, Arc<Notify>>>,
+    running_switch_projections: std::sync::Mutex<HashSet<String>>,
+    runtime_enqueue_lock: std::sync::Mutex<()>,
+    runtime_work_permits: Arc<Semaphore>,
 }
 
-#[derive(Debug, Default)]
-struct ActivationCoordinatorState {
-    generation: u64,
-    game_id: Option<String>,
+impl Default for DiskReconcileState {
+    fn default() -> Self {
+        Self {
+            activation_lock: Mutex::new(()),
+            activation_intent: AtomicU64::new(0),
+            activation: Arc::new(std::sync::Mutex::new(ActivationEpochState::default())),
+            locks: std::sync::Mutex::new(HashMap::new()),
+            games: std::sync::Mutex::new(HashMap::new()),
+            initial_recovery: std::sync::Mutex::new(HashMap::new()),
+            authority: std::sync::Mutex::new(HashMap::new()),
+            projection_wakes: std::sync::Mutex::new(HashMap::new()),
+            running_switch_projections: std::sync::Mutex::new(HashSet::new()),
+            runtime_enqueue_lock: std::sync::Mutex::new(()),
+            runtime_work_permits: Arc::new(Semaphore::new(2)),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
 struct ActivationEpochState {
     generation: u64,
     game_id: Option<String>,
-}
-
-static ACTIVATION_EPOCH: LazyLock<Arc<std::sync::Mutex<ActivationEpochState>>> =
-    LazyLock::new(|| Arc::new(std::sync::Mutex::new(ActivationEpochState::default())));
-
-#[cfg(test)]
-static ACTIVATION_EPOCH_TEST_LOCK: LazyLock<Arc<tokio::sync::Mutex<()>>> =
-    LazyLock::new(|| Arc::new(tokio::sync::Mutex::new(())));
-
-#[cfg(test)]
-pub(crate) fn activation_epoch_test_guard() -> tokio::sync::OwnedMutexGuard<()> {
-    Arc::clone(&ACTIVATION_EPOCH_TEST_LOCK).blocking_lock_owned()
-}
-
-#[cfg(test)]
-pub(crate) async fn activation_epoch_test_guard_async() -> tokio::sync::OwnedMutexGuard<()> {
-    Arc::clone(&ACTIVATION_EPOCH_TEST_LOCK).lock_owned().await
 }
 
 pub(super) struct InitialRecoveryGate {
@@ -171,35 +159,31 @@ pub(super) struct InitialRecoveryState {
 pub(crate) struct InitialRecoveryBinding {
     mods_root: PathBuf,
     runtime_config_path: PathBuf,
-    root_key: String,
-    runtime_config_key: String,
-    root_identity: String,
-    runtime_parent_identity: String,
+    binding: crate::modules::workspace::api::scanner::watcher::WatcherBinding,
 }
 
 impl InitialRecoveryBinding {
     fn capture(mods_root: &Path, runtime_config_path: &Path) -> Option<Self> {
+        let binding = crate::modules::workspace::api::scanner::watcher::WatcherBinding::capture(
+            mods_root,
+            Some(runtime_config_path),
+        );
+        if !binding.has_full_coverage_identities() {
+            return None;
+        }
         Some(Self {
             mods_root: mods_root.to_path_buf(),
             runtime_config_path: runtime_config_path.to_path_buf(),
-            root_key: crate::shared::path_key::exact_location_key_for_path(mods_root),
-            runtime_config_key: crate::shared::path_key::exact_location_key_for_path(
-                runtime_config_path,
-            ),
-            root_identity: crate::platform::fs::file_utils::filesystem_identity(mods_root)?,
-            runtime_parent_identity: crate::platform::fs::file_utils::filesystem_identity(
-                runtime_config_path.parent()?,
-            )?,
+            binding,
         })
     }
 
     fn matches(&self, mods_root: &Path, runtime_config_path: &Path) -> bool {
-        Self::capture(mods_root, runtime_config_path).is_some_and(|current| {
-            self.root_key == current.root_key
-                && self.runtime_config_key == current.runtime_config_key
-                && self.root_identity == current.root_identity
-                && self.runtime_parent_identity == current.runtime_parent_identity
-        })
+        let current = crate::modules::workspace::api::scanner::watcher::WatcherBinding::capture(
+            mods_root,
+            Some(runtime_config_path),
+        );
+        self.binding.matches_coverage(&current)
     }
 
     fn still_current(&self) -> bool {
@@ -480,16 +464,10 @@ impl DiskReconcileState {
     }
 
     pub fn begin_activation(&self, game_id: Option<String>) -> u64 {
-        let generation = {
-            let mut epoch = lock(&ACTIVATION_EPOCH);
-            epoch.generation = epoch.generation.saturating_add(1);
-            epoch.game_id = game_id.clone();
-            epoch.generation
-        };
         let mut activation = lock(&self.activation);
-        activation.generation = generation;
+        activation.generation = activation.generation.saturating_add(1);
         activation.game_id = game_id;
-        generation
+        activation.generation
     }
 
     pub fn activation_is_current(&self, game_id: Option<&str>, generation: u64) -> bool {
@@ -498,11 +476,12 @@ impl DiskReconcileState {
     }
 
     pub(crate) fn activation_authority_for(&self, game_id: &str) -> Option<ActivationAuthority> {
-        let generation = {
-            let activation = lock(&self.activation);
-            (activation.game_id.as_deref() == Some(game_id)).then_some(activation.generation)?
-        };
-        self.activation_authority_for_generation(game_id, generation)
+        let activation = lock(&self.activation);
+        (activation.game_id.as_deref() == Some(game_id)).then(|| ActivationAuthority {
+            epoch: Arc::clone(&self.activation),
+            generation: activation.generation,
+            game_id: game_id.to_string(),
+        })
     }
 
     pub(crate) fn activation_authority_for_generation(
@@ -510,15 +489,42 @@ impl DiskReconcileState {
         game_id: &str,
         generation: u64,
     ) -> Option<ActivationAuthority> {
-        {
-            let activation = lock(&self.activation);
-            if activation.game_id.as_deref() != Some(game_id) || activation.generation != generation
-            {
-                return None;
-            }
+        let activation = lock(&self.activation);
+        (activation.game_id.as_deref() == Some(game_id) && activation.generation == generation)
+            .then(|| ActivationAuthority {
+                epoch: Arc::clone(&self.activation),
+                generation,
+                game_id: game_id.to_string(),
+            })
+    }
+
+    pub(crate) fn try_claim_switch_projection(&self, game_id: &str) -> bool {
+        lock(&self.running_switch_projections).insert(game_id.to_string())
+    }
+
+    pub(crate) fn release_switch_projection(&self, game_id: &str) {
+        lock(&self.running_switch_projections).remove(game_id);
+    }
+
+    pub(crate) fn finish_switch_projection_if<F>(&self, game_id: &str, can_finish: F) -> bool
+    where
+        F: FnOnce() -> bool,
+    {
+        let mut running = lock(&self.running_switch_projections);
+        if can_finish() {
+            running.remove(game_id);
+            true
+        } else {
+            false
         }
-        let authority = ActivationAuthority::current_for(game_id)?;
-        (authority.generation == generation).then_some(authority)
+    }
+
+    pub(crate) fn runtime_enqueue_guard(&self) -> std::sync::MutexGuard<'_, ()> {
+        lock(&self.runtime_enqueue_lock)
+    }
+
+    pub(crate) fn runtime_work_permits(&self) -> Arc<Semaphore> {
+        Arc::clone(&self.runtime_work_permits)
     }
 }
 

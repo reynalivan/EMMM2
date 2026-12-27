@@ -58,6 +58,8 @@ async fn bulk_toggle_source_binding_rejects_same_relative_path_in_other_root() {
         launch_args: None,
         warnings: Vec::new(),
         pre_launch: None,
+        standalone_launch_target: Default::default(),
+        official_launcher_exe: None,
     };
     let mut second_game = first_game.clone();
     second_game.id = "game-2".into();
@@ -239,6 +241,8 @@ async fn folder_conflicts_become_per_item_failures_without_dropping_safe_paths()
         launch_args: None,
         warnings: Vec::new(),
         pre_launch: None,
+        standalone_launch_target: Default::default(),
+        official_launcher_exe: None,
     });
     config.save_settings(settings).expect("save settings");
 
@@ -404,6 +408,8 @@ async fn bulk_toggle_deduplicates_aliases_and_rejects_nested_targets() {
         launch_args: None,
         warnings: Vec::new(),
         pre_launch: None,
+        standalone_launch_target: Default::default(),
+        official_launcher_exe: None,
     });
     config.save_settings(settings).expect("save settings");
 

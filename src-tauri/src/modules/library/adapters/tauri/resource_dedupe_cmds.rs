@@ -1,4 +1,6 @@
+use crate::modules::mutation::coordinator::{MutationCoordinator, MutationExemption};
 use crate::modules::settings::api::config::ConfigService;
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::platform::fs::guard::validate_path;
 use crate::shared::errors::AppError;
 use serde::Serialize;
@@ -58,8 +60,12 @@ fn should_skip_dir(path: &Path) -> bool {
 fn collect_files(root: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(root)? {
         let entry = entry?;
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            continue;
+        }
         let path = entry.path();
-        if path.is_dir() {
+        if file_type.is_dir() {
             if !should_skip_dir(&path) {
                 collect_files(&path, out)?;
             }
@@ -397,6 +403,8 @@ pub async fn scan_mod_resource_dedupe(
 #[tauri::command]
 pub async fn prune_mod_noop_switches(
     config: State<'_, ConfigService>,
+    op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     folder_path: String,
 ) -> Result<PruneNoopSwitchesResult, AppError> {
@@ -406,6 +414,10 @@ pub async fn prune_mod_noop_switches(
             "No-op switch prune target must be a mod folder".to_string(),
         ));
     }
+    let _guard = op_lock
+        .acquire_exempt(MutationExemption::PreviewFile)
+        .await?;
+    let _watcher_guard = watcher.suppressor.suppress_paths([&mod_root]);
     tokio::task::spawn_blocking(move || prune_mod_noop_switches_internal(&mod_root)).await?
 }
 

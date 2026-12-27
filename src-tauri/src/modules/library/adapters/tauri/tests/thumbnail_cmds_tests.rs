@@ -23,6 +23,8 @@ async fn setup_config_with_game(root: &std::path::Path) -> ConfigService {
         launch_args: None,
         warnings: Vec::new(),
         pre_launch: None,
+        standalone_launch_target: Default::default(),
+        official_launcher_exe: None,
     });
     config.save_settings(settings).unwrap();
     config
@@ -143,6 +145,8 @@ async fn get_mod_thumbnail_falls_back_to_object_or_ini_hash_without_writing_to_m
         launch_args: None,
         warnings: Vec::new(),
         pre_launch: None,
+        standalone_launch_target: Default::default(),
+        official_launcher_exe: None,
     });
     config.save_settings(settings).unwrap();
 

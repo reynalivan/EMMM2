@@ -17,7 +17,7 @@ pub async fn apply_collection(
     pool: State<'_, SqlitePool>,
     config: State<'_, crate::modules::settings::api::config::ConfigService>,
     watcher_state: State<'_, crate::modules::workspace::api::scanner::watcher::WatcherState>,
-    disk_reconcile: State<
+    _disk_reconcile: State<
         '_,
         crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     >,
@@ -46,11 +46,10 @@ pub async fn apply_collection(
         })?;
     let mods_path = game.mod_path.clone();
     let root_proof = crate::platform::fs::file_utils::FilesystemIdentityProof::capture(&mods_path)?;
-    let mutation_lease = acquire_apply_mutation_lease(
+    let mutation_lease = acquire_collection_apply_lease_for_app(
         &app,
         pool.inner(),
         config.inner(),
-        disk_reconcile.inner(),
         op_lock.inner(),
         &game_id,
         &collection_id,
@@ -118,9 +117,10 @@ pub async fn apply_collection(
     let mut should_cleanup_pre_apply = result.is_err();
     if let Ok(applied) = &mut result {
         let mut post_commit_warnings = Vec::new();
-        if let Err(err) = collection::restore_collection_ini_preferences(
+        if let Err(err) = collection::restore_collection_ini_preferences_with_watcher(
             pool.inner(),
             config.inner(),
+            Some(watcher_state.inner()),
             &game_id,
             &collection_id,
         )
@@ -227,7 +227,7 @@ pub async fn restore_last_changes(
     pool: State<'_, SqlitePool>,
     config: State<'_, crate::modules::settings::api::config::ConfigService>,
     watcher_state: State<'_, crate::modules::workspace::api::scanner::watcher::WatcherState>,
-    disk_reconcile: State<
+    _disk_reconcile: State<
         '_,
         crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     >,
@@ -257,11 +257,10 @@ pub async fn restore_last_changes(
         .mod_path
         .clone();
     let root_proof = crate::platform::fs::file_utils::FilesystemIdentityProof::capture(&mods_path)?;
-    let mutation_lease = acquire_apply_mutation_lease(
+    let mutation_lease = acquire_collection_apply_lease_for_app(
         &app,
         pool.inner(),
         config.inner(),
-        disk_reconcile.inner(),
         op_lock.inner(),
         &game_id,
         &draft_id,
@@ -346,11 +345,10 @@ pub async fn restore_last_changes(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn acquire_apply_mutation_lease(
+pub(crate) async fn acquire_collection_apply_lease_for_app(
     app: &AppHandle,
     pool: &SqlitePool,
     config: &crate::modules::settings::api::config::ConfigService,
-    disk_reconcile: &crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     op_lock: &MutationCoordinator,
     game_id: &str,
     target_collection_id: &str,
@@ -361,64 +359,153 @@ async fn acquire_apply_mutation_lease(
     crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskMutationLease,
     AppError,
 > {
-    for _ in 0..3 {
-        let source_epoch = root_proof.identity();
-        root_proof.validate(mods_path)?;
-        crate::modules::reconciliation::api::ensure_projection_epoch(
-            config,
-            game_id,
-            source_epoch,
-        )?;
-        let pending_before = op_lock.pending_toggle_disk_commit_ids(game_id)?;
-        if !pending_before.is_empty() {
-            ensure_current_runtime_snapshot_preflight(app, pool, game_id).await?;
-        }
-        let preflight_paths = collection::collection_preflight_scope_paths(
-            pool,
-            game_id,
-            target_collection_id,
-            mods_path,
-        )
-        .await?;
-        crate::modules::reconciliation::api::disk_reconcile::emit::ensure_mutation_preflight_for_paths(
-            app,
-            pool,
-            game_id,
-            Some(&preflight_paths),
-        )
-        .await?;
-        let lease = disk_reconcile
-            .acquire_nested_mutation_lease(game_id, op_lock)
-            .await?;
-        root_proof.validate(mods_path)?;
-        crate::modules::reconciliation::api::ensure_projection_epoch(
-            config,
-            game_id,
-            source_epoch,
-        )?;
-        let pending_after = op_lock.pending_toggle_disk_commit_ids(game_id)?;
-        if pending_after.iter().all(|id| pending_before.contains(id)) {
-            let projected_revision = op_lock
-                .pending_disk_commits()?
-                .into_iter()
-                .filter(|operation| pending_after.contains(&operation.id))
-                .filter_map(|operation| operation.disk_revision)
-                .max();
-            crate::modules::reconciliation::api::complete_reconciled_toggle_projection(
-                app,
-                pool,
-                op_lock,
-                game_id,
-                source_epoch,
-                &pending_after,
-                projected_revision,
-            )
-            .await?;
-            return Ok(lease);
-        }
-        drop(lease);
+    let source_epoch = root_proof.identity().to_string();
+    let lease = super::acquire_settled_toggle_lease(
+        app,
+        pool,
+        op_lock,
+        game_id,
+        retry_error,
+        |pending_before| {
+            let source_epoch = source_epoch.clone();
+            let has_pending = !pending_before.is_empty();
+            async move {
+                root_proof.validate(mods_path)?;
+                crate::modules::reconciliation::api::ensure_projection_epoch(
+                    config,
+                    game_id,
+                    &source_epoch,
+                )?;
+                if has_pending {
+                    ensure_current_runtime_snapshot_preflight(app, pool, game_id).await?;
+                }
+                let preflight_paths = collection::collection_preflight_scope_paths(
+                    pool,
+                    game_id,
+                    target_collection_id,
+                    mods_path,
+                )
+                .await?;
+                crate::modules::reconciliation::api::disk_reconcile::emit::ensure_mutation_preflight_for_paths(
+                    app,
+                    pool,
+                    game_id,
+                    Some(&preflight_paths),
+                )
+                .await?;
+                Ok(source_epoch)
+            }
+        },
+    )
+    .await?;
+    root_proof.validate(mods_path)?;
+    crate::modules::reconciliation::api::ensure_projection_epoch(
+        config,
+        game_id,
+        root_proof.identity(),
+    )?;
+    Ok(lease)
+}
+
+struct TauriCollectionApplyPort<'a> {
+    app: &'a AppHandle,
+    pool: &'a SqlitePool,
+    mutation_lease:
+        &'a crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskMutationLease,
+}
+
+impl crate::modules::collections::application::orchestrator::CollectionApplyRuntimePort
+    for TauriCollectionApplyPort<'_>
+{
+    fn run_deferred_reconcile_and_emit<'a>(
+        &'a self,
+        game_id: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = Option<
+                        crate::modules::reconciliation::api::disk_reconcile::types::CommittedMutationSyncWarning,
+                    >,
+                > + Send
+                + 'a,
+        >,
+    >{
+        Box::pin(async move {
+            let settlement = crate::modules::reconciliation::api::disk_reconcile::emit::settle_committed_reconcile(
+                crate::modules::reconciliation::api::disk_reconcile::emit::run_deferred_full_internal_disk_reconcile_under_lease(
+                    self.app,
+                    self.pool,
+                    game_id,
+                    self.mutation_lease,
+                )
+                .await,
+            );
+            if let Some(reconcile) = settlement.reconcile {
+                if let Err(error) = self.app.emit("disk_reconcile:result", &reconcile) {
+                    log::warn!("Could not emit collection disk reconcile result: {error}");
+                }
+            }
+            settlement.sync_warning
+        })
     }
-    Err(AppError::Io(retry_error.to_string()))
+
+    fn enqueue_full_runtime_sync(&self, game_id: &str) -> u64 {
+        crate::modules::reconciliation::api::enqueue_runtime_sync(
+            self.app,
+            self.pool,
+            game_id,
+            crate::modules::reconciliation::api::RuntimeSyncCause::CollectionApplied,
+        )
+    }
+
+    fn enqueue_runtime_sync_for_rewrites(
+        &self,
+        game_id: &str,
+        mods_path: &std::path::Path,
+        rewrites: &[crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite],
+    ) -> u64 {
+        crate::modules::reconciliation::api::enqueue_runtime_sync_for_rewrites(
+            self.app,
+            self.pool,
+            game_id,
+            mods_path,
+            crate::modules::reconciliation::api::RuntimeSyncCause::CollectionApplied,
+            rewrites,
+        )
+    }
+
+    fn mark_pending_reload(&self, game_id: &str) {
+        crate::modules::automation::api::hotkeys::deferred_reload::mark_pending_reload_if_enabled(
+            self.app, game_id,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn finalize_collection_disk_apply_for_app(
+    app: &AppHandle,
+    pool: &SqlitePool,
+    game_id: &str,
+    mods_path: &std::path::Path,
+    mutation_lease: &crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskMutationLease,
+    disk_changed: bool,
+    applied: &mut ApplyResult,
+    mark_reload: bool,
+) -> u64 {
+    let port = TauriCollectionApplyPort {
+        app,
+        pool,
+        mutation_lease,
+    };
+    crate::modules::collections::application::orchestrator::settle_collection_apply_with_port(
+        game_id,
+        mods_path,
+        disk_changed,
+        applied,
+        mark_reload,
+        &port,
+    )
+    .await
 }
 
 async fn finalize_collection_disk_apply(
@@ -430,40 +517,17 @@ async fn finalize_collection_disk_apply(
     disk_changed: bool,
     applied: &mut ApplyResult,
 ) {
-    if disk_changed {
-        let settlement = crate::modules::reconciliation::api::disk_reconcile::emit::settle_committed_reconcile(
-            crate::modules::reconciliation::api::disk_reconcile::emit::run_deferred_full_internal_disk_reconcile_under_lease(
-                app,
-                pool,
-                game_id,
-                mutation_lease,
-            )
-            .await,
-        );
-        if let Some(reconcile) = settlement.reconcile {
-            if let Err(error) = app.emit("disk_reconcile:result", &reconcile) {
-                log::warn!("Could not emit collection disk reconcile result: {error}");
-            }
-        }
-        applied.sync_warning = settlement.sync_warning;
-    }
-    if disk_changed && applied.runtime_path_rewrites.is_empty() {
-        crate::modules::reconciliation::api::enqueue_runtime_sync(
-            app,
-            pool,
-            game_id,
-            crate::modules::reconciliation::api::RuntimeSyncCause::CollectionApplied,
-        );
-    } else {
-        crate::modules::reconciliation::api::enqueue_runtime_sync_for_rewrites(
-            app,
-            pool,
-            game_id,
-            mods_path,
-            crate::modules::reconciliation::api::RuntimeSyncCause::CollectionApplied,
-            &applied.runtime_path_rewrites,
-        );
-    }
+    let _ = finalize_collection_disk_apply_for_app(
+        app,
+        pool,
+        game_id,
+        mods_path,
+        mutation_lease,
+        disk_changed,
+        applied,
+        false,
+    )
+    .await;
 }
 
 async fn cleanup_collection_pre_apply_records(
@@ -472,31 +536,20 @@ async fn cleanup_collection_pre_apply_records(
     checkpoint_id: Option<&str>,
     revision_id: Option<&str>,
 ) {
-    if let Some(cp_id) = checkpoint_id {
-        if let Err(err) = sqlx::query("DELETE FROM action_checkpoints WHERE id = ?")
-            .bind(cp_id)
-            .execute(pool)
-            .await
-        {
-            log::warn!(
-                "Failed to remove rollback action checkpoint '{cp_id}' for game '{game_id}': {err}"
-            );
-        }
-    }
-    if let Some(rev_id) = revision_id {
-        if let Err(err) = sqlx::query("DELETE FROM collection_revisions WHERE id = ?")
-            .bind(rev_id)
-            .execute(pool)
-            .await
-        {
-            log::warn!(
-                "Failed to remove rollback collection revision '{rev_id}' for game '{game_id}': {err}"
-            );
-        }
-    }
+    crate::modules::history::api::delete_pre_apply_records(
+        pool,
+        game_id,
+        checkpoint_id,
+        revision_id,
+    )
+    .await;
 }
 
-async fn emit_recovery_required_if_pending(app: &AppHandle, pool: &SqlitePool, game_id: &str) {
+pub(crate) async fn emit_recovery_required_if_pending(
+    app: &AppHandle,
+    pool: &SqlitePool,
+    game_id: &str,
+) {
     if let Ok(tasks) =
         crate::modules::workspace::api::recovery::get_startup_recovery_tasks(pool).await
     {

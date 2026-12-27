@@ -4,7 +4,8 @@ use super::protocol::{
     BridgeRequestPayload, BridgeResponse, BRIDGE_DISCOVERY_FILENAME,
 };
 use super::queries::execute_query;
-use crate::modules::mcp::domain::{McpAuditLog, McpAuditStatus, ToolSafety};
+use crate::modules::mcp::application::registry;
+use crate::modules::mcp::domain::{McpAuditLog, McpAuditStatus, MutationScope, ToolSafety};
 use crate::modules::settings::api::config::ConfigService;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -397,16 +398,8 @@ async fn process_bridge_request(
                     s.mcp.allow_ini_mutations,
                 )
             });
-            let is_ini_scope = matches!(
-                req.tool_name.as_str(),
-                "prune_noop_switches"
-                    | "write_mod_ini"
-                    | "apply_safe_ini_repair"
-                    | "apply_multi_ini_merge"
-                    | "rekey_cycle_var"
-                    | "apply_keybind_scope"
-                    | "restore_safe_ini_repair"
-            );
+            let is_ini_scope = registry::find_tool(&req.tool_name)
+                .is_some_and(|tool| tool.scope == MutationScope::IniCleanup);
             let permitted = mcp_enabled
                 && if is_ini_scope {
                     allow_ini_mutations

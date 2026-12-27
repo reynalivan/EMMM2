@@ -5,6 +5,7 @@ use crate::modules::library::application::bisect::{
 };
 use crate::modules::mutation::coordinator::{MutationCoordinator, MutationExemption};
 use crate::modules::settings::api::config::ConfigService;
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::platform::fs::guard::validate_path;
 use crate::shared::errors::AppError;
 use tauri::{Manager, State};
@@ -31,6 +32,7 @@ pub async fn bisect_start(
     app: tauri::AppHandle,
     config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     request: StartBisectRequest,
 ) -> Result<BisectSession, AppError> {
     let root = match request.scope {
@@ -45,6 +47,7 @@ pub async fn bisect_start(
     let _guard = op_lock
         .acquire_exempt(MutationExemption::LibraryMetadata)
         .await?;
+    let _watcher_guard = watcher.suppressor.suppress_paths([&root]);
     let session =
         tokio::task::spawn_blocking(move || start_bisect_session(&root, request)).await??;
     save_session_file(&data_dir, &session)?;
@@ -53,9 +56,12 @@ pub async fn bisect_start(
 
 #[specta::specta]
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn bisect_submit_verdict(
     app: tauri::AppHandle,
+    config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     session_id: String,
     expected_version: u32,
@@ -70,6 +76,9 @@ pub async fn bisect_submit_verdict(
     if session.session_id != session_id {
         return Err(AppError::Validation("Bisect session ID mismatch".into()));
     }
+    let _watcher_guard = config
+        .mods_root_for(&game_id)
+        .map(|root| watcher.suppressor.suppress_paths([&root]));
     session = tokio::task::spawn_blocking(move || {
         step_bisect_session(&mut session, expected_version, fixed)?;
         Ok::<_, AppError>(session)
@@ -83,7 +92,9 @@ pub async fn bisect_submit_verdict(
 #[tauri::command]
 pub async fn bisect_undo_step(
     app: tauri::AppHandle,
+    config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     session_id: String,
     expected_version: u32,
@@ -97,6 +108,9 @@ pub async fn bisect_undo_step(
     if session.session_id != session_id {
         return Err(AppError::Validation("Bisect session ID mismatch".into()));
     }
+    let _watcher_guard = config
+        .mods_root_for(&game_id)
+        .map(|root| watcher.suppressor.suppress_paths([&root]));
     session = tokio::task::spawn_blocking(move || {
         undo_bisect_step(&mut session, expected_version)?;
         Ok::<_, AppError>(session)
@@ -110,7 +124,9 @@ pub async fn bisect_undo_step(
 #[tauri::command]
 pub async fn bisect_finalize(
     app: tauri::AppHandle,
+    config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     session_id: String,
     keep_culprit_disabled: bool,
@@ -124,6 +140,9 @@ pub async fn bisect_finalize(
     if session.session_id != session_id {
         return Err(AppError::Validation("Bisect session ID mismatch".into()));
     }
+    let _watcher_guard = config
+        .mods_root_for(&game_id)
+        .map(|root| watcher.suppressor.suppress_paths([&root]));
     session = tokio::task::spawn_blocking(move || {
         finalize_bisect_session(&mut session, keep_culprit_disabled)?;
         Ok::<_, AppError>(session)
@@ -160,7 +179,9 @@ pub async fn bisect_finalize(
 #[tauri::command]
 pub async fn bisect_abort(
     app: tauri::AppHandle,
+    config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     session_id: String,
 ) -> Result<RecoveryReport, AppError> {
@@ -174,6 +195,9 @@ pub async fn bisect_abort(
     if session.session_id != session_id {
         return Err(AppError::Validation("Bisect session ID mismatch".into()));
     }
+    let _watcher_guard = config
+        .mods_root_for(&game_id)
+        .map(|root| watcher.suppressor.suppress_paths([&root]));
     let report = tokio::task::spawn_blocking(move || {
         let rep = recover_orphaned_session(&session)?;
         abort_bisect_session(&mut session)?;

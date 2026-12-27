@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { subscribeTauriEvent } from '@/shared/lib/hooks/useTauriEvent';
 import { useTranslation } from 'react-i18next';
 import { GAME_OPTIONS, GameType } from '@/entities/game';
-import { useSettings } from '@/entities/settings';
+import { useSettingsValue } from '@/entities/settings';
 import { useAppStore } from '@/app/store';
 import { commands, type DeepLinkIntentDto } from '@/shared/api/tauri/bindings';
 import { isDemoMode } from '@/shared/lib/appMode';
@@ -27,7 +27,7 @@ function findMatchingGameId(
 
 export function useDeepLinkListener(): void {
   const { t } = useTranslation(['layout', 'discover']);
-  const { settings, isLoading } = useSettings();
+  const { settings, isLoading } = useSettingsValue();
   const activeGameId = useAppStore((state) => state.activeGameId);
   const gamesRef = useRef(settings?.games ?? []);
   const coldStartTakenRef = useRef(false);
@@ -110,7 +110,7 @@ export function useDeepLinkListener(): void {
 
   useEffect(() => {
     if (isDemoMode || isLoading || !settings || coldStartTakenRef.current) return;
-    if (settings.games.length > 0 && activeGameId === null) return;
+    if (settings.games.length === 0 || activeGameId === null) return;
     coldStartTakenRef.current = true;
     let disposed = false;
 

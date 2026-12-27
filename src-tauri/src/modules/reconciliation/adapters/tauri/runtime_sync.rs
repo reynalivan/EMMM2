@@ -1,10 +1,5 @@
 use tauri::{Emitter, Manager, State};
 
-static RUNTIME_ENQUEUE_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
-static RUNTIME_WORK_PERMITS: std::sync::LazyLock<tokio::sync::Semaphore> =
-    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(2));
-
 struct RuntimeSyncAdmission {
     cause: RuntimeSyncCause,
     activation_authority: Option<ActivationAuthority>,
@@ -323,7 +318,7 @@ fn enqueue_runtime_sync_inner_with_reply(
         expected_generation,
     } = admission;
     let state = app.state::<DiskReconcileState>();
-    let _enqueue_guard = crate::shared::sync::lock(&RUNTIME_ENQUEUE_LOCK);
+    let _enqueue_guard = state.runtime_enqueue_guard();
     if expected_generation
         .is_some_and(|generation| !state.runtime_sync_is_current(game_id, generation))
     {
@@ -390,7 +385,7 @@ fn finish_runtime_sync_generation(
     // Pair the authority check, acknowledgement, and worker finish with
     // enqueue's lock. A generation superseded during publication must leave
     // the merged runtime effects for the newer queued job.
-    let _enqueue_guard = crate::shared::sync::lock(&RUNTIME_ENQUEUE_LOCK);
+    let _enqueue_guard = state.runtime_enqueue_guard();
     if settled && state.runtime_sync_is_current(game_id, generation) {
         state.acknowledge_runtime_effects(game_id, staged);
     }
@@ -413,8 +408,9 @@ async fn run_worker(
         let cause = cause_from_label(&job.cause).unwrap_or(fallback_cause);
         fallback_cause = cause;
         let queued_work = std::time::Instant::now();
-        let _work_permit = RUNTIME_WORK_PERMITS
-            .acquire()
+        let _work_permit = state
+            .runtime_work_permits()
+            .acquire_owned()
             .await
             .expect("runtime work semaphore is never closed");
         if !state.runtime_sync_is_current(&game_id, job.generation) {
@@ -739,7 +735,6 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn revision_only_supersession_cannot_acknowledge_or_report_success() {
         use crate::modules::system::api::app::post_apply;
-        let _epoch = crate::modules::reconciliation::application::disk_reconcile::orchestrator::activation_epoch_test_guard_async().await;
         let state = DiskReconcileState::new();
         let game = format!("revision-only-{}", uuid::Uuid::new_v4());
         state.begin_activation(Some(game.clone()));

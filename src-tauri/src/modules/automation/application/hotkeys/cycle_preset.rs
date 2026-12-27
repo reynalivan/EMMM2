@@ -5,7 +5,7 @@
 
 use crate::shared::errors::AppError;
 
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 use super::manager::HotkeyGameContext;
 use super::notice::{HotkeyActionOutcome, HotkeyNoticeKind};
@@ -219,33 +219,19 @@ async fn apply_target_collection_for_hotkey(
 ) -> Result<HotkeyActionOutcome, AppError> {
     let game_id = context.game_id();
     let mods_path = context.mods_path();
-    let preflight_paths =
-        crate::modules::collections::api::collection::collection_preflight_scope_paths(
-            pool_state.inner(),
-            game_id,
-            &target.id,
-            mods_path,
-        )
-        .await?;
-    crate::modules::reconciliation::api::disk_reconcile::emit::ensure_mutation_preflight_for_paths(
+    let root_proof = crate::platform::fs::file_utils::FilesystemIdentityProof::capture(mods_path)?;
+    let mutation_lease = crate::modules::collections::api::acquire_collection_apply_lease_for_app(
         app,
         pool_state.inner(),
+        config_state.inner(),
+        op_lock.inner(),
         game_id,
-        Some(&preflight_paths),
+        &target.id,
+        mods_path,
+        &root_proof,
+        "Mods changed repeatedly while switching presets; retry once switching settles",
     )
     .await?;
-    let disk_reconcile = require::<
-        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
-    >(app, "DiskReconcileState")?;
-    let mutation_lease = disk_reconcile
-        .acquire_ready_mutation_lease(game_id, op_lock.inner_lock())
-        .await?;
-    context.validate(&config_state.get_settings())?;
-    crate::modules::reconciliation::api::ensure_projection_epoch(
-        config_state.inner(),
-        game_id,
-        context.root_identity(),
-    )?;
 
     let settings = config_state.get_settings();
     context.validate(&settings)?;
@@ -269,20 +255,33 @@ async fn apply_target_collection_for_hotkey(
     });
     let safe_mode = settings.safety.runtime_safe_mode_for(game_id);
 
-    let apply_result = crate::modules::collections::api::collection::apply_collection_durable(
-        crate::modules::collections::api::collection::ApplyCollectionRequest {
-            pool: pool_state.inner(),
-            game_id,
-            collection_id: &target.id,
-            capture_last_changes: true,
-            mods_path: mods_path.to_path_buf(),
-            suppressor: watcher_state.suppressor.clone(),
-            ignore_missing: true,
-            settings: settings.clone(),
-        },
-        op_lock.inner(),
-    )
-    .await?;
+    let mut apply_result =
+        match crate::modules::collections::api::collection::apply_collection_durable(
+            crate::modules::collections::api::collection::ApplyCollectionRequest {
+                pool: pool_state.inner(),
+                game_id,
+                collection_id: &target.id,
+                capture_last_changes: true,
+                mods_path: mods_path.to_path_buf(),
+                suppressor: watcher_state.suppressor.clone(),
+                ignore_missing: true,
+                settings: settings.clone(),
+            },
+            op_lock.inner(),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(err) => {
+                crate::modules::collections::api::emit_recovery_required_if_pending(
+                    app,
+                    pool_state.inner(),
+                    game_id,
+                )
+                .await;
+                return Err(err.into());
+            }
+        };
 
     if let Err(err) =
         crate::modules::collections::api::collection::restore_collection_ini_preferences(
@@ -298,8 +297,8 @@ async fn apply_target_collection_for_hotkey(
             target.name
         );
     }
-    if let Err(err) =
-        crate::modules::collections::api::collection::enforce_collection_swaplock_policy(
+    let swaplock_changed =
+        match crate::modules::collections::api::collection::enforce_collection_swaplock_policy(
             pool_state.inner(),
             config_state.inner(),
             watcher_state.inner(),
@@ -307,49 +306,39 @@ async fn apply_target_collection_for_hotkey(
             &target.id,
         )
         .await
-    {
-        log::warn!(
-            "Could not apply collection SwapLock policy for '{}': {err}",
-            target.name
-        );
-    }
+        {
+            Ok(changed) => changed,
+            Err(err) => {
+                log::warn!(
+                    "Could not apply collection SwapLock policy for '{}': {err}",
+                    target.name
+                );
+                false
+            }
+        };
 
     let disk_changed = apply_result.mods_enabled > 0
         || apply_result.mods_disabled > 0
-        || !apply_result.runtime_path_rewrites.is_empty();
-    if disk_changed {
-        let settlement = crate::modules::reconciliation::api::disk_reconcile::emit::settle_committed_reconcile(
-            crate::modules::reconciliation::api::disk_reconcile::emit::run_deferred_full_internal_disk_reconcile_under_lease(
-                app,
-                pool_state.inner(),
-                game_id,
-                &mutation_lease,
-            )
-            .await,
-        );
-        if let Some(reconcile) = settlement.reconcile {
-            if let Err(error) = app.emit("disk_reconcile:result", &reconcile) {
-                log::warn!("Could not emit hotkey preset disk reconcile result: {error}");
-            }
-        }
-        if let Some(warning) = settlement.sync_warning {
-            log::warn!(
-                "Hotkey preset '{}' applied with pending sync warning: {}",
-                target.name,
-                warning.message
-            );
-        }
-    }
-
-    let generation = crate::modules::reconciliation::api::enqueue_runtime_sync_for_rewrites(
+        || !apply_result.runtime_path_rewrites.is_empty()
+        || swaplock_changed;
+    let generation = crate::modules::collections::api::finalize_collection_disk_apply_for_app(
         app,
         pool_state.inner(),
         game_id,
         mods_path,
-        crate::modules::reconciliation::api::RuntimeSyncCause::CollectionApplied,
-        &apply_result.runtime_path_rewrites,
-    );
-    super::deferred_reload::mark_pending_reload_if_enabled(app, game_id);
+        &mutation_lease,
+        disk_changed,
+        &mut apply_result,
+        true,
+    )
+    .await;
+    if let Some(warning) = apply_result.sync_warning.as_ref() {
+        log::warn!(
+            "Hotkey preset '{}' applied with pending sync warning: {}",
+            target.name,
+            warning.message
+        );
+    }
     drop(mutation_lease);
 
     Ok(HotkeyActionOutcome {

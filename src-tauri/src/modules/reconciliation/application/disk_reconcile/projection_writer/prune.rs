@@ -140,7 +140,6 @@ pub(super) async fn prune_missing_mods(
         if exists {
             continue;
         }
-
         let impact = crate::modules::collections::api::collection::handle_mod_missing_tx(
             &mut *conn,
             game_id,

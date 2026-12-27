@@ -34,10 +34,13 @@ impl WatcherBinding {
         }
     }
 
+    pub(crate) fn has_full_coverage_identities(&self) -> bool {
+        self.root_identity.is_some()
+            && (self.canonical_runtime_config.is_none() || self.runtime_parent_identity.is_some())
+    }
+
     pub(crate) fn matches_coverage(&self, evidence: &Self) -> bool {
-        evidence.root_identity.is_some()
-            && (evidence.canonical_runtime_config.is_none()
-                || evidence.runtime_parent_identity.is_some())
+        evidence.has_full_coverage_identities()
             && self.canonical_root == evidence.canonical_root
             && self.canonical_runtime_config == evidence.canonical_runtime_config
             && self.root_identity == evidence.root_identity

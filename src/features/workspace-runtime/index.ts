@@ -27,10 +27,7 @@ export * from './hooks/useWorkspaceViewModel';
 export * from './hooks/useBackgroundIndexingStatus';
 export * from './hooks/useWorkspaceExplorerPages';
 export * from './optimistic/applyOptimisticEffects';
-export {
-  markPatchedToggleRewritesHandled,
-  patchExplorerPagesForToggleRewrites,
-} from './optimistic/explorerPageRewrite';
+export { commitToggleRewrites } from './optimistic/commitToggleRewrites';
 export * from './optimistic/descriptor';
 export * from './optimistic/descriptorBuilders';
 export * from './state/workspaceDialogs';

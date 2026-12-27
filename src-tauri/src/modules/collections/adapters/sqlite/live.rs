@@ -5,11 +5,13 @@ use sqlx::{Row, SqliteConnection, SqlitePool};
 use crate::modules::collections::domain::collection::CollectionObject;
 use crate::shared::errors::CollectionError;
 
-/// All objects of a game shaped as live (unsaved) collection members.
-pub async fn get_live_objects(
-    pool: &SqlitePool,
+async fn fetch_live_objects<'e, E>(
+    executor: E,
     game_id: &str,
-) -> Result<Vec<CollectionObject>, CollectionError> {
+) -> Result<Vec<CollectionObject>, CollectionError>
+where
+    E: sqlx::SqliteExecutor<'e>,
+{
     let rows = sqlx::query(
         r#"
         SELECT
@@ -24,32 +26,24 @@ pub async fn get_live_objects(
         "#,
     )
     .bind(game_id)
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await?;
     rows.iter().map(map_live_object).collect()
+}
+
+/// All objects of a game shaped as live (unsaved) collection members.
+pub async fn get_live_objects(
+    pool: &SqlitePool,
+    game_id: &str,
+) -> Result<Vec<CollectionObject>, CollectionError> {
+    fetch_live_objects(pool, game_id).await
 }
 
 pub async fn get_live_objects_tx(
     conn: &mut SqliteConnection,
     game_id: &str,
 ) -> Result<Vec<CollectionObject>, CollectionError> {
-    let rows = sqlx::query(
-        r#"
-        SELECT
-            'object' as kind,
-            '' as collection_id,
-            id as object_id,
-            1 as is_enabled,
-            name as display_name,
-            folder_path as path_key
-        FROM objects
-        WHERE game_id = ?
-        "#,
-    )
-    .bind(game_id)
-    .fetch_all(&mut *conn)
-    .await?;
-    rows.iter().map(map_live_object).collect()
+    fetch_live_objects(&mut *conn, game_id).await
 }
 
 fn map_live_object(row: &sqlx::sqlite::SqliteRow) -> Result<CollectionObject, CollectionError> {
@@ -79,31 +73,13 @@ pub struct RuntimeCollectionMembership {
     pub object_states: Vec<(String, bool)>,
 }
 
-/// Terminal-status enabled rows; callers must also check disabled ancestors.
-/// Safety classification never changes collection membership.
-pub async fn get_live_active_mod_rows(
-    pool: &SqlitePool,
+async fn fetch_live_active_mod_rows<'e, E>(
+    executor: E,
     game_id: &str,
-) -> Result<Vec<LiveActiveModRow>, CollectionError> {
-    let base = r#"
-        SELECT
-            id as mod_id,
-            folder_path as mod_path,
-            folder_path_key as mod_path_key,
-            object_id,
-            actual_name as display_name,
-            COALESCE(is_safe, 1) as is_safe,
-            safety_source
-        FROM mods
-        WHERE game_id = ? AND status = 1
-    "#;
-    Ok(sqlx::query_as(base).bind(game_id).fetch_all(pool).await?)
-}
-
-pub async fn get_live_active_mod_rows_tx(
-    conn: &mut SqliteConnection,
-    game_id: &str,
-) -> Result<Vec<LiveActiveModRow>, CollectionError> {
+) -> Result<Vec<LiveActiveModRow>, CollectionError>
+where
+    E: sqlx::SqliteExecutor<'e>,
+{
     let base = r#"
         SELECT
             id as mod_id,
@@ -118,8 +94,24 @@ pub async fn get_live_active_mod_rows_tx(
     "#;
     Ok(sqlx::query_as(base)
         .bind(game_id)
-        .fetch_all(&mut *conn)
+        .fetch_all(executor)
         .await?)
+}
+
+/// Terminal-status enabled rows; callers must also check disabled ancestors.
+/// Safety classification never changes collection membership.
+pub async fn get_live_active_mod_rows(
+    pool: &SqlitePool,
+    game_id: &str,
+) -> Result<Vec<LiveActiveModRow>, CollectionError> {
+    fetch_live_active_mod_rows(pool, game_id).await
+}
+
+pub async fn get_live_active_mod_rows_tx(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+) -> Result<Vec<LiveActiveModRow>, CollectionError> {
+    fetch_live_active_mod_rows(&mut *conn, game_id).await
 }
 
 /// The active baseline fields required to compare runtime status. This avoids

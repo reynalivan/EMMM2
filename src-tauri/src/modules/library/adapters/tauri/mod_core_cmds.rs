@@ -148,7 +148,6 @@ pub async fn create_mod_folder(
         return Err(error);
     }
     mutation_lease.mark_step_applied(0)?;
-    drop(watcher_guard);
 
     let changed_paths = vec![prepared.target.to_string_lossy().to_string()];
     let reconcile = crate::modules::reconciliation::api::disk_reconcile::emit::run_internal_disk_reconcile_with_path_hints_under_lease(
@@ -160,6 +159,7 @@ pub async fn create_mod_folder(
         &mutation_lease,
     )
     .await;
+    drop(watcher_guard);
     let reconcile_error = match reconcile {
         Ok(result) if result.status.applied() => {
             mutation_lease.mark_db_committed()?;
@@ -634,10 +634,9 @@ pub async fn rename_mod_folder(
         Err(reconcile_error) => {
             mutation_lease.begin_rollback()?;
             let rollback_result = {
-                let _suppression =
-                    crate::modules::workspace::api::scanner::watcher::SuppressionGuard::new(
-                        &state.suppressor,
-                    );
+                let _suppression = state
+                    .suppressor
+                    .suppress_paths([&result.old_path, &result.new_path]);
                 rollback_renamed_mod_folder(
                     std::path::PathBuf::from(&result.new_path),
                     std::path::PathBuf::from(&result.old_path),

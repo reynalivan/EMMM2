@@ -382,7 +382,42 @@ export function resolveDemoCommand(name: string, _args: unknown[]): DemoCommandR
     case 'getRunningGameIds':
       return handled([]);
     case 'launchGame':
+    case 'launchGameWithMode':
       return handled(undefined);
+    case 'launchGameVanilla':
+      return handled({
+        game_id: typeof _args[0] === 'string' ? _args[0] : 'demo',
+        status: 'active_run',
+        disabled_mod_count: 0,
+        started_at: new Date().toISOString(),
+      });
+    case 'getVanillaLaunchState':
+      return handled(null);
+    case 'restoreVanillaLaunchState':
+      return handled({
+        restored_count: 0,
+        skipped_unsafe_count: 0,
+        missing_count: 0,
+      });
+    case 'inspectXxmiRuntimeStatus':
+      return handled({
+        config_found: false,
+        core_libraries_detected: false,
+        unsafe_mode: null,
+        importer_version: null,
+      });
+    case 'inspectDirectLoaderConfig':
+      return handled({
+        d3dx_ini_found: false,
+        includes_shared_mods: false,
+        suggested_include_line: '',
+        has_local_orfix: false,
+        has_local_texfx: false,
+      });
+    case 'patchDirectLoaderIncludeMods':
+      return handled(false);
+    case 'openDirectLoaderHelpersFolder':
+      return handled('');
     case 'setActiveGame': {
       const gameId = typeof _args[0] === 'string' ? _args[0] : null;
       const settings = getDemoSettings();

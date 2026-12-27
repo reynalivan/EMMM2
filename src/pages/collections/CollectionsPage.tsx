@@ -13,7 +13,7 @@ import { useState, useCallback, useEffect, useMemo } from 'react';
 import { History, Keyboard, PackagePlus, RotateCcw, Save, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useActiveGame } from '@/entities/game';
-import { useSettings } from '@/entities/settings';
+import { useSafeModeActive, useSettings } from '@/entities/settings';
 import { formatOsShortcutFromKeyEvent } from '@/shared/lib/keybindLabels';
 import { formatAppError, extractMissingModsPayload } from '../../shared/lib/appError';
 import { toast } from '@/shared/ui/toast';
@@ -119,9 +119,10 @@ export default function CollectionsPage() {
     );
   }, [collections.data, runtime.data, t]);
 
+  const safeModeActive = useSafeModeActive(gameId);
   const rows = useMemo<CollectionListRow[]>(() => {
-    return filterCollectionRowsBySafety(allRows, safetyFilter);
-  }, [allRows, safetyFilter]);
+    return filterCollectionRowsBySafety(allRows, safetyFilter, safeModeActive);
+  }, [allRows, safeModeActive, safetyFilter]);
 
   const activeRowId = useMemo(() => {
     const hasCurrentRuntime = allRows.some((row) => row.kind === 'current_runtime');

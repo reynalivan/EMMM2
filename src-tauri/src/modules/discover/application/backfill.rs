@@ -402,6 +402,12 @@ pub async fn run_backfill(
                 let session = watcher_state.current_session_for_root(&mods_root);
                 let suppressor = watcher_state.suppressor.clone();
                 let save_res = tokio::task::spawn_blocking(move || {
+                    if !mod_root_copy.is_dir() {
+                        return Err(AppError::NotFound(format!(
+                            "Mod folder changed or was removed during download: {}",
+                            mod_root_copy.display()
+                        )));
+                    }
                     let _guard = suppressor.suppress_paths([&mod_root_copy]);
                     let saved_path = save_encoded_mod_preview_image_inner(
                         &mod_root_copy,

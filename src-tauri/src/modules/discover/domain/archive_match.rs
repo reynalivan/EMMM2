@@ -115,9 +115,7 @@ impl NormalizedArchiveListing {
 }
 
 fn strip_disabled_prefix(name: &str) -> &str {
-    name.strip_prefix("disabled ")
-        .or_else(|| name.strip_prefix("disabled"))
-        .unwrap_or(name)
+    crate::shared::folder_policy::strip_disabled_prefix(name)
 }
 
 fn is_model_ext(ext: &str) -> bool {

@@ -124,6 +124,201 @@ impl ApplyContext {
             mods_disabled: 0,
         }
     }
+
+    /// Typed constructor for Safe Mode transitions, encapsulating the runtime
+    /// snapshot target, deferred task completion, and target-scoped diffing
+    /// instead of requiring callers to mutate 6 internal control flags.
+    pub(crate) fn for_safe_mode(
+        request: ApplyCollectionRequest<'_>,
+        runtime_target: crate::modules::collections::domain::collection::ProjectedCollectionState,
+        final_active_collection_id: Option<String>,
+        scope_path_keys: HashSet<String>,
+    ) -> Self {
+        let mut ctx = Self::new(request);
+        ctx.runtime_target_state = Some(runtime_target);
+        ctx.finalize_active_collection = true;
+        ctx.final_active_collection_id = final_active_collection_id;
+        ctx.defer_task_completion = true;
+        ctx.restrict_current_state_to_target_scope = true;
+        ctx.safe_mode_scope_path_keys = scope_path_keys;
+        ctx
+    }
+}
+
+async fn validate_collection(ctx: &mut ApplyContext) -> Result<(), CollectionError> {
+    let collection = crate::modules::collections::application::collection::require_collection(
+        &ctx.pool,
+        &ctx.collection_id,
+    )
+    .await?;
+    crate::modules::collections::application::collection::require_game_match(
+        &collection,
+        &ctx.game_id,
+    )?;
+    ctx.collection = Some(collection);
+    Ok(())
+}
+
+async fn resolve_target(ctx: &mut ApplyContext) -> Result<(), CollectionError> {
+    let mods_path = ctx.mods_path.to_string_lossy().to_string();
+    let snapshot = match ctx.runtime_target_state.as_ref() {
+        Some(state) => {
+            let mut state = state.clone();
+            crate::modules::collections::application::collection::constrain_runtime_snapshot_safety(
+                &ctx.pool,
+                &ctx.game_id,
+                &mut state,
+            )
+            .await?;
+            state
+        }
+        None => {
+            let collection = ctx.collection()?.clone();
+            crate::modules::collections::application::collection::load_projected_collection_state(
+                &ctx.pool,
+                &collection,
+                Some(mods_path.as_str()),
+            )
+            .await?
+        }
+    };
+    ctx.requested_target_state = Some(snapshot.clone());
+    let (mods, objects) =
+        crate::modules::collections::application::collection::collection_members_from_projected_state(
+            &ctx.collection_id,
+            &snapshot,
+        );
+    let requested_mod_count = mods.len();
+    ctx.safe_mode_scope_path_keys
+        .extend(mods.iter().map(|member| {
+            member
+                .mod_path_key
+                .clone()
+                .unwrap_or_else(|| crate::shared::path_key::folder_path_key(&member.mod_path, None))
+        }));
+    ctx.target_mods =
+        crate::modules::collections::application::collection::filter_target_mods_for_safe_mode(
+            mods,
+            ctx.safe_mode,
+        );
+    ctx.target_objects = objects;
+
+    let excluded_unsafe = requested_mod_count.saturating_sub(ctx.target_mods.len());
+    if excluded_unsafe > 0 {
+        ctx.warnings.push(format!(
+            "Safe Mode kept {excluded_unsafe} unsafe or unclassified managed mod(s) disabled"
+        ));
+    }
+
+    log::info!(
+        "apply_pipeline[resolve_target]: loaded {} mods and {} objects for collection '{}'",
+        ctx.target_mods.len(),
+        ctx.target_objects.len(),
+        ctx.collection_id
+    );
+    Ok(())
+}
+
+pub(crate) async fn validate_paths(ctx: &mut ApplyContext) -> Result<(), CollectionError> {
+    let mods_path = &ctx.mods_path;
+    let missing_paths: Vec<String> = ctx
+        .target_mods
+        .iter()
+        .filter(|member| {
+            crate::platform::fs::guard::validate_relative_path(&member.mod_path).is_err()
+                || crate::modules::library::api::mods::core_ops::resolve_existing_runtime_variant(
+                    mods_path,
+                    &mods_path.join(&member.mod_path),
+                    true,
+                )
+                .is_none()
+        })
+        .map(|member| member.mod_path.clone())
+        .collect();
+
+    if missing_paths.is_empty() {
+        log::info!(
+            "apply_pipeline[validate_paths]: proceeding with {} target mods",
+            ctx.target_mods.len()
+        );
+        return Ok(());
+    }
+
+    if !ctx.ignore_missing {
+        return Err(CollectionError::MissingMods {
+            count: missing_paths.len(),
+            paths: missing_paths,
+        });
+    }
+
+    log::warn!(
+        "apply_pipeline[validate_paths]: {} mod(s) missing from disk: {:?}",
+        missing_paths.len(),
+        missing_paths
+    );
+    ctx.warnings.extend(
+        missing_paths
+            .iter()
+            .map(|path| format!("Missing mod on disk: {path}")),
+    );
+
+    let missing: HashSet<&str> = missing_paths.iter().map(String::as_str).collect();
+    ctx.target_mods
+        .retain(|member| !missing.contains(member.mod_path.as_str()));
+    ctx.skipped_missing_paths = missing_paths;
+
+    log::info!(
+        "apply_pipeline[validate_paths]: proceeding with {} target mods",
+        ctx.target_mods.len()
+    );
+    Ok(())
+}
+
+async fn resolve_current_state(ctx: &mut ApplyContext) -> Result<(), CollectionError> {
+    let (mods, objects) =
+        crate::modules::collections::application::collection::load_apply_projection_state(
+            &ctx.pool,
+            &ctx.game_id,
+            &ctx.target_objects,
+        )
+        .await?;
+    ctx.currently_enabled_path_keys =
+        crate::modules::workspace::api::projected_state::active_root_keys(&mods, &objects, None)
+            .into_iter()
+            .filter(|path_key| {
+                !ctx.restrict_current_state_to_target_scope
+                    || ctx.safe_mode_scope_path_keys.contains(path_key)
+            })
+            .collect();
+
+    log::info!(
+        "apply_pipeline[resolve_current]: {} mods currently enabled in runtime",
+        ctx.currently_enabled_path_keys.len()
+    );
+    Ok(())
+}
+
+fn compute_diff(ctx: &mut ApplyContext) {
+    let root_str = ctx.mods_path.to_str();
+    let target_keys: HashSet<String> = ctx
+        .target_mods
+        .iter()
+        .map(|member| {
+            member.mod_path_key.clone().unwrap_or_else(|| {
+                crate::shared::path_key::folder_path_key(&member.mod_path, root_str)
+            })
+        })
+        .collect();
+
+    ctx.to_enable = target_keys
+        .difference(&ctx.currently_enabled_path_keys)
+        .cloned()
+        .collect();
+    ctx.to_disable = ctx
+        .currently_enabled_path_keys
+        .difference(&target_keys)
+        .cloned()
+        .collect();
 }
 
 /// Disk Reconcile must not perform these physical collection renames during a
@@ -341,13 +536,13 @@ async fn execute_inner(
     ctx.source_root_proof = Some(source_root.clone());
 
     if ctx.runtime_target_state.is_none() {
-        super::steps::validate_collection::validate(ctx).await?;
+        validate_collection(ctx).await?;
     }
 
     crate::modules::library::api::apply_progress::update(&ctx.game_id, "diffing", 0, 0, None);
-    super::steps::resolve_target::resolve(ctx).await?;
+    resolve_target(ctx).await?;
 
-    super::steps::validate_paths::validate(ctx).await?;
+    validate_paths(ctx).await?;
     if ctx.capture_last_changes {
         if let Some(task_id) = ctx.task_id.as_deref() {
             let captured_draft_id =
@@ -371,8 +566,8 @@ async fn execute_inner(
     }
     crate::modules::library::api::apply_progress::set_warnings(&ctx.game_id, ctx.warnings.clone());
 
-    super::steps::resolve_current_state::resolve(ctx).await?;
-    super::steps::resolve_current_state::compute_diff(ctx);
+    resolve_current_state(ctx).await?;
+    compute_diff(ctx);
     let steps = super::steps::batch_rename::prepare(ctx).await?;
     let original_recovery_scope =
         crate::modules::mutation::api::original_file_lock_scope(&steps).map_err(mutation_error)?;

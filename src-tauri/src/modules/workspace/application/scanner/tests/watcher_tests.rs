@@ -1124,6 +1124,8 @@ fn prune_inactive_watchers_removes_deleted_and_reconfigured_entries() {
             launch_args: None,
             warnings: Vec::new(),
             pre_launch: None,
+            standalone_launch_target: Default::default(),
+            official_launcher_exe: None,
         },
         crate::modules::settings::api::config::GameConfig {
             id: "game-b".to_string(),
@@ -1139,6 +1141,8 @@ fn prune_inactive_watchers_removes_deleted_and_reconfigured_entries() {
             launch_args: None,
             warnings: Vec::new(),
             pre_launch: None,
+            standalone_launch_target: Default::default(),
+            official_launcher_exe: None,
         },
     ];
 

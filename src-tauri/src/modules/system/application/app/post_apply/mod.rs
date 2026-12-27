@@ -81,7 +81,7 @@ pub(crate) use preflight::{
 pub use preview::*;
 use publication_helpers::*;
 pub use runner::*;
-pub use sync_dispatch::*;
+pub(crate) use sync_dispatch::*;
 pub use sync_state::*;
 pub use types::*;
 

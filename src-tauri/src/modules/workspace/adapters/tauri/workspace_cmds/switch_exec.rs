@@ -463,64 +463,14 @@ pub(super) async fn execute_workspace_switch_request_once(
         disk_reconcile_state.invalidate_authority(&game_id, &mods_root);
         return Err(error);
     }
-    let disk_revision = match verify_switch_storage_outcome(&scope)
-        .and_then(|()| mutation_lease.mark_disk_committed())
-    {
-        Ok(revision) => revision,
-        Err(error) => {
-            if let Some(evidence) = &expected_echo_evidence {
-                watcher_state
-                    .suppressor
-                    .discard_expected_rename_echoes(evidence);
-            }
-            let rollback_started = mutation_lease.begin_rollback();
-            let rollback_result = prepared.rollback(&watcher_state).await;
-            if let Err(rollback_error) = rollback_result {
-                let message = format!(
-                    "Storage verification or commit failed: {error}; filesystem rollback failed: {rollback_error}"
-                );
-                disk_reconcile_state.invalidate_authority(&game_id, &mods_root);
-                let _ = mutation_lease.fail(message.clone());
-                return Err(AppError::Io(message));
-            }
-            rollback_started?;
-            for rename in &scope.renames {
-                mutation_lease.mark_step_rolled_back(rename.sequence)?;
-            }
-            mutation_lease.finish_rollback()?;
-            disk_reconcile_state.invalidate_authority(&game_id, &mods_root);
-            return Err(error);
-        }
-    };
-    let storage_durable_elapsed = storage_started_at.elapsed();
-    result.disk_revision = Some(disk_revision);
-    result.source_epoch = Some(source_epoch);
-    if !scope.renames.is_empty() {
-        if let Some(instance_path) = config
-            .get_settings()
-            .games
-            .iter()
-            .find(|g| g.id == game_id)
-            .map(|g| g.instance_path.clone())
-            .filter(|p| !p.as_os_str().is_empty())
-        {
-            let pairs: Vec<(&std::path::Path, &std::path::Path)> = scope
-                .renames
-                .iter()
-                .map(|r| (r.old_path.as_path(), r.new_path.as_path()))
-                .collect();
-            let _ = crate::modules::library::api::ini::user_ini::migrate_mod_paths_in_user_ini(
-                &instance_path,
-                &mods_root,
-                &pairs,
-            );
-        }
-        crate::modules::automation::api::hotkeys::deferred_reload::mark_pending_reload_if_enabled(
-            &app, &game_id,
-        );
-    }
-    let diagnostic_operation_id =
-        crate::modules::reconciliation::api::finalize_committed_toggle_projection(
+    let applied_sequences = scope
+        .renames
+        .iter()
+        .map(|rename| rename.sequence)
+        .collect::<Vec<_>>();
+    let receipt_check = verify_switch_storage_outcome(&scope);
+    let commit_outcome =
+        crate::modules::reconciliation::api::commit_toggle_disk_and_queue_projection(
             &app,
             pool.inner(),
             disk_reconcile_state.inner(),
@@ -528,12 +478,37 @@ pub(super) async fn execute_workspace_switch_request_once(
             op_lock.inner(),
             &game_id,
             &mods_root,
-            disk_revision,
+            receipt_check,
+            &applied_sequences,
             trusted_mutation.is_some(),
             expected_echo_evidence.as_ref(),
             mutation_lease,
             trace_enabled,
+            "Storage verification or commit",
+            || async { prepared.rollback(&watcher_state).await },
+        )
+        .await?;
+    let disk_revision = commit_outcome.disk_revision;
+    let diagnostic_operation_id = commit_outcome.diagnostic_operation_id;
+    let storage_durable_elapsed = storage_started_at.elapsed();
+    result.disk_revision = Some(disk_revision);
+    result.source_epoch = Some(source_epoch);
+    if !scope.renames.is_empty() {
+        let rename_pairs: Vec<(std::path::PathBuf, std::path::PathBuf)> = scope
+            .renames
+            .iter()
+            .map(|r| (r.old_path.clone(), r.new_path.clone()))
+            .collect();
+        crate::modules::reconciliation::api::migrate_user_ini_for_renames(
+            config.inner(),
+            &game_id,
+            &mods_root,
+            &rename_pairs,
         );
+        crate::modules::automation::api::hotkeys::deferred_reload::mark_pending_reload_if_enabled(
+            &app, &game_id,
+        );
+    }
     if trace_enabled {
         log::info!(
             "workspace switch span outcome=disk_committed game_id={} source_epoch={} intent_revision={:?} operation_id={} disk_revision={} admission_us={} game_lease_wait_us={} prepare_us={} preflight_us={} operation_lease_and_journal_us={} rename_us={} storage_durable_us={} total_us={}",

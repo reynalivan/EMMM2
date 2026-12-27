@@ -491,6 +491,66 @@ async launchGame(gameId: string) : Promise<Result<null, AppError>> {
 }
 },
 /**
+ * Launch a game with an optional one-shot launch mode override (e.g. from the Play dropdown).
+ */
+async launchGameWithMode(gameId: string, modeOverride: LaunchMode | null) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("launch_game_with_mode", { gameId, modeOverride }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Launch a game temporarily without active mods (atomic disable + crash-recoverable restore).
+ */
+async launchGameVanilla(gameId: string, modeOverride: LaunchMode | null) : Promise<Result<VanillaLaunchStateDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("launch_game_vanilla", { gameId, modeOverride }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getVanillaLaunchState(gameId: string) : Promise<Result<VanillaLaunchStateDto | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_vanilla_launch_state", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async restoreVanillaLaunchState(gameId: string) : Promise<Result<RestoreVanillaResultDto, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_vanilla_launch_state", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async inspectXxmiRuntimeStatus(xxmiLauncherExe: string, gameType: number) : Promise<XxmiRuntimeStatusDto> {
+    return await TAURI_INVOKE("inspect_xxmi_runtime_status", { xxmiLauncherExe, gameType });
+},
+async inspectDirectLoaderConfig(loaderExe: string, modsPath: string) : Promise<DirectLoaderConfigStatusDto> {
+    return await TAURI_INVOKE("inspect_direct_loader_config", { loaderExe, modsPath });
+},
+async patchDirectLoaderIncludeMods(loaderExe: string, modsPath: string) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("patch_direct_loader_include_mods", { loaderExe, modsPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async openDirectLoaderHelpersFolder(loaderExe: string) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_direct_loader_helpers_folder", { loaderExe }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Get the game schema (categories + filters) for a specific game type.
  * Falls back to default [Character, Weapon, UI, Other] if schema.json is missing/corrupt.
  *
@@ -1969,6 +2029,14 @@ async glossyPickUvCluster(gameId: string, modPath: string, targetRelPath: string
     else return { status: "error", error: e  as any };
 }
 },
+async glossyExtractHairPalette(imagePath: string) : Promise<Result<ExtractedHairPalette, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("glossy_extract_hair_palette", { imagePath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async glossySkinRevert(gameId: string, modPath: string) : Promise<Result<GlossyRevertResult, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("glossy_skin_revert", { gameId, modPath }) };
@@ -2004,6 +2072,14 @@ async studioVariantDelete(gameId: string, modPath: string, variantId: string) : 
 async studioVariantSetHotkeys(gameId: string, modPath: string, cycleKey: string, cycleBack: string) : Promise<Result<StudioVariantOpResult, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("studio_variant_set_hotkeys", { gameId, modPath, cycleKey, cycleBack }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async inspectModProfileCmd(gameId: string, modPath: string) : Promise<Result<ModProfile, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("inspect_mod_profile_cmd", { gameId, modPath }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2156,6 +2232,14 @@ async detectBlenderPathCmd() : Promise<Result<string | null, AppError>> {
 async openModInBlenderCmd(gameId: string, folderPath: string, blenderPath: string | null) : Promise<Result<string, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("open_mod_in_blender_cmd", { gameId, folderPath, blenderPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async saveStudioExportBytesCmd(destPath: string, bytes: number[]) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_studio_export_bytes_cmd", { destPath, bytes }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -4192,6 +4276,10 @@ export type BisectScope = "mod" | "ini"
 export type BisectSession = { session_id: string; game_id: string; scope: BisectScope; root_path: string; status: BisectStatus; version: number; initial_candidates: string[]; remaining: string[]; current_disabled_batch: string[]; pinned_exclusions: string[]; culprit: string | null; history: BisectHistoryEntry[]; started_at_utc: string }
 export type BisectStatus = "running" | "found" | "cancelled"
 export type BlackEdgeSuppression = "off" | "auto_high" | "always"
+/**
+ * High-level 3D anatomy classification for face alignment and deformation routing.
+ */
+export type BodyArchetype = "full_with_hair" | "full_headless" | "floating_hair_cap" | "weapon_attached" | "body_part_only" | "texture_override_only"
 export type BodyShapeActiveState = { chest: number; waist_belly: number; hips: number; thighs: number; anti_clip_conform?: boolean; recompute_normals?: boolean; variant_mode?: boolean; variant_hotkey?: string | null; extreme_mode?: boolean; chest_multiplier?: number; chest_jiggle?: number }
 export type BodyShapeApplyResult = { applied: number; skipped: number; failed: number; errors: string[]; warnings: string[] }
 export type BodyShapeDetectMode = "bone_guided" | "spatial_fallback"
@@ -4297,6 +4385,10 @@ subcategories?: string[] }
  */
 export type CategorySlice = { category: string; count: number }
 export type CategorySuggestion = { category: StableCategory; subCategory: string | null; confidencePercentage: number; confidenceTier: ConfidenceTier; evidence: MatchEvidence[]; metadata: JsonValue }
+/**
+ * Physical semantic meaning of a single RGBA channel in a game's LightMap / MaterialMap.
+ */
+export type ChannelSemantic = "specular_intensity" | "specular_sharpness" | "ambient_occlusion" | "metallic" | "transparency_cutout" | "roughness_or_gloss" | "material_id" | "unused"
 export type CheckpointRestoreOptions = { restore_mod_states?: boolean; restore_object_metadata?: boolean; restore_collections?: boolean }
 export type CheckpointRestorePreview = { checkpoint_id: string; label: string; mods_to_enable: number; mods_to_disable: number; missing_mods: string[]; cold_storage_skipped: string[]; locked_collections_skipped: string[]; objects_to_revert: number; collections_to_restore: number; safe_mode_excluded: number; warnings: string[] }
 export type CheckpointRestoreResult = { checkpoint_id: string; history_id: string; toggled_count: number; reverted_objects: number; restored_collections: number; warnings: string[] }
@@ -4482,6 +4574,7 @@ export type DetectedCodeEditor = { id: ExternalCodeEditor; label: string; execut
  * endpoint, token, or user identity, all delivery configuration is build-time.
  */
 export type DiagnosticsSettings = { telemetry_enabled?: boolean }
+export type DirectLoaderConfigStatusDto = { d3dx_ini_found: boolean; includes_shared_mods: boolean; suggested_include_line: string; has_local_orfix: boolean; has_local_texfx: boolean }
 export type DiscoverAlternateSourceDto = { url: string; description: string | null }
 export type DiscoverAuthorMatchDto = { id: number; name: string; avatar_url: string | null }
 /**
@@ -4609,6 +4702,7 @@ export type ExternalCodeEditor = "vs_code" | "notepad_plus_plus" | "sublime_text
  * download, bundle, or manage.
  */
 export type ExternalToolsConfig = { mod_3d_base_assets_dir?: string | null; mod_3d_auto_download_base_assets?: boolean; custom_tools?: CustomToolDefinition[] }
+export type ExtractedHairPalette = { base_hex: string; shadow_hex: string; highlight_hex: string; tip_hex: string; suggested_gradient_mix: number; suggested_contrast: number; sampled_pixels: number }
 /**
  * Progress events streamed to frontend during archive extraction via `Channel<ExtractionEvent>`.
  */
@@ -4647,7 +4741,7 @@ export type GameConfig = { id: string; name: string; game_type: number; instance
 /**
  * Optional per-game ReadyToMove inbox. When absent, the OS Downloads default is used.
  */
-ready_to_move_path?: string | null; launch_mode?: LaunchMode; game_exe: string | null; loader_exe: string | null; xxmi_launcher_exe?: string | null; launch_args: string | null; pre_launch?: PreLaunchHookConfig | null;
+ready_to_move_path?: string | null; launch_mode?: LaunchMode; game_exe: string | null; loader_exe: string | null; xxmi_launcher_exe?: string | null; launch_args: string | null; pre_launch?: PreLaunchHookConfig | null; standalone_launch_target?: StandaloneLaunchTarget; official_launcher_exe?: string | null;
 /**
  * Transient warnings from path validation. NOT persisted to DB.
  */
@@ -4698,15 +4792,16 @@ ini_key_whitelist?: string[];
 match_extensions?: string[] }
 export type GamepadConfig = { enabled: boolean; toggle_overlay_combo: string; filter_active_combo: string; vibration_enabled: boolean; deadzone: number }
 export type GetObjectsResult = { objects: ObjectSummary[]; lost_objects: string[] }
-export type GlossyActiveState = { preset: GlossyPreset; grainy: boolean; red_intensity: number; blue_sharpness: number; black_edge_suppression?: BlackEdgeSuppression; skin_texture_overlay?: boolean; skin_tan_amount?: number; skin_tan_undertone?: SkinTanUndertone; auto_sync_face?: boolean; preserve_blush?: boolean; subtle_face_gloss?: boolean; skin_brighten_amount?: number; skin_contour_amount?: number; outfit_finish?: OutfitFinishPreset; wet_fx?: WetFxParams; recolor?: RecolorParams; recolor_layers?: RecolorParams[]; custom_uv_seed?: CustomUvSeed | null; selected_cluster_id?: number | null; cluster_k?: number | null; selected_cluster_ids?: number[]; stocking_tint_hex?: string | null; stocking_sheer?: number; variant_mode?: boolean; variant_hotkey?: string | null }
+export type GlossyActiveState = { preset: GlossyPreset; grainy: boolean; red_intensity: number; blue_sharpness: number; black_edge_suppression?: BlackEdgeSuppression; skin_texture_overlay?: boolean; skin_tan_amount?: number; skin_tan_undertone?: SkinTanUndertone; auto_sync_face?: boolean; preserve_blush?: boolean; subtle_face_gloss?: boolean; skin_brighten_amount?: number; skin_contour_amount?: number; skin_highlight_intensity?: number | null; skin_highlight_tone?: SkinHighlightTone; outfit_finish?: OutfitFinishPreset; wet_fx?: WetFxParams; recolor?: RecolorParams; recolor_layers?: RecolorParams[]; custom_uv_seed?: CustomUvSeed | null; selected_cluster_id?: number | null; cluster_k?: number | null; selected_cluster_ids?: number[]; stocking_tint_hex?: string | null; stocking_sheer?: number; stocking_target?: StockingTargetMode; variant_mode?: boolean; variant_hotkey?: string | null }
 export type GlossyApplyResult = { applied: number; skipped: number; failed: number; errors: string[]; warnings: string[] }
 export type GlossyPreset = "none" | "level_1" | "level_2" | "level_3" | "level_4" | "level_5" | "custom"
-export type GlossyPreviewPlan = { game_type: number; supported: boolean; unsupported_reason: string | null; has_any_backup: boolean; has_own_face_diffuse: boolean; auto_face_available: boolean; auto_face_source: string | null; auto_face_hash: string | null; face_hash_conflicts?: string[]; has_zzmi_slotfix?: boolean; has_unmatched_normal_map?: boolean; active_state: GlossyActiveState | null; entries: GlossyTargetEntry[] }
+export type GlossyPreviewPlan = { game_type: number; supported: boolean; unsupported_reason: string | null; has_any_backup: boolean; has_own_face_diffuse: boolean; auto_face_available: boolean; auto_face_source: string | null; auto_face_hash: string | null; face_hash_conflicts?: string[]; has_zzmi_slotfix?: boolean; has_unmatched_normal_map?: boolean; mod_profile?: ModProfileSummary | null; active_state: GlossyActiveState | null; entries: GlossyTargetEntry[] }
 export type GlossyRevertResult = { restored: number; failed: number; errors: string[] }
 export type GlossyScope = "auto_skin" | "whole_texture"
-export type GlossySkinParams = { preset: GlossyPreset; scope: GlossyScope; preserve_shadows: boolean; grainy: boolean; red_intensity: number; blue_sharpness: number; grain_spread: number; generate_mipmaps: boolean; black_edge_suppression?: BlackEdgeSuppression; skin_texture_overlay?: boolean; skin_tan_amount?: number; skin_tan_undertone?: SkinTanUndertone; auto_sync_face?: boolean; preserve_blush?: boolean; subtle_face_gloss?: boolean; skin_brighten_amount?: number; skin_contour_amount?: number; outfit_finish?: OutfitFinishPreset; wet_fx?: WetFxParams; recolor?: RecolorParams; recolor_layers?: RecolorParams[]; custom_uv_seed?: CustomUvSeed | null; selected_cluster_id?: number | null; cluster_k?: number | null; selected_cluster_ids?: number[]; stocking_tint_hex?: string | null; stocking_sheer?: number; variant_mode?: boolean; variant_hotkey?: string | null }
+export type GlossySkinParams = { preset: GlossyPreset; scope: GlossyScope; preserve_shadows: boolean; grainy: boolean; red_intensity: number; blue_sharpness: number; grain_spread: number; generate_mipmaps: boolean; black_edge_suppression?: BlackEdgeSuppression; skin_texture_overlay?: boolean; skin_tan_amount?: number; skin_tan_undertone?: SkinTanUndertone; auto_sync_face?: boolean; preserve_blush?: boolean; subtle_face_gloss?: boolean; skin_brighten_amount?: number; skin_contour_amount?: number; skin_highlight_intensity?: number | null; skin_highlight_tone?: SkinHighlightTone; outfit_finish?: OutfitFinishPreset; wet_fx?: WetFxParams; recolor?: RecolorParams; recolor_layers?: RecolorParams[]; custom_uv_seed?: CustomUvSeed | null; selected_cluster_id?: number | null; cluster_k?: number | null; selected_cluster_ids?: number[]; stocking_tint_hex?: string | null; stocking_sheer?: number; stocking_target?: StockingTargetMode; variant_mode?: boolean; variant_hotkey?: string | null }
 export type GlossyTargetEntry = { rel_path: string; target_kind: GlossyTargetKind; paired_diffuse_rel_path: string | null; width: number; height: number; skin_coverage_pct: number; has_backup: boolean; recommended: boolean; mask_preview_data_url: string | null }
 export type GlossyTargetKind = "gimi_light_map" | "srmi_light_map" | "himi_light_map" | "zzmi_light_map" | "zzmi_material_map" | "face_diffuse" | "body_diffuse"
+export type HairSheenPreset = "off" | "soft" | "silk" | "glossy"
 /**
  * Strongly-typed payload for an object's known hashed files
  */
@@ -4924,6 +5019,15 @@ export type LoaderRootResolution = { requestedPath: string; resolvedPath: string
 export type ManagedLibraryInstallResultDto = { library_id: string; target_dir: string; installed_files: string[]; backup_files: string[] }
 export type ManagedLibraryUpdateDto = { library_id: string; installed_version: string | null; upstream_version: string | null; update_available: boolean }
 export type MatchEvidence = { source: string; value: string; score: number }
+/**
+ * Explicit per-game / per-mod LightMap & MaterialMap RGBA channel contract.
+ */
+export type MaterialChannelMap = { r: ChannelSemantic; g: ChannelSemantic; b: ChannelSemantic; a: ChannelSemantic;
+/**
+ * On ZZMI MaterialMaps, `true` only when `R > 16` is sparse (`< 50%`) and truly acts as a
+ * transparency cutout; `false` when `R` carries whole-body roughness/ID data.
+ */
+zzmi_mat_r_is_cutout: boolean }
 export type MaterialClusterInfo = { id: number; label: MaterialClusterLabel; coverage_pct: number; swatch_hex: string; mean_l: number; mean_c: number; mean_h: number }
 export type MaterialClusterLabel = "skin" | "hair" | "metallic" | "cloth"
 export type MaterialSegmentResult = { width: number; height: number; clusters: MaterialClusterInfo[]; preview_data_url: string }
@@ -4951,7 +5055,9 @@ export type MergedAssetRepairReportDto = { copyable_count: number; copied_count:
 export type MetadataError = { FileLock: { path: string; recovery_id: string } } | { PathBusy: { path: string } } | { Security: string } | { NotFound: string } | { Io: string } | { Db: string } | { Validation: string }
 export type Mod3dBufferRef = { resource_name: string; rel_path: string; size_bytes: number; stride: number | null; format: string | null }
 export type Mod3dFbxFaceFill = { fbx_rel_path: string; diffuse_rel_path?: string | null; character_name: string }
-export type Mod3dManifest = { folder_path: string; profile_id: Mod3dProfileId; fingerprint: string; draws: Mod3dMeshDraw[]; textures: Mod3dTextureBinding[]; has_emission_map: boolean; warnings: string[]; up_axis?: string; reconstruct_normal_z?: boolean; toggles?: Mod3dToggleOption[]; fallback_face_fbx?: Mod3dFbxFaceFill | null }
+export type Mod3dHeadAnchor = { neck_center: [number, number, number]; neck_radius: number; head_center: [number, number, number]; crown_y: number; face_width_w: number; has_built_in_face: boolean; source: Mod3dHeadAnchorSource; confidence: number }
+export type Mod3dHeadAnchorSource = "blend_bone" | "body_neck_loop" | "cavity_silhouette"
+export type Mod3dManifest = { folder_path: string; profile_id: Mod3dProfileId; fingerprint: string; draws: Mod3dMeshDraw[]; textures: Mod3dTextureBinding[]; has_emission_map: boolean; warnings: string[]; up_axis?: string; reconstruct_normal_z?: boolean; toggles?: Mod3dToggleOption[]; fallback_face_fbx?: Mod3dFbxFaceFill | null; head_anchor?: Mod3dHeadAnchor | null; mod_profile?: ModProfileSummary | null }
 export type Mod3dMeshDraw = { id: string; ini_rel_path: string; section_name: string; vertex_buffer: Mod3dBufferRef | null; texcoord_buffer: Mod3dBufferRef | null; blend_buffer: Mod3dBufferRef | null; index_buffer: Mod3dBufferRef | null; index_count: number | null; start_index: number; base_vertex: number; is_auto_draw: boolean; textures: Mod3dTextureBinding[]; condition?: string | null }
 /**
  * Structural shading profile ID (decoupled from game-name branching in shaders).
@@ -4967,6 +5073,11 @@ export type ModComponentEntry = { rel_path: string; name: string; enabled: boole
 export type ModComponentsAnalysis = { components: ModComponentEntry[]; groups: ComponentVariantGroup[] }
 export type ModControl = { kind: ModControlKind; section: string; file_path: string; key: string | null; back: string | null; variable: string | null; values: string[]; default_value: string | null }
 export type ModControlKind = "key_toggle" | "menu_toggle" | "present" | "shape_variable"
+/**
+ * First-class semantic entity classification separating humanoid characters from
+ * 3D partners/summons, creatures/centaurs, weapons, standalone hair caps, props, and LODs.
+ */
+export type ModEntityKind = "humanoid_full" | "humanoid_headless" | "humanoid_partial_body" | "hair_only" | "weapon_only" | "partner_or_summon" | "creature_or_centaur" | "prop_or_accessory" | "lod_companion" | "texture_override_only"
 export type ModFileManifestEntry = { relative_path: string; size_bytes: number; blake3: string }
 export type ModGbLinkDto = { game_id: string; mod_path_key: string; gb_item_id: number | null; gb_file_id: number | null; profile_url: string | null; source: string; updated_at: string }
 export type ModHealthIssue = { severity: ModHealthSeverity; code: string; message: string; file_path: string | null; section: string | null; line: number | null; library_id?: string | null }
@@ -4992,6 +5103,18 @@ export type ModInfoUpdate = { actual_name: string | null; author: string | null;
 export type ModMergePreviewDto = { output_folder: string; cycle_key: string; variants: MergeVariantPreviewDto[]; shared_hashes: string[]; warnings: string[]; preview_ini: string }
 export type ModMergeResultDto = { output_folder: string; disabled_sources: string[]; warnings: string[]; deduplicated_files: number; saved_bytes: number }
 export type ModMergeRollbackResultDto = { restored_sources: string[]; removed_merged_folder: string }
+/**
+ * Top-level folder packaging layout discovered inside a mod root.
+ */
+export type ModPackagingKind = "single_mod" | "multi_variant_subdirs" |
+/**
+ * Early ZZMI 1.0 split-hash folders (e.g. `Ellen/2024_07_15/{7f89a2b3, a72cfb34}`).
+ */
+"split_hash_parts" |
+/**
+ * Component-indexed mods (EFMI / WWMI `Component0..N`).
+ */
+"component_based"
 export type ModPerfProfile = { tier: ModPerfTier; est_vram_bytes: number; mesh_buffer_bytes: number; texture_count: number; large_texture_count: number; missing_mipmap_count: number; peak_texture_dim: number; ini_hook_count: number; can_optimize_textures: boolean; recommended_max_dim: number | null; est_savable_vram_bytes: number }
 export type ModPerfTier = "light" | "medium" | "heavy" | "overkill"
 export type ModPersistStashReportDto = { stash_path: string; captured_vars: number; restored_vars: number }
@@ -5002,6 +5125,14 @@ export type ModPreferenceUpdateEntry = { key: string; value: string }
 export type ModPreferenceVarDto = { var_name: string; display_label: string; current_value: string; default_value: string; control_kind: ModPreferenceControlKind; allowed_options: ModPreferenceOptionDto[]; key_binding: string | null; raw_user_ini_key: string | null; is_dirty_in_user_ini: boolean; is_persisted: boolean; can_auto_persist: boolean; frame_reset_detected: boolean; ini_rel_path: string | null }
 export type ModPreferencesDto = { variables: ModPreferenceVarDto[]; key_cycles: ModPreferenceKeySummaryDto[]; has_user_ini: boolean; user_ini_path: string | null; disable_binding: string | null; unpersisted_count: number; has_orig_backup: boolean; has_stash: boolean; has_live_mirror: boolean }
 export type ModPreviewImage = { path: string; is_hidden: boolean }
+/**
+ * Unified, fingerprint-cached profile produced once per mod folder before 3D / Studio ops.
+ */
+export type ModProfile = { fingerprint: string; game_type: number; packaging: ModPackagingKind; shader_convention: ShaderConvention; body_archetype: BodyArchetype; entity_kind?: ModEntityKind; up_axis: string; has_orfix: boolean; has_slotfix: boolean; has_draw_type_guards: boolean; has_lod_duplicates: boolean; has_empty_default_swapvar: boolean; has_resource_underscore_typo: boolean; own_face_diffuse_rel: string | null; channel_map: MaterialChannelMap; skin_baseline: SkinBaselineProfile | null; variant_groups: VariantGroup[]; textures: TextureProfileEntry[]; diagnostic_badges: string[]; warnings: string[] }
+/**
+ * Compact summary attached to `GlossyPreviewPlan` and `Mod3dManifest` for UI badges/tooltips.
+ */
+export type ModProfileSummary = { fingerprint: string; packaging: ModPackagingKind; shader_convention: ShaderConvention; body_archetype: BodyArchetype; entity_kind?: ModEntityKind; has_orfix: boolean; has_srgb_lightmap_mismatch: boolean; ambiguous_texture_count?: number; is_naturally_dark_skin?: boolean; variant_count?: number; diagnostic_badges: string[] }
 export type ModQuickMetaDto = { personal_note: string | null; nsfw_override: NsfwOverride | null; is_safe: boolean }
 export type ModSpaceEntryDto = { modId: string | null; modName: string; folderPath: string; relativePath: string; isEnabled: boolean; isSafe: boolean; totalBytes: number; ddsBytes: number; bufBytes: number; junkBytes: number }
 export type ModUpdateCheckDto = { mod_id: string; mod_name: string; folder_path: string; is_safe: boolean; gb_item_id: number; local_version: string | null; remote_version: string | null; remote_date_modified: number | null; status: ModUpdateStatus; confidence: ModUpdateConfidence; diff: ModUpdateDiffDto; last_checked_at: string; last_error: string | null; modified_locally?: boolean; prearmed_next_update?: boolean; available_newer_files?: ModUpdateFileEntryDto[] }
@@ -5157,8 +5288,48 @@ preserve_metallic?: boolean;
  * When `true` on `CustomUv`, protects the picked island from all other recolor layers
  * instead of dyeing it (useful for eyes, white lace, or small accessories).
  */
-exclude_mode?: boolean }
-export type RecolorPreset = "custom" | "black" | "white" | "blonde" | "pink" | "red" | "blue" | "purple" | "emerald"
+exclude_mode?: boolean;
+/**
+ * Optional override for dark shadow stop (`#RRGGBB`) in the multi-stop anime tonal ramp.
+ */
+shadow_hex?: string | null;
+/**
+ * Optional override for specular highlight stop (`#RRGGBB`) in the multi-stop anime tonal ramp.
+ */
+highlight_hex?: string | null;
+/**
+ * Optional root-to-tip Ombre / Dip-Dye tip color (`#RRGGBB`).
+ */
+tip_hex?: string | null;
+/**
+ * Where the root-to-tip ombre starts along each hair UV island (`0..=100`).
+ */
+gradient_start?: number;
+/**
+ * Transition width of the root-to-tip ombre (`5..=100`).
+ */
+gradient_fade?: number;
+/**
+ * Mix strength of the root-to-tip ombre (`0..=100`; `0` = off unless preset enables default).
+ */
+gradient_mix?: number;
+/**
+ * Optional specular sheen preset applied to Hair LightMap / MaterialMap.
+ */
+hair_sheen?: HairSheenPreset;
+/**
+ * Strand micro-contrast adjustment (`-30..=50`) preserving root/strand depth.
+ */
+strand_contrast?: number;
+/**
+ * Automatically exclude non-hair ribbons, hats, and cloth accessories on shared `Head` atlases.
+ */
+exclude_hair_accessories?: boolean;
+/**
+ * Per-UV-island micro-lightness strand separation (`0..=100`; `0` = exact bit-identical off).
+ */
+strand_depth?: number }
+export type RecolorPreset = "custom" | "black" | "white" | "blonde" | "pink" | "red" | "blue" | "purple" | "emerald" | "ink" | "silver" | "platinum" | "sakura" | "honey" | "chestnut" | "copper" | "crimson" | "burgundy" | "midnight" | "ocean" | "frost" | "mint" | "matcha" | "lavender" | "violet" | "rose_gold" | "ash_gray" | "sunset"
 export type RecolorTarget = "off" | "hair" | "outfit" | "custom_uv"
 export type RecoveryAction = "RETRY" | "ROLLBACK" | "IGNORE"
 export type RecoveryConflict = { disabled_path: string; active_path: string; reason: string }
@@ -5178,6 +5349,7 @@ export type ResolutionError = { groupId: string; action: ResolutionAction; messa
 export type ResolutionRequest = { groupId: string; action: ResolutionAction; folderA: string; folderB: string }
 export type ResolutionSummary = { total: number; successful: number; failed: number; errors: ResolutionError[] }
 export type ResourceDedupeReport = { scanned_files: number; duplicate_groups: DuplicateResourceGroup[]; total_duplicate_files: number; reclaimable_bytes: number; noop_switches: NoopSwitchFinding[] }
+export type RestoreVanillaResultDto = { restored_count: number; skipped_unsafe_count: number; missing_count: number }
 export type ReviewGate = { reasons: ReviewReason[] }
 export type ReviewReason = { code: ReviewReasonCode; diagnosticCode: string | null }
 /**
@@ -5185,6 +5357,27 @@ export type ReviewReason = { code: ReviewReasonCode; diagnosticCode: string | nu
  * accepted implicitly. Diagnostics retain the lower-level failure details.
  */
 export type ReviewReasonCode = "identity_needs_confirmation" | "identity_no_match" | "package_bundle" | "incomplete_inspection" | "utility_requires_destination" | "patch_requires_review" | "foreign_game_package" | "target_has_additional_files" | "target_name_conflict" | "target_comparison_incomplete"
+/**
+ * Provenance confidence for a texture's classified semantic role.
+ */
+export type RoleConfidence =
+/**
+ * DXGI header, INI GPU slot, and sibling/draw-call structure agree with strong margin.
+ */
+"verified_header_and_slot" |
+/**
+ * 64x64 pixel/channel statistics disambiguated an ambiguous filename/DXGI tuple.
+ */
+"verified_channel_stats" |
+/**
+ * Inferred from word-boundary filename/path conventions (e.g. unreferenced disk texture).
+ */
+"inferred_filename" |
+/**
+ * Top-1 vs top-2 multi-evidence score margin is below threshold (`< 15.0`); never auto-swapped
+ * or auto-selected without explicit user action.
+ */
+"ambiguous"
 export type RuntimeCounts = { active_mod_count: number; object_count: number; enabled_object_count: number }
 export type RuntimeLibrarySource = "core" | "mods" | "both" | "missing"
 export type RuntimeLibraryStatusDto = { importer_root: string; d3dx_ini_present: boolean; debugger_active: boolean; debugger_toggle_available: boolean; texfx_present: boolean; texfx_includes_enabled: boolean; libraries: CoreLibraryStatusDto[]; diagnostics: string[] }
@@ -5236,10 +5429,46 @@ export type SearchResultEntry = { item: DbEntry; score: number }
 export type SetImportBatchDecisionsInput = { batchId: string; decisions: SetImportItemDecisionInput[] }
 export type SetImportItemClassificationInput = { itemId: string; category: StableCategory; subCategory: string | null; metadata: JsonValue }
 export type SetImportItemDecisionInput = { itemId: string; decision: ImportDecision; destinationObjectId: string | null; destinationPath: string | null; canonicalEntryKey: string | null; matchedAlias: string | null }
+/**
+ * Detected shader/slot convention guiding texture pairing and preview rendering.
+ */
+export type ShaderConvention = "gimi_classic" |
+/**
+ * Genshin 4.x/5.x ORFix swapped slots (`*Diffuse` linear NormalMap, `*LightMap` sRGB Albedo,
+ * `*Shadow` linear LightMap, `*Face*NormalMap` sRGB Face Diffuse).
+ */
+"gimi_orfix_swapped" | "srmi_standard" | "zzmi_modern" |
+/**
+ * Early ZZMI 1.0 with `Resource_<8hex>` typos and `HighLightMap` synonym.
+ */
+"zzmi_legacy_split_hash" | "efmi_component" | "wwmi_component" | "generic"
 export type ShaderFixCandidate = { rel_path: string; sha256: string; size_bytes: number; conflicts_existing: boolean; identical_existing: boolean }
 export type ShaderFixInstallReport = { installed_count: number; skipped_identical: number; skipped_conflicts: number; installed_paths: string[] }
 export type ShaderFixUninstallReport = { removed_count: number; retained_shared: string[]; retained_modified: string[] }
 export type ShadowingResolutionDto = { disabled_path: string; original_path: string }
+/**
+ * Measured baseline skin lightness & tone from the mod's primary body diffuse (64x64 probe),
+ * used to calibrate Skin Tan & Highlight without double-darkening naturally dark-skinned characters.
+ */
+export type SkinBaselineProfile = {
+/**
+ * Mean OKLab lightness `L` (`0.0..=1.0`) of detected baseline skin pixels.
+ */
+base_skin_l: number;
+/**
+ * Mean OKLab chroma `C` of detected baseline skin pixels.
+ */
+base_skin_chroma: number;
+/**
+ * True when the character's original skin is naturally tanned/dark (`base_skin_l < 0.73`,
+ * empirically calibrated on Candace, Dehya, Xilonen, Kaeya, Iansan, and Xinyan vs pale >= 0.80).
+ */
+is_naturally_dark_skin: boolean;
+/**
+ * Number of sampled skin pixels contributing to this baseline.
+ */
+sampled_skin_px: number }
+export type SkinHighlightTone = "auto" | "warm_gold" | "neutral" | "crisp_wet"
 export type SkinTanUndertone = "warm" | "neutral" | "cool"
 export type SlotGuardOptions = {
 /**
@@ -5261,8 +5490,13 @@ scope_keybinds: boolean }
 export type SourceFingerprint = { path: string; modifiedUnixMs: string; sizeBytes: string; fileCount: number }
 export type SpaceExplorerReportDto = { totalBytes: number; hiddenUnsafeCount: number; categories: StorageCategoryBreakdownDto; mods: ModSpaceEntryDto[] }
 export type StableCategory = "Character" | "Weapon" | "UI" | "Other"
+/**
+ * Determines what happens after starting a standalone loader (e.g., 3DMigoto).
+ */
+export type StandaloneLaunchTarget = "direct_exe" | "official_launcher" | "loader_only"
 export type StartBisectRequest = { game_id: string; scope: BisectScope; root_path: string; candidates: string[]; pinned_exclusions: string[] }
 export type StepStatus = "applied" | "undone" | "blocked" | "recycle_bin_missing"
+export type StockingTargetMode = "auto" | "leg_skin" | "leg_cloth"
 export type StorageCategoryBreakdownDto = { ddsBytes: number; bufBytes: number; previewBytes: number; backupJunkBytes: number; archiveBytes: number; otherBytes: number }
 /**
  * One custom skin/outfit stored on an object.
@@ -5299,6 +5533,39 @@ export type TextureBatchOptions = { create_backup: boolean; allow_larger_output:
 export type TextureBatchPlan = { max_dimension: number; total_found: number; actionable_count: number; skipped_count: number; est_before_vram_bytes?: number; est_after_vram_bytes?: number; est_saved_vram_bytes?: number; est_before_file_bytes?: number; est_after_file_bytes?: number; entries: TexturePlanEntry[] }
 export type TextureBatchResult = { completed: number; skipped: number; failed: number; cancelled: boolean; errors: string[] }
 export type TexturePlanEntry = { path: string; rel_path: string; current_width: number; current_height: number; target_width: number | null; target_height: number | null; mipmap_count: number; fourcc: string | null; dxgi_format: number | null; file_size_bytes: number; linear_warning: boolean; role_hint: string | null; skip_reason: string | null; est_before_vram_bytes?: number; est_after_vram_bytes?: number; est_after_file_bytes?: number }
+/**
+ * Profiled metadata for a single texture file inside the mod root.
+ */
+export type TextureProfileEntry = { rel_path: string; role: TextureSemanticRole; confidence: RoleConfidence; dxgi_format: number | null; fourcc: string | null; is_srgb: boolean; width: number; height: number; bound_slot: string | null; paired_diffuse_rel: string | null;
+/**
+ * All sibling variant Diffuses sharing this LightMap/MaterialMap inside the same variant group
+ * (e.g. `BodyDiffuse.dds` + `BodyDiffuseA.dds`).
+ */
+paired_diffuse_rels?: string[]; paired_lightmap_rel: string | null; paired_normal_rel: string | null; paired_metal_rel: string | null; paired_transparency_rel: string | null;
+/**
+ * True when a genuine linear LightMap/MaterialMap was saved as sRGB (`DXGI_99`) by a modder.
+ */
+has_srgb_mismatch_warning: boolean;
+/**
+ * Multi-evidence score margin (`top1 - top2`) from the 5-axis classifier.
+ */
+score_margin?: number;
+/**
+ * Concise provenance tags explaining why this role was assigned (shown in Health tab).
+ */
+evidence_reasons?: string[];
+/**
+ * Variant group identifier (`"root"` or top-level variant subdirectory).
+ */
+variant_group?: string }
+/**
+ * Content-verified semantic role of a texture inside a mod folder.
+ */
+export type TextureSemanticRole = "body_diffuse" | "hair_diffuse" | "face_diffuse" | "normal_map" | "light_map" | "material_map" | "metal_map" | "transparency_mask" | "stocking_map" | "point_or_ramp_map" | "eye_or_feature_map" | "emission_or_fx" | "shadow_ramp" |
+/**
+ * Non-power-of-two portrait/card DDS (e.g. SRMI 904x1260), blank masks, or icon sheets.
+ */
+"ui_or_preview" | "unknown"
 export type ThemeBackground = { kind: ThemeBackgroundKind; value: string; dim_opacity: number }
 export type ThemeBackgroundKind = "solid" | "gradient" | "image"
 export type ThemeConfig = { colors: Partial<{ [key in string]: string }>; glass: Partial<{ [key in string]: string }>; liquid: LiquidThemeConfig; background: ThemeBackground }
@@ -5331,6 +5598,11 @@ export type UvPickResult = { coverage_pct: number; swatch_hex: string; preview_d
  */
 seed_u: number; seed_v: number; tolerance: number }
 export type ValidateGameExecutableRequest = { game_type: number; executable_path: string }
+export type VanillaLaunchStateDto = { game_id: string; status: string; disabled_mod_count: number; started_at: string }
+/**
+ * Isolated variant subgroup inside a merged / multi-subdir mod pack (`0 - Variant1`, etc.).
+ */
+export type VariantGroup = { id: string; texture_rels: string[]; vb0_rels: string[] }
 export type WetFxParams = { preset: WetPreset;
 /**
  * Droplet density `0..=100`.
@@ -5428,6 +5700,7 @@ export type WorkspaceWarningState = "none" | "warning"
 export type WorkspaceWarningSummary = { state: WorkspaceWarningState; messages: WorkspaceWarning[] }
 export type XxmiDefaultInstallDirDto = { path: string | null }
 export type XxmiInstallResultDto = { install_root: string; launcher_exe: string; version: string | null; sha256_verified: boolean }
+export type XxmiRuntimeStatusDto = { config_found: boolean; core_libraries_detected: boolean; unsafe_mode: boolean | null; importer_version: string | null }
 
 /** tauri-specta globals **/
 

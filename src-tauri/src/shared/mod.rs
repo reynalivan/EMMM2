@@ -1,4 +1,5 @@
 pub mod errors;
+pub mod folder_policy;
 pub mod fs_manifest;
 pub mod md5;
 pub mod patch_backup;

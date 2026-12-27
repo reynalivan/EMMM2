@@ -560,7 +560,7 @@ fn collect_disk_identity_census_with_parallelism_cancel(
 /// Collect identity evidence only below roots already proven by a durable
 /// internal mutation. External watcher input must keep using the global
 /// census because it does not carry that proof.
-fn collect_disk_identity_census_for_roots(
+pub(crate) fn collect_disk_identity_census_for_roots(
     mods_path: &Path,
     changed_roots: &[String],
     cancel: Option<&AtomicBool>,

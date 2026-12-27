@@ -9,6 +9,107 @@ use crate::shared::errors::AppError;
 use super::request::{DiskReconcileContext, DiskReconcileRequest};
 use super::run::{run_refresh_once, RefreshRequest};
 
+/// Unified lock acquisition policy for `execute_reconcile`.
+#[allow(dead_code)]
+pub(crate) enum ReconcileLockMode<'a> {
+    Acquire,
+    Held(&'a super::state::DiskMutationLease),
+    TryNonBlocking,
+}
+
+/// Unified watcher-authority settlement policy for `execute_reconcile`.
+#[allow(dead_code)]
+pub(crate) enum ReconcileAuthorityMode<'a> {
+    None,
+    CurrentRoot {
+        watcher_state: &'a WatcherState,
+        mods_root: &'a std::path::Path,
+    },
+}
+
+/// Single deep orchestrator entrypoint consolidating lock acquisition,
+/// foreground-intent yielding, and in-lock authority/repair/echo settlement.
+pub(crate) async fn execute_reconcile(
+    context: DiskReconcileContext<'_>,
+    request: DiskReconcileRequest,
+    lock_mode: ReconcileLockMode<'_>,
+    authority_mode: ReconcileAuthorityMode<'_>,
+) -> Result<Option<DiskReconcileResult>, AppError> {
+    match lock_mode {
+        ReconcileLockMode::Held(lease) => {
+            let result = match authority_mode {
+                ReconcileAuthorityMode::None => {
+                    run_reconcile_with_owned_locks(context, request).await?
+                }
+                ReconcileAuthorityMode::CurrentRoot {
+                    watcher_state,
+                    mods_root,
+                } => {
+                    reconcile_disk_state_under_lease_with_authority(
+                        context,
+                        request,
+                        watcher_state,
+                        mods_root,
+                        lease,
+                    )
+                    .await?
+                }
+            };
+            Ok(Some(result))
+        }
+        ReconcileLockMode::Acquire => {
+            let result = match authority_mode {
+                ReconcileAuthorityMode::None => reconcile_disk_state(context, request).await?,
+                ReconcileAuthorityMode::CurrentRoot {
+                    watcher_state,
+                    mods_root,
+                } => {
+                    reconcile_disk_state_with_authority(context, request, watcher_state, mods_root)
+                        .await?
+                }
+            };
+            Ok(Some(result))
+        }
+        ReconcileLockMode::TryNonBlocking => {
+            let game_lock = context.state.lock_for_game(&request.game_id);
+            let Ok(_game_guard) = game_lock.try_lock_owned() else {
+                return Ok(None);
+            };
+            let Some(_operation_guard) = context.operation_lock.try_acquire_for_reconcile() else {
+                return Ok(None);
+            };
+            let operation_lock = context.operation_lock;
+            let cancellation = super::request::ReconcileCancellation::new();
+            let request = request.with_cancellation(std::sync::Arc::clone(&cancellation));
+            let outcome = tokio::select! {
+                biased;
+                () = operation_lock.wait_for_foreground_intent() => None,
+                result = async {
+                    match authority_mode {
+                        ReconcileAuthorityMode::None => {
+                            run_reconcile_with_owned_locks(context, request).await
+                        }
+                        ReconcileAuthorityMode::CurrentRoot {
+                            watcher_state,
+                            mods_root,
+                        } => {
+                            run_reconcile_with_authority(context, request, watcher_state, mods_root)
+                                .await
+                        }
+                    }
+                } => Some(result),
+            };
+            match outcome {
+                Some(result) => result.map(Some),
+                None => {
+                    cancellation.cancel_and_wait().await;
+                    Ok(None)
+                }
+            }
+        }
+    }
+}
+
 /// Outcome reserved for watcher-owned requests. A replaced watcher session is
 /// safe to discard before it observes disk, mutates the projection, or emits
 /// a reconcile result.

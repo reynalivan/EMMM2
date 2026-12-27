@@ -37,30 +37,34 @@ pub(super) async fn process_event_loop(
         app.state::<crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState>();
     let mods_root = std::path::Path::new(&mods_path_root);
     let watcher_session = session.generation();
-    let receiver_activation = activation;
+    let receiver_activation = std::sync::Arc::new(std::sync::Mutex::new(activation));
+    let on_end_activation = std::sync::Arc::clone(&receiver_activation);
+    let on_end_app = app.clone();
+    let on_end_game_id = game_id.clone();
+    let on_end_session = session.clone();
     let _receiver_lifetime = WatcherReceiverLifetime {
         state: disk_reconcile_state.inner(),
         game_id: &game_id,
         root: mods_root,
         session: watcher_session,
         activation,
-        on_end: Some(Box::new(|| {
-            if app
+        on_end: Some(Box::new(move || {
+            if on_end_app
                 .try_state::<WatcherState>()
-                .is_some_and(|watcher| watcher.is_current_session(&session))
+                .is_some_and(|watcher| watcher.is_current_session(&on_end_session))
             {
                 const ERROR: &str =
                     "Watcher receiver ended; retry activation to restore live coverage";
                 emit_event(
-                    &app,
+                    &on_end_app,
                     WatchEventPayload::Error {
-                        game_id: game_id.clone(),
+                        game_id: on_end_game_id.clone(),
                         error: ERROR.into(),
                         path: None,
                     },
                 );
-                if let Some(duty) = receiver_activation {
-                    emit_activation_failure(&app, &game_id, duty, ERROR.into());
+                if let Some(duty) = on_end_activation.lock().ok().and_then(|mut g| g.take()) {
+                    emit_activation_failure(&on_end_app, &on_end_game_id, duty, ERROR.into());
                 }
             }
         })),
@@ -250,8 +254,12 @@ pub(super) async fn process_event_loop(
             &mut pending_catch_up,
             &mut retry_after,
         );
+        let catch_up_ready = pending_catch_up.is_some()
+            && !suppressor.load(std::sync::atomic::Ordering::Acquire)
+            && retry_after.is_none_or(|deadline| tokio::time::Instant::now() >= deadline);
         let (batch, changed_paths, events_lost, force_full, observed_generation, is_retry) =
-            if let Some(plan) = pending_catch_up.take() {
+            if catch_up_ready {
+                let plan = pending_catch_up.take().expect("checked is_some");
                 log::debug!("Watcher retrying disk authority catch-up");
                 (
                     Vec::new(),
@@ -371,6 +379,30 @@ pub(super) async fn process_event_loop(
                     batch.push(event);
                 }
 
+                // Heavy-burst settle: on overflow or >=1024 queued events, wait briefly
+                // and drain trailing arrivals so sustained copies/extracts collapse into
+                // a single reconcile instead of chaining back-to-back full scans.
+                const HEAVY_BURST_THRESHOLD: usize = 1024;
+                const HEAVY_BURST_SETTLE: std::time::Duration =
+                    std::time::Duration::from_millis(250);
+                if batch.len() >= HEAVY_BURST_THRESHOLD
+                    || batch
+                        .iter()
+                        .any(|event| matches!(event, ModWatchEvent::Error(_)))
+                {
+                    tokio::time::sleep(HEAVY_BURST_SETTLE).await;
+                    let mut drained = 0usize;
+                    while drained < 4096 {
+                        match rx.try_recv() {
+                            Ok(event) => {
+                                batch.push(event);
+                                drained += 1;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                }
+
                 log::debug!("Watcher flushing batched events: {}", batch.len());
                 consecutive_catch_ups = 0;
                 authority_retry_round = 0;
@@ -391,9 +423,13 @@ pub(super) async fn process_event_loop(
                         )],
                     );
                 }
+                let mut logged_error = false;
                 for event in &batch {
                     if let ModWatchEvent::Error(error) = event {
-                        log::warn!("Watcher error for {}: {}", mods_path_root, error);
+                        if !logged_error {
+                            log::warn!("Watcher error for {}: {}", mods_path_root, error);
+                            logged_error = true;
+                        }
                     }
                 }
 
@@ -413,6 +449,9 @@ pub(super) async fn process_event_loop(
             };
         if let Some(error) = watcher_identity_cache_failure(&session) {
             let failed_activation = activation.take();
+            if let Ok(mut guard) = receiver_activation.lock() {
+                *guard = None;
+            }
             if let Some(duty) = failed_activation {
                 disk_reconcile_state.finish_initial_recovery(&game_id, duty.recovery_generation, crate::modules::reconciliation::api::disk_reconcile::orchestrator::InitialRecoveryOutcome::Failed(error.into()));
                 emit_activation_failure(&app, &game_id, duty, error.into());
@@ -488,11 +527,16 @@ pub(super) async fn process_event_loop(
                 game_id.clone(), mods_root, changed_paths.clone(), &batch,
             )
         };
-        // Ordinary batches use the same non-blocking path as catch-up. Dirty
-        // authority survives a deferred/cancelled scan and drives the timer retry.
-        let result = match crate::modules::reconciliation::api::disk_reconcile::orchestrator::try_reconcile_disk_state_for_prewarm(
-            context, request.for_watcher_session(session.clone()),
-        ).await {
+        // Ordinary batches use the unified non-blocking reconcile entrypoint.
+        // Dirty authority survives a deferred/cancelled scan and drives retry.
+        let result = match crate::modules::reconciliation::api::disk_reconcile::orchestrator::execute_reconcile(
+            context,
+            request.for_watcher_session(session.clone()),
+            crate::modules::reconciliation::api::disk_reconcile::orchestrator::ReconcileLockMode::TryNonBlocking,
+            crate::modules::reconciliation::api::disk_reconcile::orchestrator::ReconcileAuthorityMode::None,
+        )
+        .await
+        {
                 Ok(Some(result)) => Ok(result),
                 Ok(None) => {
                     retry_after = Some(

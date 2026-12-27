@@ -5,7 +5,7 @@ use super::path_transition::{
     classify_collection_path_transition, logical_collection_path, unique_reference_candidates,
     CollectionPathTransitionKind,
 };
-use super::projection::{persist_projected_state, refresh_projected_state_preserving_signature};
+use super::projection::{persist_projected_state_tx, refresh_projected_state_preserving_signature};
 use crate::modules::collections::adapters::sqlite as collection;
 use crate::modules::collections::domain::collection::{
     CollectionPathRewrite, CollectionReferenceImpact,
@@ -303,28 +303,12 @@ pub async fn relink_mod_references_tx(
     new_mod_path: &str,
     new_object_id: Option<&str>,
 ) -> Result<CollectionReferenceImpact, CollectionError> {
-    let rows: Vec<(String, String, String)> = sqlx::query_as(
-        r#"SELECT cm.collection_id, c.name, cm.mod_path
-           FROM collection_mods cm
-           INNER JOIN collections c ON c.id = cm.collection_id
-           WHERE c.game_id = ?
-             AND c.is_locked = 0
-             AND cm.mod_id = ?"#,
-    )
-    .bind(game_id)
-    .bind(old_mod_id)
-    .fetch_all(&mut *conn)
-    .await?;
+    let rows = collection::get_unlocked_mod_references_tx(&mut *conn, game_id, old_mod_id).await?;
     if rows.is_empty() {
         return Ok(CollectionReferenceImpact::default());
     }
 
-    let replacement_safety: Option<(i64, Option<String>)> =
-        sqlx::query_as("SELECT is_safe, safety_source FROM mods WHERE game_id = ? AND id = ?")
-            .bind(game_id)
-            .bind(new_mod_id)
-            .fetch_optional(&mut *conn)
-            .await?;
+    let replacement_safety = collection::get_mod_safety_tx(&mut *conn, game_id, new_mod_id).await?;
     let (is_safe, safety_source) = replacement_safety.unwrap_or((1, None));
 
     let mut affected = std::collections::BTreeMap::<String, CollectionReferenceRow>::new();
@@ -399,7 +383,7 @@ async fn recompute_signature_tx(
     let objects = collection::get_objects_tx(&mut *conn, collection_id).await?;
     let projected_state =
         projected_state::build_projected_state(&mods, &objects, mods_path.as_deref());
-    persist_projected_state(&mut *conn, collection_id, &mods, &objects, &projected_state).await
+    persist_projected_state_tx(&mut *conn, collection_id, &mods, &objects, &projected_state).await
 }
 
 async fn refresh_missing_projection_tx(

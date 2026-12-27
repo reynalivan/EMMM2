@@ -935,7 +935,6 @@ mod initial_recovery_tests {
 
     #[tokio::test]
     async fn concurrent_activations_only_leave_the_latest_generation_authorized() {
-        let _test_guard = super::super::activation_epoch_test_guard_async().await;
         let state = Arc::new(DiskReconcileState::new());
         let (first_started_tx, first_started) = tokio::sync::oneshot::channel();
         let (release_first_tx, release_first) = tokio::sync::oneshot::channel();
@@ -1018,7 +1017,6 @@ mod initial_recovery_tests {
 
     #[test]
     fn activation_generation_rejects_stale_game_results() {
-        let _test_guard = super::super::activation_epoch_test_guard();
         let state = DiskReconcileState::new();
         let first = state.begin_activation(Some("game-a".to_string()));
         let first_authority = state
@@ -1033,7 +1031,6 @@ mod initial_recovery_tests {
 
     #[test]
     fn restoring_activation_after_a_failed_persist_revokes_the_failed_target() {
-        let _test_guard = super::super::activation_epoch_test_guard();
         let state = DiskReconcileState::new();
         state.begin_activation(Some("game-a".to_string()));
         let failed_generation = state.begin_activation(Some("game-b".to_string()));

@@ -8,7 +8,11 @@ pub(crate) fn has_hidden_path_component(path: &Path) -> bool {
 pub(crate) fn rebase_path(mut path: PathBuf, rewrites: &[(PathBuf, PathBuf)]) -> PathBuf {
     for (old_path, new_path) in rewrites {
         if let Ok(suffix) = path.strip_prefix(old_path) {
-            path = new_path.join(suffix);
+            path = if suffix.as_os_str().is_empty() {
+                new_path.clone()
+            } else {
+                new_path.join(suffix)
+            };
         }
     }
     path

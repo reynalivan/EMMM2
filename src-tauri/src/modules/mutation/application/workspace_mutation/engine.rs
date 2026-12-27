@@ -5,13 +5,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::modules::library::api::mods::core_ops::standardize_prefix;
+use crate::modules::library::api::mods::core_ops::{
+    find_existing_destination_case_insensitive, standardize_prefix,
+};
 #[cfg(test)]
 use crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite;
 use crate::platform::fs::file_utils::{FilesystemIdentityProof, FilesystemNamespaceProof};
-use crate::platform::fs::rename::rename_no_replace;
-use crate::platform::fs::retry::{blocking_error, RetryBudget};
+use crate::platform::fs::retry::RetryBudget;
 use crate::shared::errors::{AppError, CollectionError};
+
+use super::pinned_rename::PinnedRenamePlan;
 
 #[derive(Debug)]
 pub struct RuntimeToggleFailure {
@@ -66,13 +69,9 @@ pub struct RuntimeToggleResult {
 
 #[derive(Debug, Clone)]
 pub struct RuntimeRenamePlan {
-    old_abs: PathBuf,
+    inner: PinnedRenamePlan,
     requested_abs: PathBuf,
-    new_abs: PathBuf,
     target_enabled: bool,
-    expected_identity: String,
-    expected_parent_identity: Option<String>,
-    namespace_proof: Option<Arc<FilesystemNamespaceProof>>,
 }
 
 impl RuntimeRenamePlan {
@@ -87,25 +86,26 @@ impl RuntimeRenamePlan {
             .parent()
             .and_then(crate::platform::fs::file_utils::filesystem_identity);
         Self {
-            old_abs,
+            inner: PinnedRenamePlan::new(
+                old_abs,
+                new_abs,
+                expected_identity,
+                expected_parent_identity,
+            ),
             requested_abs,
-            new_abs,
             target_enabled,
-            expected_identity,
-            expected_parent_identity,
-            namespace_proof: None,
         }
     }
 
     pub(crate) fn set_namespace_proof(&mut self, proof: Arc<FilesystemNamespaceProof>) {
-        self.namespace_proof = Some(proof);
+        self.inner.set_namespace_proof(proof);
     }
 
     pub fn old_path(&self) -> &Path {
-        &self.old_abs
+        self.inner.old_path()
     }
     pub fn new_path(&self) -> &Path {
-        &self.new_abs
+        self.inner.new_path()
     }
     pub fn requested_path(&self) -> &Path {
         &self.requested_abs
@@ -114,105 +114,25 @@ impl RuntimeRenamePlan {
         self.target_enabled
     }
     pub fn expected_identity(&self) -> &str {
-        &self.expected_identity
+        self.inner.expected_identity()
     }
     #[cfg(test)]
     pub fn apply(&self) -> std::io::Result<()> {
-        self.rename_checked(false)
-    }
-
-    fn rename_checked(&self, reverse: bool) -> std::io::Result<()> {
-        let (source, destination) = if reverse {
-            (&self.new_abs, &self.old_abs)
-        } else {
-            (&self.old_abs, &self.new_abs)
-        };
-        let expected_parent = self
-            .expected_parent_identity
-            .as_deref()
-            .ok_or_else(|| std::io::Error::other("Runtime rename parent changed after planning"))?;
-        if source == destination {
-            let actual_identity =
-                crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
-                    source,
-                );
-            if actual_identity.as_deref() != Some(self.expected_identity.as_str()) {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!(
-                        "Folder changed while preparing the rename: {}",
-                        source.display()
-                    ),
-                ));
-            }
-            return Ok(());
-        }
-        if destination.exists() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                format!("Target folder already exists: {}", destination.display()),
-            ));
-        }
-        if self.namespace_proof.is_some() {
-            crate::platform::fs::rename::rename_pinned_with_identity(
-                source,
-                destination,
-                &self.expected_identity,
-                expected_parent,
-                self.namespace_proof.as_deref(),
-                || {},
-            )
-        } else {
-            let parent_identity = source
-                .parent()
-                .and_then(crate::platform::fs::file_utils::filesystem_identity);
-            if parent_identity.as_deref() != Some(expected_parent) {
-                return Err(std::io::Error::other(
-                    "Runtime rename parent changed after planning",
-                ));
-            }
-            let actual_identity =
-                crate::modules::reconciliation::api::disk_reconcile::disk_snapshot::filesystem_identity(
-                    source,
-                );
-            if actual_identity.as_deref() != Some(self.expected_identity.as_str()) {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!(
-                        "Folder changed while preparing the rename: {}",
-                        source.display()
-                    ),
-                ));
-            }
-            rename_no_replace(source, destination)
-        }
+        self.inner.execute_io(false)
     }
 
     #[cfg(test)]
     pub fn rollback(&self) -> std::io::Result<()> {
-        self.rename_checked(true)
+        self.inner.execute_io(true)
     }
 
     pub(crate) async fn apply_async(&self, budget: &mut RetryBudget) -> std::io::Result<()> {
-        self.rename_async(false, budget).await
-    }
-
-    async fn rename_async(&self, reverse: bool, budget: &mut RetryBudget) -> std::io::Result<()> {
-        budget
-            .run(|| {
-                let plan = self.clone();
-                async move {
-                    tokio::task::spawn_blocking(move || plan.rename_checked(reverse))
-                        .await
-                        .map_err(blocking_error)?
-                }
-            })
-            .await
+        self.inner.execute_async(false, budget).await
     }
 
     #[cfg(test)]
     pub(crate) async fn rollback_async(&self, budget: &mut RetryBudget) -> std::io::Result<()> {
-        self.rename_async(true, budget).await
+        self.inner.execute_async(true, budget).await
     }
 }
 
@@ -254,7 +174,7 @@ pub async fn toggle_mods_mixed(
     let mut renamed = Vec::new();
     let mut retry_budget = RetryBudget::default();
     for plan in &plans {
-        if plan.old_abs == plan.new_abs {
+        if plan.old_path() == plan.new_path() {
             renamed.push(plan.clone());
             continue;
         }
@@ -267,8 +187,8 @@ pub async fn toggle_mods_mixed(
                 // reports the holding process rather than "Access is denied".
                 return Err(RuntimeToggleFailure {
                     error: classify_rename_failure_with_identity(
-                        &plan.old_abs,
-                        &plan.expected_identity,
+                        plan.old_path(),
+                        plan.expected_identity(),
                         error,
                     ),
                     rollback_warnings: warnings,
@@ -286,18 +206,18 @@ pub async fn toggle_mods_mixed(
         warnings,
         path_rewrites: renamed
             .iter()
-            .filter(|plan| plan.requested_abs != plan.new_abs)
+            .filter(|plan| plan.requested_abs != plan.new_path())
             .map(|plan| WorkspacePathRewrite {
                 old_path: plan.requested_abs.to_string_lossy().to_string(),
-                new_path: plan.new_abs.to_string_lossy().to_string(),
+                new_path: plan.new_path().to_string_lossy().to_string(),
             })
             .collect(),
         changed_paths: renamed
             .iter()
             .flat_map(|plan| {
                 [
-                    plan.old_abs.to_string_lossy().to_string(),
-                    plan.new_abs.to_string_lossy().to_string(),
+                    plan.old_path().to_string_lossy().to_string(),
+                    plan.new_path().to_string_lossy().to_string(),
                 ]
             })
             .collect(),
@@ -325,7 +245,7 @@ pub fn plan_runtime_toggles(
             .map_err(|error| failure(CollectionError::Validation(error.to_string())))?;
         let paths = plans
             .iter()
-            .flat_map(|plan| [plan.old_abs.clone(), plan.new_abs.clone()])
+            .flat_map(|plan| [plan.old_path().to_path_buf(), plan.new_path().to_path_buf()])
             .collect::<Vec<_>>();
         let namespace = Arc::new(
             FilesystemNamespaceProof::capture(&request.mods_path, &paths)
@@ -385,11 +305,19 @@ fn build_plan(
     }
 
     let new_abs = old_abs.with_file_name(&new_name);
-    if new_abs.exists() && new_abs != old_abs {
-        return Err(AppError::Internal(format!(
-            "Target folder already exists: {}",
-            new_abs.display()
-        )));
+    if new_abs != old_abs {
+        let collision = old_abs
+            .parent()
+            .and_then(|parent| {
+                find_existing_destination_case_insensitive(parent, &new_name, &old_abs)
+            })
+            .or_else(|| new_abs.exists().then(|| new_abs.clone()));
+        if let Some(existing) = collision {
+            return Err(AppError::Internal(format!(
+                "Target folder already exists: {}",
+                existing.display()
+            )));
+        }
     }
 
     if new_abs.strip_prefix(mods_path).is_err() {
@@ -423,22 +351,22 @@ fn build_plan(
 async fn rollback_successes(plans: &[RuntimeRenamePlan], warnings: &mut Vec<String>) {
     let mut retry_budget = RetryBudget::default();
     for plan in plans.iter().rev() {
-        if plan.old_abs == plan.new_abs {
+        if plan.old_path() == plan.new_path() {
             continue;
         }
 
-        if !plan.new_abs.exists() {
+        if !plan.new_path().exists() {
             warnings.push(format!(
                 "Rollback skipped for '{}': source missing",
-                plan.new_abs.display()
+                plan.new_path().display()
             ));
             continue;
         }
 
-        if plan.old_abs.exists() {
+        if plan.old_path().exists() {
             warnings.push(format!(
                 "Rollback skipped for '{}': target already exists",
-                plan.old_abs.display()
+                plan.old_path().display()
             ));
             continue;
         }
@@ -446,8 +374,8 @@ async fn rollback_successes(plans: &[RuntimeRenamePlan], warnings: &mut Vec<Stri
         if let Err(error) = plan.rollback_async(&mut retry_budget).await {
             warnings.push(format!(
                 "Rollback failed for '{}' to '{}': {error}",
-                plan.new_abs.display(),
-                plan.old_abs.display()
+                plan.new_path().display(),
+                plan.old_path().display()
             ));
         }
     }

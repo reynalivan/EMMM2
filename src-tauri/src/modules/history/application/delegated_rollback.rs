@@ -42,6 +42,18 @@ pub(super) async fn dispatch_delegated_rollback(
             .and_then(|v| v.get(key).and_then(|x| x.as_str()).map(ToOwned::to_owned))
     };
 
+    let _delegated_watcher_guard = app
+        .try_state::<crate::modules::workspace::api::scanner::watcher::WatcherState>()
+        .and_then(|watcher| {
+            let mods_root = config.mods_root_for(game_id)?;
+            let suppress_target = if target_path.is_empty() {
+                mods_root
+            } else {
+                ensure_under_mods_root(config, game_id, target_path).unwrap_or(mods_root)
+            };
+            Some(watcher.suppressor.suppress_paths([&suppress_target]))
+        });
+
     match delegated_ref {
         "restore_quick_ini_patch" => {
             let folder = ensure_under_mods_root(config, game_id, target_path)?;

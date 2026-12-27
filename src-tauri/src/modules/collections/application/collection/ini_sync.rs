@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use sqlx::{Row, SqlitePool};
+use sqlx::SqlitePool;
 
 use crate::modules::collections::domain::collection::CollectionSwapLockMode;
 use crate::modules::library::api::ini::document::LIVE_STATE_HELPER_INI;
@@ -74,37 +74,25 @@ fn canonical_contained_member_dir(
     Some(mods_path.join(rel))
 }
 
-async fn resolve_member_mod_dir(
-    pool: &SqlitePool,
-    game_id: &str,
+fn resolve_member_mod_dir(
     mods_path: &Path,
+    canonical_root: &Path,
     mod_path: &str,
-) -> Result<Option<PathBuf>, CollectionError> {
+    live_folder_path: Option<&str>,
+) -> Option<PathBuf> {
     let candidate = PathBuf::from(mod_path);
     if !has_safe_member_path_components(&candidate) {
-        return Ok(None);
+        return None;
     }
-    let Ok(canonical_root) = std::fs::canonicalize(mods_path) else {
-        return Ok(None);
-    };
     let direct = if candidate.is_absolute() {
         candidate
     } else {
         mods_path.join(&candidate)
     };
-    if let Some(resolved) = canonical_contained_member_dir(&direct, mods_path, &canonical_root) {
-        return Ok(Some(resolved));
+    if let Some(resolved) = canonical_contained_member_dir(&direct, mods_path, canonical_root) {
+        return Some(resolved);
     }
-    let key =
-        crate::shared::path_key::folder_path_key(mod_path, Some(&mods_path.to_string_lossy()));
-    let live_path: Option<String> = sqlx::query_scalar(
-        "SELECT folder_path FROM mods WHERE game_id = ? AND folder_path_key = ? LIMIT 1",
-    )
-    .bind(game_id)
-    .bind(&key)
-    .fetch_optional(pool)
-    .await?;
-    Ok(live_path.and_then(|raw| {
+    live_folder_path.and_then(|raw| {
         let path = PathBuf::from(raw);
         if !has_safe_member_path_components(&path) {
             return None;
@@ -114,8 +102,62 @@ async fn resolve_member_mod_dir(
         } else {
             mods_path.join(path)
         };
-        canonical_contained_member_dir(&target, mods_path, &canonical_root)
-    }))
+        canonical_contained_member_dir(&target, mods_path, canonical_root)
+    })
+}
+
+/// Resolves a batch of `CollectionMemberIniSyncRow` entries to existing mod directories
+/// using at most one batched fallback SQL lookup for any unresolved members (zero N+1).
+async fn resolve_member_mod_dirs_batch(
+    pool: &SqlitePool,
+    game_id: &str,
+    mods_path: &Path,
+    canonical_root: &Path,
+    rows: &[crate::modules::collections::adapters::sqlite::CollectionMemberIniSyncRow],
+) -> Result<Vec<(usize, PathBuf)>, CollectionError> {
+    let mut resolved = Vec::with_capacity(rows.len());
+    let mut fallback_indices = Vec::new();
+    let mut fallback_keys = Vec::new();
+    let mods_path_str = mods_path.to_string_lossy().to_string();
+
+    for (idx, row) in rows.iter().enumerate() {
+        if let Some(dir) = resolve_member_mod_dir(
+            mods_path,
+            canonical_root,
+            &row.mod_path,
+            row.live_folder_path.as_deref(),
+        ) {
+            resolved.push((idx, dir));
+        } else {
+            let key = crate::shared::path_key::folder_path_key(&row.mod_path, Some(&mods_path_str));
+            fallback_indices.push((idx, key.clone()));
+            fallback_keys.push(key);
+        }
+    }
+
+    if !fallback_keys.is_empty() {
+        let by_key =
+            crate::modules::collections::adapters::sqlite::lookup_live_folder_paths_by_keys(
+                pool,
+                game_id,
+                &fallback_keys,
+            )
+            .await?;
+        for (idx, key) in fallback_indices {
+            if let Some(live_path) = by_key.get(&key) {
+                if let Some(dir) = resolve_member_mod_dir(
+                    mods_path,
+                    canonical_root,
+                    &rows[idx].mod_path,
+                    Some(live_path.as_str()),
+                ) {
+                    resolved.push((idx, dir));
+                }
+            }
+        }
+    }
+
+    Ok(resolved)
 }
 
 /// Resolve all existing mod folders on disk belonging to `collection_id` (scoped to `game_id`).
@@ -128,29 +170,24 @@ pub async fn resolve_collection_member_roots(
     let Some((_, mods_path, _)) = resolve_game_ini_paths(config, game_id) else {
         return Ok(Vec::new());
     };
-    let rows = sqlx::query(
-        r#"
-        SELECT cm.mod_path
-        FROM collection_mods cm
-        INNER JOIN collections c ON c.id = cm.collection_id
-        WHERE cm.collection_id = ? AND c.game_id = ?
-        "#,
+    let Ok(canonical_root) = std::fs::canonicalize(&mods_path) else {
+        return Ok(Vec::new());
+    };
+    let rows = crate::modules::collections::adapters::sqlite::get_collection_ini_sync_members(
+        pool,
+        game_id,
+        collection_id,
+        false,
     )
-    .bind(collection_id)
-    .bind(game_id)
-    .fetch_all(pool)
     .await?;
 
-    let mut roots = Vec::with_capacity(rows.len());
-    for row in rows {
-        let mod_path: String = row.try_get("mod_path")?;
-        if let Some(dir) = resolve_member_mod_dir(pool, game_id, &mods_path, &mod_path).await? {
-            if dir.starts_with(&mods_path) {
-                roots.push(dir);
-            }
-        }
-    }
-    Ok(roots)
+    let resolved =
+        resolve_member_mod_dirs_batch(pool, game_id, &mods_path, &canonical_root, &rows).await?;
+    Ok(resolved
+        .into_iter()
+        .map(|(_, dir)| dir)
+        .filter(|dir| dir.starts_with(&mods_path))
+        .collect())
 }
 
 /// Capture current `d3dx_user.ini` `[Constants]` overrides for enabled mods in `collection_id`
@@ -161,16 +198,13 @@ pub async fn capture_live_ini_preferences_for_collection(
     game_id: &str,
     collection_id: &str,
 ) -> Result<(), CollectionError> {
-    let sync_enabled: bool = sqlx::query_scalar::<_, i64>(
-        "SELECT COALESCE(sync_ini_preferences, 1) FROM collections WHERE id = ? AND game_id = ?",
+    let settings = crate::modules::collections::adapters::sqlite::get_collection_sync_settings(
+        pool,
+        game_id,
+        collection_id,
     )
-    .bind(collection_id)
-    .bind(game_id)
-    .fetch_optional(pool)
-    .await?
-    .unwrap_or(1)
-        != 0;
-    if !sync_enabled {
+    .await?;
+    if !settings.sync_ini_preferences {
         return Ok(());
     }
 
@@ -180,29 +214,24 @@ pub async fn capture_live_ini_preferences_for_collection(
     if instance_path.as_os_str().is_empty() || !instance_path.join("d3dx_user.ini").exists() {
         return Ok(());
     }
+    let Ok(canonical_root) = std::fs::canonicalize(&mods_path) else {
+        return Ok(());
+    };
 
-    let rows = sqlx::query(
-        r#"
-        SELECT cm.mod_path
-        FROM collection_mods cm
-        JOIN collections c ON c.id = cm.collection_id
-        WHERE cm.collection_id = ? AND c.game_id = ?
-        "#,
+    let rows = crate::modules::collections::adapters::sqlite::get_collection_ini_sync_members(
+        pool,
+        game_id,
+        collection_id,
+        false,
     )
-    .bind(collection_id)
-    .bind(game_id)
-    .fetch_all(pool)
     .await?;
 
-    let mut targets = Vec::with_capacity(rows.len());
-    for row in rows {
-        let rel_or_abs: String = row.try_get("mod_path")?;
-        if let Some(mod_dir) =
-            resolve_member_mod_dir(pool, game_id, &mods_path, &rel_or_abs).await?
-        {
-            targets.push((rel_or_abs, mod_dir));
-        }
-    }
+    let resolved =
+        resolve_member_mod_dirs_batch(pool, game_id, &mods_path, &canonical_root, &rows).await?;
+    let targets: Vec<(String, PathBuf)> = resolved
+        .into_iter()
+        .map(|(idx, mod_dir)| (rows[idx].mod_path.clone(), mod_dir))
+        .collect();
     if targets.is_empty() {
         return Ok(());
     }
@@ -263,29 +292,13 @@ pub async fn capture_live_ini_preferences_for_collection(
     .await
     .map_err(|error| CollectionError::Io(error.to_string()))?;
 
-    if !updates.is_empty() {
-        let mut tx = pool.begin().await?;
-        for (rel_or_abs, json) in updates {
-            sqlx::query(
-                "UPDATE collection_mods SET ini_preferences_json = ? WHERE collection_id = ? AND mod_path = ?",
-            )
-            .bind(json)
-            .bind(collection_id)
-            .bind(&rel_or_abs)
-            .execute(&mut *tx)
-            .await?;
-        }
-        tx.commit().await?;
-    }
+    crate::modules::collections::adapters::sqlite::update_member_ini_preferences_batch(
+        pool,
+        collection_id,
+        &updates,
+    )
+    .await?;
     Ok(())
-}
-
-#[cfg(test)]
-fn escape_sql_like(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_")
 }
 
 /// Apply saved `collection_mods.ini_preferences_json` values back into `<instance>/d3dx_user.ini`
@@ -296,16 +309,24 @@ pub async fn restore_collection_ini_preferences(
     game_id: &str,
     collection_id: &str,
 ) -> Result<usize, CollectionError> {
-    let sync_enabled: bool = sqlx::query_scalar::<_, i64>(
-        "SELECT COALESCE(sync_ini_preferences, 1) FROM collections WHERE id = ? AND game_id = ?",
+    restore_collection_ini_preferences_with_watcher(pool, config, None, game_id, collection_id)
+        .await
+}
+
+pub async fn restore_collection_ini_preferences_with_watcher(
+    pool: &SqlitePool,
+    config: &ConfigService,
+    watcher: Option<&WatcherState>,
+    game_id: &str,
+    collection_id: &str,
+) -> Result<usize, CollectionError> {
+    let settings = crate::modules::collections::adapters::sqlite::get_collection_sync_settings(
+        pool,
+        game_id,
+        collection_id,
     )
-    .bind(collection_id)
-    .bind(game_id)
-    .fetch_optional(pool)
-    .await?
-    .unwrap_or(1)
-        != 0;
-    if !sync_enabled {
+    .await?;
+    if !settings.sync_ini_preferences {
         return Ok(0);
     }
 
@@ -315,46 +336,46 @@ pub async fn restore_collection_ini_preferences(
     if instance_path.as_os_str().is_empty() {
         return Ok(0);
     }
+    let Ok(canonical_root) = std::fs::canonicalize(&mods_path) else {
+        return Ok(0);
+    };
 
-    let rows = sqlx::query(
-        r#"
-        SELECT cm.mod_path, cm.ini_preferences_json
-        FROM collection_mods cm
-        JOIN collections c ON c.id = cm.collection_id
-        WHERE cm.collection_id = ? AND c.game_id = ? AND cm.ini_preferences_json IS NOT NULL
-        "#,
+    let rows = crate::modules::collections::adapters::sqlite::get_collection_ini_sync_members(
+        pool,
+        game_id,
+        collection_id,
+        true,
     )
-    .bind(collection_id)
-    .bind(game_id)
-    .fetch_all(pool)
     .await?;
 
-    let mut targets = Vec::with_capacity(rows.len());
-    for row in rows {
-        let mod_path: String = row.try_get("mod_path")?;
-        let raw_json: String = row.try_get("ini_preferences_json")?;
-        let Ok(map) = serde_json::from_str::<HashMap<String, String>>(&raw_json) else {
+    let resolved =
+        resolve_member_mod_dirs_batch(pool, game_id, &mods_path, &canonical_root, &rows).await?;
+    let mut targets = Vec::with_capacity(resolved.len());
+    for (idx, mod_dir) in resolved {
+        let row = &rows[idx];
+        let Some(raw_json) = row.ini_preferences_json.as_deref() else {
+            continue;
+        };
+        let Ok(map) = serde_json::from_str::<HashMap<String, String>>(raw_json) else {
             continue;
         };
         if map.is_empty() {
             continue;
         }
-        let Some(mod_dir) = resolve_member_mod_dir(pool, game_id, &mods_path, &mod_path).await?
-        else {
-            continue;
-        };
         let is_enabled = mod_dir.strip_prefix(&mods_path).ok().is_some_and(|rel| {
             crate::modules::workspace::api::is_effectively_enabled_path(&rel.to_string_lossy())
         });
         if !is_enabled {
             continue;
         }
-        targets.push((mod_path, mod_dir, map));
+        targets.push((row.mod_path.clone(), mod_dir, map));
     }
     if targets.is_empty() {
         return Ok(0);
     }
 
+    let suppress_targets: Vec<PathBuf> = targets.iter().map(|(_, dir, _)| dir.clone()).collect();
+    let _watcher_guard = watcher.map(|w| w.suppressor.suppress_paths(&suppress_targets));
     let inst = instance_path.clone();
     let mods = mods_path.clone();
     let applied_count = tokio::task::spawn_blocking(move || {
@@ -407,13 +428,13 @@ pub async fn enforce_collection_swaplock_policy(
     game_id: &str,
     collection_id: &str,
 ) -> Result<bool, CollectionError> {
-    let raw_mode: Option<String> =
-        sqlx::query_scalar("SELECT swaplock_mode FROM collections WHERE id = ? AND game_id = ?")
-            .bind(collection_id)
-            .bind(game_id)
-            .fetch_optional(pool)
-            .await?;
-    let mode = CollectionSwapLockMode::from_db(raw_mode.as_deref());
+    let settings = crate::modules::collections::adapters::sqlite::get_collection_sync_settings(
+        pool,
+        game_id,
+        collection_id,
+    )
+    .await?;
+    let mode = CollectionSwapLockMode::from_db(settings.swaplock_mode.as_deref());
     if mode == CollectionSwapLockMode::Inherit {
         return Ok(false);
     }
@@ -428,7 +449,7 @@ pub async fn enforce_collection_swaplock_policy(
     }
 
     let session = watcher.current_session_for_root(&mods_path);
-    let guard = watcher.suppressor.suppress_paths([mods_path.as_path()]);
+    let guard = watcher.suppressor.suppress_paths(&member_roots);
     let mods_path_owned = mods_path.clone();
     let result = tokio::task::spawn_blocking(move || -> Result<(bool, Vec<PathBuf>), crate::shared::errors::AppError> {
         match mode {
@@ -662,12 +683,6 @@ mod tests {
             .contains("emmm_swaplocked"));
     }
 
-    #[test]
-    fn escape_sql_like_escapes_wildcards_for_exact_mod_names() {
-        assert_eq!(escape_sql_like("ayaka/ayaka_mod"), "ayaka/ayaka\\_mod");
-        assert_eq!(escape_sql_like("100%_skin\\a"), "100\\%\\_skin\\\\a");
-    }
-
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn restore_ini_preferences_never_matches_other_object_or_disabled_mod() {
         let ctx = init_test_db().await;
@@ -753,11 +768,30 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(written, 0);
-        let resolved_b =
-            resolve_member_mod_dir(&ctx.pool, "game-ini-scope", &mods_path, "ObjectA/Outfit")
-                .await
-                .unwrap()
-                .expect("should resolve ObjectA/DISABLED Outfit via exact folder_path_key");
+        let canonical_root = std::fs::canonicalize(&mods_path).unwrap();
+        let members =
+            crate::modules::collections::adapters::sqlite::get_collection_ini_sync_members(
+                &ctx.pool,
+                "game-ini-scope",
+                "col-scope",
+                false,
+            )
+            .await
+            .unwrap();
+        let resolved = resolve_member_mod_dirs_batch(
+            &ctx.pool,
+            "game-ini-scope",
+            &mods_path,
+            &canonical_root,
+            &members,
+        )
+        .await
+        .unwrap();
+        let resolved_b = resolved
+            .into_iter()
+            .next()
+            .map(|(_, dir)| dir)
+            .expect("should resolve ObjectA/DISABLED Outfit via exact folder_path_key");
         assert_eq!(resolved_b, object_a_disabled);
     }
 }

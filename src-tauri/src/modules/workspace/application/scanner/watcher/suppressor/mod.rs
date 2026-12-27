@@ -23,11 +23,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const TRUSTED_ECHO_TTL: Duration = Duration::from_secs(10);
-const SCOPED_ECHO_TAIL_TTL: Duration = Duration::from_millis(900);
+const SCOPED_ECHO_TAIL_TTL: Duration = Duration::from_millis(2500);
 const MAX_EXPECTED_RENAME_EDGES: usize = 8192;
 
 mod rename_ledger;
 mod session;
+
+pub(crate) use session::WatcherBinding;
 
 #[cfg(test)]
 use rename_ledger::expire_edges;
@@ -39,7 +41,6 @@ use rename_ledger::{
 pub(crate) use rename_ledger::{
     ExpectedRenameEcho, TrustedWatcherMutationEvidence, WatcherRepairEvidence,
 };
-pub(super) use session::WatcherBinding;
 pub use session::WatcherSession;
 
 pub struct WatcherSuppressor {
@@ -52,6 +53,7 @@ pub struct WatcherSuppressor {
     scoped: Mutex<HashMap<String, usize>>,
     scoped_count: AtomicUsize,
     scoped_tails: Mutex<HashMap<String, Vec<(WatcherSession, Instant)>>>,
+    scoped_tails_count: AtomicUsize,
     has_expected_echoes: Arc<AtomicBool>,
     expected_rename_echoes: Arc<Mutex<RenameEchoLedger>>,
 }
@@ -65,6 +67,7 @@ impl WatcherSuppressor {
             scoped: Mutex::new(HashMap::new()),
             scoped_count: AtomicUsize::new(0),
             scoped_tails: Mutex::new(HashMap::new()),
+            scoped_tails_count: AtomicUsize::new(0),
             has_expected_echoes: Arc::new(AtomicBool::new(false)),
             expected_rename_echoes: Arc::new(Mutex::new(RenameEchoLedger::default())),
         }
@@ -89,6 +92,8 @@ impl WatcherSuppressor {
                 owners.retain(|(owner, _)| owner != session);
                 !owners.is_empty()
             });
+            self.scoped_tails_count
+                .store(tails.len(), Ordering::Release);
         }
         let mut repair = lock(&self.repair);
         if repair.owner.as_ref() == Some(session) {
@@ -140,13 +145,13 @@ impl WatcherSuppressor {
         keys.sort_by_key(String::len);
         keys.dedup();
         let mut minimal_keys = Vec::with_capacity(keys.len());
+        let mut minimal_set: HashSet<String> = HashSet::with_capacity(keys.len());
         for key in keys {
-            let covered_by_parent = minimal_keys.iter().any(|parent: &String| {
-                key.len() > parent.len()
-                    && key.starts_with(parent)
-                    && key.as_bytes()[parent.len()] == b'/'
-            });
+            let covered_by_parent = crate::shared::path_key::key_and_ancestors(&key)
+                .skip(1)
+                .any(|ancestor| minimal_set.contains(ancestor));
             if !covered_by_parent {
+                minimal_set.insert(key.clone());
                 minimal_keys.push(key);
             }
         }
@@ -245,6 +250,8 @@ impl WatcherSuppressor {
                 }
             }
         }
+        self.scoped_tails_count
+            .store(tails.len(), Ordering::Release);
     }
 
     fn matches_committed_scoped_tail(&self, owner: &WatcherSession, key: &str) -> bool {
@@ -266,7 +273,7 @@ impl WatcherSuppressor {
         if self.is_path_suppressed(path) {
             return true;
         }
-        if lock(&self.scoped_tails).is_empty() {
+        if self.scoped_tails_count.load(Ordering::Acquire) == 0 {
             return false;
         }
         let key = crate::shared::path_key::canonical_path_key_for_path(path);
@@ -278,7 +285,7 @@ impl WatcherSuppressor {
         owner: &WatcherSession,
         paths: &[PathBuf],
     ) -> bool {
-        if paths.is_empty() {
+        if paths.is_empty() || self.scoped_tails_count.load(Ordering::Acquire) == 0 {
             return false;
         }
         let tails = lock(&self.scoped_tails);

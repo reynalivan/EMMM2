@@ -1,6 +1,47 @@
 use crate::modules::collections::domain::collection::CollectionMod;
 use crate::shared::safety_constants::SAFETY_SOURCE_UNKNOWN;
 
+/// Canonical collection/runtime safety classification shared by collection summaries,
+/// previews, relinks, live runtime status, and Safe Mode eligibility.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SafetySummary {
+    pub contains_unsafe: bool,
+    pub is_fully_classified: bool,
+}
+
+impl SafetySummary {
+    pub(crate) fn is_safe(self) -> bool {
+        !self.contains_unsafe
+    }
+
+    pub(crate) fn from_flags<'a>(items: impl IntoIterator<Item = (bool, Option<&'a str>)>) -> Self {
+        let mut contains_unsafe = false;
+        let mut is_fully_classified = true;
+        for (is_safe, safety_source) in items {
+            let classified = is_safety_source_classified(safety_source);
+            is_fully_classified &= classified;
+            contains_unsafe |= !is_safe;
+        }
+        Self {
+            contains_unsafe,
+            is_fully_classified,
+        }
+    }
+
+    pub(crate) fn from_collection_mods<'a>(
+        mods: impl IntoIterator<Item = &'a CollectionMod>,
+    ) -> Self {
+        Self::from_flags(
+            mods.into_iter()
+                .map(|member| (member.is_safe, member.safety_source.as_deref())),
+        )
+    }
+}
+
+pub(crate) fn is_safety_source_classified(safety_source: Option<&str>) -> bool {
+    safety_source.is_some_and(|source| source != SAFETY_SOURCE_UNKNOWN)
+}
+
 /// Applies the same Safe Mode eligibility rule used by collection apply and preview.
 pub(crate) fn filter_target_mods_for_safe_mode(
     mods: Vec<CollectionMod>,
@@ -16,7 +57,7 @@ pub(crate) fn filter_target_mods_for_safe_mode(
 }
 
 pub(crate) fn is_safe_mode_eligible(is_safe: bool, safety_source: Option<&str>) -> bool {
-    is_safe && safety_source.is_some_and(|source| source != SAFETY_SOURCE_UNKNOWN)
+    is_safe && is_safety_source_classified(safety_source)
 }
 
 pub(crate) async fn constrain_runtime_snapshot_safety(
@@ -102,5 +143,23 @@ mod tests {
         );
 
         assert_eq!(target.len(), 2);
+    }
+
+    #[test]
+    fn safety_summary_matches_classification_and_unsafe_semantics() {
+        let unclassified_default = SafetySummary::from_flags([(true, Some(SAFETY_SOURCE_UNKNOWN))]);
+        assert!(!unclassified_default.contains_unsafe);
+        assert!(unclassified_default.is_safe());
+        assert!(!unclassified_default.is_fully_classified);
+
+        let explicit_unsafe = SafetySummary::from_flags([(false, Some("manual"))]);
+        assert!(explicit_unsafe.contains_unsafe);
+        assert!(!explicit_unsafe.is_safe());
+        assert!(explicit_unsafe.is_fully_classified);
+
+        let unattributed_unsafe = SafetySummary::from_flags([(false, None)]);
+        assert!(unattributed_unsafe.contains_unsafe);
+        assert!(!unattributed_unsafe.is_safe());
+        assert!(!unattributed_unsafe.is_fully_classified);
     }
 }

@@ -68,6 +68,17 @@ vi.mock('@/features/workspace-runtime', async (importOriginal) => ({
   applyRuntimeEffects: vi.fn(),
   admitWorkspaceIntentOverride,
   applyRuntimeMutationResult,
+  commitToggleRewrites: vi.fn((client, params) => ({
+    patchedExplorerPages: false,
+    settled: scheduleWorkspaceSwitchRefresh(client, {
+      gameId: params.gameId,
+      sourceEpoch: params.sourceEpoch,
+      diskRevision: params.diskRevision,
+      descriptor: params.descriptor,
+      skipExplorerPages: false,
+      affectedPaths: params.affectedPaths,
+    }),
+  })),
   scheduleWorkspaceSwitchRefresh,
   buildQueryRemovalDescriptor,
   buildWorkspacePathRewritesDescriptor: vi.fn(() => ({ events: [] })),

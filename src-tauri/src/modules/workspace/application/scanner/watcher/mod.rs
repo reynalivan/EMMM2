@@ -35,6 +35,7 @@ pub(crate) use event_filter::{should_keep_event_path, should_keep_structural_eve
 use event_filter::{DirectoryFact, EventPolicy, WatcherCoverage};
 pub use events::{ModWatchEvent, WatchEventPayload};
 pub(crate) use registration::register_watcher_candidate;
+pub(crate) use suppressor::WatcherBinding;
 pub(crate) use suppressor::{ExpectedRenameEcho, TrustedWatcherMutationEvidence};
 pub use suppressor::{PathSuppressionGuard, SuppressionGuard, WatcherSession, WatcherSuppressor};
 
@@ -355,12 +356,6 @@ fn classify_event_with_policy(
     session: &WatcherSession,
     send: &impl Fn(ModWatchEvent),
 ) {
-    // Blanket suppression (broad ops + frontend manual flag)
-    if suppressor.load(Ordering::Acquire) {
-        suppressor.mark_blanket_event_dropped(session);
-        return;
-    }
-
     // notify v8 emits a pathless Rescan flag when the platform backend loses
     // events. Scoped paths can no longer be trusted, so lifecycle performs a
     // full reconcile for the session.
@@ -371,7 +366,15 @@ fn classify_event_with_policy(
         return;
     }
 
+    // Committed rename echoes must be checked before blanket suppression so a
+    // concurrent broad operation does not needlessly bump `dropped_generation`.
     if suppressor.is_committed_rename_echo(session, &event.kind, &event.paths) {
+        return;
+    }
+
+    // Blanket suppression (broad ops + frontend manual flag)
+    if suppressor.load(Ordering::Acquire) {
+        suppressor.mark_blanket_event_dropped(session);
         return;
     }
 
@@ -577,6 +580,12 @@ pub(crate) fn watch_mod_directory_with_runtime_config_and_observer(
             match result {
                 Ok(events) => {
                     for debounced in &events {
+                        if callback_overflowed.load(Ordering::Acquire) {
+                            if let Some(observer) = observer.as_ref() {
+                                observer(&[], None, true);
+                            }
+                            break;
+                        }
                         if matches!(debounced.event.kind, EventKind::Access(_))
                             && !debounced.event.need_rescan()
                         {

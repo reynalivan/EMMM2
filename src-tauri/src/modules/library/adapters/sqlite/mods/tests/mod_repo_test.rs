@@ -30,6 +30,8 @@ async fn exact_runtime_scope_distinguishes_leaf_from_parent_toggle() {
             xxmi_launcher_exe: None,
             launch_args: None,
             pre_launch_json: None,
+            standalone_launch_target: "direct_exe".to_string(),
+            official_launcher_exe: None,
         },
     )
     .await
@@ -112,6 +114,8 @@ async fn test_mod_repo_crud() {
         xxmi_launcher_exe: None,
         launch_args: None,
         pre_launch_json: None,
+        standalone_launch_target: "direct_exe".to_string(),
+        official_launcher_exe: None,
     };
     upsert_game(&pool, &game).await.unwrap();
 
@@ -185,6 +189,8 @@ async fn update_child_paths_matches_unicode_prefix_with_ascii_case_variants() {
         xxmi_launcher_exe: None,
         launch_args: None,
         pre_launch_json: None,
+        standalone_launch_target: "direct_exe".to_string(),
+        official_launcher_exe: None,
     };
     upsert_game(&pool, &game).await.unwrap();
 
@@ -269,6 +275,8 @@ async fn test_repo_mod_status_consistency() {
         xxmi_launcher_exe: None,
         launch_args: None,
         pre_launch_json: None,
+        standalone_launch_target: "direct_exe".to_string(),
+        official_launcher_exe: None,
     };
     upsert_game(&pool, &game).await.unwrap();
 
@@ -387,6 +395,8 @@ async fn seed_same_relative_mod_in_two_games(pool: &SqlitePool) {
                 xxmi_launcher_exe: None,
                 launch_args: None,
                 pre_launch_json: None,
+                standalone_launch_target: "direct_exe".to_string(),
+                official_launcher_exe: None,
             },
         )
         .await

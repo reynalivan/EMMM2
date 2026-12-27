@@ -21,15 +21,13 @@ pub async fn get_collection_preview(
     let projected_state = load_projected_collection_state(pool, &collection, mods_path).await?;
     let safety =
         collection::member_safety_summary(pool, &collection.game_id, &collection.id).await?;
-    collection.is_safe = !safety.contains_unsafe;
     let runtime = collection::runtime::get(pool, &collection.game_id).await?;
     let active_id = runtime
         .as_ref()
         .and_then(|state| state.active_collection_id.as_deref());
 
     let tree_nodes = projected_state::build_preview_tree_from_projected_state(&projected_state);
-    let mut summary = collection::to_summary(&collection, active_id);
-    summary.is_safety_classified = safety.is_fully_classified;
+    let summary = super::crud::hydrate_collection_summary(&mut collection, safety, active_id);
 
     Ok(CollectionPreview {
         collection: summary,

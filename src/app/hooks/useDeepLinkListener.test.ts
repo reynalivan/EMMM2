@@ -27,6 +27,7 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@/entities/settings', () => ({
   useSettings: () => mocks.settingsState,
+  useSettingsValue: () => mocks.settingsState,
 }));
 
 vi.mock('@/app/store', () => ({

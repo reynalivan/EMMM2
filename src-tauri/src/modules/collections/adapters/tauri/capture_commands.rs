@@ -26,6 +26,17 @@ pub async fn create_collection(
         Some(CreateCollectionMode::SaveCurrentState) => true,
         None => source_collection_id.is_none(),
     };
+    let _metadata_guard = if !captures_current_state {
+        Some(
+            op_lock
+                .acquire_exempt(
+                    crate::modules::mutation::coordinator::MutationExemption::CollectionMetadata,
+                )
+                .await?,
+        )
+    } else {
+        None
+    };
     let operation_guard = if captures_current_state {
         Some(acquire_current_snapshot_guard(&app, pool.inner(), op_lock.inner(), &game_id).await?)
     } else {
@@ -103,62 +114,19 @@ pub async fn replace_collection_with_current_state(
     game_id: String,
     collection_id: String,
 ) -> Result<CollectionSummary, AppError> {
-    let operation_guard =
-        acquire_current_snapshot_guard(&app, pool.inner(), op_lock.inner(), &game_id).await?;
-    let prev_rev_id = crate::modules::history::api::record_collection_revision_from_db(
-        pool.inner(),
-        &game_id,
-        &collection_id,
-        "pre_replace",
-        None,
-    )
-    .await
-    .ok()
-    .flatten();
-    let result =
-        collection::replace_collection_with_current_state(pool.inner(), &game_id, &collection_id)
-            .await?;
-    if let Some(rev_id) = prev_rev_id {
-        let _ = crate::modules::history::api::record_best_effort(
-            pool.inner(),
-            crate::modules::history::api::NewHistoryRecord::undoable(
-                game_id.clone(),
-                crate::modules::history::api::HistoryCategory::Collection,
-                "replace-collection",
-                format!("Replaced collection {}", result.name),
-            )
-            .with_params(serde_json::json!({ "name": result.name }).to_string())
-            .with_step(
-                crate::modules::history::api::NewHistoryStep::simple(
-                    0,
-                    "collection_revision",
-                    "collection",
-                    None,
-                    None,
-                )
-                .with_before_json(Some(
-                    serde_json::json!({ "collection_id": collection_id, "revision_id": rev_id })
-                        .to_string(),
-                )),
-            ),
-        )
-        .await;
-    }
-    if let Err(err) = collection::capture_live_ini_preferences_for_collection(
+    super::save_changes::execute_overwrite_collection_command(
+        &app,
         pool.inner(),
         config.inner(),
+        op_lock.inner(),
         &game_id,
         &collection_id,
+        None,
+        "pre_replace",
+        "replace-collection",
+        "Replaced collection",
     )
     .await
-    {
-        log::warn!(
-            "Could not capture mod INI preferences for '{}': {err}",
-            result.name
-        );
-    }
-    drop(operation_guard);
-    Ok(result)
 }
 
 #[tauri::command]

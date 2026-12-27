@@ -425,12 +425,12 @@ pub async fn run_deferred_internal_disk_reconcile_with_path_hints_under_lease(
 }
 
 #[derive(Debug, Clone, Default)]
-pub(super) struct InternalReconcileOptions {
-    force_full: bool,
-    defer_runtime: bool,
-    trusted_scope: bool,
-    rename_events: Vec<crate::modules::workspace::api::scanner::watcher::ModWatchEvent>,
-    cancellation: Option<
+pub(crate) struct InternalReconcileOptions {
+    pub(crate) force_full: bool,
+    pub(crate) defer_runtime: bool,
+    pub(crate) trusted_scope: bool,
+    pub(crate) rename_events: Vec<crate::modules::workspace::api::scanner::watcher::ModWatchEvent>,
+    pub(crate) cancellation: Option<
         std::sync::Arc<
             crate::modules::reconciliation::application::disk_reconcile::orchestrator::ReconcileCancellation,
         >,
@@ -492,9 +492,9 @@ fn resolve_reconcile_env<'a>(
     })
 }
 
-pub(super) async fn run_internal_disk_reconcile_with_path_hints_under_lease_options(
-    app: &tauri::AppHandle,
-    pool: &sqlx::SqlitePool,
+pub(crate) async fn run_internal_reconcile_under_lease_with_services(
+    services: crate::modules::reconciliation::application::ports::ReconcileServices<'_>,
+    sink: &dyn crate::modules::reconciliation::application::ports::ReconcileEventSink,
     game_id: &str,
     changed_paths: Vec<String>,
     path_hints: Vec<crate::modules::library::api::mods::organizer_move::OrganizerMovePathHint>,
@@ -504,7 +504,10 @@ pub(super) async fn run_internal_disk_reconcile_with_path_hints_under_lease_opti
     crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
     AppError,
 > {
-    let env = resolve_reconcile_env(app, game_id)?;
+    let mods_root = services
+        .config
+        .mods_root_for(game_id)
+        .ok_or_else(|| AppError::NotFound("Game mods path not found".to_string()))?;
     let reason = DiskReconcileReason::InternalMutation;
     let request = if options.force_full {
         DiskReconcileRequest::manual(game_id.to_string(), reason.clone(), Vec::new(), true)
@@ -535,23 +538,80 @@ pub(super) async fn run_internal_disk_reconcile_with_path_hints_under_lease_opti
 
     crate::modules::reconciliation::application::disk_reconcile::orchestrator::reconcile_disk_state_under_lease_with_authority(
         DiskReconcileContext {
-            pool,
-            config: env.config.inner(),
-            state: env.state.inner(),
-            watcher_suppressor: env.watcher.suppressor.clone(),
-            operation_lock: env.operation_lock.inner_lock(),
-            progress_reporter: Some(std::sync::Arc::new(
+            pool: services.pool,
+            config: services.config,
+            state: services.state,
+            watcher_suppressor: services.watcher.suppressor.clone(),
+            operation_lock: services.coordinator.inner_lock(),
+            progress_reporter: sink.progress_reporter(game_id, reason),
+        },
+        request,
+        services.watcher,
+        &mods_root,
+        lease,
+    )
+    .await
+}
+
+pub(super) async fn run_internal_disk_reconcile_with_path_hints_under_lease_options(
+    app: &tauri::AppHandle,
+    pool: &sqlx::SqlitePool,
+    game_id: &str,
+    changed_paths: Vec<String>,
+    path_hints: Vec<crate::modules::library::api::mods::organizer_move::OrganizerMovePathHint>,
+    lease: &crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskMutationLease,
+    options: InternalReconcileOptions,
+) -> Result<
+    crate::modules::reconciliation::application::disk_reconcile::types::DiskReconcileResult,
+    AppError,
+> {
+    let env = resolve_reconcile_env(app, game_id)?;
+    let services = crate::modules::reconciliation::application::ports::ReconcileServices {
+        pool,
+        config: env.config.inner(),
+        state: env.state.inner(),
+        watcher: env.watcher.inner(),
+        coordinator: env.operation_lock.inner(),
+    };
+    struct ProgressOnlySink<'a>(&'a tauri::AppHandle);
+    impl crate::modules::reconciliation::application::ports::ReconcileEventSink
+        for ProgressOnlySink<'_>
+    {
+        fn emit_reconcile_result(&self, _game_id: &str, _result: &DiskReconcileResult) {}
+        fn emit_switch_projected(&self, _game_id: &str, _source_epoch: &str, _disk_revision: u64) {}
+        fn enqueue_effective_mods_runtime_sync(
+            &self,
+            _game_id: &str,
+            _request: crate::modules::system::api::app::post_apply::RuntimeSyncRequest,
+        ) {
+        }
+        fn progress_reporter(
+            &self,
+            game_id: &str,
+            reason: DiskReconcileReason,
+        ) -> Option<
+            std::sync::Arc<
+                crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileProgressReporter,
+            >,
+        >{
+            Some(std::sync::Arc::new(
                 crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileProgressReporter::new(
-                    app.clone(),
+                    self.0.clone(),
                     game_id,
                     reason,
                 ),
-            )),
-        },
-        request,
-        env.watcher.inner(),
-        &env.mods_root,
+            ))
+        }
+    }
+    let sink = ProgressOnlySink(app);
+    run_internal_reconcile_under_lease_with_services(
+        services,
+        &sink,
+        game_id,
+        changed_paths,
+        path_hints,
         lease,
+        options,
     )
     .await
 }

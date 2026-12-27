@@ -105,6 +105,8 @@ fn resolves_an_existing_instance_config_before_mods_parent() {
         launch_args: None,
         warnings: Vec::new(),
         pre_launch: None,
+        standalone_launch_target: Default::default(),
+        official_launcher_exe: None,
     };
 
     assert_eq!(

@@ -175,6 +175,8 @@ mod tests {
             launch_args: None,
             warnings: Vec::new(),
             pre_launch: None,
+            standalone_launch_target: Default::default(),
+            official_launcher_exe: None,
         }
     }
 

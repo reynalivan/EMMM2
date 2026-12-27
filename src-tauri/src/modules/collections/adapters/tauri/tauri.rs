@@ -73,25 +73,27 @@ pub(super) async fn acquire_current_snapshot_guard(
     })
 }
 
-pub(crate) async fn acquire_current_snapshot_lease(
+pub(super) async fn acquire_settled_toggle_lease<F, Fut>(
     app: &AppHandle,
     pool: &SqlitePool,
     coordinator: &MutationCoordinator,
     game_id: &str,
+    retry_error: &str,
+    mut run_preflight: F,
 ) -> Result<
     crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskMutationLease,
     AppError,
-> {
+>
+where
+    F: FnMut(&[String]) -> Fut,
+    Fut: std::future::Future<Output = Result<String, AppError>>,
+{
     let disk_reconcile = app.state::<
         crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
     >();
     for _ in 0..3 {
-        let source_epoch = crate::modules::reconciliation::api::projection_source_epoch(
-            &app.state::<crate::modules::settings::api::config::ConfigService>(),
-            game_id,
-        )?;
         let pending_before = coordinator.pending_toggle_disk_commit_ids(game_id)?;
-        ensure_current_runtime_snapshot_preflight(app, pool, game_id).await?;
+        let source_epoch = run_preflight(&pending_before).await?;
         let guard = disk_reconcile
             .acquire_nested_mutation_lease(game_id, coordinator)
             .await?;
@@ -117,10 +119,173 @@ pub(crate) async fn acquire_current_snapshot_lease(
         }
         drop(guard);
     }
-    Err(AppError::Io(
-        "Mods changed repeatedly while capturing the collection; retry once switching settles"
-            .to_string(),
-    ))
+    Err(AppError::Io(retry_error.to_string()))
+}
+
+pub(super) async fn acquire_current_snapshot_lease(
+    app: &AppHandle,
+    pool: &SqlitePool,
+    coordinator: &MutationCoordinator,
+    game_id: &str,
+) -> Result<
+    crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskMutationLease,
+    AppError,
+> {
+    acquire_settled_toggle_lease(
+        app,
+        pool,
+        coordinator,
+        game_id,
+        "Mods changed repeatedly while capturing the collection; retry once switching settles",
+        |_pending_before| async move {
+            let source_epoch = crate::modules::reconciliation::api::projection_source_epoch(
+                &app.state::<crate::modules::settings::api::config::ConfigService>(),
+                game_id,
+            )?;
+            ensure_current_runtime_snapshot_preflight(app, pool, game_id).await?;
+            Ok(source_epoch)
+        },
+    )
+    .await
+}
+
+struct TauriSafeModeRuntimePort<'a, F> {
+    app: &'a AppHandle,
+    pool: &'a SqlitePool,
+    coordinator: &'a MutationCoordinator,
+    validate: F,
+}
+
+impl<F> crate::modules::collections::application::orchestrator::SafeModeRuntimePort
+    for TauriSafeModeRuntimePort<'_, F>
+where
+    F: Fn(&crate::modules::settings::api::config::AppSettings) -> Result<(), AppError>
+        + Send
+        + Sync,
+{
+    fn validate_policy(
+        &self,
+        settings: &crate::modules::settings::api::config::AppSettings,
+    ) -> Result<(), AppError> {
+        (self.validate)(settings)
+    }
+
+    fn acquire_snapshot_lease<'a>(
+        &'a self,
+        game_id: &'a str,
+    ) -> crate::modules::collections::application::orchestrator::BoxFuture<
+        'a,
+        Result<Box<dyn Send>, AppError>,
+    > {
+        Box::pin(async move {
+            let lease =
+                acquire_current_snapshot_lease(self.app, self.pool, self.coordinator, game_id)
+                    .await?;
+            Ok(Box::new(lease) as Box<dyn Send>)
+        })
+    }
+
+    fn ensure_preflight<'a>(
+        &'a self,
+        game_id: &'a str,
+        paths: &'a [String],
+    ) -> crate::modules::collections::application::orchestrator::BoxFuture<'a, Result<(), AppError>>
+    {
+        Box::pin(async move {
+            crate::modules::reconciliation::api::disk_reconcile::emit::ensure_mutation_preflight_for_paths(
+                self.app,
+                self.pool,
+                game_id,
+                Some(paths),
+            )
+            .await
+        })
+    }
+
+    fn acquire_mutation_lease<'a>(
+        &'a self,
+        game_id: &'a str,
+    ) -> crate::modules::collections::application::orchestrator::BoxFuture<
+        'a,
+        Result<Box<dyn Send>, AppError>,
+    > {
+        Box::pin(async move {
+            let disk_reconcile = self.app.state::<
+                crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
+            >();
+            let lease = disk_reconcile
+                .acquire_ready_mutation_lease(game_id, self.coordinator.inner_lock())
+                .await?;
+            Ok(Box::new(lease) as Box<dyn Send>)
+        })
+    }
+
+    fn enqueue_runtime_sync(
+        &self,
+        game_id: &str,
+        mods_path: &std::path::Path,
+        rewrites: &[crate::modules::workspace::api::domain::workspace::WorkspacePathRewrite],
+    ) -> u64 {
+        crate::modules::reconciliation::api::enqueue_runtime_sync_for_rewrites(
+            self.app,
+            self.pool,
+            game_id,
+            mods_path,
+            crate::modules::reconciliation::api::RuntimeSyncCause::SafeModeChanged,
+            rewrites,
+        )
+    }
+
+    fn mark_pending_reload(&self, game_id: &str) {
+        crate::modules::automation::api::hotkeys::deferred_reload::mark_pending_reload_if_enabled(
+            self.app, game_id,
+        );
+    }
+}
+
+pub(crate) async fn execute_safe_mode_toggle_for_app<F>(
+    app: &AppHandle,
+    game_id: String,
+    mods_path: std::path::PathBuf,
+    root_identity: String,
+    validate_policy: F,
+) -> Result<crate::modules::collections::application::orchestrator::SafeModeToggleOutcome, AppError>
+where
+    F: Fn(&crate::modules::settings::api::config::AppSettings) -> Result<(), AppError>
+        + Send
+        + Sync,
+{
+    let config = app
+        .try_state::<crate::modules::settings::api::config::ConfigService>()
+        .ok_or_else(|| AppError::Internal("ConfigService not available".to_string()))?;
+    let pool = app
+        .try_state::<SqlitePool>()
+        .ok_or_else(|| AppError::Internal("SqlitePool not available".to_string()))?;
+    let watcher = app
+        .try_state::<crate::modules::workspace::api::scanner::watcher::WatcherState>()
+        .ok_or_else(|| AppError::Internal("WatcherState not available".to_string()))?;
+    let coordinator = app
+        .try_state::<MutationCoordinator>()
+        .ok_or_else(|| AppError::Internal("MutationCoordinator not available".to_string()))?;
+    let port = TauriSafeModeRuntimePort {
+        app,
+        pool: pool.inner(),
+        coordinator: coordinator.inner(),
+        validate: validate_policy,
+    };
+    crate::modules::collections::application::orchestrator::execute_safe_mode_toggle(
+        crate::modules::collections::application::orchestrator::SafeModeToggleRequest {
+            pool: pool.inner(),
+            config: config.inner(),
+            coordinator: coordinator.inner(),
+            suppressor: watcher.suppressor.clone(),
+            game_id,
+            mods_path,
+            root_identity,
+        },
+        &port,
+    )
+    .await
 }
 
 pub(super) struct CurrentSnapshotGuard {

@@ -161,46 +161,36 @@ pub async fn switch_active_game_internal(
             });
         }
     }
-    if let Some(previous) = previous_game
+    let previous_handoff = previous_game
         .as_ref()
         .filter(|previous| game_id.as_deref() != Some(previous.id.as_str()))
-    {
-        let runtime_config_path = previous.instance_path.join("d3dx.ini");
-        if previous.mod_path.is_dir() {
-            if let Err(error) =
-                crate::modules::workspace::api::start_inactive_watcher_with_activation_guard(
-                    &app,
-                    watcher,
-                    &previous.id,
-                    &previous.mod_path,
-                    Some(&runtime_config_path),
-                    &_activation_guard,
-                    crate::modules::workspace::api::WatcherInstallScope::InactiveOnly,
-                )
-                .await
-            {
-                log::warn!(
-                    "Could not preserve inactive watcher continuity for '{}': {error}",
-                    previous.id
-                );
-            }
-        }
-    }
-    if let Some(game) = &target_game {
-        let runtime_config_path = game.instance_path.join("d3dx.ini");
-        if !crate::modules::workspace::api::inactive_activation_is_ready(
-            &app,
-            watcher,
-            &game.id,
-            &game.mod_path,
-            &runtime_config_path,
-        ) {
-            disk_reconcile_state.reset_initial_recovery(&game.id);
-            disk_reconcile_state.mark_initial_recovery_pending(&game.id);
-        }
-    }
-    watcher.invalidate_session();
-    *crate::shared::sync::lock(&watcher.watcher) = None;
+        .map(|previous| {
+            (
+                previous.id.as_str(),
+                previous.mod_path.as_path(),
+                previous.instance_path.join("d3dx.ini"),
+            )
+        });
+    let target_handoff = target_game.as_ref().map(|game| {
+        (
+            game.id.as_str(),
+            game.mod_path.as_path(),
+            game.instance_path.join("d3dx.ini"),
+        )
+    });
+    crate::modules::workspace::api::handoff_active_watcher_for_game_switch(
+        &app,
+        watcher,
+        disk_reconcile_state,
+        previous_handoff
+            .as_ref()
+            .map(|(id, mods_root, cfg)| (*id, *mods_root, cfg.as_path())),
+        target_handoff
+            .as_ref()
+            .map(|(id, mods_root, cfg)| (*id, *mods_root, cfg.as_path())),
+        &_activation_guard,
+    )
+    .await;
 
     let Some(game_id) = game_id else {
         if let Some(hotkey_manager) =
@@ -248,16 +238,12 @@ pub async fn switch_active_game_internal(
     let reused = match start_result {
         Ok(reused) => reused,
         Err(error) => {
-            disk_reconcile_state.reset_initial_recovery(&game_id);
-            let recovery_generation = disk_reconcile_state.mark_initial_recovery_pending(&game_id);
             let message = format!("Could not activate '{}': {error}", game.name);
-            disk_reconcile_state.finish_initial_recovery(
-            &game_id,
-            recovery_generation,
-            crate::modules::reconciliation::api::disk_reconcile::orchestrator::InitialRecoveryOutcome::Failed(
+            crate::modules::workspace::api::mark_activation_watcher_failed(
+                disk_reconcile_state,
+                &game_id,
                 message.clone(),
-            ),
-        );
+            );
             let phase = if unavailable {
                 GameActivationPhase::SourceUnavailable
             } else {

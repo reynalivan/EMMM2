@@ -21,8 +21,8 @@ use crate::shared::path_key::{canonical_name_key, folder_path_key, path_file_nam
 
 use super::builder::build_mod_folder_with_path;
 use super::owners::{aggregate_safety, OwnerIndex};
-use super::scan::find_disabled_ancestor;
 use super::target::resolve_listing_target;
+use crate::shared::folder_policy::find_disabled_ancestor;
 
 /// Builds a `ModFolder` for one `read_dir` entry.
 pub fn build_mod_folder_from_fs_entry(

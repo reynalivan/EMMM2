@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
+import { ErrorBoundary } from '@/shared/ui/components/ui/ErrorBoundary';
 import '@/shared/i18n/config'; // Initialize i18n early
 import { queryClient } from '@/shared/lib/queryClient';
 import App from './App.tsx';
@@ -81,12 +82,14 @@ rootWindow.__emmmReactRoot = root;
 
 root.render(
   <React.StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <React.Suspense fallback={null}>
-          <RootComponent />
-        </React.Suspense>
-      </BrowserRouter>
-    </QueryClientProvider>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <React.Suspense fallback={null}>
+            <RootComponent />
+          </React.Suspense>
+        </BrowserRouter>
+      </QueryClientProvider>
+    </ErrorBoundary>
   </React.StrictMode>,
 );

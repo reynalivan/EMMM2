@@ -1,6 +1,8 @@
 use crate::modules::automation::api::gamepad::{GamepadConfig, OverlayConfig};
 use crate::modules::automation::api::hotkeys::{HotkeyConfig, KeyViewerConfig};
-use crate::modules::games::api::domain::models::{LaunchMode, PreLaunchHookConfig};
+use crate::modules::games::api::domain::models::{
+    LaunchMode, PreLaunchHookConfig, StandaloneLaunchTarget,
+};
 use crate::modules::games::api::sqlite::game;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -27,6 +29,12 @@ pub struct GameConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub pre_launch: Option<PreLaunchHookConfig>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub standalone_launch_target: StandaloneLaunchTarget,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub official_launcher_exe: Option<PathBuf>,
     /// Transient warnings from path validation. NOT persisted to DB.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub warnings: Vec<String>,
@@ -516,6 +524,10 @@ pub fn game_row_to_config(row: game::GameRow) -> GameConfig {
             .as_deref()
             .and_then(|raw| serde_json::from_str::<PreLaunchHookConfig>(raw).ok())
             .map(PreLaunchHookConfig::normalized),
+        standalone_launch_target: StandaloneLaunchTarget::from_persisted(
+            &row.standalone_launch_target,
+        ),
+        official_launcher_exe: row.official_launcher_exe.map(PathBuf::from),
         warnings: Vec::new(), // transient, never from DB
     }
 }
@@ -561,5 +573,10 @@ pub fn config_to_game_row(config: &GameConfig) -> game::GameRow {
             .map(|path| path.to_string_lossy().to_string()),
         launch_args: config.launch_args.clone(),
         pre_launch_json,
+        standalone_launch_target: config.standalone_launch_target.as_persisted().to_string(),
+        official_launcher_exe: config
+            .official_launcher_exe
+            .as_ref()
+            .map(|path| path.to_string_lossy().to_string()),
     }
 }

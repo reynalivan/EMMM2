@@ -18,22 +18,19 @@ pub(super) fn rebase_toggle_identities(
 ) -> Vec<(String, String)> {
     let rewrites = rewrites
         .iter()
-        .map(|rewrite| (Path::new(&rewrite.old_path), Path::new(&rewrite.new_path)))
-        .collect::<HashMap<_, _>>();
+        .map(|rewrite| {
+            (
+                std::path::PathBuf::from(&rewrite.old_path),
+                std::path::PathBuf::from(&rewrite.new_path),
+            )
+        })
+        .collect::<Vec<_>>();
     identities
         .into_iter()
         .map(|(path, identity)| {
-            let source = Path::new(&path);
-            let rebased = source.ancestors().find_map(|ancestor| {
-                let destination = rewrites.get(ancestor)?;
-                let suffix = source.strip_prefix(ancestor).ok()?;
-                Some(if suffix.as_os_str().is_empty() {
-                    destination.to_string_lossy().into_owned()
-                } else {
-                    destination.join(suffix).to_string_lossy().into_owned()
-                })
-            });
-            (rebased.unwrap_or(path), identity)
+            let rebased =
+                crate::shared::path_key::rebase_path(std::path::PathBuf::from(path), &rewrites);
+            (rebased.to_string_lossy().into_owned(), identity)
         })
         .collect()
 }

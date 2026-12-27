@@ -52,11 +52,12 @@ fn normal_apply_command_has_no_fallible_reconcile_after_service_commit() {
         "runtime work must be queued only after the durable apply returns"
     );
     let finalize_start = source
-        .find("async fn finalize_collection_disk_apply(")
+        .find("pub(crate) async fn finalize_collection_disk_apply_for_app(")
         .expect("finalize helper definition");
     let finalize_body = &source[finalize_start..];
     assert!(
-        finalize_body.contains("enqueue_runtime_sync_for_rewrites"),
+        finalize_body.contains("settle_collection_apply_with_port")
+            && source.contains("enqueue_runtime_sync_for_rewrites"),
         "finalize helper must queue async runtime sync"
     );
 }
@@ -105,6 +106,13 @@ fn current_runtime_snapshot_preflight_blocks_only_active_conflict_scopes() {
 #[test]
 fn current_runtime_snapshot_commands_share_projection_barrier() {
     let source = command_sources();
+    assert!(
+        source.contains("async fn execute_overwrite_collection_command(")
+            && source
+                .find("async fn execute_overwrite_collection_command(")
+                .is_some_and(|s| source[s..].contains("acquire_current_snapshot_guard")),
+        "shared overwrite helper must acquire current snapshot guard"
+    );
     for command in [
         "pub async fn create_collection(",
         "pub async fn replace_collection_with_current_state(",
@@ -116,8 +124,10 @@ fn current_runtime_snapshot_commands_share_projection_barrier() {
             .find("#[tauri::command]")
             .map(|offset| offset + 1)
             .unwrap_or(remainder.len());
+        let body = &remainder[..end];
         assert!(
-            remainder[..end].contains("acquire_current_snapshot_guard"),
+            body.contains("acquire_current_snapshot_guard")
+                || body.contains("execute_overwrite_collection_command"),
             "{command} must reconcile pending disk changes before capturing current state"
         );
     }
@@ -157,10 +167,13 @@ fn immutable_collection_admission_precedes_projection_and_storage_waits() {
                 .unwrap()
     );
     let lease_helper_start = source
-        .find("async fn acquire_apply_mutation_lease(")
+        .find("pub(crate) async fn acquire_collection_apply_lease_for_app(")
         .unwrap();
     let lease_helper = &source[lease_helper_start..];
-    assert!(lease_helper.contains("acquire_nested_mutation_lease"));
+    assert!(
+        lease_helper.contains("acquire_settled_toggle_lease")
+            && source.contains("acquire_nested_mutation_lease")
+    );
 
     for command in [
         "pub async fn apply_collection(",
@@ -175,7 +188,9 @@ fn immutable_collection_admission_precedes_projection_and_storage_waits() {
         let command_source = &remainder[..end];
         assert!(
             command_source.find("admit_immutable_mutation").unwrap()
-                < command_source.find("acquire_apply_mutation_lease").unwrap()
+                < command_source
+                    .find("acquire_collection_apply_lease_for_app")
+                    .unwrap()
         );
     }
 }
@@ -197,9 +212,10 @@ fn restore_queues_runtime_sync_without_a_second_full_reconcile() {
         !restore_command.contains("run_full_internal_disk_reconcile"),
         "the durable pipeline already reconciled the affected roots"
     );
-    assert!(restore_command.contains("ensure_mutation_preflight_for_paths"));
-    assert!(!restore_command.contains("ensure_mutation_preflight("));
-    assert!(restore_command.contains("enqueue_runtime_sync_for_rewrites"));
+    assert!(
+        restore_command.contains("acquire_collection_apply_lease_for_app")
+            && restore_command.contains("finalize_collection_disk_apply")
+    );
 }
 
 fn command_sources() -> &'static str {

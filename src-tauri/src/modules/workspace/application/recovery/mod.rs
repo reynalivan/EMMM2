@@ -140,36 +140,18 @@ async fn resolve_claimed_task(
         mods_path,
     };
 
-    if crate::modules::collections::api::sqlite::safe_mode::get_intent(pool, &task.id)
-        .await?
-        .is_some()
+    if crate::modules::collections::api::collection::try_resume_safe_mode_task(
+        pool,
+        task,
+        action,
+        apply_context.mods_path.clone(),
+        watcher_state.suppressor.clone(),
+        apply_context.settings.clone(),
+        config,
+        coordinator,
+    )
+    .await?
     {
-        if action == RecoveryAction::Rollback {
-            crate::modules::collections::api::sqlite::safe_mode::request_rollback(pool, &task.id)
-                .await?;
-        }
-        crate::modules::collections::api::collection::execute_safe_mode_transition(
-            crate::modules::collections::api::collection::ApplyCollectionRequest {
-                pool,
-                game_id: &task.game_id,
-                collection_id: "",
-                capture_last_changes: false,
-                mods_path: apply_context.mods_path,
-                suppressor: watcher_state.suppressor.clone(),
-                ignore_missing: true,
-                settings: apply_context.settings,
-            },
-            &task.id,
-            crate::modules::collections::api::collection::valid_active_baseline(
-                pool,
-                &task.game_id,
-                task.final_active_collection_id.as_deref(),
-            )
-            .await?,
-            config,
-            coordinator,
-        )
-        .await?;
         return Ok(());
     }
 

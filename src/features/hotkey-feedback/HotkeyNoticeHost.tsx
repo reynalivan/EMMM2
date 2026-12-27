@@ -8,8 +8,11 @@ import { useAppStore } from '@/app/store';
 import { commands } from '@/shared/api/tauri/bindings';
 import type { HotkeyNotice } from '@/shared/api/tauri/bindings.gen';
 import { buildHotkeyNoticeView, HOTKEY_NOTICE_EVENT } from '@/shared/lib/hotkeyNotice';
-import { publishRuntimeEvents } from '@/shared/lib/queryRefresh';
-import type { RuntimeRefreshEvent } from '@/shared/lib/runtimeEffects';
+import {
+  COLLECTION_TRANSITION_EVENTS,
+  publishRuntimeTransition,
+  SAFE_MODE_TRANSITION_EVENTS,
+} from '@/shared/lib/queryRefresh';
 import { useHotkeyNoticeStore } from './store';
 
 export function HotkeyNoticeHost() {
@@ -37,17 +40,14 @@ export function HotkeyNoticeHost() {
         lastRefreshedSeqRef.current !== candidate.sequence
       ) {
         lastRefreshedSeqRef.current = candidate.sequence;
-        const events: RuntimeRefreshEvent[] = [
-          'runtimeStateChanged',
-          'collectionsChanged',
-          'folderStructureChanged',
-          'conflictsChanged',
-          'previewChanged',
-          'dashboardChanged',
-          'activeKeybindingsChanged',
-          ...(candidate.kind === 'safe_mode_changed' ? (['settingsChanged'] as const) : []),
-        ];
-        void publishRuntimeEvents(queryClient, { events, refetchType: 'active' });
+        const events =
+          candidate.kind === 'safe_mode_changed'
+            ? SAFE_MODE_TRANSITION_EVENTS
+            : COLLECTION_TRANSITION_EVENTS;
+        void publishRuntimeTransition(queryClient, events, {
+          refetchType: 'active',
+          gameId,
+        });
       }
     };
     void listen<HotkeyNotice>(HOTKEY_NOTICE_EVENT, (event) => receive(event.payload, true))

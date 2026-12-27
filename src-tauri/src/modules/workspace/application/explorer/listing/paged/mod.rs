@@ -21,8 +21,8 @@ use crate::shared::path_key::{
 };
 
 use super::builder::build_mod_folder_from_path_with_identity;
-use super::scan::find_disabled_ancestor;
 use super::target::{resolve_listing_target, ResolvedListingTarget};
+use crate::shared::folder_policy::find_disabled_ancestor;
 
 mod selection;
 mod snapshot_cache;

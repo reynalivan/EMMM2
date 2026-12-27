@@ -1,6 +1,6 @@
 import i18n from 'i18next';
 import { useAppStore } from '@/app/store';
-import { commands } from '@/shared/api/tauri/bindings';
+import { runCoordinatedDiskReconcile } from '@/shared/lib/diskReconcileCoordinator';
 import { formatAppError } from '@/shared/lib/appError';
 import { toast } from '@/shared/ui/toast';
 import { openFolderConflictManagerDialog } from '../state/workspaceDialogs';
@@ -24,9 +24,12 @@ export async function openFolderConflictsForGame(gameId: string | null | undefin
   const appStore = useAppStore.getState();
   const cached = appStore.folderConflictsByGame[gameId] ?? [];
   if (cached.length === 0) {
-    const report = await commands
-      .reconcileDiskStateCmd(gameId, 'ManualRepair', null, true)
-      .catch(() => null);
+    const report = await runCoordinatedDiskReconcile({
+      gameId,
+      reason: 'ManualRepair',
+      scopePaths: null,
+      forceFull: true,
+    }).catch(() => null);
     if (report) {
       appStore.applyFolderConflictReconcileResult(report);
     }

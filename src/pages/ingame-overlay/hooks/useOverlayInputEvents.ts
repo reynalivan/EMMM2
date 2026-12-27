@@ -142,6 +142,7 @@ export function useOverlayInputEvents({
   const activeGameIdRef = useRef<string | null>(activeGameId);
   const isPinnedRef = useRef(isPinned);
   const layoutModeRef = useRef(layoutMode);
+  const pickerModeRef = useRef(pickerMode);
   const lastShownAtRef = useRef<number>(0);
 
   useEffect(() => {
@@ -157,6 +158,7 @@ export function useOverlayInputEvents({
     activeGameIdRef.current = activeGameId;
     isPinnedRef.current = isPinned;
     layoutModeRef.current = layoutMode;
+    pickerModeRef.current = pickerMode;
   }, [
     visibleMods,
     focusIdx,
@@ -170,6 +172,7 @@ export function useOverlayInputEvents({
     activeGameId,
     isPinned,
     layoutMode,
+    pickerMode,
   ]);
 
   useEffect(() => {
@@ -250,6 +253,7 @@ export function useOverlayInputEvents({
 
     void listen<GamepadActionEvent>('overlay:gamepad-input', (event) => {
       setInputDevice('gamepad');
+      if (pickerModeRef.current) return;
       const payload = event.payload;
       if (payload.kind === 'filter_active_only') {
         if (activeTabRef.current === 'keybinds') {

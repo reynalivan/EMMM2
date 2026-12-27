@@ -487,6 +487,7 @@ pub async fn storage_trash_junk_orphans(
 
 #[tauri::command]
 #[specta::specta]
+#[allow(clippy::too_many_arguments)]
 pub async fn storage_set_ntfs_compression(
     app: AppHandle,
     game_id: String,
@@ -494,6 +495,7 @@ pub async fn storage_set_ntfs_compression(
     compress: bool,
     algo: Option<crate::modules::duplicates::application::ntfs_compress::NtfsCompressionAlgo>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, crate::modules::workspace::api::scanner::watcher::WatcherState>,
     db: State<'_, sqlx::SqlitePool>,
 ) -> Result<
     crate::modules::duplicates::application::ntfs_compress::NtfsCompressionResultDto,
@@ -525,6 +527,7 @@ pub async fn storage_set_ntfs_compression(
     let _guard = op_lock
         .acquire_exempt(crate::modules::mutation::coordinator::MutationExemption::PreviewFile)
         .await?;
+    let _watcher_guard = watcher.suppressor.suppress_paths([&target]);
     let selected_algo = algo.unwrap_or_default();
     tokio::task::spawn_blocking(move || {
         crate::modules::duplicates::application::ntfs_compress::set_ntfs_compression(
@@ -882,7 +885,16 @@ pub async fn dup_resolve_batch(
         }
         mutation_lease.mark_db_committed()?;
         mutation_lease.commit()?;
-        if let Err(error) = tokio::task::spawn_blocking(move || prepared.finalize()).await {
+        let finalize_suppressor = watcher_state.suppressor.clone();
+        if let Err(error) = tokio::task::spawn_blocking(move || {
+            let _finalize_guard =
+                crate::modules::workspace::api::scanner::watcher::SuppressionGuard::new(
+                    &finalize_suppressor,
+                );
+            prepared.finalize()
+        })
+        .await
+        {
             log::warn!("Duplicate resolution finalize task failed: {error}");
         }
         Ok(result)
@@ -1057,6 +1069,8 @@ mod tests {
             launch_args: None,
             warnings: Vec::new(),
             pre_launch: None,
+            standalone_launch_target: Default::default(),
+            official_launcher_exe: None,
         });
         config.save_settings(settings).unwrap();
 

@@ -143,20 +143,20 @@ pub(crate) async fn execute_safe_mode_transition(
     } else {
         intent.target.clone()
     };
-    let mut ctx =
-        crate::modules::collections::application::apply::apply_pipeline::ApplyContext::new(request);
-    ctx.runtime_target_state = Some(target);
-    ctx.finalize_active_collection = true;
-    ctx.final_active_collection_id = baseline;
-    ctx.defer_task_completion = true;
-    ctx.restrict_current_state_to_target_scope = true;
-    ctx.safe_mode_scope_path_keys = intent
+    let scope_path_keys = intent
         .target
         .active_roots
         .iter()
         .chain(&intent.rollback.active_roots)
         .map(|root| root.root_key.clone())
         .collect();
+    let mut ctx =
+        crate::modules::collections::application::apply::apply_pipeline::ApplyContext::for_safe_mode(
+            request,
+            target,
+            baseline,
+            scope_path_keys,
+        );
     let outcome = crate::modules::collections::application::apply::apply_pipeline::execute(
         &mut ctx,
         task_id,
@@ -370,6 +370,80 @@ pub(crate) async fn safe_mode_preflight_scope_paths(
         unique.insert(absolute.to_string_lossy().to_string());
     }
     Ok(Some(unique.into_iter().collect()))
+}
+
+/// Narrow recovery preflight seam hiding whether a task belongs to Safe Mode
+/// or a named collection apply/rollback.
+pub async fn preflight_scope_for_task(
+    pool: &SqlitePool,
+    task: &crate::modules::workspace::api::domain::task::PipelineTask,
+    action: crate::modules::workspace::api::domain::task::RecoveryAction,
+    mods_path: &std::path::Path,
+) -> Result<Option<Vec<String>>, AppError> {
+    if let Some(paths) = safe_mode_preflight_scope_paths(pool, &task.id, mods_path).await? {
+        return Ok(Some(paths));
+    }
+    let collection_id = match action {
+        crate::modules::workspace::api::domain::task::RecoveryAction::Retry => {
+            task.target_id.as_deref()
+        }
+        crate::modules::workspace::api::domain::task::RecoveryAction::Rollback => {
+            task.rollback_collection_id.as_deref()
+        }
+        crate::modules::workspace::api::domain::task::RecoveryAction::Ignore => None,
+    };
+    let Some(collection_id) = collection_id else {
+        return Ok(None);
+    };
+    Ok(Some(
+        super::collection_preflight_scope_paths(pool, &task.game_id, collection_id, mods_path)
+            .await?,
+    ))
+}
+
+/// Narrow recovery resume seam for Safe Mode tasks. Returns `Ok(true)` when the
+/// task had a Safe Mode intent and was resumed, or `Ok(false)` for normal collection tasks.
+#[allow(clippy::too_many_arguments)]
+pub async fn try_resume_safe_mode_task(
+    pool: &SqlitePool,
+    task: &crate::modules::workspace::api::domain::task::PipelineTask,
+    action: crate::modules::workspace::api::domain::task::RecoveryAction,
+    mods_path: std::path::PathBuf,
+    suppressor: std::sync::Arc<crate::modules::workspace::api::scanner::watcher::WatcherSuppressor>,
+    settings: crate::modules::settings::api::config::AppSettings,
+    config: &ConfigService,
+    coordinator: &MutationCoordinator,
+) -> Result<bool, AppError> {
+    if storage::safe_mode::get_intent(pool, &task.id)
+        .await?
+        .is_none()
+    {
+        return Ok(false);
+    }
+    if action == crate::modules::workspace::api::domain::task::RecoveryAction::Rollback {
+        storage::safe_mode::request_rollback(pool, &task.id).await?;
+    }
+    let final_baseline = super::valid_active_baseline(
+        pool,
+        &task.game_id,
+        task.final_active_collection_id.as_deref(),
+    )
+    .await?;
+    execute_safe_mode_transition(
+        super::ApplyCollectionRequest::for_safe_mode(
+            pool,
+            &task.game_id,
+            mods_path,
+            suppressor,
+            settings,
+        ),
+        &task.id,
+        final_baseline,
+        config,
+        coordinator,
+    )
+    .await?;
+    Ok(true)
 }
 
 #[cfg(test)]

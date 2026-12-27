@@ -260,7 +260,6 @@ fn profile_keyviewer_commit(
 #[test]
 #[ignore = "manual owned-fixture KeyViewer traversal/commit lock contention audit"]
 fn benchmark_keyviewer_traversal_publication_lock() {
-    let _activation_guard = crate::modules::reconciliation::api::disk_reconcile::orchestrator::activation_epoch_test_guard();
     for (topology, mod_count, disabled, owned_duplicates) in [
         ("small_active", 32, false, true),
         ("large_active_no_duplicates", 2048, false, false),

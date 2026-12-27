@@ -101,10 +101,14 @@ impl PendingReloadState {
         Self::retain_fresh(&mut guard.pending_by_game);
         if guard.pending_by_game.is_empty() {
             guard.monitor_active = false;
-            true
-        } else {
-            false
+            return true;
         }
+        false
+    }
+
+    fn mark_monitor_stopped(&self) {
+        let mut guard = crate::shared::sync::lock(&self.inner);
+        guard.monitor_active = false;
     }
 }
 
@@ -218,7 +222,7 @@ fn ensure_focus_monitor_running(app: AppHandle, state: Arc<PendingReloadState>) 
         impl Drop for MonitorGuard {
             fn drop(&mut self) {
                 if self.active {
-                    self.state.stop_monitor_if_empty();
+                    self.state.mark_monitor_stopped();
                 }
             }
         }

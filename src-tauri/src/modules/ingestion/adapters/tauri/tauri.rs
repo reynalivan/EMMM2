@@ -121,29 +121,55 @@ pub async fn get_latest_resumable_import_batch(
     )
 }
 
+async fn load_batch_classification_context(
+    app: &tauri::AppHandle,
+    pool: &sqlx::SqlitePool,
+    batch_id: &str,
+) -> Result<super::classification_cmds::ClassificationContext, AppError> {
+    let batch =
+        crate::modules::ingestion::adapters::sqlite::import_batch::get_batch(pool, batch_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("Import batch '{batch_id}'")))?;
+    super::classification_cmds::load_classification_context(app, pool, &batch.game_id).await
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn analyze_import_batch_with_options(
     app: tauri::AppHandle,
     pool: State<'_, sqlx::SqlitePool>,
     extraction_state: State<'_, crate::modules::ingestion::application::import_batch::extraction_state::ImportExtractionState>,
+    target_manifest_index: State<'_, crate::modules::ingestion::application::import_batch::target_manifest_index::TargetManifestIndexState>,
     input: AnalyzeImportBatchOptions,
     on_progress: Channel<ExtractionEvent>,
 ) -> Result<ImportBatch, AppError> {
     let started_at = std::time::Instant::now();
     let telemetry = capture_ingestion_telemetry(&app);
     let lease = extraction_state.acquire(&input.batch_id)?;
-    let result = crate::modules::ingestion::application::import_batch::analyze::analyze_import_batch_for_app_with_options(
-        &app,
-        pool.inner(),
-        &input.batch_id,
-        StagingExtractOptions {
-            password: input.password,
-            cancel_token: Some(lease.cancel_token()),
-            unpack_nested: input.unpack_nested.unwrap_or(true),
-            on_progress: Some(on_progress),
-        },
-    )
+    let result = async {
+        let ctx = load_batch_classification_context(&app, pool.inner(), &input.batch_id).await?;
+        let staging_root = app
+            .path()
+            .app_data_dir()
+            .map_err(AppError::from)?
+            .join("import-staging");
+        crate::modules::ingestion::application::import_batch::analyze::analyze_import_batch_with_options_and_index(
+            pool.inner(),
+            &input.batch_id,
+            &staging_root,
+            &ctx.master_db,
+            &ctx.filters,
+            &ctx.match_extensions,
+            StagingExtractOptions {
+                password: input.password,
+                cancel_token: Some(lease.cancel_token()),
+                unpack_nested: input.unpack_nested.unwrap_or(true),
+                on_progress: Some(on_progress),
+            },
+            target_manifest_index.inner(),
+        )
+        .await
+    }
     .await;
     drop(lease);
     record_ingestion_operation(
@@ -178,15 +204,7 @@ pub async fn refresh_import_item_suggestions(
         crate::modules::ingestion::adapters::sqlite::import_batch::get_item(pool.inner(), &item_id)
             .await?
             .ok_or_else(|| AppError::NotFound(format!("Import item '{item_id}'")))?;
-    let batch = crate::modules::ingestion::adapters::sqlite::import_batch::get_batch(
-        pool.inner(),
-        &item.batch_id,
-    )
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("Import batch '{}'", item.batch_id)))?;
-    let ctx =
-        super::classification_cmds::load_classification_context(&app, pool.inner(), &batch.game_id)
-            .await?;
+    let ctx = load_batch_classification_context(&app, pool.inner(), &item.batch_id).await?;
     crate::modules::ingestion::application::import_batch::coordinator::refresh_import_item_suggestions_with_target_index(
         pool.inner(),
         target_manifest_index.inner(),
@@ -207,15 +225,7 @@ pub async fn preview_import_library_readiness(
     crate::modules::ingestion::application::import_batch::coordinator::ImportLibraryReadiness,
     AppError,
 > {
-    let batch = crate::modules::ingestion::adapters::sqlite::import_batch::get_batch(
-        pool.inner(),
-        &batch_id,
-    )
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("Import batch '{batch_id}'")))?;
-    let ctx =
-        super::classification_cmds::load_classification_context(&app, pool.inner(), &batch.game_id)
-            .await?;
+    let ctx = load_batch_classification_context(&app, pool.inner(), &batch_id).await?;
     crate::modules::ingestion::application::import_batch::coordinator::preview_import_library_readiness(
         pool.inner(),
         &batch_id,
@@ -236,15 +246,7 @@ pub async fn refresh_import_batch_matches(
 ) -> Result<ImportBatch, AppError> {
     let started_at = std::time::Instant::now();
     let telemetry = capture_ingestion_telemetry(&app);
-    let batch = crate::modules::ingestion::adapters::sqlite::import_batch::get_batch(
-        pool.inner(),
-        &batch_id,
-    )
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("Import batch '{batch_id}'")))?;
-    let ctx =
-        super::classification_cmds::load_classification_context(&app, pool.inner(), &batch.game_id)
-            .await?;
+    let ctx = load_batch_classification_context(&app, pool.inner(), &batch_id).await?;
     let result = crate::modules::ingestion::application::import_batch::coordinator::refresh_import_batch_matches_with_target_index(
         pool.inner(),
         target_manifest_index.inner(),

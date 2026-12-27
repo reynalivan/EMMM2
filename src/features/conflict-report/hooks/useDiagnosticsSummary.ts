@@ -151,12 +151,18 @@ export function useDiagnosticsSummary(
     [runtimeQuery.data?.libraries],
   );
 
+  const hasStructuredDupLibs = useMemo(
+    () =>
+      (runtimeQuery.data?.libraries ?? []).some((l) => l.shadowed_in_mods || l.duplicate_in_mods),
+    [runtimeQuery.data],
+  );
+
   const allFilteredIssues = useMemo(() => {
     const issues = diagnosticsQuery.data?.issues ?? [];
     return issues.filter(
-      (i) => !(i.code === 'duplicate_library_namespace' && libConflictCount > 0),
+      (i) => !(i.code === 'duplicate_library_namespace' && hasStructuredDupLibs),
     );
-  }, [diagnosticsQuery.data?.issues, libConflictCount]);
+  }, [diagnosticsQuery.data?.issues, hasStructuredDupLibs]);
 
   const brokenFileIssues = useMemo(
     () =>

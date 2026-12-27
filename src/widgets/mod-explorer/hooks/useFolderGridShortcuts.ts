@@ -1,8 +1,10 @@
 import { useCallback, type KeyboardEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import type { TFunction } from 'i18next';
+import { useActiveGame } from '@/entities/game';
 import type { WorkspaceExplorerNode } from '@/entities/workspace';
-import { commands } from '@/shared/api/tauri/bindings';
+import { requestDiskReconcile } from '@/features/file-watcher';
 import { formatAppError } from '@/shared/lib/appError';
 import { isDemoMode } from '@/shared/lib/appMode';
 import { isEditableKeyboardTarget } from '@/shared/lib/isEditableTarget';
@@ -39,6 +41,8 @@ export function useFolderGridShortcuts({
   handleNavigationKeyDown,
   t,
 }: UseFolderGridShortcutsOptions) {
+  const queryClient = useQueryClient();
+  const { activeGame } = useActiveGame();
   return useCallback(
     (e: KeyboardEvent) => {
       if (e.defaultPrevented || isEditableKeyboardTarget(e.target)) return;
@@ -72,10 +76,18 @@ export function useFolderGridShortcuts({
         e.preventDefault();
         if (!activeGameId || isDemoMode) return;
         const scopePaths = currentPath.length > 0 ? [currentPath.join('/')] : null;
-        void commands
-          .reconcileDiskStateCmd(activeGameId, 'ManualRepair', scopePaths, true)
-          .then(() => {
-            toast.info(t('grid:toolbar.refresh_done', 'Folder refreshed from disk'));
+        void requestDiskReconcile({
+          gameId: activeGameId,
+          reason: 'ManualRepair',
+          scopePaths,
+          forceFull: scopePaths === null,
+          queryClient,
+          activeGame,
+        })
+          .then(({ isStillActiveGame }) => {
+            if (isStillActiveGame) {
+              toast.info(t('grid:toolbar.refresh_done', 'Folder refreshed from disk'));
+            }
           })
           .catch((error) => {
             toast.error(
@@ -114,6 +126,7 @@ export function useFolderGridShortcuts({
       handleNavigationKeyDown(e);
     },
     [
+      activeGame,
       activeGameId,
       activePane,
       clearGridSelection,
@@ -125,6 +138,7 @@ export function useFolderGridShortcuts({
       handleImportFiles,
       handleNavigationKeyDown,
       handleToggleFolder,
+      queryClient,
       selectedCount,
       t,
     ],

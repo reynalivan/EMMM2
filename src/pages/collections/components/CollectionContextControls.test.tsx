@@ -11,6 +11,11 @@ vi.mock('@/shared/ui/liquid', () => ({
 const mockUseCollections = vi.fn();
 const mockUseCollectionRuntime = vi.fn();
 const mockUseCollectionRuntimeDescriptor = vi.fn();
+const mockUseSafeModeActive = vi.fn((..._args: unknown[]) => false);
+
+vi.mock('@/entities/settings', () => ({
+  useSafeModeActive: (...args: unknown[]) => mockUseSafeModeActive(...args),
+}));
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: vi.fn() },

@@ -373,7 +373,9 @@ pub async fn hardlink_internal_asset_group(
         DiskMutationLease::from_ready_durable_guard(disk_reconcile, game_id, game_guard, op_guard)?;
 
     let suppression = watcher_state.suppressor.suppress_paths(
-        std::iter::once(keeper.as_path()).chain(targets.iter().map(|p| p.as_path())),
+        std::iter::once(keeper.as_path())
+            .chain(targets.iter().map(|p| p.as_path()))
+            .chain(replacements.iter().map(|r| r.backup.as_path())),
     );
 
     let mut applied: Vec<&PreparedHardlinkReplacement> = Vec::with_capacity(replacements.len());
@@ -401,9 +403,9 @@ pub async fn hardlink_internal_asset_group(
         applied.push(replacement);
     }
 
-    drop(suppression);
     if let Err(error) = lease.mark_db_committed() {
         rollback_applied(&applied, lease);
+        drop(suppression);
         return Err(error);
     }
     lease.commit()?;
@@ -412,6 +414,7 @@ pub async fn hardlink_internal_asset_group(
             log::warn!("Internal asset backup cleanup remains pending: {error}");
         }
     }
+    drop(suppression);
     let steps = replacements
         .iter()
         .enumerate()

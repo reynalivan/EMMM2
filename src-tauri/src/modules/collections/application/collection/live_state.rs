@@ -1,7 +1,7 @@
 //! Live (unsaved) runtime state read from the DB and shaped as collection members.
 
 use crate::modules::collections::adapters::sqlite as collection;
-use crate::modules::collections::application::collection::preview_tree::resolve_preview_terminal_metadata;
+use crate::modules::collections::application::collection::preview_tree::resolve_preview_terminal_metadata_with_resolver;
 use crate::modules::collections::domain::collection::{CollectionMod, CollectionObject};
 pub(crate) use crate::modules::workspace::api::is_effectively_enabled_path as is_mod_effectively_active;
 use crate::shared::errors::CollectionError;
@@ -22,7 +22,16 @@ pub(crate) async fn load_live_runtime_state(
     game_id: &str,
 ) -> Result<(Vec<CollectionMod>, Vec<CollectionObject>), CollectionError> {
     let mods_path = load_game_mods_path(pool, game_id).await?;
-    let current_objects = collection::get_live_objects(pool, game_id).await?;
+    let mut conn = pool.acquire().await?;
+    load_live_runtime_state_tx(&mut conn, game_id, mods_path.as_deref()).await
+}
+
+pub(crate) async fn load_live_runtime_state_tx(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+    mods_path: Option<&str>,
+) -> Result<(Vec<CollectionMod>, Vec<CollectionObject>), CollectionError> {
+    let current_objects = collection::get_live_objects_tx(conn, game_id).await?;
     let current_objects: Vec<CollectionObject> = current_objects
         .into_iter()
         .map(|object| CollectionObject {
@@ -30,7 +39,7 @@ pub(crate) async fn load_live_runtime_state(
             ..object
         })
         .collect();
-    let current_mod_rows = collection::get_live_active_mod_rows(pool, game_id)
+    let current_mod_rows = collection::get_live_active_mod_rows_tx(conn, game_id)
         .await?
         .into_iter()
         .filter(|row| is_mod_effectively_active(&row.mod_path))
@@ -38,7 +47,7 @@ pub(crate) async fn load_live_runtime_state(
     Ok(build_live_runtime_state(
         current_mod_rows,
         current_objects,
-        mods_path.as_deref(),
+        mods_path,
     ))
 }
 
@@ -53,6 +62,8 @@ fn build_live_runtime_state(
         .collect();
 
     let mut current_mods = Vec::with_capacity(current_mod_rows.len());
+    let mut resolver =
+        crate::modules::workspace::api::domain::classifier::TerminalFolderResolver::default();
     for row in current_mod_rows {
         let mod_id = row.mod_id;
         let mod_path = row.mod_path;
@@ -77,8 +88,12 @@ fn build_live_runtime_state(
             is_safe,
             safety_source: safety_source.clone(),
         };
-        let preview_metadata =
-            resolve_preview_terminal_metadata(preview_object, &preview_seed, mods_path);
+        let preview_metadata = resolve_preview_terminal_metadata_with_resolver(
+            preview_object,
+            &preview_seed,
+            mods_path,
+            &mut resolver,
+        );
 
         current_mods.push(CollectionMod {
             kind: crate::modules::collections::domain::collection::MemberKind::Mod,
@@ -174,10 +189,13 @@ pub(crate) async fn live_runtime_is_safe(
     game_id: &str,
 ) -> Result<bool, CollectionError> {
     let active_mods = collection::get_live_active_mod_rows(pool, game_id).await?;
-    Ok(active_mods
-        .iter()
-        .filter(|member| is_mod_effectively_active(&member.mod_path))
-        .all(|member| member.is_safe))
+    Ok(super::SafetySummary::from_flags(
+        active_mods
+            .iter()
+            .filter(|member| is_mod_effectively_active(&member.mod_path))
+            .map(|member| (member.is_safe, member.safety_source.as_deref())),
+    )
+    .is_safe())
 }
 
 pub(crate) async fn load_game_mods_path(
@@ -205,12 +223,11 @@ pub(crate) async fn load_live_runtime_summary_tx(
         .iter()
         .filter(|member| is_mod_effectively_active(&member.mod_path))
         .collect::<Vec<_>>();
-    let is_safety_classified = effectively_active_mods.iter().all(|member| {
-        member
-            .safety_source
-            .as_deref()
-            .is_some_and(|source| source != crate::shared::safety_constants::SAFETY_SOURCE_UNKNOWN)
-    });
+    let safety = super::SafetySummary::from_flags(
+        effectively_active_mods
+            .iter()
+            .map(|member| (member.is_safe, member.safety_source.as_deref())),
+    );
 
     Ok(LiveRuntimeSummary {
         active_mod_count: effectively_active_mods.len(),
@@ -219,8 +236,8 @@ pub(crate) async fn load_live_runtime_summary_tx(
             .iter()
             .filter(|object| is_object_enabled(object.path_key.as_deref()))
             .count(),
-        is_safe: effectively_active_mods.iter().all(|member| member.is_safe),
-        is_safety_classified,
+        is_safe: safety.is_safe(),
+        is_safety_classified: safety.is_fully_classified,
     })
 }
 
@@ -228,6 +245,7 @@ pub(crate) async fn live_runtime_matches_collection_tx(
     conn: &mut SqliteConnection,
     game_id: &str,
     collection_id: &str,
+    mods_path: Option<&str>,
 ) -> Result<bool, CollectionError> {
     let live_mods = collection::get_live_active_mod_rows_tx(conn, game_id).await?;
     let collection_members =
@@ -235,12 +253,12 @@ pub(crate) async fn live_runtime_matches_collection_tx(
     let live_mod_paths = live_mods
         .iter()
         .filter(|member| is_mod_effectively_active(&member.mod_path))
-        .map(|member| member.mod_path_key.as_str())
+        .map(|member| crate::shared::path_key::folder_path_key(&member.mod_path_key, mods_path))
         .collect::<std::collections::HashSet<_>>();
     let collection_mod_paths = collection_members
         .mod_path_keys
         .iter()
-        .map(String::as_str)
+        .map(|key| crate::shared::path_key::folder_path_key(key, mods_path))
         .collect::<std::collections::HashSet<_>>();
     if live_mod_paths != collection_mod_paths {
         return Ok(false);
@@ -270,17 +288,4 @@ pub(crate) async fn live_runtime_matches_collection_tx(
         .collect::<HashMap<_, _>>();
 
     Ok(live_object_states == collection_object_states)
-}
-
-pub(crate) async fn missing_collection_member_count_tx(
-    conn: &mut SqliteConnection,
-    game_id: &str,
-    collection_id: &str,
-) -> Result<usize, CollectionError> {
-    crate::modules::collections::adapters::sqlite::count_missing_mods_tx(
-        conn,
-        game_id,
-        collection_id,
-    )
-    .await
 }

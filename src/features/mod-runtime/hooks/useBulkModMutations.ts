@@ -10,12 +10,9 @@ import { workspaceKeys, normalizeWorkspacePath } from '@/features/workspace-runt
 import { commands } from '../../../shared/api/tauri/bindings';
 import { toast, useToastStore } from '@/shared/ui/toast';
 import { publishRuntimeDescriptor } from '@/shared/lib/queryRefresh';
-import { applyRuntimeEffects } from '@/features/workspace-runtime/@x/mod-runtime';
 import {
   buildRuntimeMutationDescriptor,
-  buildWorkspacePathRewritesDescriptor,
-  markPatchedToggleRewritesHandled,
-  patchExplorerPagesForToggleRewrites,
+  commitToggleRewrites,
 } from '@/features/workspace-runtime/@x/mod-runtime';
 import { formatAppError } from '../../../shared/lib/appError';
 import {
@@ -25,7 +22,6 @@ import {
 import {
   ensureWorkspaceProjectionListener,
   nextWorkspaceIntentRevision,
-  scheduleWorkspaceSwitchRefresh,
 } from '@/features/workspace-runtime/@x/mod-runtime';
 import {
   collectionReferenceImpactRefreshEvents,
@@ -142,21 +138,9 @@ export function useBulkToggle() {
           'folderSwitch',
           collectionReferenceImpactRefreshEvents(result.collection_impact),
         );
-        // No thumbnail drop: applyRuntimeEffects migrates cached thumbnails across
-        // path rewrites, avoiding pointless regeneration per mod.
-        applyRuntimeEffects(
-          queryClient,
-          buildWorkspacePathRewritesDescriptor(result.path_rewrites, []),
-        );
-        const patchedExplorerPages =
-          result.path_rewrites.length > 0
-            ? patchExplorerPagesForToggleRewrites(queryClient, result.path_rewrites)
-            : false;
-        if (patchedExplorerPages) {
-          markPatchedToggleRewritesHandled(variables.gameId, result.path_rewrites);
-        }
-        void scheduleWorkspaceSwitchRefresh(queryClient, {
+        const { settled } = commitToggleRewrites(queryClient, {
           gameId: variables.gameId,
+          rewrites: result.path_rewrites,
           sourceEpoch:
             'source_epoch' in result && typeof result.source_epoch === 'string'
               ? result.source_epoch
@@ -164,8 +148,8 @@ export function useBulkToggle() {
           diskRevision: typeof result.disk_revision === 'number' ? result.disk_revision : null,
           affectedPaths: result.success,
           descriptor,
-          skipExplorerPages: patchedExplorerPages,
-        }).catch((error: unknown) => {
+        });
+        void settled.catch((error: unknown) => {
           console.error('[BulkToggle] Background cache refresh failed:', error);
         });
       }

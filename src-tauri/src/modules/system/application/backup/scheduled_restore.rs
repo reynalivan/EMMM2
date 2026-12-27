@@ -231,7 +231,12 @@ pub async fn apply_pending_restore_plan(
     .await;
     match result {
         Ok(()) => {
-            let _ = fs::remove_file(&plan.marker_path);
+            if let Err(err) = fs::remove_file(&plan.marker_path) {
+                log::warn!(
+                    "Scheduled restore succeeded, but removing marker '{}' failed: {err}",
+                    plan.marker_path.display()
+                );
+            }
             Ok(())
         }
         Err(err) => {

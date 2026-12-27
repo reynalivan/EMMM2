@@ -35,6 +35,12 @@ export interface PendingDiscoverModTarget {
   nonce: number;
 }
 
+export interface PendingLaunchSetupTarget {
+  gameId: string;
+  mode: 'standalone' | 'xxmi_managed';
+  nonce: number;
+}
+
 export interface BrowserReturnContext {
   view: 'discover';
   reason: 'gb-auth' | 'mod-page';
@@ -49,6 +55,7 @@ export interface NavigationSlice {
   settingsTab: SettingsTab;
   currentPath: string[];
   pendingDiscoverMod: PendingDiscoverModTarget | null;
+  pendingLaunchSetup: PendingLaunchSetupTarget | null;
   browserReturnContext: BrowserReturnContext | null;
 
   // Mobile Navigation State
@@ -65,6 +72,8 @@ export interface NavigationSlice {
   setActivePane: (pane: 'objectList' | 'folderGrid') => void;
   openDiscoverModTarget: (modId: number, fileId?: number | null, gameHint?: string | null) => void;
   clearPendingDiscoverMod: () => void;
+  openLaunchSetup: (gameId: string, mode: 'standalone' | 'xxmi_managed') => void;
+  clearPendingLaunchSetup: () => void;
   openBrowserWithReturn: (context: BrowserReturnContext) => void;
   returnFromBrowser: () => void;
   clearBrowserReturnContext: () => void;
@@ -77,6 +86,7 @@ export const createNavigationSlice: AppSliceCreator<NavigationSlice> = (set) => 
   settingsTab: 'general',
   currentPath: [],
   pendingDiscoverMod: null,
+  pendingLaunchSetup: null,
   browserReturnContext: null,
   mobileActivePane: 'sidebar',
   activePane: 'objectList',
@@ -109,6 +119,14 @@ export const createNavigationSlice: AppSliceCreator<NavigationSlice> = (set) => 
       pendingDiscoverMod: { modId, fileId, gameHint, nonce: Date.now() },
     }),
   clearPendingDiscoverMod: () => set({ pendingDiscoverMod: null }),
+  openLaunchSetup: (gameId, mode) =>
+    set({
+      workspaceView: 'settings',
+      settingsTab: 'games',
+      isAppMenuOpen: false,
+      pendingLaunchSetup: { gameId, mode, nonce: Date.now() },
+    }),
+  clearPendingLaunchSetup: () => set({ pendingLaunchSetup: null }),
   openBrowserWithReturn: (context) =>
     set({
       workspaceView: 'browser',

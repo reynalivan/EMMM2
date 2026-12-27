@@ -6,13 +6,13 @@
 //! terminal reads directories and parses INI headers, so it belongs here.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::modules::catalog::adapters::sqlite::object::{ObjectCountCandidate, TerminalDescriptor};
 use crate::modules::catalog::domain::objects::ObjectSummary;
 use crate::modules::games::api::domain::models::ItemStatus;
-use crate::modules::workspace::api::domain::classifier::{classify_folder, NodeType};
-use crate::modules::workspace::api::domain::normalizer::is_disabled_folder;
+use crate::modules::workspace::api::domain::classifier::TerminalFolderResolver;
+use crate::shared::folder_policy::has_disabled_ancestor_segment;
 use crate::shared::path_key::{canonical_name_key, folder_path_key, resolve_collection_path};
 
 pub(crate) struct TerminalCounts {
@@ -24,26 +24,8 @@ pub(crate) struct TerminalCounts {
     pub active_paths: Option<String>,
 }
 
-/// Memoized `classify_folder`.
-///
-/// Sibling mods share ancestors, so the unmemoized walk re-read the same
-/// directory (and its INI files) once per sibling per level.
-#[derive(Default)]
-pub(crate) struct ClassificationCache {
-    seen: HashMap<PathBuf, Option<NodeType>>,
-}
-
-impl ClassificationCache {
-    fn classify(&mut self, path: Option<&Path>) -> Option<NodeType> {
-        let path = path?;
-        if let Some(cached) = self.seen.get(path) {
-            return *cached;
-        }
-        let resolved = classify_terminal_type(Some(path));
-        self.seen.insert(path.to_path_buf(), resolved);
-        resolved
-    }
-}
+/// Memoized `classify_folder`, backed by `TerminalFolderResolver`.
+pub(crate) type ClassificationCache = TerminalFolderResolver;
 
 pub(crate) fn build_terminal_counts(
     objects: &[ObjectSummary],
@@ -172,7 +154,7 @@ pub(crate) fn resolve_terminal_descriptor(
     let terminal_path = resolve_collection_path(&candidate.folder_path, mods_path);
     let candidate_paths = cumulative_candidate_paths(&terminal_path, relative_segments.len());
     for candidate_path in candidate_paths {
-        let Some(_node_type) = cache.classify(candidate_path.as_deref()) else {
+        let Some(_node_type) = cache.classify_terminal(candidate_path.as_deref()) else {
             continue;
         };
         let display_path = candidate_path
@@ -195,7 +177,7 @@ pub(crate) fn resolve_terminal_descriptor(
         });
     }
 
-    let node_type = cache.classify(terminal_path.as_deref())?;
+    let node_type = cache.classify_terminal(terminal_path.as_deref())?;
     let display_path = terminal_path
         .map(|value| value.to_string_lossy().to_string())
         .unwrap_or_else(|| candidate.folder_path.clone());
@@ -209,10 +191,7 @@ pub(crate) fn resolve_terminal_descriptor(
         return None;
     }
 
-    if !matches!(
-        node_type,
-        NodeType::FlatModRoot | NodeType::ModPackRoot | NodeType::VariantContainer
-    ) {
+    if !node_type.is_terminal_mod() {
         return None;
     }
 
@@ -222,47 +201,15 @@ pub(crate) fn resolve_terminal_descriptor(
     })
 }
 
-pub(crate) fn classify_terminal_type(path: Option<&Path>) -> Option<NodeType> {
-    let target = path?;
-    let (node_type, _reasons, _warnings) = classify_folder(target);
-    if matches!(
-        node_type,
-        NodeType::FlatModRoot | NodeType::ModPackRoot | NodeType::VariantContainer
-    ) {
-        return Some(node_type);
-    }
-    None
-}
-
 pub(crate) fn has_disabled_ancestor(segments: &[String]) -> bool {
-    segments
-        .iter()
-        .take(segments.len().saturating_sub(1))
-        .any(|segment| is_disabled_folder(segment))
+    has_disabled_ancestor_segment(segments)
 }
 
 pub(crate) fn cumulative_candidate_paths(
     path: &Option<PathBuf>,
     segment_count: usize,
 ) -> Vec<Option<PathBuf>> {
-    let Some(full_path) = path.clone() else {
-        return Vec::new();
-    };
-
-    let mut current = full_path;
-    let mut reversed = Vec::with_capacity(segment_count);
-    reversed.push(Some(current.clone()));
-    for _ in 1..segment_count {
-        let Some(parent) = current.parent() else {
-            reversed.push(None);
-            continue;
-        };
-        let parent_path = parent.to_path_buf();
-        reversed.push(Some(parent_path.clone()));
-        current = parent_path;
-    }
-    reversed.reverse();
-    reversed
+    TerminalFolderResolver::cumulative_candidate_paths(path, segment_count)
 }
 
 pub(crate) fn relative_segments_for_path(
@@ -271,53 +218,13 @@ pub(crate) fn relative_segments_for_path(
     path: &str,
     fallback_name: &str,
 ) -> Vec<String> {
-    let path_segments = split_segments(path);
-    let anchors = [object_folder_path.to_string(), object_name.to_string()];
-
-    for anchor in anchors {
-        let anchor_segments = split_segments(&anchor);
-        if anchor_segments.is_empty() || anchor_segments.len() > path_segments.len() {
-            continue;
-        }
-        let Some(start_index) = find_anchor_start(&path_segments, &anchor_segments) else {
-            continue;
-        };
-        let relative = path_segments[(start_index + anchor_segments.len())..].to_vec();
-        if !relative.is_empty() {
-            return relative;
-        }
-    }
-
-    vec![path_leaf(path, fallback_name)]
+    TerminalFolderResolver::relative_segments_for_anchors(
+        &[object_folder_path, object_name],
+        path,
+        fallback_name,
+    )
 }
 
 pub(crate) fn split_segments(path: &str) -> Vec<String> {
-    path.replace('\\', "/")
-        .split('/')
-        .map(str::trim)
-        .filter(|segment| !segment.is_empty())
-        .map(|segment| segment.to_string())
-        .collect()
-}
-
-pub(crate) fn find_anchor_start(
-    path_segments: &[String],
-    anchor_segments: &[String],
-) -> Option<usize> {
-    for index in 0..=(path_segments.len() - anchor_segments.len()) {
-        let matches = anchor_segments.iter().enumerate().all(|(offset, anchor)| {
-            canonical_name_key(&path_segments[index + offset]) == canonical_name_key(anchor)
-        });
-        if matches {
-            return Some(index);
-        }
-    }
-    None
-}
-
-pub(crate) fn path_leaf(path: &str, fallback_name: &str) -> String {
-    split_segments(path)
-        .last()
-        .cloned()
-        .unwrap_or_else(|| fallback_name.to_string())
+    TerminalFolderResolver::split_segments(path)
 }

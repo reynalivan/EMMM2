@@ -1,20 +1,12 @@
 //! Logical-path normalization used to tell a runtime toggle (DISABLED prefix)
 //! apart from a real move/rename before rewriting collection references.
 
-use crate::modules::workspace::api::domain::normalizer::normalize_display_name;
+pub(crate) use crate::modules::collections::domain::collection::logical_collection_path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CollectionPathTransitionKind {
     RuntimeTogglePrefix,
     SemanticMoveOrRename,
-}
-
-pub(crate) fn logical_collection_path(path: &str) -> String {
-    path.split(['/', '\\'])
-        .filter(|segment| !segment.is_empty())
-        .map(normalize_display_name)
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 pub(super) fn unique_reference_candidates(path: &str) -> Vec<String> {

@@ -174,6 +174,12 @@ fn ignores_os_desktop_ini_and_suppresses_warnings_for_disabled_items() {
     assert!(super::is_disabled_relative_path(
         "Ambercn/DISABLED Amber_Mod"
     ));
+    assert!(super::is_disabled_relative_path(
+        "Ambercn/DISABLED_Amber_Mod"
+    ));
+    assert!(super::is_disabled_relative_path(
+        "Ambercn/DISABLED-Amber_Mod"
+    ));
     assert!(super::is_disabled_relative_path("DISABLED/nested/mod"));
     assert!(!super::is_disabled_relative_path("Ambercn/Active_Mod"));
 }

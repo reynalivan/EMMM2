@@ -235,17 +235,17 @@ pub struct MemberSafetySummary {
     pub is_fully_classified: bool,
 }
 
-pub async fn member_safety_summaries_for_game(
+pub async fn member_safety_summaries(
     pool: &SqlitePool,
     game_id: &str,
+    collection_id: Option<&str>,
 ) -> Result<std::collections::HashMap<String, MemberSafetySummary>, CollectionError> {
     let rows = sqlx::query_as::<_, (String, i64, i64)>(
         r#"SELECT
               cm.collection_id,
               MAX(
                   CASE
-                      WHEN COALESCE(m_id.safety_source, m_key.safety_source, cm.safety_source, 'unknown') != ?
-                       AND COALESCE(m_id.is_safe, m_key.is_safe, cm.is_safe, 1) = 0
+                      WHEN COALESCE(m_id.is_safe, m_key.is_safe, cm.is_safe, 1) = 0
                       THEN 1
                       ELSE 0
                   END
@@ -267,11 +267,13 @@ pub async fn member_safety_summaries_for_game(
              AND m_id.id IS NULL
              AND m_key.folder_path_key = cm.mod_path_key
             WHERE c.game_id = ?
+              AND (? IS NULL OR cm.collection_id = ?)
             GROUP BY cm.collection_id"#,
     )
     .bind(crate::shared::safety_constants::SAFETY_SOURCE_UNKNOWN)
-    .bind(crate::shared::safety_constants::SAFETY_SOURCE_UNKNOWN)
     .bind(game_id)
+    .bind(collection_id)
+    .bind(collection_id)
     .fetch_all(pool)
     .await?;
 
@@ -289,42 +291,25 @@ pub async fn member_safety_summaries_for_game(
         .collect())
 }
 
+pub async fn member_safety_summaries_for_game(
+    pool: &SqlitePool,
+    game_id: &str,
+) -> Result<std::collections::HashMap<String, MemberSafetySummary>, CollectionError> {
+    member_safety_summaries(pool, game_id, None).await
+}
+
 pub async fn member_safety_summary(
     pool: &SqlitePool,
     game_id: &str,
     collection_id: &str,
 ) -> Result<MemberSafetySummary, CollectionError> {
-    let rows = sqlx::query_as::<_, (bool, String)>(
-        r#"SELECT
-              CASE WHEN m.id IS NULL THEN COALESCE(cm.is_safe, 1)
-                   ELSE COALESCE(m.is_safe, 1)
-              END AS is_safe,
-              CASE WHEN m.id IS NULL THEN COALESCE(cm.safety_source, 'unknown')
-                   ELSE COALESCE(m.safety_source, 'unknown')
-              END AS safety_source
-            FROM collection_mods cm
-            LEFT JOIN mods m
-              ON m.game_id = ?
-             AND (
-                 (cm.mod_id IS NOT NULL AND m.id = cm.mod_id)
-                 OR (cm.mod_path_key IS NOT NULL AND m.folder_path_key = cm.mod_path_key)
-             )
-            WHERE cm.collection_id = ?"#,
-    )
-    .bind(game_id)
-    .bind(collection_id)
-    .fetch_all(pool)
-    .await?;
-    let mut summary = MemberSafetySummary {
-        contains_unsafe: false,
-        is_fully_classified: true,
-    };
-    for (is_safe, source) in rows {
-        let is_classified = source != crate::shared::safety_constants::SAFETY_SOURCE_UNKNOWN;
-        summary.is_fully_classified &= is_classified;
-        summary.contains_unsafe |= is_classified && !is_safe;
-    }
-    Ok(summary)
+    Ok(member_safety_summaries(pool, game_id, Some(collection_id))
+        .await?
+        .remove(collection_id)
+        .unwrap_or(MemberSafetySummary {
+            contains_unsafe: false,
+            is_fully_classified: true,
+        }))
 }
 
 pub async fn rename(

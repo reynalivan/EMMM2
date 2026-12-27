@@ -20,10 +20,7 @@ import type {
   WorkspaceSwitchResult,
 } from '@/entities/workspace';
 import { applyRuntimeEffects } from '../optimistic/applyOptimisticEffects';
-import {
-  markPatchedToggleRewritesHandled,
-  patchExplorerPagesForToggleRewrites,
-} from '../optimistic/explorerPageRewrite';
+import { commitToggleRewrites } from '../optimistic/commitToggleRewrites';
 import {
   buildRuntimeMutationDescriptor,
   buildRefreshDescriptor,
@@ -31,7 +28,6 @@ import {
 } from '../optimistic/descriptorBuilders';
 import { notifyCommittedMutationSyncWarning } from '../../../shared/lib/committedMutationWarning';
 import { canonicalPathKey, identityPathKey } from '@/shared/lib/pathKey';
-import { scheduleWorkspaceSwitchRefresh } from './workspaceSwitchRefreshQueue';
 export { scheduleWorkspaceSwitchRefresh } from './workspaceSwitchRefreshQueue';
 
 import {
@@ -277,29 +273,23 @@ export function applyWorkspaceSwitchEffects(
     );
   const deferPathRewrites =
     options.gameId && !projectionTracker.acceptsEpoch(options.gameId, sourceEpoch);
-  if (options.replayPathRewrites !== false && !deferPathRewrites) applyPathRewrites();
-  const patchedExplorerPages =
-    options.replayPathRewrites !== false &&
-    fallbackClass === 'folderSwitch' &&
-    result.impact.rewrites.length > 0 &&
-    !deferPathRewrites
-      ? patchExplorerPagesForToggleRewrites(queryClient, result.impact.rewrites)
-      : false;
-  if (patchedExplorerPages && options.gameId) {
-    markPatchedToggleRewritesHandled(options.gameId, result.impact.rewrites);
-  }
 
-  return scheduleWorkspaceSwitchRefresh(queryClient, {
+  return commitToggleRewrites(queryClient, {
     gameId: options.gameId,
+    rewrites: result.impact.rewrites,
     sourceEpoch,
     diskRevision: typeof result.disk_revision === 'number' ? result.disk_revision : null,
     descriptor,
-    skipExplorerPages: patchedExplorerPages,
     affectedPaths,
+    applyPathRewrites: options.replayPathRewrites !== false && !deferPathRewrites,
+    patchExplorerPages:
+      options.replayPathRewrites !== false &&
+      fallbackClass === 'folderSwitch' &&
+      !deferPathRewrites,
     onSyncError: options.onSyncError,
     shouldNotifySyncError: options.shouldNotifySyncError,
     callbackKey: canonicalPathKey(result.primary_path) ?? undefined,
     afterEpochVerification:
       options.replayPathRewrites !== false && deferPathRewrites ? applyPathRewrites : undefined,
-  });
+  }).settled;
 }

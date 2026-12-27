@@ -1,4 +1,6 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { filterCollectionsBySafety } from '@/entities/collection';
+import { useSafeModeActive } from '@/entities/settings';
 import { useCollectionRuntimeDescriptor } from '../hooks/useCollectionRuntime';
 import { useCollections } from '../hooks/useCollections';
 import { getCollectionDisplayName, useRuntimeLabels } from '@/shared/lib/runtimeLabels';
@@ -19,13 +21,19 @@ const SaveCollectionModal = lazy(() =>
 export default function ContextControls() {
   const { t } = useTranslation('layout');
   const activeGameId = useAppStore((state) => state.activeGameId);
+  const safetyFilter = useAppStore((state) => state.safetyFilter);
   const setWorkspaceView = useAppStore((state) => state.setWorkspaceView);
+  const safeModeActive = useSafeModeActive(activeGameId);
   const [dropdownRequested, setDropdownRequested] = useState(false);
   const descriptorReady = useIdleReady(350, Boolean(activeGameId));
   const collectionsIdleReady = useIdleReady(900, Boolean(activeGameId));
   const { data: collections = [], isLoading } = useCollections(activeGameId, {
     enabled: dropdownRequested || collectionsIdleReady,
   });
+  const visibleCollections = useMemo(
+    () => filterCollectionsBySafety(collections, safetyFilter, safeModeActive),
+    [collections, safetyFilter, safeModeActive],
+  );
   const runtimeQuery = useCollectionRuntimeDescriptor(activeGameId, {
     enabled: dropdownRequested || descriptorReady,
   });
@@ -33,6 +41,13 @@ export default function ContextControls() {
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [applyModalCollectionId, setApplyModalCollectionId] = useState<string | null>(null);
   const [moreMenuTarget, setMoreMenuTarget] = useState<HTMLElement | null>(null);
+  const selectedApplyCollection = useMemo(
+    () =>
+      applyModalCollectionId
+        ? collections.find((collection) => collection.id === applyModalCollectionId)
+        : undefined,
+    [applyModalCollectionId, collections],
+  );
 
   const activeNamedCollectionId = runtimeQuery.data?.active_collection_id ?? null;
   const runtimeStatus = runtimeQuery.data?.runtime_status;
@@ -118,13 +133,13 @@ export default function ContextControls() {
                 </li>
               ) : (
                 (() => {
-                  return (collections || []).length === 0 ? (
+                  return visibleCollections.length === 0 ? (
                     <li className="disabled">
                       <span className="text-xs opacity-75 px-2">{t('context.no_collections')}</span>
                     </li>
                   ) : (
                     <div className="max-h-[30vh] overflow-y-auto pr-1 custom-scrollbar">
-                      {collections.map((c) => (
+                      {visibleCollections.map((c) => (
                         <li key={c.id}>
                           <button
                             className={`text-sm justify-between ${
@@ -191,13 +206,13 @@ export default function ContextControls() {
                 <Loader2 size={13} className="animate-spin motion-reduce:animate-none" />
                 {t('context.loading')}
               </div>
-            ) : collections.length === 0 ? (
+            ) : visibleCollections.length === 0 ? (
               <div className="px-2.5 py-2 text-xs text-base-content/50">
                 {t('context.no_collections')}
               </div>
             ) : (
               <div className="max-h-40 overflow-y-auto py-1">
-                {collections.map((collection) => {
+                {visibleCollections.map((collection) => {
                   const isActive = activeNamedCollectionId === collection.id;
 
                   return (
@@ -244,6 +259,7 @@ export default function ContextControls() {
           {applyModalCollectionId && (
             <ApplyCollectionModal
               collectionId={applyModalCollectionId}
+              swaplockMode={selectedApplyCollection?.swaplock_mode}
               onClose={() => setApplyModalCollectionId(null)}
             />
           )}

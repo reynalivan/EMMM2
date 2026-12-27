@@ -285,6 +285,24 @@ export async function publishRuntimeEvents(
   });
 }
 
+/** Canonical refresh event set for collection apply / runtime transitions. */
+export const COLLECTION_TRANSITION_EVENTS: RuntimeRefreshEvent[] = [
+  'workspaceChanged',
+  'folderStructureChanged',
+  'runtimeStateChanged',
+  'collectionsChanged',
+  'dashboardChanged',
+  'activeKeybindingsChanged',
+  'previewChanged',
+  'conflictsChanged',
+];
+
+/** Canonical refresh event set for Safe Mode / Unsafe Mode transitions. */
+export const SAFE_MODE_TRANSITION_EVENTS: RuntimeRefreshEvent[] = [
+  'settingsChanged',
+  ...COLLECTION_TRANSITION_EVENTS,
+];
+
 /** Cancel older reads that could otherwise publish stale data over a committed mutation. */
 export async function cancelRuntimeDescriptorQueries(
   queryClient: QueryClient,
@@ -302,6 +320,36 @@ export async function cancelRuntimeDescriptorQueries(
       }),
     ),
   );
+}
+
+/**
+ * Atomic runtime-transition refresh seam: always cancels in-flight queries
+ * before publishing invalidations so pre-transition reads cannot overwrite
+ * fresh Safe Mode or collection-apply state.
+ */
+export async function publishRuntimeTransition(
+  queryClient: QueryClient,
+  events: RuntimeRefreshEvent[],
+  options?: { refetchType?: QueryRefetchType; gameId?: string; skipExplorerPages?: boolean },
+): Promise<void> {
+  if (events.length === 0) return;
+  const descriptor: RuntimeEffectDescriptor = {
+    rewrites: [],
+    invalidatedPaths: [],
+    thumbnailPaths: [],
+    removedQueryKeys: [],
+    invalidatedQueryKeys: [],
+    refreshEvents: events,
+  };
+  await cancelRuntimeDescriptorQueries(queryClient, descriptor, {
+    skipExplorerPages: options?.skipExplorerPages,
+  });
+  await publishRuntimeEvents(queryClient, {
+    events,
+    refetchType: options?.refetchType ?? 'active',
+    gameId: options?.gameId,
+    skipExplorerPages: options?.skipExplorerPages,
+  });
 }
 
 export async function publishQueryScopes(

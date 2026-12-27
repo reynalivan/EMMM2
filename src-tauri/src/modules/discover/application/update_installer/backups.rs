@@ -19,7 +19,7 @@ use crate::modules::reconciliation::api::disk_reconcile::orchestrator::{
     DiskMutationLease, DiskReconcileState,
 };
 use crate::modules::settings::api::config::ConfigService;
-use crate::modules::workspace::api::scanner::watcher::{SuppressionGuard, WatcherState};
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::platform::fs::file_utils::is_reparse_or_symlink as is_symlink_or_reparse;
 use crate::platform::fs::guard::validate_path;
 use crate::shared::errors::AppError;
@@ -254,7 +254,7 @@ pub async fn restore_mod_backup(
     let raw_target_str = raw_target.to_string_lossy().to_string();
     let dest_folder = validate_path(config, game_id, &raw_target_str)?;
 
-    let _suppression = SuppressionGuard::new(&watcher.suppressor);
+    let _suppression = watcher.suppressor.suppress_paths([&dest_folder]);
 
     let backup_root_clone = backup_root.clone();
     let dest_clone = dest_folder.clone();

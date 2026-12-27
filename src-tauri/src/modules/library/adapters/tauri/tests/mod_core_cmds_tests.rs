@@ -543,6 +543,8 @@ async fn open_in_explorer_rejects_file_targets_inside_mods_root() {
             launch_args: None,
             warnings: Vec::new(),
             pre_launch: None,
+            standalone_launch_target: Default::default(),
+            official_launcher_exe: None,
         });
     config.save_settings(settings).unwrap();
 

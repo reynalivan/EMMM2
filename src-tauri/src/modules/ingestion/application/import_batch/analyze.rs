@@ -17,42 +17,6 @@ use crate::shared::errors::AppError;
 use sqlx::SqlitePool;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use tauri::Manager;
-
-pub async fn analyze_import_batch_for_app_with_options(
-    app: &tauri::AppHandle,
-    db: &SqlitePool,
-    batch_id: &str,
-    options: StagingExtractOptions,
-) -> Result<ImportBatch, AppError> {
-    let batch = import_batch::get_batch(db, batch_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("Import batch '{batch_id}'")))?;
-    let ctx = crate::modules::ingestion::adapters::tauri::classification_cmds::load_classification_context(
-        app,
-        db,
-        &batch.game_id,
-    )
-    .await?;
-    let staging_root = app
-        .path()
-        .app_data_dir()
-        .map_err(AppError::from)?
-        .join("import-staging");
-
-    let target_manifest_index = app.state::<TargetManifestIndexState>().inner().clone();
-    analyze_import_batch_with_options_and_index(
-        db,
-        batch_id,
-        &staging_root,
-        &ctx.master_db,
-        &ctx.filters,
-        &ctx.match_extensions,
-        options,
-        &target_manifest_index,
-    )
-    .await
-}
 
 pub async fn analyze_import_batch(
     db: &SqlitePool,

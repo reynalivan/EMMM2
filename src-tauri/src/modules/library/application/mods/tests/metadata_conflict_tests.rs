@@ -327,6 +327,8 @@ async fn update_thumbnail_rejects_non_image_source_without_creating_a_file() {
         launch_args: None,
         warnings: Vec::new(),
         pre_launch: None,
+        standalone_launch_target: Default::default(),
+        official_launcher_exe: None,
     });
     config.save_settings(settings).unwrap();
     let validated = validate_path(&config, "game-1", &mod_dir.to_string_lossy()).unwrap();
@@ -368,6 +370,8 @@ async fn update_thumbnail_preserves_existing_mod_assets_and_uses_the_reserved_pr
         launch_args: None,
         warnings: Vec::new(),
         pre_launch: None,
+        standalone_launch_target: Default::default(),
+        official_launcher_exe: None,
     });
     config.save_settings(settings).unwrap();
     let target = validate_path(&config, "game-1", &mod_dir.to_string_lossy()).unwrap();
@@ -428,6 +432,8 @@ async fn update_thumbnail_rejects_an_oversized_source_before_decode() {
         launch_args: None,
         warnings: Vec::new(),
         pre_launch: None,
+        standalone_launch_target: Default::default(),
+        official_launcher_exe: None,
     });
     config.save_settings(settings).unwrap();
     let target = validate_path(&config, "game-1", &mod_dir.to_string_lossy()).unwrap();

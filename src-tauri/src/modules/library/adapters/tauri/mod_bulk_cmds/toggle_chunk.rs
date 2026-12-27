@@ -323,13 +323,10 @@ pub(super) async fn bulk_toggle_mods_chunk(
         .iter()
         .any(|path| !admission.is_current_path(game_id, Path::new(path.original())))
     {
-        mutation_lease.begin_rollback()?;
-        let settlements = planned_sequences
-            .iter()
-            .map(|sequence| (*sequence, StepSettlement::RolledBack))
-            .collect::<Vec<_>>();
-        mutation_lease.settle_steps(&settlements)?;
-        mutation_lease.finish_rollback()?;
+        crate::modules::reconciliation::api::rollback_unexecuted_toggle_lease(
+            mutation_lease,
+            &planned_sequences,
+        )?;
         let mut result = bulk::BulkResult::new(Vec::new(), Vec::new());
         append_preflight_failures(&mut result, preflight_failures);
         let result = settle_superseded_bulk_items(result, paths.len(), paths.len());
@@ -348,31 +345,21 @@ pub(super) async fn bulk_toggle_mods_chunk(
         }
         crate::modules::reconciliation::api::ensure_projection_epoch(config, game_id, source_epoch)
     }) {
-        mutation_lease.begin_rollback()?;
-        let settlements = planned_sequences
-            .iter()
-            .map(|sequence| (*sequence, StepSettlement::RolledBack))
-            .collect::<Vec<_>>();
-        mutation_lease.settle_steps(&settlements)?;
-        mutation_lease.finish_rollback()?;
+        crate::modules::reconciliation::api::rollback_unexecuted_toggle_lease(
+            mutation_lease,
+            &planned_sequences,
+        )?;
         return Err(error);
     }
-    let trusted_mutation = trusted_bulk_toggle_scope(&planned_steps, &mods_root)
-        .then(|| state.current_session_for_root(&mods_root))
-        .flatten()
-        .filter(|session| {
-            storage_proof.is_some_and(|proof| proof.session() == session)
-                || disk_reconcile.trusted_toggle_session_is_ready(
-                    game_id,
-                    &mods_root,
-                    &toggle_step_paths(&planned_steps),
-                    session.generation(),
-                )
-        });
-    let expected_echo_evidence = trusted_mutation.as_ref().map(|session| {
-        state.suppressor.expect_rename_echoes(
+    let (trusted_mutation, expected_echo_evidence) =
+        crate::modules::reconciliation::api::prepare_trusted_toggle_echoes(
+            disk_reconcile,
+            state,
             game_id,
-            session,
+            &mods_root,
+            &toggle_step_paths(&planned_steps),
+            trusted_bulk_toggle_scope(&planned_steps, &mods_root),
+            storage_proof,
             planned_steps.iter().map(|step| {
                 crate::modules::workspace::api::scanner::watcher::ExpectedRenameEcho {
                     old_path: step.old_path.clone(),
@@ -380,8 +367,7 @@ pub(super) async fn bulk_toggle_mods_chunk(
                     expected_identity: step.expected_identity.clone(),
                 }
             }),
-        )
-    });
+        );
     let storage_started_at = Instant::now();
     let rename_started_at = Instant::now();
     let mut execution = bulk::execute_prepared_bulk_toggle_silent(
@@ -448,47 +434,8 @@ pub(super) async fn bulk_toggle_mods_chunk(
     .await
     .map_err(|err| AppError::from(crate::platform::fs::retry::blocking_error(err)))
     .and_then(|res| res);
-    let disk_revision = match receipt_check.and_then(|_| mutation_lease.mark_disk_committed()) {
-        Ok(revision) => revision,
-        Err(error) => {
-            if let Some(evidence) = &expected_echo_evidence {
-                state.suppressor.discard_expected_rename_echoes(evidence);
-            }
-            let rollback_started = mutation_lease.begin_rollback();
-            if let Err(rollback_error) =
-                bulk::rollback_prepared_bulk_toggle(state, &prepared, &execution.applied_sequences)
-                    .await
-            {
-                let message = format!(
-                    "Bulk disk settlement failed: {error}; filesystem rollback failed: {rollback_error}"
-                );
-                disk_reconcile.invalidate_authority(game_id, &mods_root);
-                if let Err(journal_error) = mutation_lease.fail(message.clone()) {
-                    return Err(AppError::Io(format!(
-                        "{message}; could not record failed operation: {journal_error}"
-                    )));
-                }
-                return Err(AppError::Io(message));
-            }
-            if let Err(rollback_error) = rollback_started {
-                disk_reconcile.invalidate_authority(game_id, &mods_root);
-                return Err(AppError::Io(format!(
-                    "Bulk disk settlement failed: {error}; could not mark rollback started: {rollback_error}"
-                )));
-            }
-            for sequence in &execution.applied_sequences {
-                mutation_lease.mark_step_rolled_back(*sequence)?;
-            }
-            mutation_lease.finish_rollback()?;
-            disk_reconcile.invalidate_authority(game_id, &mods_root);
-            return Err(error);
-        }
-    };
-    let storage_durable_elapsed = storage_started_at.elapsed();
-    execution.result.disk_revision = Some(disk_revision);
-    execution.result.source_epoch = Some(source_epoch.to_string());
-    let diagnostic_operation_id =
-        crate::modules::reconciliation::api::finalize_committed_toggle_projection(
+    let commit_outcome =
+        crate::modules::reconciliation::api::commit_toggle_disk_and_queue_projection(
             app,
             pool,
             disk_reconcile,
@@ -496,12 +443,24 @@ pub(super) async fn bulk_toggle_mods_chunk(
             op_lock,
             game_id,
             &mods_root,
-            disk_revision,
-            trusted_mutation.is_some(),
+            receipt_check,
+            &execution.applied_sequences,
+            trusted_mutation,
             expected_echo_evidence.as_ref(),
             mutation_lease,
             trace_enabled,
-        );
+            "Bulk disk settlement",
+            || async {
+                bulk::rollback_prepared_bulk_toggle(state, &prepared, &execution.applied_sequences)
+                    .await
+            },
+        )
+        .await?;
+    let disk_revision = commit_outcome.disk_revision;
+    let diagnostic_operation_id = commit_outcome.diagnostic_operation_id;
+    let storage_durable_elapsed = storage_started_at.elapsed();
+    execution.result.disk_revision = Some(disk_revision);
+    execution.result.source_epoch = Some(source_epoch.to_string());
     if trace_enabled {
         log::info!(
             "bulk toggle span outcome=disk_committed game_id={} source_epoch={} intent_revision={:?} command_operation_id={} operation_id={} disk_revision={} chunk={}/{} rename_count={} trusted_scope={} storage_fast_path={} trusted_echo={} admission_us={} game_lease_wait_us={} preflight_us={} operation_lease_and_journal_us={} rename_us={} storage_durable_us={} chunk_total_us={} command_total_us={}",
@@ -516,7 +475,7 @@ pub(super) async fn bulk_toggle_mods_chunk(
             execution.applied_sequences.len(),
             trusted_scope,
             storage_fast_path,
-            trusted_mutation.is_some(),
+            trusted_mutation,
             admission_elapsed.as_micros(),
             lock_wait_elapsed.as_micros(),
             preflight_elapsed.as_micros(),

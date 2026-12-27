@@ -66,12 +66,10 @@ pub async fn delete_collection(
             crate::modules::mutation::coordinator::MutationExemption::CollectionMetadata,
         )
         .await?;
-    let prev_col_game: Option<String> =
-        sqlx::query_scalar("SELECT game_id FROM collections WHERE id = ? AND game_id = ?")
-            .bind(&id)
-            .bind(&game_id)
-            .fetch_optional(pool.inner())
-            .await?;
+    let prev_col_game = crate::modules::collections::adapters::sqlite::get_by_id(pool.inner(), &id)
+        .await?
+        .filter(|col| col.game_id == game_id)
+        .map(|col| col.game_id);
     let prev_rev_id = if let Some(ref matched_game_id) = prev_col_game {
         crate::modules::history::api::record_collection_revision_from_db(
             pool.inner(),
@@ -88,27 +86,15 @@ pub async fn delete_collection(
     };
     collection::delete_collection(pool.inner(), &game_id, &id).await?;
     if let (Some(matched_game_id), Some(rev_id)) = (prev_col_game, prev_rev_id) {
-        let _ = crate::modules::history::api::record_best_effort(
+        super::save_changes::record_collection_revision_history(
             pool.inner(),
-            crate::modules::history::api::NewHistoryRecord::undoable(
-                matched_game_id,
-                crate::modules::history::api::HistoryCategory::Collection,
-                "delete-collection",
-                "Deleted collection",
-            )
-            .with_params(serde_json::json!({ "collection_id": id }).to_string())
-            .with_step(
-                crate::modules::history::api::NewHistoryStep::simple(
-                    0,
-                    "collection_revision",
-                    "collection",
-                    None,
-                    None,
-                )
-                .with_before_json(Some(
-                    serde_json::json!({ "collection_id": id, "revision_id": rev_id }).to_string(),
-                )),
-            ),
+            &matched_game_id,
+            &id,
+            &rev_id,
+            "delete-collection",
+            "Deleted collection".to_string(),
+            serde_json::json!({ "collection_id": id }).to_string(),
+            None,
         )
         .await;
     }

@@ -1,6 +1,6 @@
 use crate::modules::mutation::coordinator::MutationCoordinator;
 use crate::modules::reconciliation::application::disk_reconcile::orchestrator::{
-    DiskMutationLease, DiskReconcileState, ToggleStorageProof,
+    DiskMutationLease, DiskReconcileState,
 };
 use crate::modules::workspace::api::scanner::watcher::{
     TrustedWatcherMutationEvidence, WatcherState,
@@ -10,36 +10,14 @@ use sqlx::SqlitePool;
 use std::path::Path;
 use tauri::AppHandle;
 
-pub(crate) fn validate_or_degrade_storage_proof<'a>(
-    disk_reconcile_state: &DiskReconcileState,
-    watcher_state: &WatcherState,
-    game_id: &str,
-    mods_root: &Path,
-    paths: &[String],
-    storage_proof: Option<&'a ToggleStorageProof>,
-    context_label: &str,
-) -> Result<Option<&'a ToggleStorageProof>, AppError> {
-    let Some(proof) = storage_proof else {
-        return Ok(None);
-    };
-    match disk_reconcile_state.validate_toggle_storage_proof(
-        game_id,
-        mods_root,
-        paths,
-        proof,
-        watcher_state,
-    ) {
-        Ok(()) => Ok(Some(proof)),
-        Err(AppError::Io(ref msg)) if msg.starts_with("Toggle watcher coverage changed") => {
-            log::debug!("Degrading {context_label} storage_proof to regional preflight: {msg}");
-            Ok(None)
-        }
-        Err(error) => Err(error),
-    }
-}
+pub(crate) use crate::modules::reconciliation::application::toggle_commit::{
+    commit_verified_toggle_disk_mutation, migrate_user_ini_for_renames,
+    prepare_trusted_toggle_echoes, rollback_unexecuted_toggle_lease,
+    validate_or_degrade_storage_proof, ToggleCommitOutcome,
+};
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn finalize_committed_toggle_projection(
+pub(crate) async fn commit_toggle_disk_and_queue_projection<F, Fut>(
     app: &AppHandle,
     pool: &SqlitePool,
     disk_reconcile_state: &DiskReconcileState,
@@ -47,47 +25,39 @@ pub(crate) fn finalize_committed_toggle_projection(
     op_lock: &MutationCoordinator,
     game_id: &str,
     mods_root: &Path,
-    disk_revision: u64,
+    receipt_check: Result<(), AppError>,
+    applied_sequences: &[u32],
     trusted_mutation: bool,
     expected_echo_evidence: Option<&TrustedWatcherMutationEvidence>,
     mutation_lease: DiskMutationLease,
     trace_enabled: bool,
-) -> Option<String> {
-    if let Some(evidence) = expected_echo_evidence {
-        if !watcher_state
-            .suppressor
-            .commit_expected_rename_echoes(evidence)
-        {
-            disk_reconcile_state.invalidate_authority(game_id, mods_root);
-        }
-    }
-    if !trusted_mutation {
-        disk_reconcile_state.invalidate_authority(game_id, mods_root);
-    }
-    disk_reconcile_state.stage_runtime_effects(
+    context_label: &str,
+    rollback_fs: F,
+) -> Result<ToggleCommitOutcome, AppError>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<(), AppError>>,
+{
+    let outcome = commit_verified_toggle_disk_mutation(
+        disk_reconcile_state,
+        watcher_state,
+        op_lock,
         game_id,
-        crate::modules::reconciliation::application::disk_reconcile::types::PendingRuntimeEffects {
-            collections_dirty: true,
-            overlay_refresh: true,
-        },
-    );
-    drop(mutation_lease);
-    let diagnostic_operation_id = trace_enabled.then(|| {
-        op_lock
-            .pending_disk_commits()
-            .ok()
-            .and_then(|operations| {
-                operations
-                    .into_iter()
-                    .find(|operation| operation.disk_revision == Some(disk_revision))
-            })
-            .map(|operation| operation.id)
-            .unwrap_or_else(|| "unavailable".to_string())
-    });
+        mods_root,
+        receipt_check,
+        applied_sequences,
+        trusted_mutation,
+        expected_echo_evidence,
+        mutation_lease,
+        trace_enabled,
+        context_label,
+        rollback_fs,
+    )
+    .await?;
     super::toggle_projection::queue_toggle_projection(
         app.clone(),
         pool.clone(),
         game_id.to_string(),
     );
-    diagnostic_operation_id
+    Ok(outcome)
 }

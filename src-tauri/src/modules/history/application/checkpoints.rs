@@ -505,9 +505,7 @@ pub async fn restore_checkpoint(
                 );
             let want_disabled = !target_enabled;
             if is_disabled_now != want_disabled {
-                let base_name = current_name
-                    .strip_prefix(crate::DISABLED_PREFIX)
-                    .unwrap_or(current_name);
+                let base_name = crate::shared::folder_policy::strip_disabled_prefix(current_name);
                 let next_name = if want_disabled {
                     format!("{}{}", crate::DISABLED_PREFIX, base_name)
                 } else {

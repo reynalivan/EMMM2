@@ -49,10 +49,11 @@ pub async fn list_collections(
                     contains_unsafe: false,
                     is_fully_classified: true,
                 });
-        current.is_safe = !safety.contains_unsafe;
-        let mut summary = collection::to_summary(&current, active_id.as_deref());
-        summary.is_safety_classified = safety.is_fully_classified;
-        summaries.push(summary);
+        summaries.push(hydrate_collection_summary(
+            &mut current,
+            safety,
+            active_id.as_deref(),
+        ));
     }
     Ok(summaries)
 }
@@ -116,39 +117,18 @@ pub async fn create_collection(
                     "Save current state cannot use a source collection".to_string(),
                 ));
             }
-
-            let (mods, objects) = load_live_runtime_state(pool, &input.game_id).await?;
-            if mods.is_empty() {
-                return Err(CollectionError::Validation(
-                    "A collection must contain at least 1 active mod".to_string(),
-                ));
-            }
-            let collection_is_safe = live_runtime_is_safe(pool, &input.game_id).await?;
-
-            let persisted_mods: Vec<CollectionMod> = mods
-                .iter()
-                .map(|entry| CollectionMod {
-                    collection_id: id.clone(),
-                    ..entry.clone()
-                })
-                .collect();
-            let persisted_objects: Vec<CollectionObject> = objects
-                .iter()
-                .map(|entry| CollectionObject {
-                    collection_id: id.clone(),
-                    ..entry.clone()
-                })
-                .collect();
-            let projected_state = projected_state::build_projected_state(
-                &persisted_mods,
-                &persisted_objects,
+            let snapshot = super::current_state::capture_live_snapshot(
+                pool,
+                &input.game_id,
+                &id,
                 mods_path.as_deref(),
-            );
+            )
+            .await?;
             (
-                persisted_mods,
-                persisted_objects,
-                projected_state,
-                collection_is_safe,
+                snapshot.persisted_mods,
+                snapshot.persisted_objects,
+                snapshot.projected_state,
+                snapshot.is_safe,
             )
         }
     };
@@ -172,23 +152,18 @@ pub async fn create_collection(
         &projected_state,
     )
     .await?;
-    if let Some(draft_id) = draft_to_consume.as_deref() {
-        super::runtime::ensure_rollback_collection_is_unreferenced(&mut tx, draft_id).await?;
-    }
     if save_mode == CreateCollectionMode::SaveCurrentState {
-        collection::runtime::set_active_tx(&mut tx, &input.game_id, Some(&id)).await?;
-        collection::safe_mode::refresh_snapshot_if_present_tx(
+        super::runtime::commit_active_baseline_tx(
             &mut tx,
             &input.game_id,
+            &id,
             &projected_state,
+            draft_to_consume.as_deref(),
         )
         .await?;
-        collection::runtime::clear_draft_tx(&mut tx, &input.game_id).await?;
     } else if draft_to_consume.is_some() {
-        collection::runtime::clear_draft_tx(&mut tx, &input.game_id).await?;
-    }
-    if let Some(draft_id) = draft_to_consume.as_deref() {
-        collection::delete_tx(&mut tx, draft_id).await?;
+        super::runtime::consume_draft_tx(&mut tx, &input.game_id, draft_to_consume.as_deref())
+            .await?;
     }
     tx.commit().await?;
 
@@ -219,17 +194,22 @@ pub async fn snapshot_live_state_passively(
         ));
     }
     let is_safe = live_runtime_is_safe(pool, game_id).await?;
-    let projected_state = projected_state::build_projected_state(
-        &mods,
-        &objects,
-        load_game_mods_path(pool, game_id).await?.as_deref(),
-    );
+    let mods_path = load_game_mods_path(pool, game_id).await?;
+    let projected_state =
+        projected_state::build_projected_state(&mods, &objects, mods_path.as_deref());
     let signature = projected_state::signature_for_projected_state(&projected_state);
 
     let mut tx = pool.begin().await?;
     for collection_id in collection::named_ids_by_signature_tx(&mut tx, game_id, &signature).await?
     {
-        if live_runtime_matches_collection_tx(&mut tx, game_id, &collection_id).await? {
+        if live_runtime_matches_collection_tx(
+            &mut tx,
+            game_id,
+            &collection_id,
+            mods_path.as_deref(),
+        )
+        .await?
+        {
             let existing = collection::get_by_id_tx(&mut tx, &collection_id)
                 .await?
                 .ok_or_else(|| CollectionError::NotFound {
@@ -362,6 +342,17 @@ pub async fn update_collection(
     load_collection_summary(pool, &input.game_id, &input.id).await
 }
 
+pub(super) fn hydrate_collection_summary(
+    collection: &mut crate::modules::collections::domain::collection::Collection,
+    safety: collection::MemberSafetySummary,
+    active_id: Option<&str>,
+) -> CollectionSummary {
+    collection.is_safe = !safety.contains_unsafe;
+    let mut summary = collection::to_summary(collection, active_id);
+    summary.is_safety_classified = safety.is_fully_classified;
+    summary
+}
+
 pub(super) async fn load_collection_summary(
     pool: &SqlitePool,
     game_id: &str,
@@ -369,14 +360,11 @@ pub(super) async fn load_collection_summary(
 ) -> Result<CollectionSummary, CollectionError> {
     let mut updated = require_collection(pool, collection_id).await?;
     let safety = collection::member_safety_summary(pool, game_id, &updated.id).await?;
-    updated.is_safe = !safety.contains_unsafe;
     let runtime = collection::runtime::get(pool, game_id).await?;
     let active_id = runtime
         .as_ref()
         .and_then(|state| state.active_collection_id.as_deref());
-    let mut summary = collection::to_summary(&updated, active_id);
-    summary.is_safety_classified = safety.is_fully_classified;
-    Ok(summary)
+    Ok(hydrate_collection_summary(&mut updated, safety, active_id))
 }
 
 pub(super) fn ensure_unlocked(
@@ -478,10 +466,8 @@ pub async fn replace_collection_mod_member(
         &projected_state,
     )
     .await?;
-    let has_unsafe = mods
-        .iter()
-        .any(|m| m.safety_source.as_deref().unwrap_or("unknown") != "unknown" && !m.is_safe);
-    collection::update_safety_summary_tx(&mut tx, &collection.id, !has_unsafe).await?;
+    let safety = super::SafetySummary::from_collection_mods(&mods);
+    collection::update_safety_summary_tx(&mut tx, &collection.id, safety.is_safe()).await?;
     tx.commit().await?;
 
     load_collection_summary(pool, game_id, collection_id).await

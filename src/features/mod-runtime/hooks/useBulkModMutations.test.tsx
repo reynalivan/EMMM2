@@ -10,12 +10,13 @@ import { useBulkFavorite, useBulkToggle } from './useBulkModMutations';
 const mocks = vi.hoisted(() => ({
   bulkToggleMods: vi.fn(),
   bulkToggleFavorite: vi.fn(),
-  applyRuntimeEffects: vi.fn(),
-  buildWorkspacePathRewritesDescriptor: vi.fn(() => ({})),
+  commitToggleRewrites: vi.fn((_qc: unknown, _params: unknown) => ({
+    patchedExplorerPages: false,
+    settled: Promise.resolve(),
+  })),
   cancelRuntimeDescriptorQueries: vi.fn(),
   publishRuntimeDescriptor: vi.fn(),
   ensureWorkspaceProjectionListener: vi.fn(),
-  scheduleWorkspaceSwitchRefresh: vi.fn(),
   toastSuccess: vi.fn(
     (_message: string, _duration?: number) =>
       `favorite-toast-${mocks.toastSuccess.mock.calls.length}`,
@@ -40,9 +41,8 @@ vi.mock('@/features/workspace-runtime/@x/mod-runtime', async (importOriginal) =>
     await importOriginal<typeof import('@/features/workspace-runtime/@x/mod-runtime')>();
   return {
     ...actual,
-    applyRuntimeEffects: (...args: unknown[]) => mocks.applyRuntimeEffects(...args),
+    commitToggleRewrites: (qc: unknown, params: unknown) => mocks.commitToggleRewrites(qc, params),
     buildRuntimeMutationDescriptor: vi.fn(() => ({})),
-    buildWorkspacePathRewritesDescriptor: mocks.buildWorkspacePathRewritesDescriptor,
     collectionReferenceImpactRefreshEvents: vi.fn(() => []),
     notifyCollectionReferenceImpact: vi.fn(),
     openFileInUseRetryDialog: vi.fn(() => false),
@@ -51,8 +51,6 @@ vi.mock('@/features/workspace-runtime/@x/mod-runtime', async (importOriginal) =>
     nextWorkspaceIntentRevision: vi.fn(() => 123),
     ensureWorkspaceProjectionListener: (...args: unknown[]) =>
       mocks.ensureWorkspaceProjectionListener(...args),
-    scheduleWorkspaceSwitchRefresh: (...args: unknown[]) =>
-      mocks.scheduleWorkspaceSwitchRefresh(...args),
   };
 });
 
@@ -104,7 +102,10 @@ describe('bulk mod mutations', () => {
     mocks.cancelRuntimeDescriptorQueries.mockResolvedValue(undefined);
     mocks.publishRuntimeDescriptor.mockResolvedValue(undefined);
     mocks.ensureWorkspaceProjectionListener.mockResolvedValue(true);
-    mocks.scheduleWorkspaceSwitchRefresh.mockResolvedValue(undefined);
+    mocks.commitToggleRewrites.mockReturnValue({
+      patchedExplorerPages: false,
+      settled: Promise.resolve(),
+    });
   });
 
   it('assigns a unique operation ID to the backend batch', async () => {
@@ -129,7 +130,7 @@ describe('bulk mod mutations', () => {
       null,
       null,
     );
-    expect(mocks.scheduleWorkspaceSwitchRefresh).toHaveBeenCalledWith(
+    expect(mocks.commitToggleRewrites).toHaveBeenCalledWith(
       expect.any(QueryClient),
       expect.objectContaining({
         gameId: 'game-1',
@@ -343,7 +344,7 @@ describe('bulk mod mutations', () => {
       await pending;
     });
 
-    expect(mocks.applyRuntimeEffects).not.toHaveBeenCalled();
+    expect(mocks.commitToggleRewrites).not.toHaveBeenCalled();
     expect(mocks.publishRuntimeDescriptor).not.toHaveBeenCalled();
   });
 
@@ -369,17 +370,23 @@ describe('bulk mod mutations', () => {
       });
     });
 
-    expect(mocks.buildWorkspacePathRewritesDescriptor).toHaveBeenCalledWith(reported, []);
+    expect(mocks.commitToggleRewrites).toHaveBeenCalledWith(
+      expect.any(QueryClient),
+      expect.objectContaining({
+        rewrites: reported,
+      }),
+    );
   });
 
   it('settles the mutation without waiting for background cache revalidation', async () => {
     let finishRefresh!: () => void;
     mocks.bulkToggleMods.mockResolvedValue(bulkResult);
-    mocks.scheduleWorkspaceSwitchRefresh.mockReturnValue(
-      new Promise<void>((resolve) => {
+    mocks.commitToggleRewrites.mockReturnValueOnce({
+      patchedExplorerPages: true,
+      settled: new Promise<void>((resolve) => {
         finishRefresh = resolve;
       }),
-    );
+    });
     const { result } = renderHook(() => useBulkToggle(), { wrapper });
 
     await act(async () => {
@@ -391,10 +398,7 @@ describe('bulk mod mutations', () => {
     });
 
     expect(result.current.isPending).toBe(false);
-    expect(mocks.applyRuntimeEffects.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.scheduleWorkspaceSwitchRefresh.mock.invocationCallOrder[0],
-    );
-    await waitFor(() => expect(mocks.scheduleWorkspaceSwitchRefresh).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.commitToggleRewrites).toHaveBeenCalled());
     finishRefresh();
   });
 

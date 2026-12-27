@@ -78,7 +78,7 @@ export function useCollections(gameId: string | null, options?: { enabled?: bool
 /** Get detailed preview for a specific collection. */
 export function useCollectionPreview(collectionId: string | null, gameId: string | null) {
   return useQuery<CollectionPreview>({
-    queryKey: [...collectionKeys.preview(collectionId ?? ''), gameId],
+    queryKey: collectionKeys.preview(collectionId ?? '', gameId ?? ''),
     queryFn: () => commands.getCollectionPreview(collectionId ?? '', gameId ?? ''),
     enabled: !!collectionId && !!gameId,
     staleTime: 30_000,
@@ -88,7 +88,7 @@ export function useCollectionPreview(collectionId: string | null, gameId: string
 /** Get before/after preview for applying a collection. */
 export function useApplyCollectionPreview(gameId: string | null, collectionId: string | null) {
   return useQuery<ApplyPreview>({
-    queryKey: [...collectionKeys.previewApply(collectionId ?? ''), gameId ?? ''],
+    queryKey: collectionKeys.previewApply(collectionId ?? '', gameId ?? ''),
     queryFn: () => commands.previewApplyCollection(gameId ?? '', collectionId ?? ''),
     enabled: !!gameId && !!collectionId,
     // Don't cache this long, we want fresh disk state when viewing the modal

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { commands } from '@/shared/api/tauri/bindings';
-import { useSettings } from '@/entities/settings';
+import { useSettingsValue } from '@/entities/settings';
 import { useIdleReady } from '@/shared/lib/hooks/useIdleReady';
 import type { DashboardPayload } from './model/dashboard';
 import { useAppStore } from '@/app/store';
@@ -28,7 +28,7 @@ export default function Dashboard() {
   const setWorkspaceView = useAppStore((state) => state.setWorkspaceView);
   const setSettingsTab = useAppStore((state) => state.setSettingsTab);
   const activeGameId = useAppStore((state) => state.activeGameId);
-  const { settings } = useSettings();
+  const { settings } = useSettingsValue();
   const { data, isLoading, isError, refresh } = useDashboardStats();
   const { activeGame } = useActiveGame();
   const secondaryReady = useIdleReady(400, Boolean(activeGameId) && !isLoading);

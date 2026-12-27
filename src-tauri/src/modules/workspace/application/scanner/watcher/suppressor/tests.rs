@@ -828,3 +828,38 @@ fn partial_batch_keeps_echo_evidence_only_for_applied_renames() {
         &[second_old, second_new],
     ));
 }
+
+#[test]
+fn path_suppression_guard_commits_scoped_tail_and_releases_live_guard_on_drop() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let target = temp.path().join("ModA");
+    std::fs::create_dir_all(&target).expect("mkdir");
+    let suppressor = Arc::new(WatcherSuppressor::new(false));
+    let session = WatcherSession::new_with_runtime_config(1, temp.path(), None);
+    suppressor.begin_session(&session);
+
+    let guard = suppressor.suppress_paths([&target]);
+    assert!(suppressor.is_path_suppressed(&target));
+    suppressor.commit_scoped_echoes(&session, [&target]);
+    drop(guard);
+
+    // Live registration is released immediately, while the committed debounce tail
+    // continues swallowing echoes for the active session.
+    assert!(!suppressor.is_path_suppressed(&target));
+    assert!(suppressor.is_scoped_echo_suppressed(&session, &target.join("mod.ini")));
+    assert!(suppressor.are_all_paths_committed_scoped_echo(&session, &[target.join("mod.ini")]));
+}
+
+#[test]
+fn suppress_paths_handles_large_sibling_burst_in_linear_ancestor_time() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let suppressor = Arc::new(WatcherSuppressor::new(false));
+    let paths: Vec<PathBuf> = (0..2500)
+        .map(|i| temp.path().join(format!("Char_{i:04}")))
+        .collect();
+    let guard = suppressor.suppress_paths(&paths);
+    assert!(suppressor.is_path_suppressed(&paths[0]));
+    assert!(suppressor.is_path_suppressed(&paths[2499]));
+    drop(guard);
+    assert!(!suppressor.is_path_suppressed(&paths[0]));
+}

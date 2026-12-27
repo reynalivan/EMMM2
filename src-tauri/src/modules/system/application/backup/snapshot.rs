@@ -165,7 +165,8 @@ pub async fn collect_snapshot_payload(
         let rows = sqlx::query(
             r#"SELECT id, name, game_type, path, mods_path, ready_to_move_path,
                       game_exe, launcher_path, loader_exe, launch_mode,
-                      xxmi_launcher_exe, launch_args, pre_launch_json
+                      xxmi_launcher_exe, launch_args, pre_launch_json,
+                      standalone_launch_target, official_launcher_exe
                FROM games ORDER BY name ASC"#,
         )
         .fetch_all(pool)
@@ -192,6 +193,10 @@ pub async fn collect_snapshot_payload(
                 xxmi_launcher_exe: row.try_get("xxmi_launcher_exe")?,
                 launch_args: row.try_get("launch_args")?,
                 pre_launch_json: row.try_get("pre_launch_json").ok().flatten(),
+                standalone_launch_target: row
+                    .try_get("standalone_launch_target")
+                    .unwrap_or_else(|_| "direct_exe".to_string()),
+                official_launcher_exe: row.try_get("official_launcher_exe").ok().flatten(),
             });
         }
         Some(list)

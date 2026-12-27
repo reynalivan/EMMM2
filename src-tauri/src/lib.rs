@@ -68,6 +68,14 @@ macro_rules! emmm_collect_commands {
             crate::modules::games::adapters::tauri::game_cmds::get_games,
             crate::modules::games::adapters::tauri::game_cmds::get_running_game_ids,
             crate::modules::games::adapters::tauri::game_cmds::launch_game,
+            crate::modules::games::adapters::tauri::game_cmds::launch_game_with_mode,
+            crate::modules::games::adapters::tauri::game_cmds::launch_game_vanilla,
+            crate::modules::games::adapters::tauri::game_cmds::get_vanilla_launch_state,
+            crate::modules::games::adapters::tauri::game_cmds::restore_vanilla_launch_state,
+            crate::modules::games::adapters::tauri::xxmi_cmds::inspect_xxmi_runtime_status,
+            crate::modules::games::adapters::tauri::xxmi_cmds::inspect_direct_loader_config,
+            crate::modules::games::adapters::tauri::xxmi_cmds::patch_direct_loader_include_mods,
+            crate::modules::games::adapters::tauri::xxmi_cmds::open_direct_loader_helpers_folder,
             crate::modules::catalog::adapters::tauri::master_db_cmds::get_game_schema,
             crate::modules::catalog::adapters::tauri::master_db_cmds::get_object,
             crate::modules::catalog::adapters::tauri::master_db_cmds::get_master_db,
@@ -240,11 +248,13 @@ macro_rules! emmm_collect_commands {
             crate::modules::library::adapters::tauri::glossy_skin_cmds::glossy_skin_apply,
             crate::modules::library::adapters::tauri::glossy_skin_cmds::glossy_detect_material_clusters,
             crate::modules::library::adapters::tauri::glossy_skin_cmds::glossy_pick_uv_cluster,
+            crate::modules::library::adapters::tauri::glossy_skin_cmds::glossy_extract_hair_palette,
             crate::modules::library::adapters::tauri::glossy_skin_cmds::glossy_skin_revert,
             crate::modules::library::adapters::tauri::glossy_skin_cmds::studio_variants_list,
             crate::modules::library::adapters::tauri::glossy_skin_cmds::studio_variant_upsert,
             crate::modules::library::adapters::tauri::glossy_skin_cmds::studio_variant_delete,
             crate::modules::library::adapters::tauri::glossy_skin_cmds::studio_variant_set_hotkeys,
+            crate::modules::library::adapters::tauri::glossy_skin_cmds::inspect_mod_profile_cmd,
             crate::modules::library::adapters::tauri::body_shape_cmds::body_shape_status,
             crate::modules::library::adapters::tauri::body_shape_cmds::body_shape_preview,
             crate::modules::library::adapters::tauri::body_shape_cmds::body_shape_preview_meshes,
@@ -264,6 +274,7 @@ macro_rules! emmm_collect_commands {
             crate::modules::library::adapters::tauri::mod3d_cmds::save_mod_3d_snapshot_cmd,
             crate::modules::library::adapters::tauri::mod3d_cmds::detect_blender_path_cmd,
             crate::modules::library::adapters::tauri::mod3d_cmds::open_mod_in_blender_cmd,
+            crate::modules::library::adapters::tauri::mod3d_cmds::save_studio_export_bytes_cmd,
             crate::modules::matching::adapters::tauri::learned_hash_cmds::get_learned_hash_stats_cmd,
             crate::modules::matching::adapters::tauri::learned_hash_cmds::clear_learned_object_hashes_cmd,
             modules::ingestion::adapters::tauri::tauri::create_import_batch,
@@ -567,9 +578,10 @@ pub fn run() {
             let setup_started = std::time::Instant::now();
             crate::modules::system::application::elevation::clear_relaunch_guard();
             let app_handle = app.handle();
+            let app_data_dir = app_handle.path().app_data_dir()?;
             crate::modules::system::application::app::readonly_audit::initialize_bootstrap_guards(
                 &app.config().identifier,
-                &app_handle.path().app_data_dir()?,
+                &app_data_dir,
             )?;
 
             crate::modules::system::application::app::window_state::restore_and_track_main_window(app_handle);
@@ -577,33 +589,31 @@ pub fn run() {
             #[cfg(desktop)]
             app_handle.plugin(tauri_plugin_updater::Builder::new().build())?;
 
-            let mut db_ms: u128 = 0;
-            let previous_session = if let Ok(app_data_dir) = app_handle.path().app_data_dir() {
-                crate::platform::images::thumbnail_cache::ThumbnailCache::init(&app_data_dir);
-                let pending_restore = crate::modules::system::application::backup::scheduled_restore::prepare_pending_restore_if_present(&app_data_dir);
+            crate::platform::images::thumbnail_cache::ThumbnailCache::init(&app_data_dir);
+            let pending_restore = crate::modules::system::application::backup::scheduled_restore::prepare_pending_restore_if_present(&app_data_dir);
 
-                #[cfg(desktop)]
-                {
-                    let db_started = std::time::Instant::now();
-                    let pool = crate::modules::system::application::app::bootstrap::try_init_pool(&app_data_dir)
-                        .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
-                    if let Some(plan) = pending_restore {
-                        if let Err(err) = tauri::async_runtime::block_on(
-                            crate::modules::system::application::backup::scheduled_restore::apply_pending_restore_plan(&pool, plan),
-                        ) {
-                            log::error!("Scheduled backup restore failed during startup: {err}");
-                        }
+            #[cfg(desktop)]
+            let db_ms: u128 = {
+                let db_started = std::time::Instant::now();
+                let pool = crate::modules::system::application::app::bootstrap::try_init_pool(&app_data_dir)
+                    .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
+                if let Some(plan) = pending_restore {
+                    if let Err(err) = tauri::async_runtime::block_on(
+                        crate::modules::system::application::backup::scheduled_restore::apply_pending_restore_plan(&pool, plan),
+                    ) {
+                        log::error!("Scheduled backup restore failed during startup: {err}");
                     }
-                    app.manage(pool);
-                    db_ms = db_started.elapsed().as_millis();
                 }
+                app.manage(pool);
+                db_started.elapsed().as_millis()
+            };
+            #[cfg(not(desktop))]
+            let db_ms: u128 = 0;
+            let previous_session =
                 crate::modules::system::application::app::bootstrap::lifecycle::init_crash_marker(
                     app,
                     &app_data_dir,
-                )
-            } else {
-                None
-            };
+                );
 
             let pool_ref: tauri::State<'_, sqlx::SqlitePool> = app.state();
             let config_started = std::time::Instant::now();
@@ -661,6 +671,7 @@ pub fn run() {
                 )?;
             }
             app.manage(crate::modules::automation::adapters::tauri::hotkey_notice::HotkeyNoticeController::default());
+            app.manage(crate::modules::system::application::app::bootstrap::lifecycle::AppShutdownFlag::default());
             app.manage(crate::modules::automation::application::gamepad::GamepadRuntimeState::default());
             app.manage(crate::modules::library::application::mods::screenshot_capture::ScreenshotCaptureState::default());
             app.manage(crate::modules::library::application::mods::preview_optimizer::PreviewOptimizerState::default());

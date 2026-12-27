@@ -184,7 +184,8 @@ pub(super) fn authority_observer(
                     paths,
                     on_unproven.clone(),
                 )
-            }) || suppressor.are_all_paths_committed_scoped_echo(&session, paths))
+            }) || suppressor.are_all_paths_committed_scoped_echo(&session, paths)
+                || (!paths.is_empty() && paths.iter().all(|p| suppressor.is_path_suppressed(p))))
         {
             return;
         }
@@ -801,10 +802,28 @@ pub(super) async fn run_initial_session_recovery(
                 if buffered_events.is_empty() {
                     Ok(crate::modules::reconciliation::api::disk_reconcile::orchestrator::WatcherReconcileOutcome::Applied(initial_result))
                 } else {
+                    let buffered_overflow = buffered_events
+                        .iter()
+                        .any(|event| matches!(event, ModWatchEvent::Error(_)));
                     let changed_paths = crate::modules::reconciliation::api::disk_reconcile::watcher_batch::collect_changed_paths(&buffered_events);
                     let observed_generation = disk_reconcile_state
                         .authority_event_generation(game_id, watcher_session)
                         .unwrap_or(0);
+                    let buffered_request = if buffered_overflow {
+                        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileRequest::manual(
+                            game_id.to_string(),
+                            crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileReason::ManualRepair,
+                            changed_paths.clone(),
+                            true,
+                        )
+                    } else {
+                        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileRequest::watcher_batch(
+                            game_id.to_string(),
+                            mods_root,
+                            changed_paths.clone(),
+                            &buffered_events,
+                        )
+                    };
                     let outcome = crate::modules::reconciliation::api::disk_reconcile::orchestrator::reconcile_disk_state_for_watcher(
                         crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileContext {
                             pool,
@@ -816,18 +835,16 @@ pub(super) async fn run_initial_session_recovery(
                                 crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileProgressReporter::new(
                                     app.clone(),
                                     game_id.to_string(),
-                                    crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileReason::WatcherBatch,
+                                    if buffered_overflow {
+                                        crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileReason::ManualRepair
+                                    } else {
+                                        crate::modules::reconciliation::api::disk_reconcile::types::DiskReconcileReason::WatcherBatch
+                                    },
                                 )
                                 .for_watcher_session(session.clone()),
                             )),
                         },
-                        crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileRequest::watcher_batch(
-                            game_id.to_string(),
-                            mods_root,
-                            changed_paths.clone(),
-                            &buffered_events,
-                        )
-                        .defer_overlay_sync(),
+                        buffered_request.defer_overlay_sync(),
                         watcher_state,
                         session.clone(),
                     )
@@ -906,6 +923,69 @@ pub(super) fn apply_activation_publication_step(
             watcher_state.is_current_session(session)
         }
     }
+}
+
+/// Deep handoff owned by `workspace` so `settings::set_active_game` never
+/// locks `watcher.watcher` or drives `DiskReconcileState` recovery generations
+/// directly.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn handoff_active_watcher_for_game_switch(
+    app: &tauri::AppHandle,
+    watcher: &WatcherState,
+    disk_reconcile_state: &crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
+    previous_game: Option<(&str, &std::path::Path, &std::path::Path)>,
+    target_game: Option<(&str, &std::path::Path, &std::path::Path)>,
+    activation_guard: &tokio::sync::MutexGuard<'_, ()>,
+) {
+    if let Some((previous_id, previous_mods_root, previous_runtime_config)) = previous_game {
+        if previous_mods_root.is_dir() {
+            if let Err(error) = start_inactive_watcher_with_activation_guard(
+                app,
+                watcher,
+                previous_id,
+                previous_mods_root,
+                Some(previous_runtime_config),
+                activation_guard,
+                WatcherInstallScope::InactiveOnly,
+            )
+            .await
+            {
+                log::warn!(
+                    "Could not preserve inactive watcher continuity for '{previous_id}': {error}"
+                );
+            }
+        }
+    }
+    if let Some((target_id, target_mods_root, target_runtime_config)) = target_game {
+        if !inactive_activation_is_ready(
+            app,
+            watcher,
+            target_id,
+            target_mods_root,
+            target_runtime_config,
+        ) {
+            disk_reconcile_state.reset_initial_recovery(target_id);
+            disk_reconcile_state.mark_initial_recovery_pending(target_id);
+        }
+    }
+    watcher.invalidate_session();
+    *crate::shared::sync::lock(&watcher.watcher) = None;
+}
+
+pub(crate) fn mark_activation_watcher_failed(
+    disk_reconcile_state: &crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState,
+    game_id: &str,
+    message: String,
+) {
+    disk_reconcile_state.reset_initial_recovery(game_id);
+    let recovery_generation = disk_reconcile_state.mark_initial_recovery_pending(game_id);
+    disk_reconcile_state.finish_initial_recovery(
+        game_id,
+        recovery_generation,
+        crate::modules::reconciliation::api::disk_reconcile::orchestrator::InitialRecoveryOutcome::Failed(
+            message,
+        ),
+    );
 }
 
 mod event_loop;

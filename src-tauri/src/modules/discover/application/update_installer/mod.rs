@@ -33,7 +33,7 @@ use crate::modules::reconciliation::api::disk_reconcile::orchestrator::{
     DiskMutationLease, DiskReconcileState,
 };
 use crate::modules::settings::api::config::ConfigService;
-use crate::modules::workspace::api::scanner::watcher::{SuppressionGuard, WatcherState};
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::platform::fs::file_utils::is_reserved_windows_name;
 use crate::platform::fs::file_utils::{rename_cross_drive_fallback, FilesystemIdentityProof};
 use crate::platform::fs::guard::validate_path;
@@ -572,7 +572,7 @@ async fn update_single_mod_inner(
         .acquire_exempt(MutationExemption::LibraryMetadata)
         .await?;
     source_proof.validate(&mod_folder)?;
-    let _suppression = SuppressionGuard::new(&watcher.suppressor);
+    let _suppression = watcher.suppressor.suppress_paths([&mod_folder]);
 
     let game_ini_paths = if carryover_options.preserve_ini_keybinds {
         let settings = config.get_settings();

@@ -199,6 +199,7 @@ pub fn restore_and_track_main_window(app_handle: &tauri::AppHandle) {
     };
     let Ok(app_data_dir) = app_handle.path().app_data_dir() else {
         super::bootstrap::center_window_if_offscreen(app_handle);
+        let _ = window.show();
         return;
     };
     let path = state_file_path(&app_data_dir);
@@ -234,6 +235,8 @@ pub fn restore_and_track_main_window(app_handle: &tauri::AppHandle) {
         super::bootstrap::center_window_if_offscreen(app_handle);
         capture_normal_state(&window, &mut initial_state);
     }
+
+    let _ = window.show();
 
     let tracked = Arc::new(Mutex::new(WindowTrackState {
         last_state: initial_state,

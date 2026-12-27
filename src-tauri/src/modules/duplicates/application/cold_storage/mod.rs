@@ -769,13 +769,23 @@ pub fn start_auto_sweeper(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         // Brief startup yield so boot path remains non-blocking, then recover orphans immediately.
         tokio::time::sleep(Duration::from_secs(5)).await;
-        if let (Some(config), Some(db), Some(reconcile)) = (
+        if let (Some(config), Some(db), Some(reconcile), Some(watcher), Some(op_lock)) = (
             app.try_state::<ConfigService>(),
             app.try_state::<SqlitePool>(),
             app.try_state::<DiskReconcileState>(),
+            app.try_state::<WatcherState>(),
+            app.try_state::<MutationCoordinator>(),
         ) {
             for game in &config.get_settings().games {
-                if let Ok(_game_guard) = reconcile.game_lock(&game.id).try_lock_owned() {
+                if let (Ok(_game_guard), Ok(_op_guard)) = (
+                    reconcile.game_lock(&game.id).try_lock_owned(),
+                    op_lock
+                        .acquire_exempt(
+                            crate::modules::mutation::coordinator::MutationExemption::LibraryMetadata,
+                        )
+                        .await,
+                ) {
+                    let _watcher_guard = watcher.suppressor.suppress_paths([&game.mod_path]);
                     recover_game_cold_storage(db.inner(), config.inner(), &game.id).await;
                 } else {
                     log::debug!(

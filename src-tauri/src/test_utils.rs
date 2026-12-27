@@ -104,6 +104,8 @@ pub async fn insert_test_game(
         xxmi_launcher_exe: None,
         launch_args: None,
         pre_launch_json: None,
+        standalone_launch_target: "direct_exe".to_string(),
+        official_launcher_exe: None,
     };
 
     upsert_game(pool, &game).await

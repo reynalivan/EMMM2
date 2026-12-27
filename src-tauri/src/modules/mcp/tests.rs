@@ -239,6 +239,8 @@ mod tests {
                     xxmi_launcher_exe: None,
                     launch_args: None,
                     pre_launch: None,
+                    standalone_launch_target: Default::default(),
+                    official_launcher_exe: None,
                     warnings: Vec::new(),
                 });
                 s.active_game_id = Some("gimi-1".to_string());
@@ -680,6 +682,8 @@ mod tests {
                     xxmi_launcher_exe: None,
                     launch_args: None,
                     pre_launch: None,
+                    standalone_launch_target: Default::default(),
+                    official_launcher_exe: None,
                     warnings: Vec::new(),
                 });
                 Ok(())

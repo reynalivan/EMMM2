@@ -266,36 +266,47 @@ pub fn init_deep_link_and_daily_snapshot(app_handle: &tauri::AppHandle) {
         }
     });
 
-    if let Ok(snapshot_dir) = app_handle.path().app_data_dir() {
-        let snapshot_pool = app_handle.state::<sqlx::SqlitePool>().inner().clone();
-        tauri::async_runtime::spawn(async move {
-            if let Err(err) =
-                crate::modules::system::application::backup::snapshot::ensure_daily_snapshot(
-                    &snapshot_dir,
-                    &snapshot_pool,
-                )
-                .await
-            {
-                log::warn!("Daily profile snapshot skipped: {err}");
-            }
-        });
+    let has_configured_games = app_handle
+        .try_state::<crate::modules::settings::application::config::ConfigService>()
+        .is_some_and(|config| config.with_settings(|settings| !settings.games.is_empty()));
+    if has_configured_games {
+        if let Ok(snapshot_dir) = app_handle.path().app_data_dir() {
+            let snapshot_pool = app_handle.state::<sqlx::SqlitePool>().inner().clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(err) =
+                    crate::modules::system::application::backup::snapshot::ensure_daily_snapshot(
+                        &snapshot_dir,
+                        &snapshot_pool,
+                    )
+                    .await
+                {
+                    log::warn!("Daily profile snapshot skipped: {err}");
+                }
+            });
+        }
     }
 }
+
+/// Shared shutdown signal for background schedulers decoupled from subsystem-specific state.
+#[derive(Default)]
+pub struct AppShutdownFlag(pub std::sync::Arc<std::sync::atomic::AtomicBool>);
 
 /// Handle top-level Tauri `RunEvent` lifecycle callbacks.
 pub fn handle_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
     match event {
         tauri::RunEvent::Ready => {
-            super::run_deferred_staging_cleanup(app.clone());
-            crate::modules::workspace::application::scanner::master_db::catalog_import::start_cleanup(app);
-            crate::modules::duplicates::application::cold_storage::start_auto_sweeper(app.clone());
             if !crate::modules::system::application::app::readonly_audit::is_active() {
+                super::run_deferred_staging_cleanup(app.clone());
+                crate::modules::workspace::application::scanner::master_db::catalog_import::start_cleanup(app);
+                crate::modules::duplicates::application::cold_storage::start_auto_sweeper(
+                    app.clone(),
+                );
                 crate::modules::system::application::tray::sync_tray(app);
                 crate::modules::automation::application::gamepad::start_gamepad_poller(app.clone());
-                if let Some(gamepad) = app.try_state::<crate::modules::automation::application::gamepad::GamepadRuntimeState>() {
+                if let Some(shutdown) = app.try_state::<AppShutdownFlag>() {
                     crate::modules::discover::application::update_checker::spawn_auto_update_scheduler(
                         app.clone(),
-                        gamepad.stop_flag.clone(),
+                        shutdown.0.clone(),
                     );
                 }
                 #[cfg(any(windows, target_os = "linux"))]
@@ -322,7 +333,10 @@ pub fn handle_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
                 }
             }
         }
-        tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. } => {
+        tauri::RunEvent::Exit => {
+            if let Some(shutdown) = app.try_state::<AppShutdownFlag>() {
+                shutdown.0.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             if let Some(gamepad) = app.try_state::<crate::modules::automation::application::gamepad::GamepadRuntimeState>() {
                 gamepad.stop_flag.store(true, std::sync::atomic::Ordering::Relaxed);
             }
@@ -332,7 +346,9 @@ pub fn handle_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
             if let Some(marker) =
                 app.try_state::<crate::modules::system::application::telemetry::CrashMarker>()
             {
-                let _ = marker.clear();
+                if let Err(err) = marker.clear() {
+                    log::warn!("Failed to clear crash marker on exit: {err}");
+                }
             }
         }
         tauri::RunEvent::WindowEvent { label, event, .. } if label == "main" => match event {

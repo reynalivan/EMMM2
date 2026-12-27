@@ -920,3 +920,34 @@ pub async fn prune_history_for_all_games(
     }
     Ok(total)
 }
+
+/// Removes rolled-back pre-apply action checkpoint and collection revision records.
+pub async fn delete_pre_apply_records(
+    pool: &SqlitePool,
+    game_id: &str,
+    checkpoint_id: Option<&str>,
+    revision_id: Option<&str>,
+) {
+    if let Some(cp_id) = checkpoint_id {
+        if let Err(err) = sqlx::query("DELETE FROM action_checkpoints WHERE id = ?")
+            .bind(cp_id)
+            .execute(pool)
+            .await
+        {
+            log::warn!(
+                "Failed to remove rollback action checkpoint '{cp_id}' for game '{game_id}': {err}"
+            );
+        }
+    }
+    if let Some(rev_id) = revision_id {
+        if let Err(err) = sqlx::query("DELETE FROM collection_revisions WHERE id = ?")
+            .bind(rev_id)
+            .execute(pool)
+            .await
+        {
+            log::warn!(
+                "Failed to remove rollback collection revision '{rev_id}' for game '{game_id}': {err}"
+            );
+        }
+    }
+}

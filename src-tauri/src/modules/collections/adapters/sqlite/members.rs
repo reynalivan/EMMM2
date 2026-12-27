@@ -155,6 +155,139 @@ pub async fn count_missing_mods_tx(
     Ok(count.max(0) as usize)
 }
 
+#[derive(Debug, Clone)]
+pub struct CollectionMemberIniSyncRow {
+    pub mod_path: String,
+    pub live_folder_path: Option<String>,
+    pub ini_preferences_json: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CollectionSyncSettings {
+    pub sync_ini_preferences: bool,
+    pub swaplock_mode: Option<String>,
+}
+
+pub async fn get_collection_sync_settings(
+    pool: &SqlitePool,
+    game_id: &str,
+    collection_id: &str,
+) -> Result<CollectionSyncSettings, CollectionError> {
+    let row: Option<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT COALESCE(sync_ini_preferences, 1), swaplock_mode FROM collections WHERE id = ? AND game_id = ?",
+    )
+    .bind(collection_id)
+    .bind(game_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(match row {
+        Some((sync_ini, swaplock_mode)) => CollectionSyncSettings {
+            sync_ini_preferences: sync_ini != 0,
+            swaplock_mode,
+        },
+        None => CollectionSyncSettings {
+            sync_ini_preferences: true,
+            swaplock_mode: None,
+        },
+    })
+}
+
+/// Batched non-fanout read of collection members joined with their live `mods.folder_path`,
+/// eliminating per-member fallback SQL queries in `ini_sync`.
+pub async fn get_collection_ini_sync_members(
+    pool: &SqlitePool,
+    game_id: &str,
+    collection_id: &str,
+    only_with_prefs: bool,
+) -> Result<Vec<CollectionMemberIniSyncRow>, CollectionError> {
+    let rows = sqlx::query(
+        r#"
+        SELECT
+            cm.mod_path,
+            COALESCE(m_id.folder_path, m_key.folder_path) AS live_folder_path,
+            cm.ini_preferences_json
+        FROM collection_mods cm
+        INNER JOIN collections c ON c.id = cm.collection_id
+        LEFT JOIN mods m_id
+            ON m_id.game_id = c.game_id
+           AND m_id.id = cm.mod_id
+        LEFT JOIN mods m_key
+            ON m_key.game_id = c.game_id
+           AND m_id.id IS NULL
+           AND m_key.folder_path_key = cm.mod_path_key
+        WHERE cm.collection_id = ?
+          AND c.game_id = ?
+          AND (? = 0 OR cm.ini_preferences_json IS NOT NULL)
+        "#,
+    )
+    .bind(collection_id)
+    .bind(game_id)
+    .bind(if only_with_prefs { 1i64 } else { 0i64 })
+    .fetch_all(pool)
+    .await?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        out.push(CollectionMemberIniSyncRow {
+            mod_path: row.try_get("mod_path")?,
+            live_folder_path: row.try_get("live_folder_path")?,
+            ini_preferences_json: row.try_get("ini_preferences_json")?,
+        });
+    }
+    Ok(out)
+}
+
+/// Batched fallback lookup of `mods.folder_path` by `folder_path_key` (zero N+1).
+pub async fn lookup_live_folder_paths_by_keys(
+    pool: &SqlitePool,
+    game_id: &str,
+    keys: &[String],
+) -> Result<std::collections::HashMap<String, String>, CollectionError> {
+    if keys.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let mut builder =
+        sqlx::QueryBuilder::new("SELECT folder_path_key, folder_path FROM mods WHERE game_id = ");
+    builder.push_bind(game_id);
+    builder.push(" AND folder_path_key IN (");
+    let mut separated = builder.separated(", ");
+    for key in keys {
+        separated.push_bind(key);
+    }
+    separated.push_unseparated(")");
+    let rows = builder.build().fetch_all(pool).await?;
+    let mut map = std::collections::HashMap::with_capacity(rows.len());
+    for row in rows {
+        let key: String = row.try_get("folder_path_key")?;
+        let path: String = row.try_get("folder_path")?;
+        map.entry(key).or_insert(path);
+    }
+    Ok(map)
+}
+
+pub async fn update_member_ini_preferences_batch(
+    pool: &SqlitePool,
+    collection_id: &str,
+    updates: &[(String, String)],
+) -> Result<(), CollectionError> {
+    if updates.is_empty() {
+        return Ok(());
+    }
+    let mut tx = pool.begin().await?;
+    for (mod_path, json) in updates {
+        sqlx::query(
+            "UPDATE collection_mods SET ini_preferences_json = ? WHERE collection_id = ? AND mod_path = ?",
+        )
+        .bind(json)
+        .bind(collection_id)
+        .bind(mod_path)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { commands } from '../../../shared/api/tauri/bindings';
 import { formatAppError } from '../../../shared/lib/appError';
+import { runCoordinatedDiskReconcile } from '@/shared/lib/diskReconcileCoordinator';
 import { toast } from '@/shared/ui/toast';
 import { useAppStore } from '@/app/store';
 import type {
@@ -148,9 +149,12 @@ export async function showWorkspaceRenameConflictDialog(
   error: unknown,
 ): Promise<boolean> {
   if (!parseRenameConflict(error)) return false;
-  const report = await commands
-    .reconcileDiskStateCmd(gameId, 'ManualRepair', null, true)
-    .catch(() => null);
+  const report = await runCoordinatedDiskReconcile({
+    gameId,
+    reason: 'ManualRepair',
+    scopePaths: null,
+    forceFull: true,
+  }).catch(() => null);
   if (!isWorkspaceGameCurrent(gameId)) return true;
 
   const appStore = useAppStore.getState();

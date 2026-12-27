@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/app/store';
 import { useActiveGame } from '@/entities/game';
-import { openBulkModStudioModal } from '@/features/mod-studio';
+import { isModStudioSupportedGameType, openBulkModStudioModal } from '@/features/mod-studio';
 import { resolvePreviewVariantUrl, useThumbnail } from '@/entities/mod';
 import { useSettings } from '@/entities/settings';
 import { commands } from '@/shared/api/tauri/bindings';
@@ -78,11 +78,7 @@ export function useFolderNodeView({
   // Lazy thumbnail: resolved per-node via separate backend command
   const activeGameId = useAppStore((state) => state.activeGameId);
   const { activeGame } = useActiveGame();
-  const supportsGlossySkin =
-    activeGame?.game_type === 0 ||
-    activeGame?.game_type === 1 ||
-    activeGame?.game_type === 3 ||
-    activeGame?.game_type === 5;
+  const supportsGlossySkin = isModStudioSupportedGameType(activeGame?.game_type);
   const { settings } = useSettings();
   const isSafeModeActive = Boolean(
     activeGameId && settings?.safety?.runtime_safe_mode_by_game?.[activeGameId],

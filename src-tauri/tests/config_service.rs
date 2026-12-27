@@ -80,6 +80,8 @@ async fn test_games_persist_in_db() {
         launch_args: None,
         warnings: vec![],
         pre_launch: None,
+        standalone_launch_target: Default::default(),
+        official_launcher_exe: None,
     });
     service
         .save_settings(settings)

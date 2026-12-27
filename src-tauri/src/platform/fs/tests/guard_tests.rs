@@ -25,6 +25,8 @@ async fn config_with_game(mod_path: &std::path::Path) -> ConfigService {
         launch_args: None,
         warnings: Vec::new(),
         pre_launch: None,
+        standalone_launch_target: Default::default(),
+        official_launcher_exe: None,
     });
     config.save_settings(settings).expect("save settings");
     config
@@ -102,6 +104,8 @@ async fn most_specific_canonical_root_owns_nested_targets() {
         launch_args: None,
         warnings: Vec::new(),
         pre_launch: None,
+        standalone_launch_target: Default::default(),
+        official_launcher_exe: None,
     });
     config.save_settings(settings).expect("save settings");
 
@@ -132,6 +136,8 @@ async fn rejects_identical_canonical_roots_with_different_owners() {
         launch_args: None,
         warnings: Vec::new(),
         pre_launch: None,
+        standalone_launch_target: Default::default(),
+        official_launcher_exe: None,
     });
     config.save_settings(settings).expect("save settings");
 
@@ -167,6 +173,8 @@ async fn unique_inner_root_wins_over_ambiguous_outer_roots() {
         launch_args: None,
         warnings: Vec::new(),
         pre_launch: None,
+        standalone_launch_target: Default::default(),
+        official_launcher_exe: None,
     });
     settings.games.push(GameConfig {
         id: "game-3".to_string(),
@@ -182,6 +190,8 @@ async fn unique_inner_root_wins_over_ambiguous_outer_roots() {
         launch_args: None,
         warnings: Vec::new(),
         pre_launch: None,
+        standalone_launch_target: Default::default(),
+        official_launcher_exe: None,
     });
     config.save_settings(settings).expect("save settings");
 

@@ -432,10 +432,45 @@ pub async fn get_projection_context(
 /// Canonical path, key, and owning object ref key for a collection member.
 pub fn collection_path_keys(mod_path: &str) -> (String, String, String) {
     let logical =
-        crate::modules::collections::application::collection::logical_collection_path(mod_path);
+        crate::modules::collections::domain::collection::logical_collection_path(mod_path);
     let path_key = crate::shared::path_key::folder_path_key(&logical, None);
     let object_ref_key = path_key.split('/').next().unwrap_or_default().to_string();
     (logical, path_key, object_ref_key)
+}
+
+/// Returns `(collection_id, collection_name, mod_path)` for all unlocked collections referencing `mod_id`.
+pub async fn get_unlocked_mod_references_tx(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+    mod_id: &str,
+) -> Result<Vec<(String, String, String)>, CollectionError> {
+    Ok(sqlx::query_as(
+        r#"SELECT cm.collection_id, c.name, cm.mod_path
+           FROM collection_mods cm
+           INNER JOIN collections c ON c.id = cm.collection_id
+           WHERE c.game_id = ?
+             AND c.is_locked = 0
+             AND cm.mod_id = ?"#,
+    )
+    .bind(game_id)
+    .bind(mod_id)
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
+/// Returns `(is_safe, safety_source)` for a replacement mod row.
+pub async fn get_mod_safety_tx(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+    mod_id: &str,
+) -> Result<Option<(i64, Option<String>)>, CollectionError> {
+    Ok(
+        sqlx::query_as("SELECT is_safe, safety_source FROM mods WHERE game_id = ? AND id = ?")
+            .bind(game_id)
+            .bind(mod_id)
+            .fetch_optional(&mut *conn)
+            .await?,
+    )
 }
 
 /// Shared transactional helper that replaces a collection member row, clears

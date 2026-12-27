@@ -158,6 +158,7 @@ function AppRouter() {
   );
 
   const handleRequireOnboarding = useCallback(() => {
+    setFallbackRoute('/welcome');
     navigate('/welcome', { replace: true });
   }, [navigate]);
 
@@ -297,6 +298,8 @@ function AppRouter() {
                   if (games && games.length > 0) {
                     await publishQueryScopes(queryClient, ['settings'], 'all');
                   }
+                  useAppStore.getState().setWorkspaceView('dashboard');
+                  setFallbackRoute('/dashboard');
                   navigate('/dashboard', { replace: true });
 
                   // These are cache warmers, not navigation prerequisites. Calling
@@ -552,12 +555,12 @@ export default function App() {
   useCliGameSwitchListener(queryClient);
 
   useEffect(() => {
-    if (isDemoMode) return;
+    if (isDemoMode || !settings || settings.games.length === 0) return;
     const timer = window.setTimeout(() => {
       void useAppUpdaterStore.getState().checkForUpdate({ silent: true });
     }, 3000);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [settings]);
 
   useEffect(() => {
     if (settings?.language && i18n.language !== settings.language) {

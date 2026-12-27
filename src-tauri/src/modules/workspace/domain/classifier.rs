@@ -8,6 +8,7 @@
 //!
 //! # Covers: navigablefoldergrid.md §5
 
+use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,131 @@ impl NodeType {
             Self::InternalAssets => "InternalAssets",
             Self::FlatModRoot => "FlatModRoot",
         }
+    }
+
+    pub fn from_str_label(value: &str) -> Option<Self> {
+        match value {
+            "ContainerFolder" => Some(Self::ContainerFolder),
+            "ModPackRoot" => Some(Self::ModPackRoot),
+            "VariantContainer" => Some(Self::VariantContainer),
+            "InternalAssets" => Some(Self::InternalAssets),
+            "FlatModRoot" => Some(Self::FlatModRoot),
+            _ => None,
+        }
+    }
+
+    pub fn is_terminal_mod(&self) -> bool {
+        matches!(
+            self,
+            Self::FlatModRoot | Self::ModPackRoot | Self::VariantContainer
+        )
+    }
+}
+
+/// Memoized top-down terminal-mod folder resolver shared by catalog counts and
+/// collection previews so sibling mods reuse ancestor directory & INI scans.
+#[derive(Default)]
+pub struct TerminalFolderResolver {
+    seen: HashMap<PathBuf, (NodeType, Vec<String>)>,
+}
+
+impl TerminalFolderResolver {
+    pub fn classify_with_warnings(&mut self, path: &Path) -> (NodeType, Vec<String>) {
+        if let Some(cached) = self.seen.get(path) {
+            return cached.clone();
+        }
+        let (node_type, _reasons, warnings) = classify_folder(path);
+        let entry = (node_type, warnings);
+        self.seen.insert(path.to_path_buf(), entry.clone());
+        entry
+    }
+
+    pub fn classify_terminal(&mut self, path: Option<&Path>) -> Option<NodeType> {
+        let (node_type, _) = self.classify_with_warnings(path?);
+        node_type.is_terminal_mod().then_some(node_type)
+    }
+
+    pub fn classify_terminal_with_warnings(
+        &mut self,
+        path: Option<&Path>,
+    ) -> Option<(NodeType, Vec<String>)> {
+        let (node_type, warnings) = self.classify_with_warnings(path?);
+        node_type.is_terminal_mod().then_some((node_type, warnings))
+    }
+
+    pub fn cumulative_candidate_paths(
+        path: &Option<PathBuf>,
+        segment_count: usize,
+    ) -> Vec<Option<PathBuf>> {
+        let Some(full_path) = path.clone() else {
+            return Vec::new();
+        };
+        let mut current = full_path;
+        let mut reversed = Vec::with_capacity(segment_count);
+        reversed.push(Some(current.clone()));
+        for _ in 1..segment_count {
+            let Some(parent) = current.parent() else {
+                reversed.push(None);
+                continue;
+            };
+            let parent_path = parent.to_path_buf();
+            reversed.push(Some(parent_path.clone()));
+            current = parent_path;
+        }
+        reversed.reverse();
+        reversed
+    }
+
+    pub fn relative_segments_for_anchors(
+        anchors: &[&str],
+        path: &str,
+        fallback_name: &str,
+    ) -> Vec<String> {
+        let path_segments = Self::split_segments(path);
+        for anchor in anchors {
+            let anchor_segments = Self::split_segments(anchor);
+            if anchor_segments.is_empty() || anchor_segments.len() > path_segments.len() {
+                continue;
+            }
+            if let Some(start_index) = Self::find_anchor_start(&path_segments, &anchor_segments) {
+                let relative = path_segments[(start_index + anchor_segments.len())..].to_vec();
+                if !relative.is_empty() {
+                    return relative;
+                }
+            }
+        }
+        vec![Self::path_leaf(path, fallback_name)]
+    }
+
+    pub fn split_segments(path: &str) -> Vec<String> {
+        path.replace('\\', "/")
+            .split('/')
+            .map(str::trim)
+            .filter(|segment| !segment.is_empty())
+            .map(|segment| segment.to_string())
+            .collect()
+    }
+
+    pub fn find_anchor_start(
+        path_segments: &[String],
+        anchor_segments: &[String],
+    ) -> Option<usize> {
+        for index in 0..=(path_segments.len() - anchor_segments.len()) {
+            let matches = anchor_segments.iter().enumerate().all(|(offset, anchor)| {
+                canonical_name_key(&path_segments[index + offset]) == canonical_name_key(anchor)
+            });
+            if matches {
+                return Some(index);
+            }
+        }
+        None
+    }
+
+    pub fn path_leaf(path: &str, fallback_name: &str) -> String {
+        Self::split_segments(path)
+            .last()
+            .cloned()
+            .unwrap_or_else(|| fallback_name.to_string())
     }
 }
 
@@ -142,15 +268,9 @@ fn is_disabled_ini_filename(fname: &str) -> bool {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("disabled"))
 }
 
-/// True when any segment of a mod-relative path carries the authoritative `DISABLED ` prefix.
+/// True when any segment of a mod-relative path carries an authoritative or legacy `DISABLED` prefix.
 pub fn is_disabled_relative_path(rel_path: &str) -> bool {
-    rel_path.split(['/', '\\']).any(|segment| {
-        let trimmed = segment.trim();
-        trimmed.eq_ignore_ascii_case("disabled")
-            || trimmed
-                .get(..9)
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("disabled "))
-    })
+    !crate::shared::folder_policy::is_effectively_enabled_path(rel_path)
 }
 
 fn scan_folder(path: &Path) -> Option<FolderScan> {

@@ -1,4 +1,8 @@
-import type { CollectionRuntimeSnapshot, CollectionSummary } from '@/entities/collection';
+import {
+  matchesCollectionSafetyFilter,
+  type CollectionRuntimeSnapshot,
+  type CollectionSummary,
+} from '@/entities/collection';
 import type { SafetyFilter } from '@/app/store';
 
 export type CollectionSaveMode = 'save_current_state' | 'clone_snapshot';
@@ -57,18 +61,21 @@ export function buildCollectionWorkspaceRows(
 export function filterCollectionRowsBySafety(
   rows: CollectionListRow[],
   filter: SafetyFilter,
+  safeModeActive = false,
 ): CollectionListRow[] {
-  if (filter === 'all') {
+  if (!safeModeActive && filter === 'all') {
     return rows;
   }
 
-  return rows.filter((row) => {
-    const isSafe = row.kind === 'current_runtime' ? row.isSafe : row.collection.is_safe;
-    const isFullyClassified =
-      row.kind === 'current_runtime' ? row.isSafetyClassified : row.collection.is_safety_classified;
-
-    return filter === 'safe' ? isFullyClassified && isSafe : !isSafe;
-  });
+  return rows.filter((row) =>
+    matchesCollectionSafetyFilter(
+      row.kind === 'current_runtime'
+        ? { is_safe: row.isSafe, is_safety_classified: row.isSafetyClassified }
+        : row.collection,
+      filter,
+      safeModeActive,
+    ),
+  );
 }
 
 export function isCollectionWorkspaceSourceEqual(

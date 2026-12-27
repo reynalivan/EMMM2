@@ -14,9 +14,7 @@ use crate::shared::path_key::rebase_path;
 use super::ResolvedModTarget;
 
 fn has_disabled_component(path: &Path) -> bool {
-    path.components().any(|component| {
-        matches!(component, std::path::Component::Normal(name) if crate::modules::workspace::domain::normalizer::is_disabled_folder(&name.to_string_lossy()))
-    })
+    crate::shared::folder_policy::has_disabled_path_component(path)
 }
 
 fn display_name(path: &Path) -> String {

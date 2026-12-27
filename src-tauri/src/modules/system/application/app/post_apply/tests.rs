@@ -1312,7 +1312,6 @@ fn current_failure_is_recorded_without_settling_retry_work() {
 
 #[test]
 fn game_switch_revokes_an_older_games_publication_commit() {
-    let _test_guard = crate::modules::reconciliation::api::disk_reconcile::orchestrator::activation_epoch_test_guard();
     let game_id = "keyviewer-activation-authority-test";
     let state =
         crate::modules::reconciliation::api::disk_reconcile::orchestrator::DiskReconcileState::new(
@@ -1426,6 +1425,8 @@ fn unknown_process_settings(
             launch_args: None,
             warnings: Vec::new(),
             pre_launch: None,
+            standalone_launch_target: Default::default(),
+            official_launcher_exe: None,
         }],
         ..Default::default()
     }
@@ -1623,6 +1624,8 @@ async fn superseded_stopped_game_preserves_legacy_resources_without_a_manifest()
             launch_args: None,
             warnings: Vec::new(),
             pre_launch: None,
+            standalone_launch_target: Default::default(),
+            official_launcher_exe: None,
         }],
         ..Default::default()
     };
@@ -1673,6 +1676,8 @@ async fn stopped_game_publication_does_not_require_a_manual_reload_binding() {
             launch_args: None,
             warnings: Vec::new(),
             pre_launch: None,
+            standalone_launch_target: Default::default(),
+            official_launcher_exe: None,
         }],
         ..Default::default()
     };
@@ -1730,6 +1735,8 @@ fn runtime_diagnostics_explain_when_generation_cleanup_is_disabled() {
             launch_args: None,
             warnings: Vec::new(),
             pre_launch: None,
+            standalone_launch_target: Default::default(),
+            official_launcher_exe: None,
         }],
         ..Default::default()
     };
@@ -1783,6 +1790,8 @@ async fn collection_context_uses_the_newest_persisted_runtime_settings() {
             launch_args: None,
             warnings: Vec::new(),
             pre_launch: None,
+            standalone_launch_target: Default::default(),
+            official_launcher_exe: None,
         }],
         hotkeys: HotkeyConfig {
             toggle_overlay: "F8".to_string(),
@@ -1965,6 +1974,8 @@ async fn readonly_audit_preserves_disabled_keyviewer_entrypoint_and_generations(
             launch_args: None,
             warnings: Vec::new(),
             pre_launch: None,
+            standalone_launch_target: Default::default(),
+            official_launcher_exe: None,
         }],
         ..Default::default()
     };

@@ -55,53 +55,24 @@ pub fn strip_noise_prefixes(name: &str) -> String {
     result.trim().to_string()
 }
 
-/// Leading word every DISABLED spelling shares, used as a cheap regex prefilter.
-const DISABLED_WORD: &str = "disabled";
-
-/// 3DMigoto package configs exclude `DISABLED*`, not only `DISABLED `.
-static DISABLED_DETECT_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^disabled[\s_-]*").unwrap());
-
 /// Normalize a folder name for UI display.
 ///
 /// Strips canonical or legacy DISABLED prefix variants — repeatedly, so an
 /// externally produced `DISABLED DISABLED Foo` still resolves to `Foo` — and
 /// trims whitespace. This is the identity rule every path key derives from.
-///
-/// Always borrows. Most folder names are not prefixed, and this runs per path
-/// component in the matcher, the explorer listing and every key comparison —
-/// so the common case must not allocate or touch the regex.
 pub fn normalize_display_name(name: &str) -> Cow<'_, str> {
-    let mut value = name.trim();
-    loop {
-        // The cheap prefix test rejects almost everything before the regex is
-        // entered. Repeating also repairs externally produced double prefixes.
-        if !value
-            .get(..DISABLED_WORD.len())
-            .is_some_and(|head| head.eq_ignore_ascii_case(DISABLED_WORD))
-        {
-            return Cow::Borrowed(value);
-        }
-
-        let Some(matched) = DISABLED_DETECT_RE.find(value) else {
-            return Cow::Borrowed(value);
-        };
-        value = value[matched.end()..].trim();
-    }
+    Cow::Borrowed(crate::shared::folder_policy::strip_disabled_prefix(name))
 }
 
 /// Check if a folder is disabled based on the canonical DISABLED prefix.
 pub fn is_disabled_folder(name: &str) -> bool {
-    DISABLED_DETECT_RE.is_match(name)
+    crate::shared::folder_policy::is_disabled_name(name)
 }
 
 /// A terminal folder can retain enabled DB status under a disabled ancestor.
 /// Stored paths accept both Windows and normalized separators, including legacy rows.
 pub(crate) fn is_effectively_enabled_path(folder_path: &str) -> bool {
-    !folder_path
-        .split(['/', '\\'])
-        .filter(|component| !component.is_empty())
-        .any(is_disabled_folder)
+    crate::shared::folder_policy::is_effectively_enabled_path(folder_path)
 }
 
 /// Common noise words to strip from names before matching.

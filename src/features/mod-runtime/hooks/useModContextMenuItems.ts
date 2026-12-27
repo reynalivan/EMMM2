@@ -7,7 +7,10 @@ import { useSettings } from '@/entities/settings';
 import type { ModFolder } from '@/entities/game-object';
 import type { WorkspaceExplorerNode } from '@/entities/workspace';
 import { isSafeExternalHttpUrl } from '@/shared/lib/externalUrl';
-import { openModStudioModal } from '@/features/mod-studio/@x/mod-runtime';
+import {
+  isModStudioSupportedGameType,
+  openModStudioModal,
+} from '@/features/mod-studio/@x/mod-runtime';
 import { formatAppError } from '@/shared/lib/appError';
 import { toast } from '@/shared/ui/toast';
 import {
@@ -55,11 +58,7 @@ export function useModContextMenuItems({
   const { activeGame } = useActiveGame();
   const { settings } = useSettings();
   const activeGameId = activeGame?.id ?? null;
-  const supportsGlossySkin =
-    activeGame?.game_type === 0 ||
-    activeGame?.game_type === 1 ||
-    activeGame?.game_type === 3 ||
-    activeGame?.game_type === 5;
+  const supportsGlossySkin = isModStudioSupportedGameType(activeGame?.game_type);
   const modCustomTools = (settings?.external_tools?.custom_tools ?? []).filter(
     (tool) => tool.scope === 'mod',
   );

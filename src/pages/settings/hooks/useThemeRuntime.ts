@@ -1,12 +1,12 @@
 import { useEffect } from 'react';
-import { useResolvedTheme, useSettings } from '@/entities/settings';
+import { useResolvedTheme, useSettingsValue } from '@/entities/settings';
 import { applyDisplayComfortToRoot } from '@/shared/lib/displayComfort';
 import { BUILTIN_THEMES } from '../../../shared/lib/themeOptions';
 
 /** Applies the resolved theme and display comfort preferences to the document. */
 export function useThemeRuntime() {
   const activeTheme = useResolvedTheme();
-  const { settings } = useSettings();
+  const { settings } = useSettingsValue();
 
   useEffect(() => {
     // DaisyUI 5 Mechanism: Set data-theme attribute
