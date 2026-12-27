@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, CheckCircle2, LoaderCircle, Play, Square, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { commands } from '@/shared/api/tauri/bindings';
@@ -6,9 +6,10 @@ import { formatAppError } from '@/shared/lib/appError';
 import { useTaskCenterStore } from '@/shared/model/taskCenterStore';
 import { AppModal } from '@/shared/ui/components/ui/AppModal';
 import { toast } from '@/shared/ui/toast';
+import { decodeBase64ToBytes } from '../engine/bufferDecoder';
 import { loadMod3dScene } from '../engine/loadMod3dScene';
 import type { Mod3dScenePayload, WebGpuViewportHandle } from '../engine/webGpuEngineTypes';
-import { loadPersistedLightingConfig } from '../model/lightingConfig';
+import { DEFAULT_LIGHTING_CONFIG, loadPersistedLightingConfig } from '../model/lightingConfig';
 import { resolveGameShaderProfileId } from '../model/shaderProfiles';
 import { LiveMod3dViewport } from './LiveMod3dViewport';
 
@@ -24,16 +25,6 @@ export interface BatchCoverGeneratorModalProps {
   targets: CoverModTarget[];
   onClose: () => void;
   onCompleted?: (generatedCount: number) => void;
-}
-
-function base64ToByteArray(base64: string): number[] {
-  const cleaned = base64.includes(',') ? (base64.split(',').pop() ?? '') : base64;
-  const binary = atob(cleaned);
-  const out = new Array<number>(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    out[i] = binary.charCodeAt(i);
-  }
-  return out;
 }
 
 function waitForHandleReady(
@@ -88,13 +79,33 @@ export function BatchCoverGeneratorModal({
   const [currentIndex, setCurrentIndex] = useState(0);
   const [lastLog, setLastLog] = useState('');
   const [overwriteAll, setOverwriteAll] = useState(false);
+  const [framingMode, setFramingMode] = useState<'full' | 'portrait'>(() => {
+    try {
+      return window.localStorage.getItem('emmm_batch_cover_framing') === 'portrait'
+        ? 'portrait'
+        : 'full';
+    } catch {
+      return 'full';
+    }
+  });
 
   const handleRef = useRef<WebGpuViewportHandle | null>(null);
   const cancelRef = useRef(false);
+  const sceneCommitResolveRef = useRef<(() => void) | null>(null);
+
+  const lightingConfig = useMemo(
+    () => (open ? loadPersistedLightingConfig(gameId) : DEFAULT_LIGHTING_CONFIG),
+    [gameId, open],
+  );
 
   const handleViewportHandle = useCallback((handle: WebGpuViewportHandle | null) => {
     handleRef.current = handle;
   }, []);
+
+  useEffect(() => {
+    sceneCommitResolveRef.current?.();
+    sceneCommitResolveRef.current = null;
+  }, [activeScene]);
 
   useEffect(() => {
     if (!open || !gameId) return;
@@ -146,11 +157,15 @@ export function BatchCoverGeneratorModal({
   useEffect(() => {
     return () => {
       cancelRef.current = true;
+      sceneCommitResolveRef.current?.();
+      sceneCommitResolveRef.current = null;
     };
   }, []);
 
   const stopBatch = useCallback(() => {
     cancelRef.current = true;
+    sceneCommitResolveRef.current?.();
+    sceneCommitResolveRef.current = null;
   }, []);
 
   const runBatch = async () => {
@@ -209,16 +224,25 @@ export function BatchCoverGeneratorModal({
           continue;
         }
 
-        handleRef.current = null;
+        const commitPromise = new Promise<void>((resolve) => {
+          sceneCommitResolveRef.current = resolve;
+        });
         setActiveScene({ mod: target, payload: loaded.payload });
+        await commitPromise;
+        if (cancelRef.current) break;
 
         const handle = await waitForHandleReady(handleRef, cancelRef);
         if (cancelRef.current) break;
 
         await handle.waitUntilReady();
-        handle.setCameraPreset('front');
-        handle.fitToVisible();
-        // Wait two animation frames so the fitted front view renders before capture.
+        if (framingMode === 'portrait') {
+          handle.fitToVisible();
+          handle.setCameraPreset('portrait');
+        } else {
+          handle.setCameraPreset('front');
+          handle.fitToVisible();
+        }
+        // Wait two animation frames so the fitted front/portrait view renders before capture.
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         );
@@ -228,15 +252,18 @@ export function BatchCoverGeneratorModal({
         if (!base64) {
           throw new Error('Snapshot capture returned empty output');
         }
-        const bytes = base64ToByteArray(base64);
+        const cleaned = base64.includes(',') ? (base64.split(',').pop() ?? '') : base64;
+        const bytes = Array.from(decodeBase64ToBytes(cleaned));
         await commands.pasteThumbnail(gameId, target.folderPath, bytes);
         succeeded += 1;
         setDoneCount(succeeded);
         setLastLog(`Saved cover for ${target.name}`);
-      } catch {
+      } catch (err) {
+        if (cancelRef.current) break;
+        console.warn(`Batch cover generation failed for ${target.name}:`, err);
         failed += 1;
         setFailCount(failed);
-        setLastLog(`Skipped ${target.name} (couldn't capture preview).`);
+        setLastLog(`Skipped ${target.name}: ${formatAppError(err)}`);
       }
     }
 
@@ -269,7 +296,6 @@ export function BatchCoverGeneratorModal({
   if (!open) return null;
 
   const profileId = resolveGameShaderProfileId(gameType ?? null);
-  const lightingConfig = loadPersistedLightingConfig();
   const total = missingMods.length;
   const pct = total > 0 ? Math.min(100, Math.round((currentIndex / total) * 100)) : 0;
 
@@ -291,23 +317,52 @@ export function BatchCoverGeneratorModal({
                   ? t('common:batch_cover.ready_count_replace', { count: total })
                   : t('common:batch_cover.ready_count', { count: total })}
           </span>
-          <label className="flex cursor-pointer items-center gap-2">
-            <input
-              type="checkbox"
-              className="checkbox checkbox-xs"
-              checked={overwriteAll}
-              disabled={running || scanning}
-              onChange={(event) => setOverwriteAll(event.target.checked)}
-            />
-            <span>{t('common:batch_cover.replace_existing', 'Replace existing covers')}</span>
-          </label>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex items-center gap-1 rounded-lg border border-base-content/15 bg-base-200/60 p-0.5">
+              <span className="px-1.5 text-[11px] opacity-70">
+                {t('common:batch_cover.framing_label', 'Framing')}
+              </span>
+              {(['full', 'portrait'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  disabled={running || scanning}
+                  aria-pressed={framingMode === mode}
+                  className={`btn btn-xs h-5 min-h-5 px-2 ${
+                    framingMode === mode ? 'btn-primary shadow-sm' : 'btn-ghost'
+                  }`}
+                  onClick={() => {
+                    setFramingMode(mode);
+                    try {
+                      window.localStorage.setItem('emmm_batch_cover_framing', mode);
+                    } catch {
+                      // Ignore storage quota / privacy mode errors.
+                    }
+                  }}
+                >
+                  {mode === 'portrait'
+                    ? t('common:batch_cover.framing_portrait', 'Portrait (Head)')
+                    : t('common:batch_cover.framing_full', 'Full Body')}
+                </button>
+              ))}
+            </div>
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                className="checkbox checkbox-xs"
+                checked={overwriteAll}
+                disabled={running || scanning}
+                onChange={(event) => setOverwriteAll(event.target.checked)}
+              />
+              <span>{t('common:batch_cover.replace_existing', 'Replace existing covers')}</span>
+            </label>
+          </div>
         </div>
 
         <div className="grid gap-4 md:grid-cols-[260px_1fr]">
           <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-base-content/15 bg-base-300/60">
             {activeScene && gameId ? (
               <LiveMod3dViewport
-                key={activeScene.mod.folderPath}
                 gameId={gameId}
                 folderPath={activeScene.mod.folderPath}
                 title={activeScene.mod.name}
@@ -315,7 +370,7 @@ export function BatchCoverGeneratorModal({
                 profileId={profileId}
                 config={lightingConfig}
                 qualityTier="studio"
-                maxTextureDim={1024}
+                maxTextureDim={2048}
                 payloadOverride={activeScene.payload}
                 isLoadingOverride={false}
                 onViewportHandle={handleViewportHandle}

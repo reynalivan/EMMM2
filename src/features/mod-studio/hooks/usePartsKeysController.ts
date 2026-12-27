@@ -12,33 +12,6 @@ function normalizeBindingText(raw: string): string {
   return raw.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-export function formatKeyboardEventToMigoto(event: KeyboardEvent): string | null {
-  const key = event.key;
-  if (key === 'Control' || key === 'Shift' || key === 'Alt' || key === 'Meta') {
-    return null;
-  }
-  const mods: string[] = [];
-  if (event.ctrlKey) mods.push('ctrl');
-  if (event.shiftKey) mods.push('shift');
-  if (event.altKey) mods.push('alt');
-  let mainKey = key.toLowerCase();
-  if (mainKey === ' ') mainKey = 'space';
-  else if (mainKey === 'arrowup') mainKey = 'up';
-  else if (mainKey === 'arrowdown') mainKey = 'down';
-  else if (mainKey === 'arrowleft') mainKey = 'left';
-  else if (mainKey === 'arrowright') mainKey = 'right';
-  else if (mainKey === 'escape') return null;
-  else if ((mainKey === 'dead' || mainKey.length !== 1) && event.code) {
-    // International keyboard fallback when Alt/Ctrl produces dead or non-ASCII chars.
-    if (/^Key[A-Z]$/.test(event.code)) mainKey = event.code.slice(3).toLowerCase();
-    else if (/^Digit[0-9]$/.test(event.code)) mainKey = event.code.slice(5);
-  }
-  if (!mainKey || mainKey.length > 16 || /[\r\n\0=[\]]/.test(mainKey)) {
-    return null;
-  }
-  return [...mods, mainKey].join(' ');
-}
-
 function findSingleKeyLine(
   entries: Awaited<ReturnType<typeof commands.readModIniDocuments>>,
   sectionName: string,
@@ -105,10 +78,6 @@ export function usePartsKeysController({
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [recordingTarget, setRecordingTarget] = useState<{
-    section: string;
-    field: 'key' | 'back';
-  } | null>(null);
   const reqIdRef = useRef(0);
   const loadedOnceRef = useRef(false);
 
@@ -135,7 +104,6 @@ export function usePartsKeysController({
   useEffect(() => {
     if (!open) {
       loadedOnceRef.current = false;
-      setRecordingTarget(null);
       setDrafts({});
       return;
     }
@@ -144,7 +112,7 @@ export function usePartsKeysController({
     void loadPrefs();
   }, [active, loadPrefs, open]);
 
-  const setVarDraft = (varName: string, value: string, baseline: string) => {
+  const setVarDraft = useCallback((varName: string, value: string, baseline: string) => {
     setDrafts((prev) => {
       const next = { ...prev };
       if (value === baseline) {
@@ -154,12 +122,12 @@ export function usePartsKeysController({
       }
       return next;
     });
-  };
+  }, []);
 
   const dirtyCount = Object.keys(drafts).length;
 
-  const handleSaveDefaults = async () => {
-    if (!prefs || dirtyCount === 0) return;
+  const handleSaveDefaults = useCallback(async () => {
+    if (!prefs || Object.keys(drafts).length === 0) return;
     const entries: ModPreferenceUpdateEntry[] = Object.entries(drafts).map(([key, value]) => ({
       key,
       value,
@@ -175,9 +143,9 @@ export function usePartsKeysController({
     } finally {
       setBusy(false);
     }
-  };
+  }, [drafts, folderPath, gameId, loadPrefs, onMutated, prefs, t]);
 
-  const handleEnablePersist = async () => {
+  const handleEnablePersist = useCallback(async () => {
     setBusy(true);
     try {
       const report = await commands.enableModIniPersistCmd(gameId, folderPath);
@@ -189,9 +157,9 @@ export function usePartsKeysController({
     } finally {
       setBusy(false);
     }
-  };
+  }, [folderPath, gameId, loadPrefs, onMutated, t]);
 
-  const handleRestoreOrig = async () => {
+  const handleRestoreOrig = useCallback(async () => {
     setBusy(true);
     try {
       const count = await commands.restoreModIniOrigBackupsCmd(gameId, folderPath);
@@ -203,7 +171,7 @@ export function usePartsKeysController({
     } finally {
       setBusy(false);
     }
-  };
+  }, [folderPath, gameId, loadPrefs, onMutated, t]);
 
   const handleRebindKey = useCallback(
     async (
@@ -219,7 +187,6 @@ export function usePartsKeysController({
       const currentVal = field === 'back' ? cycle.back : cycle.key;
       const normNext = normalizeBindingText(nextKey);
       if (normNext === normalizeBindingText(currentVal ?? '')) {
-        setRecordingTarget(null);
         return;
       }
       const conflict = prefs?.key_cycles.find((other) => {
@@ -257,7 +224,6 @@ export function usePartsKeysController({
         toast.success(
           t('glossy_skin.parts_key_saved', { label: cycle.display_label, key: nextKey }),
         );
-        setRecordingTarget(null);
         onMutated?.();
         await loadPrefs();
       } catch (err) {
@@ -268,28 +234,6 @@ export function usePartsKeysController({
     },
     [folderPath, gameId, loadPrefs, onMutated, prefs?.key_cycles, t],
   );
-
-  // Global keyboard listener while capturing a new shortcut inside the Key Recorder.
-  useEffect(() => {
-    if (!open || !recordingTarget || !prefs) return;
-    const cycle = prefs.key_cycles.find((c) => c.section_name === recordingTarget.section);
-    if (!cycle) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        setRecordingTarget(null);
-        return;
-      }
-      const formatted = formatKeyboardEventToMigoto(event);
-      if (!formatted) return;
-      event.preventDefault();
-      event.stopPropagation();
-      void handleRebindKey(cycle, formatted, recordingTarget.field);
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [handleRebindKey, open, prefs, recordingTarget]);
 
   const handleApplyKeybindGuard = useCallback(
     async (options?: {
@@ -337,8 +281,6 @@ export function usePartsKeysController({
     busy,
     drafts,
     dirtyCount,
-    recordingTarget,
-    setRecordingTarget,
     setVarDraft,
     reloadPrefs: loadPrefs,
     handleSaveDefaults,

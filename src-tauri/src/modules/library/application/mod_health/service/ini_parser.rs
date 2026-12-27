@@ -142,7 +142,7 @@ pub(super) fn parse_ini_file(
         let joined = document.raw_lines.join("\n");
         for diag in parse_syntax_diagnostics(&joined) {
             parsed.issues.push(issue(
-                ModHealthSeverity::Warning,
+                ModHealthSeverity::Error,
                 "ini_syntax_error",
                 &diag.message,
                 relative_file_path,

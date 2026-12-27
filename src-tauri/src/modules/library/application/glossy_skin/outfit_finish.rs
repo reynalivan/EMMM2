@@ -1,7 +1,7 @@
 //! Non-destructive outfit/clothing finish presets (Matte, Satin, Latex/PVC, Metallic,
 //! Stocking Sheen) applied strictly on non-skin Cloth/Accent masks.
 
-use super::color_math::{lerp_u8, oklch_to_srgb, srgb_to_oklch, wrap_hue_delta};
+use super::color_math::{lerp_u8, oklch_to_srgb, srgb_to_oklab, srgb_to_oklch};
 use super::recolor::parse_hex_rgb;
 use super::GlossyTargetKind;
 use image::RgbaImage;
@@ -36,6 +36,25 @@ pub fn apply_outfit_finish_lightmap(
     cloth_mask: &[u8],
     preset: OutfitFinishPreset,
     stocking_sheer: u8,
+) {
+    apply_outfit_finish_lightmap_with_cutout(
+        lm_img,
+        target_kind,
+        cloth_mask,
+        preset,
+        stocking_sheer,
+        true,
+    );
+}
+
+/// Extended LightMap/MaterialMap cloth finish respecting `ModProfile::channel_map.zzmi_mat_r_is_cutout`.
+pub fn apply_outfit_finish_lightmap_with_cutout(
+    lm_img: &mut RgbaImage,
+    target_kind: GlossyTargetKind,
+    cloth_mask: &[u8],
+    preset: OutfitFinishPreset,
+    stocking_sheer: u8,
+    zzmi_mat_r_is_cutout: bool,
 ) {
     let effective_preset = if preset == OutfitFinishPreset::Off && stocking_sheer > 0 {
         OutfitFinishPreset::StockingSheen
@@ -85,13 +104,27 @@ pub fn apply_outfit_finish_lightmap(
                 };
 
                 match target_kind {
-                    GlossyTargetKind::GimiLightMap
-                    | GlossyTargetKind::SrmiLightMap
-                    | GlossyTargetKind::HimiLightMap => {
+                    GlossyTargetKind::GimiLightMap | GlossyTargetKind::HimiLightMap => {
                         let tr = (hoyo_r as i32 + weave).clamp(0, 255) as u8;
                         let tb = (hoyo_b as i32 + weave / 2).clamp(0, 255) as u8;
                         row[p] = lerp_u8(orig_r, tr, eff);
                         row[p + 1] = orig_g;
+                        row[p + 2] = lerp_u8(orig_b, tb, eff);
+                        row[p + 3] = orig_a;
+                    }
+                    GlossyTargetKind::SrmiLightMap => {
+                        // Preserve HSR LightMap.R (Ambient Occlusion); apply sheen/weave to B & G.
+                        let tb = (hoyo_b as i32 + weave).clamp(0, 255) as u8;
+                        let tg = if matches!(
+                            preset,
+                            OutfitFinishPreset::Metallic | OutfitFinishPreset::Latex
+                        ) {
+                            (orig_g.max(hoyo_r.min(205)) as i32 + weave / 2).clamp(0, 255) as u8
+                        } else {
+                            orig_g
+                        };
+                        row[p] = orig_r;
+                        row[p + 1] = lerp_u8(orig_g, tg, eff * 0.55);
                         row[p + 2] = lerp_u8(orig_b, tb, eff);
                         row[p + 3] = orig_a;
                     }
@@ -103,8 +136,8 @@ pub fn apply_outfit_finish_lightmap(
                         row[p + 3] = orig_a;
                     }
                     GlossyTargetKind::ZzmiMaterialMap => {
-                        // Never touch ZZMI transparency mask pixels (R > 16).
-                        if orig_r > 16 {
+                        // Only skip `R > 16` when ModProfile confirms R is a sparse transparency cutout.
+                        if zzmi_mat_r_is_cutout && orig_r > 16 {
                             continue;
                         }
                         let tb = (zzmi_b as i32 + weave).clamp(0, 255) as u8;
@@ -145,7 +178,7 @@ pub fn apply_outfit_finish_diffuse(
         let hex = stocking_tint_hex.unwrap_or("#1a161c");
         let (tr, tg, tb) = parse_hex_rgb(hex);
         Some((
-            srgb_to_oklch(tr, tg, tb),
+            srgb_to_oklab(tr, tg, tb),
             stocking_sheer.min(100) as f32 / 100.0,
         ))
     } else {
@@ -183,17 +216,23 @@ pub fn apply_outfit_finish_diffuse(
                     }
                     _ => {}
                 }
-                if let Some(((tl, tc, th), opacity)) = nylon_target {
-                    // Sheer nylon blend: retains underlying shading & highlight translucency.
+                if let Some(((tl, ta, tb_ok), opacity)) = nylon_target {
+                    // Sheer nylon blend in Cartesian OKLab (avoids rainbow hue-angle swings on
+                    // dark/black/white stockings while retaining underlying shading & sheen).
                     let sheen_lift = 0.06 * (1.0 - opacity) * l.powf(2.0);
                     let blend = (eff * opacity).clamp(0.0, 0.92);
                     let target_l = (tl * 0.72 + l * (0.28 + 0.18 * (1.0 - opacity)) + sheen_lift)
                         .clamp(0.05, 0.98);
-                    let target_c = (tc * 0.85 + c * 0.15).clamp(0.0, 0.16);
-                    let dh = wrap_hue_delta(th, h);
+                    let src_a = c * h.cos();
+                    let src_b = c * h.sin();
+                    let tgt_a = ta * 0.85 + src_a * 0.15;
+                    let tgt_b = tb_ok * 0.85 + src_b * 0.15;
+                    let bl_a = src_a + (tgt_a - src_a) * blend;
+                    let bl_b = src_b + (tgt_b - src_b) * blend;
+                    let bl_c = bl_a.hypot(bl_b).clamp(0.0, 0.16);
                     l += (target_l - l) * blend;
-                    c += (target_c - c) * blend;
-                    h += dh * blend;
+                    c = bl_c;
+                    h = bl_b.atan2(bl_a);
                 }
                 let (nr, ng, nb) = oklch_to_srgb(l, c, h);
                 row[p] = nr;

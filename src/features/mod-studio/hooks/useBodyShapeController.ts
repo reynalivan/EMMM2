@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   invalidateMod3dSceneCache,
   type MeshGeometryOverride,
@@ -7,6 +7,7 @@ import { commands } from '@/shared/api/tauri/bindings';
 import type { BodyShapeParams, BodyShapePreviewPlan } from '@/shared/api/tauri/bindings.gen';
 import { formatAppError } from '@/shared/lib/appError';
 import { toast } from '@/shared/ui/toast';
+import { hasActiveBodyShapeParams } from '../lib/studioDomain';
 
 export const DEFAULT_BODY_SHAPE_HOTKEY = 'ctrl alt b';
 
@@ -82,13 +83,18 @@ export function useBodyShapeController({
   const reqIdRef = useRef(0);
   const previewReqIdRef = useRef(0);
   const loadedOnceRef = useRef(false);
+  const paramsRef = useRef(params);
+  const selectedPathsRef = useRef(selectedPaths);
+  const planRef = useRef(plan);
+  useLayoutEffect(() => {
+    paramsRef.current = params;
+    selectedPathsRef.current = selectedPaths;
+    planRef.current = plan;
+  }, [params, plan, selectedPaths]);
 
-  const isNeutral =
-    params.chest === 0 &&
-    params.waist_belly === 0 &&
-    params.hips === 0 &&
-    params.thighs === 0 &&
-    (params.chest_jiggle ?? 0) === 0;
+  const isGeomNeutral =
+    params.chest === 0 && params.waist_belly === 0 && params.hips === 0 && params.thighs === 0;
+  const isNeutral = !hasActiveBodyShapeParams(params);
 
   // Lightweight eager status check on modal open so header badge reflects Body Shape immediately.
   useEffect(() => {
@@ -101,16 +107,7 @@ export function useBodyShapeController({
       .bodyShapeStatus(gameId, folderPath)
       .then((state) => {
         if (!cancelled) {
-          setHasActiveShapeStatus(
-            Boolean(
-              state &&
-              (state.chest !== 0 ||
-                state.waist_belly !== 0 ||
-                state.hips !== 0 ||
-                state.thighs !== 0 ||
-                (state.chest_jiggle ?? 0) > 0),
-            ),
-          );
+          setHasActiveShapeStatus(hasActiveBodyShapeParams(state));
         }
       })
       .catch(() => {
@@ -122,14 +119,23 @@ export function useBodyShapeController({
   }, [folderPath, gameId, open]);
 
   const loadPlan = useCallback(
-    async (syncState = false): Promise<BodyShapePreviewPlan | null> => {
+    async (
+      syncState = false,
+      preferredPaths?: readonly string[] | null,
+    ): Promise<BodyShapePreviewPlan | null> => {
       const reqId = ++reqIdRef.current;
       setLoading(true);
       try {
         const next = await commands.bodyShapePreview(gameId, folderPath);
         if (reqId !== reqIdRef.current) return null;
         setPlan(next);
-        setSelectedPaths(new Set(next.entries.filter((e) => e.recommended).map((e) => e.rel_path)));
+        if (preferredPaths && preferredPaths.length > 0) {
+          setSelectedPaths(new Set(preferredPaths));
+        } else {
+          setSelectedPaths(
+            new Set(next.entries.filter((e) => e.recommended).map((e) => e.rel_path)),
+          );
+        }
         if (syncState) {
           if (next.active_state) {
             setParams({
@@ -180,33 +186,77 @@ export function useBodyShapeController({
     void loadPlan(true);
   }, [active, loadPlan, open]);
 
-  const ensureLoaded = useCallback(async (): Promise<BodyShapePreviewPlan | null> => {
+  const ensureLoaded = useCallback(
+    async (preferredPaths?: readonly string[] | null): Promise<BodyShapePreviewPlan | null> => {
+      if (!open) return null;
+      if (planRef.current) return planRef.current;
+      loadedOnceRef.current = true;
+      return loadPlan(false, preferredPaths);
+    },
+    [loadPlan, open],
+  );
+
+  const reloadPlan = useCallback(async (): Promise<BodyShapePreviewPlan | null> => {
     if (!open) return null;
-    if (plan) return plan;
     loadedOnceRef.current = true;
     return loadPlan(false);
-  }, [loadPlan, open, plan]);
+  }, [loadPlan, open]);
+
+  const emitMutated = useCallback(() => {
+    invalidateMod3dSceneCache(gameId, folderPath);
+    if (onMutated) {
+      onMutated();
+    } else {
+      window.dispatchEvent(
+        new CustomEvent('emmm:glossy-skin-mutated', { detail: { gameId, folderPath } }),
+      );
+    }
+  }, [folderPath, gameId, onMutated]);
 
   // Live 3D mesh geometry deformation preview (debounced 120ms).
+  // Intentionally excludes `chest_jiggle` / `variant_mode` so jiggle-only tweaks never trigger full mesh IPC.
+  const {
+    chest: geomChest,
+    waist_belly: geomWaistBelly,
+    hips: geomHips,
+    thighs: geomThighs,
+    anti_clip_conform: geomAntiClip,
+    recompute_normals: geomRecomputeNormals,
+    extreme_mode: geomExtremeMode,
+    chest_multiplier: geomChestMult,
+  } = params;
+
   useEffect(() => {
     const reqId = ++previewReqIdRef.current;
-    const shouldPreview = active || !isNeutral;
+    const shouldPreview = active || !isGeomNeutral;
     if (!open || !shouldPreview || !show3dPreview || !plan?.supported || selectedPaths.size === 0) {
       setMeshOverrides(null);
       setPreviewLoading(false);
       return;
     }
-    if (isNeutral && !plan.has_any_backup) {
+    if (isGeomNeutral && !plan.has_any_backup) {
       setMeshOverrides(null);
       setPreviewLoading(false);
       return;
     }
     const targets = Array.from(selectedPaths);
+    const geomOnlyParams: BodyShapeParams = {
+      ...DEFAULT_BODY_SHAPE_PARAMS,
+      chest: geomChest,
+      waist_belly: geomWaistBelly,
+      hips: geomHips,
+      thighs: geomThighs,
+      anti_clip_conform: geomAntiClip,
+      recompute_normals: geomRecomputeNormals,
+      extreme_mode: geomExtremeMode,
+      chest_multiplier: geomChestMult,
+      chest_jiggle: 0,
+    };
     const timer = window.setTimeout(() => {
       if (reqId !== previewReqIdRef.current) return;
       setPreviewLoading(true);
       void commands
-        .bodyShapePreviewMeshes(gameId, folderPath, targets, params)
+        .bodyShapePreviewMeshes(gameId, folderPath, targets, geomOnlyParams)
         .then((meshes) => {
           if (reqId !== previewReqIdRef.current) return;
           const nextMap: Record<string, MeshGeometryOverride> = {};
@@ -231,28 +281,47 @@ export function useBodyShapeController({
       previewReqIdRef.current += 1;
       window.clearTimeout(timer);
     };
-  }, [active, folderPath, gameId, isNeutral, open, params, plan, selectedPaths, show3dPreview]);
+  }, [
+    active,
+    folderPath,
+    gameId,
+    geomAntiClip,
+    geomChest,
+    geomChestMult,
+    geomExtremeMode,
+    geomHips,
+    geomRecomputeNormals,
+    geomThighs,
+    geomWaistBelly,
+    isGeomNeutral,
+    open,
+    plan,
+    selectedPaths,
+    show3dPreview,
+  ]);
 
-  const togglePath = (relPath: string) => {
+  const togglePath = useCallback((relPath: string) => {
     setSelectedPaths((prev) => {
       const next = new Set(prev);
       if (next.has(relPath)) next.delete(relPath);
       else next.add(relPath);
       return next;
     });
-  };
+  }, []);
 
-  const applyPreset = (preset: BodyShapePresetDef) => {
+  const applyPreset = useCallback((preset: BodyShapePresetDef) => {
     setParams((prev) => ({
       ...prev,
       chest: preset.chest,
       waist_belly: preset.waist_belly,
       hips: preset.hips,
       thighs: preset.thighs,
+      extreme_mode: false,
+      chest_multiplier: 1,
     }));
-  };
+  }, []);
 
-  const resetSliders = () => {
+  const resetSliders = useCallback(() => {
     setParams((prev) => ({
       ...prev,
       chest: 0,
@@ -263,71 +332,89 @@ export function useBodyShapeController({
       chest_multiplier: 1,
       chest_jiggle: 0,
     }));
-  };
+  }, []);
 
-  const handleRevert = async () => {
-    setBusy(true);
-    try {
-      const res = await commands.bodyShapeRevert(gameId, folderPath);
-      if (res.failed > 0 && res.restored === 0) {
-        toast.error(res.errors[0] ?? t('glossy_skin.body_revert_failed'));
-      } else {
-        toast.success(t('glossy_skin.body_revert_summary', { restored: res.restored }));
+  const handleRevert = useCallback(
+    async (options?: { silent?: boolean; suppressNotify?: boolean }): Promise<boolean> => {
+      setBusy(true);
+      try {
+        const res = await commands.bodyShapeRevert(gameId, folderPath);
+        if (res.failed > 0 && res.restored === 0) {
+          toast.error(res.errors[0] ?? t('glossy_skin.body_revert_failed'));
+          return false;
+        }
+        if (!options?.silent) {
+          toast.success(t('glossy_skin.body_revert_summary', { restored: res.restored }));
+        }
+        setMeshOverrides(null);
+        setHasActiveShapeStatus(false);
+        invalidateMod3dSceneCache(gameId, folderPath);
+        if (!options?.suppressNotify) {
+          emitMutated();
+        }
+        await loadPlan(true);
+        return true;
+      } catch (err) {
+        toast.error(formatAppError(err));
+        return false;
+      } finally {
+        setBusy(false);
       }
-      setMeshOverrides(null);
-      setHasActiveShapeStatus(false);
-      invalidateMod3dSceneCache(gameId, folderPath);
-      window.dispatchEvent(
-        new CustomEvent('emmm:glossy-skin-mutated', { detail: { gameId, folderPath } }),
-      );
-      onMutated?.();
-      await loadPlan(true);
-    } catch (err) {
-      toast.error(formatAppError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+    [emitMutated, folderPath, gameId, loadPlan, t],
+  );
 
-  const handleApply = async (options?: { silent?: boolean }) => {
-    if (isNeutral) {
-      await handleRevert();
-      return;
-    }
-    let targets = Array.from(selectedPaths);
-    if (targets.length === 0) {
-      const loaded = await ensureLoaded();
-      targets = loaded ? loaded.entries.filter((e) => e.recommended).map((e) => e.rel_path) : [];
-    }
-    if (targets.length === 0) return;
-    setBusy(true);
-    try {
-      const res = await commands.bodyShapeApply(gameId, folderPath, targets, params);
-      if (res.failed > 0 && res.applied === 0) {
-        toast.error(res.errors[0] ?? t('glossy_skin.body_apply_failed'));
-      } else if (!options?.silent) {
-        toast.success(
-          t('glossy_skin.body_apply_summary', {
-            applied: res.applied,
-            skipped: res.skipped,
-            failed: res.failed,
-          }),
-        );
+  const handleApply = useCallback(
+    async (options?: { silent?: boolean; suppressNotify?: boolean }): Promise<boolean> => {
+      const currentParams = paramsRef.current;
+      const currentNeutral = !hasActiveBodyShapeParams(currentParams);
+      if (currentNeutral) {
+        return handleRevert(options);
       }
-      setMeshOverrides(null);
-      setHasActiveShapeStatus(!isNeutral && res.applied > 0);
-      invalidateMod3dSceneCache(gameId, folderPath);
-      window.dispatchEvent(
-        new CustomEvent('emmm:glossy-skin-mutated', { detail: { gameId, folderPath } }),
-      );
-      onMutated?.();
-      await loadPlan(false);
-    } catch (err) {
-      toast.error(formatAppError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+      let targets = Array.from(selectedPathsRef.current);
+      if (targets.length === 0) {
+        const loaded = await ensureLoaded();
+        if (loaded) {
+          const recommended = loaded.entries.filter((e) => e.recommended).map((e) => e.rel_path);
+          targets = recommended.length > 0 ? recommended : loaded.entries.map((e) => e.rel_path);
+        }
+      }
+      if (targets.length === 0) return false;
+      setBusy(true);
+      try {
+        const res = await commands.bodyShapeApply(gameId, folderPath, targets, currentParams);
+        if (res.failed > 0 && res.applied === 0) {
+          toast.error(res.errors[0] ?? t('glossy_skin.body_apply_failed'));
+          return false;
+        }
+        if (!options?.silent) {
+          toast.success(
+            t('glossy_skin.body_apply_summary', {
+              applied: res.applied,
+              skipped: res.skipped,
+              failed: res.failed,
+            }),
+          );
+        }
+        setMeshOverrides(null);
+        setHasActiveShapeStatus(!currentNeutral && res.applied > 0);
+        invalidateMod3dSceneCache(gameId, folderPath);
+        if (!options?.suppressNotify) {
+          emitMutated();
+        }
+        await loadPlan(false);
+        return true;
+      } catch (err) {
+        toast.error(formatAppError(err));
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [emitMutated, ensureLoaded, folderPath, gameId, handleRevert, loadPlan, t],
+  );
+
+  const getParams = useCallback(() => ({ ...paramsRef.current }), []);
 
   return {
     plan,
@@ -335,8 +422,10 @@ export function useBodyShapeController({
     busy,
     previewLoading,
     params,
+    getParams,
     setParams,
     selectedPaths,
+    setSelectedPaths,
     meshOverrides,
     hasActiveShapeStatus:
       hasActiveShapeStatus || Boolean(plan?.has_any_backup || plan?.active_state),
@@ -345,6 +434,7 @@ export function useBodyShapeController({
     applyPreset,
     resetSliders,
     ensureLoaded,
+    reloadPlan,
     handleApply,
     handleRevert,
   };

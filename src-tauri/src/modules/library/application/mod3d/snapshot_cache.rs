@@ -1,9 +1,11 @@
 use crate::shared::errors::AppError;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const SNAPSHOT_DIR_NAME: &str = "mod3d-snapshots";
 pub const MAX_SNAPSHOT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CACHE_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+static SNAPSHOT_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub fn snapshot_cache_dir(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(SNAPSHOT_DIR_NAME)
@@ -46,40 +48,12 @@ pub fn save_cached_snapshot(
     std::fs::create_dir_all(&dir)?;
     let key = snapshot_cache_key(folder_path, fingerprint, preset_id);
     let target = dir.join(format!("{key}.webp"));
-    let temp = dir.join(format!("{key}.tmp-{}", std::process::id()));
+    let seq = SNAPSHOT_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp = dir.join(format!("{key}.tmp-{}-{seq}", std::process::id()));
     std::fs::write(&temp, bytes)?;
     std::fs::rename(&temp, &target)?;
-    let _ = prune_lru_cache(&dir, MAX_CACHE_TOTAL_BYTES);
+    let _ = super::prune_lru_cache(&dir, "webp", MAX_CACHE_TOTAL_BYTES);
     Ok(target)
-}
-
-fn prune_lru_cache(dir: &Path, max_bytes: u64) -> Result<(), std::io::Error> {
-    let mut entries: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
-    let mut total = 0_u64;
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("webp") {
-            continue;
-        }
-        let meta = entry.metadata()?;
-        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-        total += meta.len();
-        entries.push((path, meta.len(), modified));
-    }
-    if total <= max_bytes {
-        return Ok(());
-    }
-    entries.sort_by_key(|(_, _, modified)| *modified);
-    for (path, size, _) in entries {
-        if total <= max_bytes {
-            break;
-        }
-        if std::fs::remove_file(&path).is_ok() {
-            total = total.saturating_sub(size);
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

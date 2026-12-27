@@ -14,9 +14,7 @@ interface PartsKeysTabProps {
   busy: boolean;
   drafts: Record<string, string>;
   dirtyCount: number;
-  recordingTarget: { section: string; field: 'key' | 'back' } | null;
-  onStartRecord: (target: { section: string; field: 'key' | 'back' } | null) => void;
-  onRebindKey?: (cycle: ModPreferenceKeySummaryDto, nextKey: string, field: 'key' | 'back') => void;
+  onRebindKey: (cycle: ModPreferenceKeySummaryDto, nextKey: string, field: 'key' | 'back') => void;
   onChangeDraft: (varName: string, value: string, baseline: string) => void;
   onSaveDefaults: () => void;
   onEnablePersist: () => void;
@@ -34,8 +32,6 @@ export function PartsKeysTab({
   busy,
   drafts,
   dirtyCount,
-  recordingTarget,
-  onStartRecord,
   onRebindKey,
   onChangeDraft,
   onSaveDefaults,
@@ -227,78 +223,44 @@ export function PartsKeysTab({
             <span className="text-[11px] opacity-65">{t('glossy_skin.parts_keys_hint')}</span>
           </div>
           <div className="max-h-60 divide-y divide-base-content/10 overflow-y-auto rounded-xl border border-base-content/10 bg-base-100/50">
-            {keyCycles.map((cycle) => {
-              const isRecordingKey =
-                recordingTarget?.section === cycle.section_name && recordingTarget.field === 'key';
-              const isRecordingBack =
-                recordingTarget?.section === cycle.section_name && recordingTarget.field === 'back';
-              return (
-                <div
-                  key={cycle.section_name}
-                  className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="truncate font-medium">{cycle.display_label}</div>
-                    {cycle.value_summary && (
-                      <div className="truncate text-[10px] opacity-55">{cycle.value_summary}</div>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="badge badge-outline badge-xs font-mono">
-                      {cycle.key ? formatKeybindDisplay(cycle.key).display : '-'}
-                    </span>
+            {keyCycles.map((cycle) => (
+              <div
+                key={cycle.section_name}
+                className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="truncate font-medium">{cycle.display_label}</div>
+                  {cycle.value_summary && (
+                    <div className="truncate text-[10px] opacity-55">{cycle.value_summary}</div>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="badge badge-outline badge-xs font-mono">
+                    {cycle.key ? formatKeybindDisplay(cycle.key).display : '-'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="btn btn-outline btn-xs h-6 min-h-6 px-2 text-[10px]"
+                    onClick={() => setModalTarget({ cycle, field: 'key' })}
+                  >
+                    {t('glossy_skin.parts_record_key')}
+                  </button>
+                  {cycle.back && (
                     <button
                       type="button"
                       disabled={busy}
-                      className={`btn btn-xs h-6 min-h-6 px-2 text-[10px] ${
-                        isRecordingKey ? 'btn-warning animate-pulse' : 'btn-outline'
-                      }`}
-                      onClick={() => {
-                        if (onRebindKey) {
-                          setModalTarget({ cycle, field: 'key' });
-                        } else {
-                          onStartRecord(
-                            isRecordingKey ? null : { section: cycle.section_name, field: 'key' },
-                          );
-                        }
-                      }}
+                      title={t('glossy_skin.parts_record_back')}
+                      aria-label={t('glossy_skin.parts_record_back')}
+                      className="btn btn-ghost btn-xs h-6 min-h-6 border border-base-content/15 px-2 font-mono text-[10px]"
+                      onClick={() => setModalTarget({ cycle, field: 'back' })}
                     >
-                      {isRecordingKey
-                        ? t('glossy_skin.parts_recording_key')
-                        : t('glossy_skin.parts_record_key')}
+                      {`← ${formatKeybindDisplay(cycle.back).display}`}
                     </button>
-                    {cycle.back && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        title={t('glossy_skin.parts_record_back')}
-                        aria-label={t('glossy_skin.parts_record_back')}
-                        className={`btn btn-xs h-6 min-h-6 px-2 font-mono text-[10px] ${
-                          isRecordingBack
-                            ? 'btn-warning animate-pulse'
-                            : 'btn-ghost border border-base-content/15'
-                        }`}
-                        onClick={() => {
-                          if (onRebindKey) {
-                            setModalTarget({ cycle, field: 'back' });
-                          } else {
-                            onStartRecord(
-                              isRecordingBack
-                                ? null
-                                : { section: cycle.section_name, field: 'back' },
-                            );
-                          }
-                        }}
-                      >
-                        {isRecordingBack
-                          ? t('glossy_skin.parts_recording_key')
-                          : `← ${formatKeybindDisplay(cycle.back).display}`}
-                      </button>
-                    )}
-                  </div>
+                  )}
                 </div>
-              );
-            })}
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -335,25 +297,23 @@ export function PartsKeysTab({
         </div>
       )}
 
-      {onRebindKey && (
-        <AdvancedKeybindModal
-          isOpen={modalTarget !== null}
-          initialValue={
-            modalTarget
-              ? ((modalTarget.field === 'back' ? modalTarget.cycle.back : modalTarget.cycle.key) ??
-                '')
-              : ''
+      <AdvancedKeybindModal
+        isOpen={modalTarget !== null}
+        initialValue={
+          modalTarget
+            ? ((modalTarget.field === 'back' ? modalTarget.cycle.back : modalTarget.cycle.key) ??
+              '')
+            : ''
+        }
+        objectName={modalTarget?.cycle.display_label}
+        onClose={() => setModalTarget(null)}
+        onApply={(formatted) => {
+          if (modalTarget) {
+            onRebindKey(modalTarget.cycle, formatted, modalTarget.field);
           }
-          objectName={modalTarget?.cycle.display_label}
-          onClose={() => setModalTarget(null)}
-          onApply={(formatted) => {
-            if (modalTarget) {
-              onRebindKey(modalTarget.cycle, formatted, modalTarget.field);
-            }
-            setModalTarget(null);
-          }}
-        />
-      )}
+          setModalTarget(null);
+        }}
+      />
     </div>
   );
 }

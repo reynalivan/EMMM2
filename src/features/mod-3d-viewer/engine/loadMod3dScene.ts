@@ -8,9 +8,12 @@ import {
 import { formatAppError } from '@/shared/lib/appError';
 import { getFileUrl } from '@/shared/lib/utils';
 import { decodeBase64ToBytes, decodeDrawSliceDetailed } from './bufferDecoder';
-import { buildDefaultToggleVars, evaluateDrawCondition } from './conditionEval';
-import { computePointsBounds, extractFaceMeshesFromFbx } from './fbxFaceExtractor';
+import { resolveActiveDrawsWithFallback } from './conditionEval';
+import { createTemplateFaceSource, placeFaceMeshes, type FaceSource } from './facePlacement';
+import { extractFbxFaceSource } from './fbxFaceExtractor';
+import type { HeadAnchorLike } from './headFrame';
 import type { Mod3dScenePayload, Mod3dTextureSetUrls, ParsedMeshInput } from './webGpuEngine';
+import { isExternalAssetRef, runWithConcurrency } from './webGpuEngineHelpers';
 
 const MAX_ACTIVE_DRAWS = 96;
 const MAX_CACHED_SCENES = 4;
@@ -19,7 +22,7 @@ const LOAD_CONCURRENCY = 4;
 
 interface CachedFbxFaceEntry {
   diffuseUrl: string | null;
-  fbxMeshes: ParsedMeshInput[];
+  source: FaceSource | null;
 }
 
 interface LoadedModContext {
@@ -41,7 +44,10 @@ const sceneContextCache = new Map<string, LoadedModContext>();
  * When both `gameId` and `folderPath` are provided, only matching entries are removed.
  * Otherwise, the entire cache is cleared.
  */
+let cacheInvalidationEpoch = 0;
+
 export function invalidateMod3dSceneCache(gameId?: string, folderPath?: string): void {
+  cacheInvalidationEpoch += 1;
   if (!gameId && !folderPath) {
     sceneContextCache.clear();
     return;
@@ -66,26 +72,6 @@ function rememberContext(cacheKey: string, ctx: LoadedModContext): void {
   }
 }
 
-async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  limit: number,
-  worker: (item: T) => Promise<R>,
-): Promise<R[]> {
-  if (items.length === 0) return [];
-  const results = new Array<R>(items.length);
-  let nextIndex = 0;
-  const runWorker = async () => {
-    while (nextIndex < items.length) {
-      const idx = nextIndex;
-      nextIndex += 1;
-      results[idx] = await worker(items[idx]);
-    }
-  };
-  const workers = Array.from({ length: Math.min(limit, items.length) }, () => runWorker());
-  await Promise.all(workers);
-  return results;
-}
-
 function isDdsPath(relPath: string): boolean {
   return relPath.toLowerCase().endsWith('.dds');
 }
@@ -107,7 +93,12 @@ function makeTextureResolver(
 ) {
   const resolveTextureUrl = (binding: Mod3dTextureBinding | null): Promise<string | null> => {
     if (!binding) return Promise.resolve(null);
-    if (!isDdsPath(binding.rel_path)) {
+    const relLower = binding.rel_path.toLowerCase();
+    const needsOpaqueFaceFix =
+      binding.role === 'diffuse' &&
+      /(?:face|head)/i.test(relLower) &&
+      !/(?:lash|eyestar|effect|tear|shadow)/i.test(relLower);
+    if (!isDdsPath(binding.rel_path) && !needsOpaqueFaceFix) {
       return Promise.resolve(getFileUrl(binding.abs_path));
     }
     const fixZeroAlpha = binding.role === 'diffuse';
@@ -125,6 +116,7 @@ function makeTextureResolver(
       )
       .then((resolvedPath) => getFileUrl(resolvedPath))
       .catch((error: unknown) => {
+        textureUrlCache.delete(key);
         if (!warnedTextureKeys.has(key)) {
           warnedTextureKeys.add(key);
           warnings.push(`DDS texture skipped (${binding.rel_path}): ${formatAppError(error)}`);
@@ -174,6 +166,7 @@ function makeBufferFetcher(
       .readMod3dBufferBase64Cmd(gameId, folderPath, relPath)
       .then((encoded) => decodeBase64ToBytes(encoded))
       .catch((error: unknown) => {
+        bufferCache.delete(relPath);
         console.warn('Could not read 3D buffer slice:', relPath, error);
         warnings.push(`Could not read buffer ${relPath}: ${formatAppError(error)}`);
         return null;
@@ -196,6 +189,7 @@ export async function loadMod3dScene(
   fallbackProfileId: Mod3dScenePayload['profileId'],
   maxTextureDim = DEFAULT_MAX_TEXTURE_DIM,
   activeToggleVars?: Readonly<Record<string, number>>,
+  options?: { reuseCachedManifest?: boolean },
 ): Promise<{ payload: Mod3dScenePayload; warnings: string[]; fingerprint: string | null }> {
   const fallbackPayload: Mod3dScenePayload = {
     title,
@@ -210,21 +204,26 @@ export async function loadMod3dScene(
     emissionMapUrl: null,
   };
 
-  let manifest: Mod3dManifest;
-  try {
-    manifest = await commands.resolveMod3dManifestCmd(gameId, folderPath);
-  } catch (error) {
-    console.warn('Could not read 3D manifest for mod folder:', error);
-    return {
-      payload: fallbackPayload,
-      warnings: ['Could not read 3D manifest for this mod folder.'],
-      fingerprint: null,
-    };
-  }
-
+  const startEpoch = cacheInvalidationEpoch;
   const cacheKey = `${gameId}::${folderPath}::${maxTextureDim}`;
   const fallbackThumbUrl = fallbackThumbnailPath ? getFileUrl(fallbackThumbnailPath) : null;
   let ctx = sceneContextCache.get(cacheKey);
+  let manifest: Mod3dManifest;
+
+  if (options?.reuseCachedManifest && ctx) {
+    manifest = ctx.manifest;
+  } else {
+    try {
+      manifest = await commands.resolveMod3dManifestCmd(gameId, folderPath);
+    } catch (error) {
+      console.warn('Could not read 3D manifest for mod folder:', error);
+      return {
+        payload: fallbackPayload,
+        warnings: ['Could not read 3D manifest for this mod folder.'],
+        fingerprint: null,
+      };
+    }
+  }
 
   if (!ctx || ctx.fingerprint !== manifest.fingerprint) {
     const baseWarnings = [...manifest.warnings];
@@ -251,8 +250,10 @@ export async function loadMod3dScene(
       globalTextures,
       baseWarnings,
     };
-    rememberContext(cacheKey, ctx);
-  } else {
+    if (startEpoch === cacheInvalidationEpoch) {
+      rememberContext(cacheKey, ctx);
+    }
+  } else if (startEpoch === cacheInvalidationEpoch) {
     rememberContext(cacheKey, ctx);
   }
 
@@ -267,9 +268,10 @@ export async function loadMod3dScene(
   );
   const fetchBuffer = makeBufferFetcher(gameId, folderPath, ctx.bufferCache, warnings);
 
-  const effectiveVars = activeToggleVars ?? buildDefaultToggleVars(ctx.manifest.toggles);
-  const activeDraws = ctx.manifest.draws.filter((draw) =>
-    evaluateDrawCondition(draw.condition, effectiveVars),
+  const { activeDraws, resolvedToggles } = resolveActiveDrawsWithFallback(
+    ctx.manifest.draws,
+    ctx.manifest.toggles ?? [],
+    activeToggleVars,
   );
   if (activeDraws.length > MAX_ACTIVE_DRAWS) {
     warnings.push(`Showing first ${MAX_ACTIVE_DRAWS} of ${activeDraws.length} active mesh draws.`);
@@ -279,7 +281,7 @@ export async function loadMod3dScene(
     .slice(0, MAX_ACTIVE_DRAWS)
     .filter((draw) => !ctx.decodedMeshCache.has(draw.id));
 
-  await mapWithConcurrency(pendingDraws, LOAD_CONCURRENCY, async (draw) => {
+  await runWithConcurrency(pendingDraws, LOAD_CONCURRENCY, async (draw) => {
     if (!draw.vertex_buffer || !draw.index_buffer) {
       ctx.decodedMeshCache.set(draw.id, null);
       return;
@@ -311,10 +313,33 @@ export async function loadMod3dScene(
       ctx.decodedMeshCache.set(draw.id, null);
       return;
     }
+    const isComponentBased =
+      ctx.manifest.profile_id === 'generic_unlit' || ctx.manifest.profile_id === 'wwmi_normal_data';
+    // On component-based games (EFMI/WWMI), untextured tiny eye-catchlight / lash-shadow
+    // overlay components (<= 1200 indices) would otherwise render as solid opaque blindfolds
+    // across the character's eyes; skip them and never borrow another component's diffuse.
+    const hasOwnDiffuse = draw.textures.some((t) => t.role === 'diffuse');
+    if (isComponentBased && !hasOwnDiffuse && decoded.slice.indices.length <= 1200) {
+      ctx.decodedMeshCache.set(draw.id, null);
+      return;
+    }
     const drawTextures =
       draw.textures.length > 0
-        ? await resolveTextureSet(draw.textures, ctx.globalTextures.diffuseUrl)
-        : ctx.globalTextures;
+        ? await resolveTextureSet(
+            draw.textures,
+            isComponentBased ? null : ctx.globalTextures.diffuseUrl,
+          )
+        : isComponentBased
+          ? {
+              diffuseUrl: null,
+              diffuseRelPath: null,
+              normalMapUrl: null,
+              normalMapRelPath: null,
+              lightMapUrl: null,
+              lightMapRelPath: null,
+              emissionMapUrl: null,
+            }
+          : ctx.globalTextures;
     ctx.decodedMeshCache.set(draw.id, {
       ...decoded.slice,
       id: draw.id,
@@ -325,38 +350,58 @@ export async function loadMod3dScene(
     });
   });
 
-  // Preserve manifest order across all decoded draws so toggling back is instantaneous.
-  const meshes: ParsedMeshInput[] = [];
+  // Preserve manifest order across all decoded draws so toggling back is instantaneous,
+  // while strictly filtering alignment & BVH cavity queries to ACTIVE draws only (no inactive-branch leak!).
+  const rawMeshes: ParsedMeshInput[] = [];
   for (const draw of ctx.manifest.draws) {
     const cachedMesh = ctx.decodedMeshCache.get(draw.id);
     if (cachedMesh) {
-      meshes.push(cachedMesh);
+      rawMeshes.push(cachedMesh);
     }
   }
+  const isTemplateFaceId = (id?: string): boolean =>
+    Boolean(
+      id &&
+      (id.startsWith('baseasset-zzmi-template-') || id.startsWith('baseasset-efmi-template-')),
+    );
+  const activeDrawIdSet = new Set(activeDraws.map((d) => d.id));
+  const activeBodyMeshes = rawMeshes.filter(
+    (m) => Boolean(m.id && activeDrawIdSet.has(m.id)) && !isTemplateFaceId(m.id),
+  );
 
-  // Optional GIMI FBX face fill (e.g. zeroruka/GI-Assets) extracted in-browser via FBXLoader.
+  // Place reusable ZZMI / EFMI template face meshes (`baseasset-*-template-*`) via the single
+  // FacePlacer deep module anchored on Rust's authoritative `head_anchor` + active draws.
   const upAxis = ctx.manifest.up_axis === 'z' ? 'z' : 'y';
+  const headAnchor: HeadAnchorLike | null = ctx.manifest.head_anchor ?? null;
+  const templateFaceMeshes = rawMeshes.filter((m) => isTemplateFaceId(m.id));
+  const alignedTemplateMap = new Map<string, ParsedMeshInput>();
+  if (templateFaceMeshes.length > 0 && activeBodyMeshes.length > 0) {
+    const templateSource = createTemplateFaceSource(templateFaceMeshes, upAxis);
+    if (templateSource) {
+      const THREE = await import('three');
+      const placed = placeFaceMeshes(templateSource, headAnchor, activeBodyMeshes, upAxis, THREE);
+      placed.meshes.forEach((m, idx) => {
+        const id = templateFaceMeshes[idx]?.id;
+        if (id) alignedTemplateMap.set(id, m);
+      });
+    }
+  }
+  const meshes: ParsedMeshInput[] = rawMeshes.map(
+    (m) => (m.id ? alignedTemplateMap.get(m.id) : undefined) ?? m,
+  );
+
+  // Optional GIMI FBX face fill (e.g. zeroruka/GI-Assets): parse skeleton + face submeshes once
+  // into `fbxFaceCache`, then run sub-2ms `placeFaceMeshes` against strictly active draws.
   const fallbackFbx = ctx.manifest.fallback_face_fbx;
   if (fallbackFbx) {
-    const bounds = computePointsBounds(meshes, upAxis);
-    const meshesBoundsKey = bounds
-      ? `${bounds.minX.toFixed(5)},${bounds.minY.toFixed(5)},${bounds.minZ.toFixed(5)},${bounds.maxX.toFixed(5)},${bounds.maxY.toFixed(5)},${bounds.maxZ.toFixed(5)}`
-      : 'empty';
-    const fbxCacheKey = `${fallbackFbx.fbx_rel_path}|${fallbackFbx.diffuse_rel_path ?? ''}|${maxTextureDim}|${meshesBoundsKey}`;
-    const cachedFbx = ctx.fbxFaceCache.get(fbxCacheKey);
-    if (cachedFbx) {
-      if (cachedFbx.fbxMeshes.length === 0) {
-        warnings.push(
-          `FBX face fill skipped: no face submeshes found in ${fallbackFbx.fbx_rel_path}`,
-        );
-      } else {
-        meshes.push(...cachedFbx.fbxMeshes);
-      }
-    } else {
+    const fbxSourceCacheKey = `${fallbackFbx.fbx_rel_path}|${fallbackFbx.diffuse_rel_path ?? ''}|${maxTextureDim}`;
+    let cachedFbx = ctx.fbxFaceCache.get(fbxSourceCacheKey);
+    if (!cachedFbx) {
       try {
         const fbxBytes = await fetchBuffer(fallbackFbx.fbx_rel_path);
         if (!fbxBytes || fbxBytes.byteLength === 0) {
           warnings.push(`FBX face fill skipped: empty buffer (${fallbackFbx.fbx_rel_path})`);
+          cachedFbx = { diffuseUrl: null, source: null };
         } else {
           let diffuseUrl: string | null = null;
           if (fallbackFbx.diffuse_rel_path) {
@@ -373,26 +418,28 @@ export async function loadMod3dScene(
               warnings.push(`FBX face texture skipped: ${formatAppError(texErr)}`);
             }
           }
-          const fbxMeshes = await extractFaceMeshesFromFbx(
+          const source = await extractFbxFaceSource(
             fbxBytes,
             diffuseUrl,
             fallbackFbx.character_name,
-            meshes,
             fallbackFbx.diffuse_rel_path ?? null,
-            upAxis,
           );
-          ctx.fbxFaceCache.set(fbxCacheKey, { diffuseUrl, fbxMeshes });
-          if (fbxMeshes.length === 0) {
-            warnings.push(
-              `FBX face fill skipped: no face submeshes found in ${fallbackFbx.fbx_rel_path}`,
-            );
-          } else {
-            meshes.push(...fbxMeshes);
-          }
+          cachedFbx = { diffuseUrl, source };
+          ctx.fbxFaceCache.set(fbxSourceCacheKey, cachedFbx);
         }
       } catch (err) {
         warnings.push(`FBX face fill skipped: ${formatAppError(err)}`);
+        cachedFbx = { diffuseUrl: null, source: null };
       }
+    }
+    if (!cachedFbx.source || cachedFbx.source.meshes.length === 0) {
+      warnings.push(
+        `FBX face fill skipped: no face submeshes found in ${fallbackFbx.fbx_rel_path}`,
+      );
+    } else {
+      const THREE = await import('three');
+      const placed = placeFaceMeshes(cachedFbx.source, headAnchor, activeBodyMeshes, upAxis, THREE);
+      meshes.push(...placed.meshes);
     }
   }
 
@@ -403,12 +450,7 @@ export async function loadMod3dScene(
       faceSource = 'fbx';
       break;
     }
-    const vbLower = (mesh.vertexBufferRelPath ?? '').toLowerCase();
-    if (
-      vbLower.startsWith('baseasset::') ||
-      vbLower.startsWith('cachedbaseasset::') ||
-      vbLower.startsWith('crossmod::')
-    ) {
+    if (isExternalAssetRef(mesh.vertexBufferRelPath)) {
       faceSource = 'base_asset';
     } else if (faceSource === 'none') {
       faceSource = 'mod';
@@ -420,18 +462,19 @@ export async function loadMod3dScene(
     profileId: ctx.manifest.profile_id,
     previewTextureUrl: ctx.globalTextures.diffuseUrl,
     meshes,
-    toggles: ctx.manifest.toggles,
+    toggles: resolvedToggles,
     hasEmissionMap: ctx.manifest.has_emission_map,
     hasFaceOrTextureOverrideOnly:
       ctx.manifest.draws.length === 0 && ctx.manifest.textures.length > 0,
     faceSource,
     fallbackFaceFbxPath: fallbackFbx?.fbx_rel_path ?? null,
-    hasVertexColors: meshes.some((mesh) => Boolean(mesh.colors)),
     lightMapUrl: ctx.globalTextures.lightMapUrl,
     normalMapUrl: ctx.globalTextures.normalMapUrl,
     emissionMapUrl: ctx.globalTextures.emissionMapUrl,
     upAxis,
     reconstructNormalZ: ctx.manifest.reconstruct_normal_z,
+    entityKind: ctx.manifest.mod_profile?.entity_kind ?? null,
+    headAnchor,
   };
 
   return {

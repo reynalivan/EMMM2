@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next';
 import type { GlossyPreviewPlan } from '@/shared/api/tauri/bindings.gen';
 import { useDismissOnOutside } from '@/shared/hooks/useDismissOnOutside';
 import { WindowControls } from '@/shared/ui/window/WindowControls';
-import { formatActiveStudioParts } from './studioConstants';
+import { formatActiveStudioParts } from '../lib/studioDomain';
 
 interface StudioHeaderProps {
   folderName: string;
@@ -92,6 +92,37 @@ export function StudioHeader({
     return <span className="badge badge-primary badge-outline badge-xs">{parts.join(' · ')}</span>;
   };
 
+  const renderProfileBadge = () => {
+    const profile = plan?.mod_profile;
+    if (!profile || profile.diagnostic_badges.length === 0) return null;
+    const primary = profile.diagnostic_badges[0];
+    const ambiguousCount = profile.ambiguous_texture_count ?? 0;
+    const hasWarn = profile.has_srgb_lightmap_mismatch || ambiguousCount > 0;
+    const tooltipParts = [
+      profile.diagnostic_badges.join(' · '),
+      `${profile.entity_kind} · ${profile.packaging} · ${profile.body_archetype}`,
+    ];
+    if (profile.has_srgb_lightmap_mismatch) {
+      tooltipParts.push(t('glossy_skin.profile_srgb_hint'));
+    }
+    if (ambiguousCount > 0) {
+      tooltipParts.push(t('glossy_skin.profile_ambiguous_hint', { count: ambiguousCount }));
+    }
+    return (
+      <span
+        className={`badge badge-xs gap-1 font-normal ${
+          hasWarn
+            ? 'badge-warning badge-outline'
+            : 'badge-ghost border border-base-content/15 opacity-80'
+        }`}
+        title={tooltipParts.join(' — ')}
+      >
+        {hasWarn && <span className="h-1.5 w-1.5 rounded-full bg-warning" aria-hidden="true" />}
+        <span>{primary}</span>
+      </span>
+    );
+  };
+
   const slots: { slot: 'A' | 'B'; summary: string | null }[] = [
     { slot: 'A', summary: snapshotASummary },
     { slot: 'B', summary: snapshotBSummary },
@@ -116,26 +147,36 @@ export function StudioHeader({
           <span className="text-xs opacity-35">/</span>
           <span className="shrink-0 text-xs opacity-65">{t('glossy_skin.title')}</span>
           {renderActiveBadge()}
+          {renderProfileBadge()}
         </div>
       </div>
       <div className="pointer-events-none relative z-10 flex items-center gap-2 [&>*]:pointer-events-auto">
-        {plan && !plan.has_own_face_diffuse && onDownloadFace && (
-          <button
-            type="button"
-            disabled={downloadingFace || busy}
-            className="btn btn-accent btn-sm h-8 min-h-8 gap-1.5"
-            onClick={onDownloadFace}
-          >
-            {downloadingFace ? (
-              <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-            ) : (
-              <Download size={13} aria-hidden="true" />
-            )}
-            <span>
-              {downloadingFace ? t('glossy_skin.downloading_face') : t('glossy_skin.download_face')}
-            </span>
-          </button>
-        )}
+        {plan &&
+          !plan.has_own_face_diffuse &&
+          (!plan.mod_profile ||
+            plan.mod_profile.entity_kind === 'humanoid_full' ||
+            plan.mod_profile.entity_kind === 'humanoid_headless' ||
+            plan.mod_profile.entity_kind === 'humanoid_partial_body' ||
+            plan.mod_profile.entity_kind === 'lod_companion') &&
+          onDownloadFace && (
+            <button
+              type="button"
+              disabled={downloadingFace || busy}
+              className="btn btn-accent btn-sm h-8 min-h-8 gap-1.5"
+              onClick={onDownloadFace}
+            >
+              {downloadingFace ? (
+                <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Download size={13} aria-hidden="true" />
+              )}
+              <span>
+                {downloadingFace
+                  ? t('glossy_skin.downloading_face')
+                  : t('glossy_skin.download_face')}
+              </span>
+            </button>
+          )}
         <div className="inline-flex items-center gap-0.5 rounded-xl border border-base-content/10 bg-base-200/50 p-0.5">
           <button
             type="button"

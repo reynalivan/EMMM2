@@ -4,7 +4,7 @@
 //! `.emmm_variants/<id>/`, and generates a single cycle sidecar `.emmm_glossy_variant.ini`
 //! (`$emmm_variant = 0..N`) without ever overwriting original mod files.
 
-use super::processor::{apply_glossy_skin, write_atomic};
+use super::processor::{apply_glossy_skin, invalidate_glossy_preview_caches, write_atomic};
 use super::variant_ini::{
     sanitize_variant_hotkey_with_default, write_multi_variant_sidecar_ini, GLOSSY_VARIANT_DIR,
     GLOSSY_VARIANT_INI,
@@ -19,7 +19,7 @@ use crate::shared::errors::AppError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const VARIANTS_META_FILENAME: &str = ".emmm_variants.json";
 pub const VARIANTS_DIR: &str = ".emmm_variants";
@@ -158,13 +158,16 @@ fn move_dir_files_into(src_dir: &Path, dst_dir: &Path) -> Result<Vec<String>, Ap
     Ok(moved)
 }
 
-/// Parses exact `(orig_rel_unix, var_basename)` pairs from the single-mode staging sidecar INI
-/// (`[ResourceEMMM_GlossOrig_N]` / `[ResourceEMMM_GlossVar_N]`) so paths with spaces or special
-/// characters map losslessly without string heuristics.
-fn parse_stage_variant_ini_pairs(ini_path: &Path) -> Vec<(String, String)> {
+/// Parses exact `(orig_rel_unix, var_basename)` pairs from a single-mode staging sidecar INI
+/// (`[Resource<prefix>Orig_N]` / `[Resource<prefix>Var_N]`, case-insensitive) so paths with
+/// spaces or special characters map losslessly without string heuristics.
+fn parse_stage_variant_ini_pairs(ini_path: &Path, resource_prefix: &str) -> Vec<(String, String)> {
     let Ok(text) = fs::read_to_string(ini_path) else {
         return Vec::new();
     };
+    let prefix_lower = resource_prefix.to_ascii_lowercase();
+    let orig_prefix = format!("resource{prefix_lower}orig_");
+    let var_prefix = format!("resource{prefix_lower}var_");
     let mut origs: BTreeMap<usize, String> = BTreeMap::new();
     let mut vars: BTreeMap<usize, String> = BTreeMap::new();
     let mut section: Option<(bool, usize)> = None;
@@ -173,12 +176,12 @@ fn parse_stage_variant_ini_pairs(ini_path: &Path) -> Vec<(String, String)> {
         if let Some(inner) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let lower = inner.trim().to_ascii_lowercase();
             if let Some(idx) = lower
-                .strip_prefix("resourceemmm_glossorig_")
+                .strip_prefix(&orig_prefix)
                 .and_then(|s| s.parse::<usize>().ok())
             {
                 section = Some((true, idx));
             } else if let Some(idx) = lower
-                .strip_prefix("resourceemmm_glossvar_")
+                .strip_prefix(&var_prefix)
                 .and_then(|s| s.parse::<usize>().ok())
             {
                 section = Some((false, idx));
@@ -207,6 +210,29 @@ fn parse_stage_variant_ini_pairs(ini_path: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
+struct TmpDirGuard {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl TmpDirGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for TmpDirGuard {
+    fn drop(&mut self) {
+        if self.armed && self.path.exists() {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
 /// Creates or updates a saved variant in `.emmm_variants/<id>/` without touching original mod files.
 pub fn upsert_variant(
     mod_root: &Path,
@@ -224,7 +250,8 @@ pub fn upsert_variant(
     };
 
     let mut manifest = list_variants(mod_root);
-    let var_dir = mod_root.join(VARIANTS_DIR).join(&id);
+    let variants_root = mod_root.join(VARIANTS_DIR);
+    let var_dir = variants_root.join(&id);
     // Fast-path: renaming an existing variant without changing params/targets skips re-encoding.
     if let Some(existing) = manifest.variants.iter_mut().find(|v| v.id == id) {
         if existing.glossy_params == input.glossy_params
@@ -241,10 +268,11 @@ pub fn upsert_variant(
             });
         }
     }
-    if var_dir.is_dir() {
-        let _ = fs::remove_dir_all(&var_dir);
-    }
-    fs::create_dir_all(&var_dir).map_err(|e| AppError::Io(e.to_string()))?;
+
+    fs::create_dir_all(&variants_root).map_err(|e| AppError::Io(e.to_string()))?;
+    let tmp_dir = variants_root.join(format!(".tmp_{id}_{}", uuid::Uuid::new_v4().simple()));
+    fs::create_dir_all(&tmp_dir).map_err(|e| AppError::Io(e.to_string()))?;
+    let mut tmp_guard = TmpDirGuard::new(tmp_dir.clone());
 
     // Preserve active single-mode metadata files if present so variant generation never clobbers them.
     struct VariantMetadataGuard<'a> {
@@ -318,16 +346,28 @@ pub fn upsert_variant(
         let mut g_params = input.glossy_params.clone();
         g_params.variant_mode = true;
         g_params.variant_hotkey = Some(manifest.cycle_key.clone());
-        let _ = apply_glossy_skin(
+        let g_res = apply_glossy_skin(
             mod_root,
             game_type,
             &input.target_paths,
             &g_params,
             face_ctx,
         )?;
-        let stage_ini_pairs = parse_stage_variant_ini_pairs(&mod_root.join(GLOSSY_VARIANT_INI));
+        if g_res.failed > 0 {
+            let msg = if g_res.errors.is_empty() {
+                format!(
+                    "Skin & Material variant stage failed ({} target(s))",
+                    g_res.failed
+                )
+            } else {
+                g_res.errors.join("; ")
+            };
+            return Err(AppError::Io(msg));
+        }
+        let stage_ini_pairs =
+            parse_stage_variant_ini_pairs(&mod_root.join(GLOSSY_VARIANT_INI), "emmm_gloss");
         let stage_dir = mod_root.join(GLOSSY_VARIANT_DIR);
-        let moved = move_dir_files_into(&stage_dir, &var_dir)?;
+        let moved = move_dir_files_into(&stage_dir, &tmp_dir)?;
         for (orig_rel, var_fname) in stage_ini_pairs {
             if moved.contains(&var_fname) {
                 styled_files.insert(orig_rel, var_fname);
@@ -355,14 +395,41 @@ pub fn upsert_variant(
             let mut b_params = b_params_raw.clone();
             b_params.variant_mode = true;
             b_params.variant_hotkey = Some(manifest.cycle_key.clone());
-            let _ = apply_body_shape(mod_root, game_type, &input.body_paths, &b_params)?;
+            let b_res = apply_body_shape(mod_root, game_type, &input.body_paths, &b_params)?;
+            if b_res.failed > 0 {
+                let msg = if b_res.errors.is_empty() {
+                    format!(
+                        "Body Shape variant stage failed ({} buffer(s))",
+                        b_res.failed
+                    )
+                } else {
+                    b_res.errors.join("; ")
+                };
+                return Err(AppError::Io(msg));
+            }
+            let b_ini_path = mod_root.join(BODY_SHAPE_VARIANT_INI);
+            let b_ini_pairs = parse_stage_variant_ini_pairs(&b_ini_path, "emmm_bodyshape");
             let b_stage = mod_root.join(BODY_SHAPE_VARIANT_DIR);
-            let moved_b = move_dir_files_into(&b_stage, &var_dir)?;
-            let _ = fs::remove_file(mod_root.join(BODY_SHAPE_VARIANT_INI));
+            let moved_b = move_dir_files_into(&b_stage, &tmp_dir)?;
+            let _ = fs::remove_file(&b_ini_path);
+            for (orig_rel, var_fname) in b_ini_pairs {
+                if moved_b.contains(&var_fname) {
+                    styled_files.insert(orig_rel, var_fname);
+                }
+            }
             for orig_rel in &input.body_paths {
                 let expected = super::variant_ini::variant_asset_filename(orig_rel, "buf");
                 if moved_b.contains(&expected) {
-                    styled_files.insert(orig_rel.clone(), expected);
+                    styled_files.entry(orig_rel.clone()).or_insert(expected);
+                }
+            }
+            // Fallback for any paired Blend.buf emitted by chest jiggle outside INI scan.
+            for fname in &moved_b {
+                if !styled_files.values().any(|v| v == fname) {
+                    let guessed_orig = fname.replace("__", "/");
+                    if mod_root.join(&guessed_orig).is_file() {
+                        styled_files.insert(guessed_orig, fname.clone());
+                    }
                 }
             }
         }
@@ -370,6 +437,29 @@ pub fn upsert_variant(
 
     // Restore prior single-mode metadata files and remove any leftover staging artifacts.
     meta_guard.restore_and_disarm();
+
+    // Atomically swap staged `tmp_dir` into `var_dir` so prior saved variants are never lost on failure.
+    let old_dir = if var_dir.exists() {
+        let backup = variants_root.join(format!(".old_{id}_{}", uuid::Uuid::new_v4().simple()));
+        fs::rename(&var_dir, &backup).map_err(|e| {
+            AppError::Io(format!(
+                "Failed to preserve existing variant directory: {e}"
+            ))
+        })?;
+        Some(backup)
+    } else {
+        None
+    };
+
+    if let Err(e) = fs::rename(&tmp_dir, &var_dir) {
+        if let Some(ref backup) = old_dir {
+            let _ = fs::rename(backup, &var_dir);
+        }
+        return Err(AppError::Io(format!(
+            "Failed to commit variant directory: {e}"
+        )));
+    }
+    tmp_guard.disarm();
 
     let entry = StudioVariantEntry {
         id: id.clone(),
@@ -387,8 +477,19 @@ pub fn upsert_variant(
         manifest.variants.push(entry);
     }
 
-    save_manifest(mod_root, &manifest)?;
+    if let Err(e) = save_manifest(mod_root, &manifest) {
+        let _ = fs::remove_dir_all(&var_dir);
+        if let Some(ref backup) = old_dir {
+            let _ = fs::rename(backup, &var_dir);
+        }
+        return Err(e);
+    }
+    if let Some(backup) = old_dir {
+        let _ = fs::remove_dir_all(backup);
+    }
     let warning = regenerate_multi_ini(mod_root, &manifest)?;
+    invalidate_glossy_preview_caches(Some(mod_root));
+    crate::modules::library::application::mod_profile::invalidate_mod_caches(Some(mod_root));
     Ok(StudioVariantOpResult { manifest, warning })
 }
 
@@ -407,6 +508,8 @@ pub fn delete_variant(mod_root: &Path, id: &str) -> Result<StudioVariantOpResult
         save_manifest(mod_root, &manifest)?;
     }
     let warning = regenerate_multi_ini(mod_root, &manifest)?;
+    invalidate_glossy_preview_caches(Some(mod_root));
+    crate::modules::library::application::mod_profile::invalidate_mod_caches(Some(mod_root));
     Ok(StudioVariantOpResult { manifest, warning })
 }
 
@@ -421,5 +524,6 @@ pub fn set_variant_hotkeys(
         sanitize_variant_hotkey_with_default(Some(cycle_back), DEFAULT_CYCLE_BACK);
     save_manifest(mod_root, &manifest)?;
     let warning = regenerate_multi_ini(mod_root, &manifest)?;
+    crate::modules::library::application::mod_profile::invalidate_mod_caches(Some(mod_root));
     Ok(StudioVariantOpResult { manifest, warning })
 }

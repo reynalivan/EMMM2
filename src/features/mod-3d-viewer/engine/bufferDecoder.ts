@@ -3,11 +3,12 @@ export interface DecodedMeshSlice {
   normals: Float32Array | null;
   uvs: Float32Array | null;
   colors: Float32Array | null;
+  outlineWeights?: Float32Array | null;
   indices: Uint16Array | Uint32Array;
 }
 
-const MAX_VERTICES = 400_000;
-const MAX_INDICES = 1_200_000;
+const MAX_VERTICES = 600_000;
+const MAX_INDICES = 4_000_000;
 
 export function decodeBase64ToBytes(base64: string): Uint8Array {
   const clean = base64.trim();
@@ -135,11 +136,13 @@ export function decodeVertexBuffer(
   stride: number | null | undefined,
   tcBytes?: Uint8Array | null,
   tcStride?: number | null,
+  options?: { skipUvBuffer?: boolean },
 ): {
   positions: Float32Array;
   normals: Float32Array | null;
   uvs: Float32Array | null;
   colors: Float32Array | null;
+  outlineWeights: Float32Array | null;
   vertexCount: number;
 } | null {
   if (!stride || stride < 12 || vbBytes.byteLength < stride) return null;
@@ -180,54 +183,92 @@ export function decodeVertexBuffer(
   }
 
   const finalNormals = normals && validNormals >= Math.ceil(sampleCount / 2) ? normals : null;
-  const uvs = decodeUvs(vbBytes, stride, vertexCount, tcBytes, tcStride);
-  const colors = decodeVertexColors(tcBytes, tcStride, vertexCount);
+  const uvDecoded = decodeUvsWithOffset(
+    vbBytes,
+    stride,
+    vertexCount,
+    tcBytes,
+    tcStride,
+    !options?.skipUvBuffer,
+  );
+  const { colors, outlineWeights } = decodeVertexColorsAndOutlineWeights(
+    tcBytes,
+    tcStride,
+    vertexCount,
+    uvDecoded.tcUvOffset,
+  );
 
-  return { positions, normals: finalNormals, uvs, colors, vertexCount };
+  return {
+    positions,
+    normals: finalNormals,
+    uvs: uvDecoded.uvs,
+    colors,
+    outlineWeights,
+    vertexCount,
+  };
 }
 
 /**
  * Decodes packed RGBA8 `COLOR0` from a dedicated Texcoord buffer (common GI/HSR/ZZZ
- * 3DMigoto convention: 4 bytes R8G8B8A8_UNORM at offset 0 for strides >= 12).
- * Returns null if all sampled colors are zero/flat white or layout doesn't match.
+ * 3DMigoto convention: 4 bytes R8G8B8A8_UNORM at offset 0 when UV0 starts at offset >= 4).
+ * Also extracts `COLOR0.a` (HoYo outline thickness taper) into `outlineWeights`.
  */
-function decodeVertexColors(
+function decodeVertexColorsAndOutlineWeights(
   tcBytes: Uint8Array | null | undefined,
   tcStride: number | null | undefined,
   vertexCount: number,
-): Float32Array | null {
+  tcUvOffset: number | null,
+): { colors: Float32Array | null; outlineWeights: Float32Array | null } {
   if (
     !tcBytes ||
     !tcStride ||
     tcStride < 12 ||
     Math.floor(tcBytes.byteLength / tcStride) < vertexCount
   ) {
-    return null;
+    return { colors: null, outlineWeights: null };
+  }
+  // If UV0 starts at offset 0 (e.g. EFMI stride-12: float32x2 UV@0 + 4B extra@8),
+  // bytes 0..4 are float32 U, NOT RGBA8 COLOR0.
+  if (tcUvOffset === 0) {
+    return { colors: null, outlineWeights: null };
   }
   const sample = Math.min(vertexCount, 32);
   let nonZero = 0;
   let varies = false;
+  let alphaVaries = false;
+  let alphaNonZero = 0;
   const firstR = tcBytes[0];
   const firstG = tcBytes[1];
   const firstB = tcBytes[2];
+  const firstA = tcBytes[3];
   for (let i = 0; i < sample; i += 1) {
     const base = i * tcStride;
-    const r = tcBytes[base];
-    const g = tcBytes[base + 1];
-    const b = tcBytes[base + 2];
+    const r = tcBytes[base]!;
+    const g = tcBytes[base + 1]!;
+    const b = tcBytes[base + 2]!;
+    const a = tcBytes[base + 3]!;
     if (r !== 0 || g !== 0 || b !== 0) nonZero += 1;
     if (r !== firstR || g !== firstG || b !== firstB) varies = true;
+    if (a !== 0) alphaNonZero += 1;
+    if (a !== firstA) alphaVaries = true;
   }
-  if (nonZero === 0 && !varies) return null;
+  if (nonZero === 0 && !varies) {
+    return { colors: null, outlineWeights: null };
+  }
 
   const colors = new Float32Array(vertexCount * 3);
+  const keepOutlineAlpha = alphaVaries || (alphaNonZero > 0 && firstA !== 255);
+  const outlineWeights = keepOutlineAlpha ? new Float32Array(vertexCount) : null;
   for (let i = 0; i < vertexCount; i += 1) {
     const base = i * tcStride;
-    colors[i * 3] = tcBytes[base] / 255;
-    colors[i * 3 + 1] = tcBytes[base + 1] / 255;
-    colors[i * 3 + 2] = tcBytes[base + 2] / 255;
+    colors[i * 3] = tcBytes[base]! / 255;
+    colors[i * 3 + 1] = tcBytes[base + 1]! / 255;
+    colors[i * 3 + 2] = tcBytes[base + 2]! / 255;
+    if (outlineWeights) {
+      outlineWeights[i] = tcBytes[base + 3]! / 255;
+    }
   }
-  return colors;
+  return { colors, outlineWeights };
 }
 
 /**
@@ -266,8 +307,8 @@ function buildUvCandidates(tcStride: number): Array<{ offset: number; half: bool
       { offset: 4, half: false },
     ];
   }
-  // Standard GI/HSR separated Texcoord strides pack RGBA8 COLOR at offset 0 and Float32x2 UV0 at offset 4.
-  if (tcStride === 12 || tcStride === 20 || tcStride === 28) {
+  // Standard GI/HSR/ZZZ separated Texcoord strides pack RGBA8 COLOR at offset 0 and Float32x2 UV0 at offset 4.
+  if (tcStride === 12 || tcStride === 20 || tcStride === 28 || tcStride === 36) {
     return [
       { offset: 4, half: false },
       { offset: 0, half: false },
@@ -283,13 +324,14 @@ function buildUvCandidates(tcStride: number): Array<{ offset: number; half: bool
   ];
 }
 
-function decodeUvs(
+function decodeUvsWithOffset(
   vbBytes: Uint8Array,
   vbStride: number,
   vertexCount: number,
   tcBytes?: Uint8Array | null,
   tcStride?: number | null,
-): Float32Array | null {
+  materializeUvs = true,
+): { uvs: Float32Array | null; tcUvOffset: number | null } {
   // Prefer dedicated texcoord buffer (vb1/vb2) when aligned with vb0 vertex count.
   if (
     tcBytes &&
@@ -299,11 +341,11 @@ function decodeUvs(
   ) {
     const view = new DataView(tcBytes.buffer, tcBytes.byteOffset, tcBytes.byteLength);
     const candidates = buildUvCandidates(tcStride);
+    let chosen: { offset: number; half: boolean } | null = null;
+    let fallback1d: { offset: number; half: boolean } | null = null;
     for (const candidate of candidates) {
       const size = candidate.half ? 4 : 8;
       if (candidate.offset + size > tcStride) continue;
-      // Distribute samples across the whole vertex buffer so initial degenerate
-      // vertices at (0,0) cannot spoof or fail UV detection.
       const step = Math.max(1, Math.floor(vertexCount / 512));
       let sampled = 0;
       let ok = 0;
@@ -324,30 +366,58 @@ function decodeUvs(
           if (v > maxV) maxV = v;
         }
       }
-      const spread = Math.max(maxU - minU, maxV - minV);
+      const dU = maxU - minU;
+      const dV = maxV - minV;
+      const spread = Math.max(dU, dV);
       if (ok < sampled || (sampled > 2 && spread < 1e-4 && minU === 0 && minV === 0)) continue;
 
+      // Require true 2D UV spread (`dU > 0.01 && dV > 0.01`) so EFMI stride=12 buffers
+      // (`(u: f32, v: f32, 0.0078125)`) never falsely match offset 4 `(v, const)` with 1D spread!
+      const is2dSpread = sampled <= 2 || (dU > 0.01 && dV > 0.01);
+      if (is2dSpread) {
+        chosen = candidate;
+        break;
+      }
+      if (!fallback1d) {
+        fallback1d = candidate;
+      }
+    }
+    const picked = chosen ?? fallback1d;
+    if (picked) {
+      if (!materializeUvs) {
+        return { uvs: null, tcUvOffset: picked.offset };
+      }
       const uvs = new Float32Array(vertexCount * 2);
       for (let i = 0; i < vertexCount; i += 1) {
-        const base = i * tcStride + candidate.offset;
-        const u = candidate.half ? readFloat16LE(view, base) : view.getFloat32(base, true);
-        const v = candidate.half ? readFloat16LE(view, base + 2) : view.getFloat32(base + 4, true);
+        const base = i * tcStride + picked.offset;
+        const u = picked.half ? readFloat16LE(view, base) : view.getFloat32(base, true);
+        const v = picked.half ? readFloat16LE(view, base + 2) : view.getFloat32(base + 4, true);
         uvs[i * 2] = u;
         uvs[i * 2 + 1] = 1 - v;
       }
-      return uvs;
+      return { uvs, tcUvOffset: picked.offset };
     }
     // Fallback to uint16 UNORM UV pairs for packed formats (e.g. ZZMI/WWMI/EFMI).
     for (const offset of [0, 4]) {
-      const unormUvs = decodeUint16UnormUvs(tcBytes, tcStride, offset, vertexCount);
-      if (!unormUvs) continue;
+      if (tcStride < offset + 4) continue;
       let nonZero = 0;
       const sample = Math.min(vertexCount, 12);
       for (let i = 0; i < sample; i += 1) {
-        if (unormUvs[i * 2] > 0 || unormUvs[i * 2 + 1] < 1) nonZero += 1;
+        const base = i * tcStride + offset;
+        if (view.getUint16(base, true) > 0 || view.getUint16(base + 2, true) > 0) nonZero += 1;
       }
-      if (nonZero >= Math.ceil(sample / 2)) return unormUvs;
+      if (nonZero >= Math.ceil(sample / 2)) {
+        if (!materializeUvs) {
+          return { uvs: null, tcUvOffset: offset };
+        }
+        const unormUvs = decodeUint16UnormUvs(tcBytes, tcStride, offset, vertexCount);
+        if (unormUvs) return { uvs: unormUvs, tcUvOffset: offset };
+      }
     }
+  }
+
+  if (!materializeUvs) {
+    return { uvs: null, tcUvOffset: null };
   }
 
   // Fallback for interleaved single-buffer layouts (e.g. stride >= 32: pos + normal + uv).
@@ -367,11 +437,11 @@ function decodeUvs(
         uvs[i * 2] = view.getFloat32(i * vbStride + uvOffset, true);
         uvs[i * 2 + 1] = 1 - view.getFloat32(i * vbStride + uvOffset + 4, true);
       }
-      return uvs;
+      return { uvs, tcUvOffset: null };
     }
   }
 
-  return null;
+  return { uvs: null, tcUvOffset: null };
 }
 
 export function decodeUint16UnormUvs(
@@ -412,17 +482,15 @@ export function decodeUint16SplitUvs(
   return uvs;
 }
 
-/**
- * Scores how well a decoded UV layout preserves 3D triangle area proportions
- * using Pearson correlation of log(area3D) vs log(areaUV), damped by slope.
- */
-export function computeUvAreaCorrelation(
+type UvReader = (vertexIndex: number, out: [number, number]) => void;
+
+function computeUvAreaCorrelationWithReader(
   positions: Float32Array,
-  uvs: Float32Array,
+  vertexCount: number,
+  readUv: UvReader,
   indices?: Uint16Array | Uint32Array | null,
   maxTriangles = 1500,
 ): number | null {
-  const vertexCount = Math.min(Math.floor(positions.length / 3), Math.floor(uvs.length / 2));
   if (vertexCount < 3) return null;
 
   const xs: number[] = [];
@@ -430,6 +498,9 @@ export function computeUvAreaCorrelation(
   const triLimit = indices
     ? Math.min(Math.floor(indices.length / 3), maxTriangles)
     : Math.min(Math.floor(vertexCount / 3), maxTriangles);
+  const uvA: [number, number] = [0, 0];
+  const uvB: [number, number] = [0, 0];
+  const uvC: [number, number] = [0, 0];
 
   for (let t = 0; t < triLimit; t += 1) {
     const a = indices ? indices[t * 3]! : t * 3;
@@ -448,13 +519,12 @@ export function computeUvAreaCorrelation(
     const vz = positions[c * 3 + 2]! - az;
     const area3 = 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
 
-    const u1 = uvs[a * 2]!;
-    const v1 = uvs[a * 2 + 1]!;
-    const area2 =
-      0.5 *
-      Math.abs(
-        (uvs[b * 2]! - u1) * (uvs[c * 2 + 1]! - v1) - (uvs[c * 2]! - u1) * (uvs[b * 2 + 1]! - v1),
-      );
+    readUv(a, uvA);
+    readUv(b, uvB);
+    readUv(c, uvC);
+    const u1 = uvA[0];
+    const v1 = uvA[1];
+    const area2 = 0.5 * Math.abs((uvB[0] - u1) * (uvC[1] - v1) - (uvC[0] - u1) * (uvB[1] - v1));
 
     if (area3 > 1e-12 && area2 > 1e-12 && Number.isFinite(area2) && Number.isFinite(area3)) {
       xs.push(Math.log(area3));
@@ -486,12 +556,39 @@ export function computeUvAreaCorrelation(
   const corr = sxy / Math.sqrt(sxx * syy);
   const slope = sxy / sxx;
   if (slope <= 0) return 0;
-  return corr * Math.min(1, 1 / slope);
+  // Multi-density character atlases (e.g. SRMI Bronya stride-12 f32@4) naturally have
+  // log-area slope 1.2..2.0; only penalize extreme slope spikes (> 2.2) so valid float32
+  // UVs never lose to accidental uint16 mantissa splits.
+  return corr * Math.min(1, 2.2 / slope);
+}
+
+/**
+ * Scores how well a decoded UV layout preserves 3D triangle area proportions
+ * using Pearson correlation of log(area3D) vs log(areaUV), damped by slope.
+ */
+export function computeUvAreaCorrelation(
+  positions: Float32Array,
+  uvs: Float32Array,
+  indices?: Uint16Array | Uint32Array | null,
+  maxTriangles = 1500,
+): number | null {
+  const vertexCount = Math.min(Math.floor(positions.length / 3), Math.floor(uvs.length / 2));
+  return computeUvAreaCorrelationWithReader(
+    positions,
+    vertexCount,
+    (i, out) => {
+      out[0] = uvs[i * 2]!;
+      out[1] = uvs[i * 2 + 1]!;
+    },
+    indices,
+    maxTriangles,
+  );
 }
 
 /**
  * Re-evaluates dedicated texcoord UV candidates against decoded 3D positions & indices,
  * supporting float32, float16, uint16 UNORM, and non-contiguous uint16 split (U@0, V@4).
+ * Reads directly from DataView during sampling/correlation and allocates only once for the winner.
  */
 export function selectBestTexcoordUvs(
   tcBytes: Uint8Array,
@@ -503,20 +600,21 @@ export function selectBestTexcoordUvs(
 ): Float32Array | null {
   if (tcStride < 4 || Math.floor(tcBytes.byteLength / tcStride) < vertexCount) return null;
   const view = new DataView(tcBytes.buffer, tcBytes.byteOffset, tcBytes.byteLength);
+  const posVerts = Math.min(Math.floor(positions.length / 3), vertexCount);
   const minBound = allowTiled ? -4 : 0;
   const maxBound = allowTiled ? 4 : 1;
 
   interface CandidateResult {
-    uvs: Float32Array;
+    readUv: UvReader;
     offset: number;
     isFloat: boolean;
     score: number;
   }
 
   const scored: CandidateResult[] = [];
-  const tryCandidate = (offset: number, isFloat: boolean, decode: () => Float32Array | null) => {
-    const uvs = decode();
-    if (!uvs) return;
+  const samplePair: [number, number] = [0, 0];
+
+  const tryCandidate = (offset: number, isFloat: boolean, readUv: UvReader) => {
     const step = Math.max(1, Math.floor(vertexCount / 512));
     let sampled = 0;
     let valid = 0;
@@ -525,8 +623,9 @@ export function selectBestTexcoordUvs(
     let sumU2 = 0;
     let sumV2 = 0;
     for (let i = 0; i < vertexCount; i += step) {
-      const u = uvs[i * 2]!;
-      const v = 1 - uvs[i * 2 + 1]!;
+      readUv(i, samplePair);
+      const u = samplePair[0];
+      const v = samplePair[1];
       sampled += 1;
       if (
         Number.isFinite(u) &&
@@ -548,46 +647,65 @@ export function selectBestTexcoordUvs(
     const stdV = Math.sqrt(Math.max(sumV2 / valid - (sumV / valid) ** 2, 0));
     if (stdU < 0.02 || stdV < 0.02) return;
 
-    const ibCorr = computeUvAreaCorrelation(positions, uvs, indices);
-    const seqCorr = computeUvAreaCorrelation(positions, uvs, null);
+    const ibCorr = computeUvAreaCorrelationWithReader(positions, posVerts, readUv, indices);
+    const seqCorr = computeUvAreaCorrelationWithReader(positions, posVerts, readUv, null);
     const score = Math.max(ibCorr ?? -1, seqCorr ?? -1);
     if (score >= 0.25) {
-      scored.push({ uvs, offset, isFloat, score });
+      scored.push({ readUv, offset, isFloat, score });
     }
   };
 
   for (const cand of buildUvCandidates(tcStride)) {
     const size = cand.half ? 4 : 8;
     if (cand.offset + size > tcStride) continue;
-    tryCandidate(cand.offset, true, () => {
-      const out = new Float32Array(vertexCount * 2);
-      for (let i = 0; i < vertexCount; i += 1) {
-        const base = i * tcStride + cand.offset;
-        out[i * 2] = cand.half ? readFloat16LE(view, base) : view.getFloat32(base, true);
-        out[i * 2 + 1] =
-          1 - (cand.half ? readFloat16LE(view, base + 2) : view.getFloat32(base + 4, true));
-      }
-      return out;
-    });
+    const off = cand.offset;
+    const readUv: UvReader = cand.half
+      ? (i, out) => {
+          const base = i * tcStride + off;
+          out[0] = readFloat16LE(view, base);
+          out[1] = readFloat16LE(view, base + 2);
+        }
+      : (i, out) => {
+          const base = i * tcStride + off;
+          out[0] = view.getFloat32(base, true);
+          out[1] = view.getFloat32(base + 4, true);
+        };
+    tryCandidate(off, true, readUv);
   }
   for (const offset of [0, 4]) {
     if (offset + 4 <= tcStride) {
-      tryCandidate(offset, false, () =>
-        decodeUint16UnormUvs(tcBytes, tcStride, offset, vertexCount),
-      );
+      tryCandidate(offset, false, (i, out) => {
+        const base = i * tcStride + offset;
+        out[0] = view.getUint16(base, true) / 65535;
+        out[1] = view.getUint16(base + 2, true) / 65535;
+      });
     }
     if (offset + 6 <= tcStride) {
-      tryCandidate(offset, false, () =>
-        decodeUint16SplitUvs(tcBytes, tcStride, offset, vertexCount),
-      );
+      tryCandidate(offset, false, (i, out) => {
+        const base = i * tcStride + offset;
+        out[0] = view.getUint16(base, true) / 65535;
+        out[1] = view.getUint16(base + 4, true) / 65535;
+      });
     }
   }
 
   if (scored.length === 0) return null;
-  const bestScore = Math.max(...scored.map((c) => c.score));
-  const close = scored.filter((c) => c.score >= bestScore - 0.06);
+  // Prefer valid float32/float16 UV candidates over uint16/split integer interpretations
+  // whenever a float candidate achieves strong geometric UV-area correlation.
+  const strongFloats = scored.filter((c) => c.isFloat && c.score >= 0.48);
+  const pool = strongFloats.length > 0 ? strongFloats : scored;
+  const bestScore = Math.max(...pool.map((c) => c.score));
+  const close = pool.filter((c) => c.score >= bestScore - 0.06);
   close.sort((a, b) => a.offset - b.offset || Number(b.isFloat) - Number(a.isFloat));
-  return close[0]!.uvs;
+
+  const winner = close[0]!;
+  const out = new Float32Array(vertexCount * 2);
+  for (let i = 0; i < vertexCount; i += 1) {
+    winner.readUv(i, samplePair);
+    out[i * 2] = samplePair[0];
+    out[i * 2 + 1] = 1 - samplePair[1];
+  }
+  return out;
 }
 
 export function decodeDrawSliceDetailed(input: {
@@ -612,22 +730,38 @@ export function decodeDrawSliceDetailed(input: {
       reason: `vb0 too small (${input.vbBytes.byteLength}B < stride ${input.vbStride})`,
     };
   }
-  const vb = decodeVertexBuffer(input.vbBytes, input.vbStride, input.tcBytes, input.tcStride);
+  const deferUvAllocation = Boolean(input.tcBytes && input.tcStride);
+  const vb = decodeVertexBuffer(input.vbBytes, input.vbStride, input.tcBytes, input.tcStride, {
+    skipUvBuffer: deferUvAllocation,
+  });
   if (!vb) {
     return {
       slice: null,
       reason: `non-float32 position layout or overflow (stride ${input.vbStride}, ${input.vbBytes.byteLength}B)`,
     };
   }
-  const indices = decodeIndexBuffer(
-    input.ibBytes,
-    input.ibFormat,
-    input.startIndex,
-    input.indexCount,
-    input.baseVertex,
-    vb.vertexCount,
-    input.topology ?? 'trianglelist',
-  );
+  const indices =
+    decodeIndexBuffer(
+      input.ibBytes,
+      input.ibFormat,
+      input.startIndex,
+      input.indexCount,
+      input.baseVertex,
+      vb.vertexCount,
+      input.topology ?? 'trianglelist',
+    ) ??
+    // Auto-recover misdeclared R32_UINT / R16_UINT index buffers (e.g. Miyabi LegsA, Skirk Head, Bronya C).
+    decodeIndexBuffer(
+      input.ibBytes,
+      (input.ibFormat ?? '').toUpperCase().includes('R16_UINT')
+        ? 'DXGI_FORMAT_R32_UINT'
+        : 'DXGI_FORMAT_R16_UINT',
+      input.startIndex,
+      input.indexCount,
+      input.baseVertex,
+      vb.vertexCount,
+      input.topology ?? 'trianglelist',
+    );
   if (!indices) {
     return {
       slice: null,
@@ -657,12 +791,23 @@ export function decodeDrawSliceDetailed(input: {
         : null);
     if (refined) finalUvs = refined;
   }
+  if (!finalUvs && deferUvAllocation) {
+    finalUvs = decodeUvsWithOffset(
+      input.vbBytes,
+      input.vbStride,
+      vb.vertexCount,
+      input.tcBytes,
+      input.tcStride,
+      true,
+    ).uvs;
+  }
   return {
     slice: {
       positions: vb.positions,
       normals: vb.normals,
       uvs: finalUvs,
       colors: vb.colors,
+      outlineWeights: vb.outlineWeights,
       indices,
     },
     reason: null,

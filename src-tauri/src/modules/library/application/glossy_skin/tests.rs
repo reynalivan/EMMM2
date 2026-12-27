@@ -31,6 +31,8 @@ fn default_params(preset: GlossyPreset, grainy: bool) -> GlossySkinParams {
         subtle_face_gloss: false,
         skin_brighten_amount: 0,
         skin_contour_amount: 0,
+        skin_highlight_intensity: None,
+        skin_highlight_tone: SkinHighlightTone::Auto,
         outfit_finish: OutfitFinishPreset::Off,
         wet_fx: WetFxParams::default(),
         recolor: RecolorParams::default(),
@@ -41,6 +43,7 @@ fn default_params(preset: GlossyPreset, grainy: bool) -> GlossySkinParams {
         selected_cluster_ids: Vec::new(),
         stocking_tint_hex: None,
         stocking_sheer: 0,
+        stocking_target: StockingTargetMode::Auto,
         variant_mode: false,
         variant_hotkey: None,
     }
@@ -50,7 +53,7 @@ fn default_params(preset: GlossyPreset, grainy: bool) -> GlossySkinParams {
 fn unsupported_game_type_returns_not_supported() {
     let dir = TempDir::new().unwrap();
     let plan =
-        preview_glossy_skin(dir.path(), GameType::Efmi, &FaceSyncContext::default()).unwrap();
+        preview_glossy_skin(dir.path(), GameType::Wwmi, &FaceSyncContext::default()).unwrap();
     assert!(!plan.supported);
     assert!(plan.unsupported_reason.is_some());
     assert!(plan.active_state.is_none());
@@ -131,6 +134,8 @@ fn gimi_apply_records_active_state_preserves_g_alpha_and_reverts_cleanly() {
             subtle_face_gloss: false,
             skin_brighten_amount: 0,
             skin_contour_amount: 0,
+            skin_highlight_intensity: None,
+            skin_highlight_tone: SkinHighlightTone::Auto,
             outfit_finish: OutfitFinishPreset::Off,
             wet_fx: WetFxParams::default(),
             recolor: RecolorParams::default(),
@@ -141,6 +146,7 @@ fn gimi_apply_records_active_state_preserves_g_alpha_and_reverts_cleanly() {
             selected_cluster_ids: Vec::new(),
             stocking_tint_hex: None,
             stocking_sheer: 0,
+            stocking_target: StockingTargetMode::Auto,
             variant_mode: false,
             variant_hotkey: None,
         })
@@ -193,6 +199,8 @@ fn gimi_apply_records_active_state_preserves_g_alpha_and_reverts_cleanly() {
             subtle_face_gloss: false,
             skin_brighten_amount: 0,
             skin_contour_amount: 0,
+            skin_highlight_intensity: None,
+            skin_highlight_tone: SkinHighlightTone::Auto,
             outfit_finish: OutfitFinishPreset::Off,
             wet_fx: WetFxParams::default(),
             recolor: RecolorParams::default(),
@@ -203,6 +211,7 @@ fn gimi_apply_records_active_state_preserves_g_alpha_and_reverts_cleanly() {
             selected_cluster_ids: Vec::new(),
             stocking_tint_hex: None,
             stocking_sheer: 0,
+            stocking_target: StockingTargetMode::Auto,
             variant_mode: false,
             variant_hotkey: None,
         })
@@ -376,6 +385,8 @@ fn black_edge_suppression_damps_dark_shadow_seams_at_high_intensity() {
         subtle_face_gloss: false,
         skin_brighten_amount: 0,
         skin_contour_amount: 0,
+        skin_highlight_intensity: None,
+        skin_highlight_tone: SkinHighlightTone::Auto,
         outfit_finish: OutfitFinishPreset::Off,
         wet_fx: WetFxParams::default(),
         recolor: RecolorParams::default(),
@@ -386,6 +397,7 @@ fn black_edge_suppression_damps_dark_shadow_seams_at_high_intensity() {
         selected_cluster_ids: Vec::new(),
         stocking_tint_hex: None,
         stocking_sheer: 0,
+        stocking_target: StockingTargetMode::Auto,
         variant_mode: false,
         variant_hotkey: None,
     };
@@ -427,6 +439,8 @@ fn skin_texture_overlay_adds_coherent_pore_variation() {
         subtle_face_gloss: false,
         skin_brighten_amount: 0,
         skin_contour_amount: 0,
+        skin_highlight_intensity: None,
+        skin_highlight_tone: SkinHighlightTone::Auto,
         outfit_finish: OutfitFinishPreset::Off,
         wet_fx: WetFxParams::default(),
         recolor: RecolorParams::default(),
@@ -437,6 +451,7 @@ fn skin_texture_overlay_adds_coherent_pore_variation() {
         selected_cluster_ids: Vec::new(),
         stocking_tint_hex: None,
         stocking_sheer: 0,
+        stocking_target: StockingTargetMode::Auto,
         variant_mode: false,
         variant_hotkey: None,
     };
@@ -1440,6 +1455,7 @@ fn oklch_recolor_shifts_hue_and_keeps_black_and_white_natural() {
             custom_uv_seed: None,
             preserve_metallic: true,
             exclude_mode: false,
+            ..RecolorParams::default()
         },
     );
     let bp = blue.get_pixel(0, 0);
@@ -1461,6 +1477,7 @@ fn oklch_recolor_shifts_hue_and_keeps_black_and_white_natural() {
             custom_uv_seed: None,
             preserve_metallic: true,
             exclude_mode: false,
+            ..RecolorParams::default()
         },
     );
     let kp = black.get_pixel(0, 0);
@@ -1483,6 +1500,7 @@ fn oklch_recolor_shifts_hue_and_keeps_black_and_white_natural() {
             custom_uv_seed: None,
             preserve_metallic: true,
             exclude_mode: false,
+            ..RecolorParams::default()
         },
     );
     let wp = white.get_pixel(0, 0);
@@ -1724,7 +1742,21 @@ fn preview_detects_zzmi_slotfix_and_unmatched_normal_map() {
     let plan =
         preview_glossy_skin(dir.path(), GameType::Zzmi, &FaceSyncContext::default()).unwrap();
     assert!(plan.has_zzmi_slotfix);
-    assert!(plan.has_unmatched_normal_map);
+    assert!(
+        !plan.has_unmatched_normal_map,
+        "mods without any NormalMap on disk must not spam unmatched normal warnings"
+    );
+
+    // Adding an unrelated NormalMap (>=32x32 so it is not treated as a tiny 4x4 LUT) that cannot
+    // pair with `HeroBodyLightMap.dds` triggers the warning.
+    let nm_img = RgbaImage::from_pixel(32, 32, Rgba([128, 128, 255, 255]));
+    write_rgba8_dds(&dir.path().join("OtherAccessoryNormalMap.dds"), &nm_img);
+    crate::modules::library::application::mod_profile::invalidate_mod_profile_cache(Some(
+        dir.path(),
+    ));
+    let plan2 =
+        preview_glossy_skin(dir.path(), GameType::Zzmi, &FaceSyncContext::default()).unwrap();
+    assert!(plan2.has_unmatched_normal_map);
 }
 
 #[test]
@@ -1955,6 +1987,7 @@ fn hair_recolor_ignores_body_cluster_override_and_skips_face_and_body() {
         custom_uv_seed: None,
         preserve_metallic: true,
         exclude_mode: false,
+        ..RecolorParams::default()
     };
     // Simulate a leftover Body cluster selection that must NOT hijack Hair recolor.
     params.selected_cluster_ids = vec![0];
@@ -2077,6 +2110,7 @@ fn dark_and_black_hair_recolor_lifts_lightness_and_chroma_without_clipping_highl
             custom_uv_seed: None,
             preserve_metallic: true,
             exclude_mode: false,
+            ..RecolorParams::default()
         },
     );
     let mid_b = color_math::srgb_to_oklch(
@@ -2123,6 +2157,7 @@ fn dark_and_black_hair_recolor_lifts_lightness_and_chroma_without_clipping_highl
             custom_uv_seed: None,
             preserve_metallic: true,
             exclude_mode: false,
+            ..RecolorParams::default()
         },
     );
     let mid_bl = color_math::srgb_to_oklch(
@@ -2179,6 +2214,7 @@ fn outfit_recolor_skips_skin_and_head_while_applying_multi_target_with_hair() {
             custom_uv_seed: None,
             preserve_metallic: true,
             exclude_mode: false,
+            ..RecolorParams::default()
         },
         RecolorParams {
             target: RecolorTarget::Outfit,
@@ -2188,6 +2224,7 @@ fn outfit_recolor_skips_skin_and_head_while_applying_multi_target_with_hair() {
             custom_uv_seed: None,
             preserve_metallic: true,
             exclude_mode: false,
+            ..RecolorParams::default()
         },
     ];
     let res = apply_glossy_skin(
@@ -2344,6 +2381,7 @@ fn bright_hair_shading_metal_guard_eye_guard_and_exclude_shield() {
             custom_uv_seed: None,
             preserve_metallic: true,
             exclude_mode: false,
+            ..RecolorParams::default()
         },
     );
     let dark_l = color_math::srgb_to_oklch(
@@ -2408,6 +2446,7 @@ fn bright_hair_shading_metal_guard_eye_guard_and_exclude_shield() {
             custom_uv_seed: None,
             preserve_metallic: true,
             exclude_mode: false,
+            ..RecolorParams::default()
         },
         RecolorParams {
             target: RecolorTarget::Hair,
@@ -2417,6 +2456,7 @@ fn bright_hair_shading_metal_guard_eye_guard_and_exclude_shield() {
             custom_uv_seed: None,
             preserve_metallic: true,
             exclude_mode: false,
+            ..RecolorParams::default()
         },
     ];
     apply_glossy_skin(
@@ -2460,4 +2500,1519 @@ fn bright_hair_shading_metal_guard_eye_guard_and_exclude_shield() {
         "Brown hair must shift to Blue, got {:?}",
         hair_px
     );
+}
+
+#[test]
+fn wet_cool_blue_sheer_damp_never_wraps_to_green_and_bc5_normal_reconstructs_z() {
+    let mut diff = RgbaImage::from_pixel(16, 16, Rgba([165, 195, 245, 255]));
+    let cloth_mask = vec![255_u8; 16 * 16];
+    let wet = WetFxParams {
+        preset: WetPreset::Soaked,
+        density: 90,
+        streak: 60,
+        wet_clothes: true,
+        sheer_damp: 30,
+    };
+    wet_fx::apply_wet_clothes_diffuse(&mut diff, &cloth_mask, &wet);
+    for px in diff.pixels() {
+        assert!(
+            px[1] <= px[2].saturating_add(8),
+            "Cool blue damp cloth must NEVER hue-wrap into green! got {:?}",
+            px
+        );
+    }
+
+    // Simulate BC5 2-channel XY normal map decoded with B = 0.
+    let mut bc5_nm = RgbaImage::from_pixel(32, 32, Rgba([128, 128, 0, 255]));
+    let skin_mask = vec![255_u8; 32 * 32];
+    wet_fx::apply_wet_normal_map(&mut bc5_nm, &skin_mask, &wet);
+    let mut perturbed = 0_usize;
+    for px in bc5_nm.pixels() {
+        if px[2] > 0 {
+            perturbed += 1;
+            assert!(
+                px[2] >= 175,
+                "BC5 normal Z must reconstruct unit hemisphere (>=175, vs broken 134), got {:?}",
+                px
+            );
+        }
+    }
+    assert!(perturbed > 0, "Expected at least some wet droplet pixels");
+}
+
+#[test]
+fn stocking_dark_nylon_composes_cleanly_after_recolor_with_no_chroma_spike() {
+    let mut diff = RgbaImage::from_pixel(16, 16, Rgba([180, 185, 210, 255]));
+    let cloth_mask = vec![255_u8; 16 * 16];
+    outfit_finish::apply_outfit_finish_diffuse(
+        &mut diff,
+        &cloth_mask,
+        OutfitFinishPreset::StockingSheen,
+        Some("#1a161c"),
+        75,
+    );
+    let px = diff.get_pixel(8, 8);
+    let spread = px[0].max(px[1]).max(px[2]) - px[0].min(px[1]).min(px[2]);
+    assert!(
+        px[0] < 110 && spread <= 24,
+        "Dark sheer nylon on cool fabric must stay neutral dark, got {:?} (spread={})",
+        px,
+        spread
+    );
+}
+
+#[test]
+fn headless_parent_folder_is_not_misclassified_as_hair() {
+    assert!(!processor::is_hair_texture_name(
+        "01_headless/burnicebodydiffuse.dds",
+        GameType::Zzmi
+    ));
+    assert!(!processor::is_hair_texture_name(
+        "noheadband/clorindebodylightmap.dds",
+        GameType::Gimi
+    ));
+    assert!(processor::is_hair_texture_name(
+        "0default/chioriheadlightmap.dds",
+        GameType::Gimi
+    ));
+    assert!(processor::is_hair_texture_name(
+        "burnicehairdiffuse.dds",
+        GameType::Zzmi
+    ));
+    // SRMI & ZZMI use `*HeadADiffuse` for the character's FACE, never Hair!
+    assert!(!processor::is_hair_texture_name(
+        "0default/kafkaheadadiffuse.dds",
+        GameType::Srmi
+    ));
+    assert!(!processor::is_hair_texture_name(
+        "anbyheadadiffuse.dds",
+        GameType::Zzmi
+    ));
+    assert!(processor::is_hair_texture_name(
+        "blackswanhairadiffuse.dds",
+        GameType::Srmi
+    ));
+    assert!(processor::is_hair_texture_name(
+        "janehairadiffuse.dds",
+        GameType::Zzmi
+    ));
+}
+
+#[test]
+fn srmi_lightmap_ao_r255_supports_skin_mask_hair_recolor_and_b_metal_guard() {
+    let dir = TempDir::new().unwrap();
+    let size = 64_u32;
+    let mut lm = RgbaImage::new(size, size);
+    let mut diff = RgbaImage::new(size, size);
+    // Real HSR LightMap layout: R=255 (lit AO), G=100 (matte threshold), B=10 (matte) vs B=250 (gold metal).
+    for y in 0..size {
+        for x in 0..size {
+            if x < 24 {
+                // Lit bare skin (R=255 AO, G=99, B=12, A=32)
+                lm.put_pixel(x, y, Rgba([255, 99, 12, 32]));
+                diff.put_pixel(x, y, Rgba([238, 200, 178, 255]));
+            } else if x < 52 {
+                // Lit purple cloth (R=255 AO, G=98, B=15, A=175)
+                lm.put_pixel(x, y, Rgba([255, 98, 15, 175]));
+                diff.put_pixel(x, y, Rgba([130, 108, 198, 255]));
+            } else {
+                // Metallic gold buckle (R=255 AO, G=160, B=245, A=220)
+                lm.put_pixel(x, y, Rgba([255, 160, 245, 220]));
+                diff.put_pixel(x, y, Rgba([220, 185, 95, 255]));
+            }
+        }
+    }
+    let (mask, cov) = skin_mask::compute_skin_mask(
+        GameType::Srmi,
+        GlossyTargetKind::SrmiLightMap,
+        &lm,
+        Some(&diff),
+    );
+    assert!(
+        cov >= 25.0 && mask[32 * size as usize + 12] > 200 && mask[32 * size as usize + 38] < 32,
+        "SRMI skin_mask must detect R=255 lit skin (cov={cov:.1}%), reject cloth"
+    );
+
+    write_rgba8_dds(&dir.path().join("BlackSwanBodyALightMap.dds"), &lm);
+    write_rgba8_dds(&dir.path().join("BlackSwanBodyADiffuse.dds"), &diff);
+    let mut params = default_params(GlossyPreset::None, false);
+    params.recolor = RecolorParams {
+        target: RecolorTarget::Outfit,
+        preset: RecolorPreset::Red,
+        target_hex: "#dc2626".to_string(),
+        strength: 95,
+        preserve_metallic: true,
+        ..RecolorParams::default()
+    };
+    let previews = preview_transformed_lightmaps(
+        dir.path(),
+        GameType::Srmi,
+        &["BlackSwanBodyALightMap.dds".to_string()],
+        &params,
+        &FaceSyncContext::default(),
+    )
+    .unwrap();
+    let out_url = previews
+        .get("BlackSwanBodyADiffuse.dds")
+        .expect("outfit preview");
+    let b64 = out_url.strip_prefix("data:image/png;base64,").unwrap();
+    let raw = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64).unwrap();
+    let out = image::load_from_memory(&raw).unwrap().to_rgba8();
+    let cloth_px = out.get_pixel(38, 32);
+    let metal_px = out.get_pixel(58, 32);
+    let skin_px = out.get_pixel(12, 32);
+    assert!(
+        cloth_px[0] > cloth_px[2] + 50,
+        "SRMI R=255 lit cloth must recolor red, got {:?}",
+        cloth_px
+    );
+    assert!(
+        (metal_px[1] as i16 - 185).abs() < 35,
+        "SRMI B=245 metallic buckle must stay preserved gold, got {:?}",
+        metal_px
+    );
+    assert!(
+        (skin_px[0] as i16 - 238).abs() < 15 && (skin_px[1] as i16 - 200).abs() < 15,
+        "SRMI skin must stay untouched by Outfit recolor, got {:?}",
+        skin_px
+    );
+}
+
+#[test]
+fn efmi_srgb_albedo_supports_skin_recolor_stocking_and_wet_glints() {
+    let dir = TempDir::new().unwrap();
+    let tex_dir = dir.path().join("Textures");
+    fs::create_dir_all(&tex_dir).unwrap();
+    let mut img = RgbaImage::new(128, 128);
+    for y in 0..128 {
+        for x in 0..128 {
+            if x < 64 {
+                img.put_pixel(x, y, Rgba([238, 200, 178, 255])); // skin half
+            } else {
+                img.put_pixel(x, y, Rgba([60, 95, 190, 255])); // blue cloth half
+            }
+        }
+    }
+    let albedo_path = tex_dir.join("Components-0 t=a265ced0.dds");
+    let (enc, _) = processor::encode_dds_srgb(&img, false);
+    fs::write(&albedo_path, enc.unwrap()).unwrap();
+    // Shared Endfield face SDF (9750205d) must be excluded!
+    let sdf_path = tex_dir.join("Components-2 t=9750205d.dds");
+    let (sdf_enc, _) = processor::encode_dds_srgb(&img, false);
+    fs::write(&sdf_path, sdf_enc.unwrap()).unwrap();
+
+    let plan =
+        preview_glossy_skin(dir.path(), GameType::Efmi, &FaceSyncContext::default()).unwrap();
+    assert!(plan.supported, "EFMI must be supported in Material Studio");
+    assert_eq!(
+        plan.entries.len(),
+        1,
+        "EFMI must include albedo and exclude 9750205d SDF"
+    );
+    assert_eq!(plan.entries[0].target_kind, GlossyTargetKind::BodyDiffuse);
+
+    let mut params = default_params(GlossyPreset::None, false);
+    params.skin_tan_amount = 55;
+    params.stocking_sheer = 60;
+    params.stocking_tint_hex = Some("#1a161c".to_string());
+    params.wet_fx = WetFxParams {
+        preset: WetPreset::Sweaty,
+        density: 70,
+        streak: 40,
+        wet_clothes: true,
+        sheer_damp: 15,
+    };
+    let previews = preview_transformed_lightmaps(
+        dir.path(),
+        GameType::Efmi,
+        &[plan.entries[0].rel_path.clone()],
+        &params,
+        &FaceSyncContext::default(),
+    )
+    .unwrap();
+    assert!(
+        previews.contains_key(&plan.entries[0].rel_path),
+        "EFMI preview must return transformed albedo PNG"
+    );
+}
+
+#[test]
+fn hair_recolor_never_modifies_embedded_eye_iris_on_zzmi_and_diffuse_only_sheets() {
+    let dir = TempDir::new().unwrap();
+    let size = 64_u32;
+
+    // 1. ZZMI Hair sheet (MaterialMap + Diffuse) containing brown hair + embedded brown iris
+    //    inside a sclera + dark pupil UV island (separated by UV gutter).
+    let zz_mat = RgbaImage::from_pixel(size, size, Rgba([0, 20, 80, 255]));
+    let mut zz_diff = RgbaImage::from_pixel(size, size, Rgba([0, 0, 0, 255]));
+    // Large brown hair region on right half (x=24..60, y=4..60)
+    for y in 4..60 {
+        for x in 24..60 {
+            zz_diff.put_pixel(x, y, Rgba([165, 95, 52, 255]));
+        }
+    }
+    // Compact embedded eye island on top-left (x=4..16, y=4..16): sclera + amber/brown iris + dark pupil
+    for y in 4..16 {
+        for x in 4..16 {
+            let px = if (8..=11).contains(&x) && (8..=11).contains(&y) {
+                Rgba([22, 18, 20, 255]) // dark pupil
+            } else if (6..=13).contains(&x) && (6..=13).contains(&y) {
+                Rgba([165, 95, 52, 255]) // iris matching brown hair RGB!
+            } else {
+                Rgba([242, 242, 244, 255]) // sclera white
+            };
+            zz_diff.put_pixel(x, y, px);
+        }
+    }
+    write_rgba8_dds(&dir.path().join("HeroHairMaterialMap.dds"), &zz_mat);
+    write_rgba8_dds(&dir.path().join("HeroHairDiffuse.dds"), &zz_diff);
+
+    // 2. Standalone HeadDiffuse (diffuse-only) with an iris-only disk (pupil + catchlight + crimson iris).
+    let mut solo_diff = RgbaImage::from_pixel(size, size, Rgba([0, 0, 0, 255]));
+    for y in 4..60 {
+        for x in 24..60 {
+            solo_diff.put_pixel(x, y, Rgba([190, 62, 68, 255])); // crimson hair
+        }
+    }
+    for y in 6..16 {
+        for x in 6..16 {
+            let px = if (9..=11).contains(&x) && (9..=11).contains(&y) {
+                Rgba([18, 16, 20, 255]) // pupil
+            } else if x == 8 && y == 8 {
+                Rgba([252, 252, 252, 255]) // eye catchlight
+            } else {
+                Rgba([190, 62, 68, 255]) // crimson iris matching hair RGB!
+            };
+            solo_diff.put_pixel(x, y, px);
+        }
+    }
+    write_rgba8_dds(&dir.path().join("SoloHeadDiffuse.dds"), &solo_diff);
+
+    let mut params = default_params(GlossyPreset::None, false);
+    params.recolor = RecolorParams {
+        target: RecolorTarget::Hair,
+        preset: RecolorPreset::Blue,
+        target_hex: "#2563eb".to_string(),
+        strength: 100,
+        ..RecolorParams::default()
+    };
+
+    // On ZZMI, `*HeadDiffuse` is Face (must stay 100% untouched during Hair Recolor!),
+    // while `*HairMaterialMap`/`*HairDiffuse` IS Hair (hair turns Blue, embedded iris stays untouched).
+    apply_glossy_skin(
+        dir.path(),
+        GameType::Zzmi,
+        &[
+            "HeroHairMaterialMap.dds".to_string(),
+            "SoloHeadDiffuse.dds".to_string(),
+        ],
+        &params,
+        &FaceSyncContext::default(),
+    )
+    .unwrap();
+
+    // Verify ZZMI Hair turned Blue while embedded brown iris stayed warm brown (unmodified)!
+    let (_, zz_after_img) = decode_dds_to_image(&dir.path().join("HeroHairDiffuse.dds")).unwrap();
+    let zz_after = zz_after_img.to_rgba8();
+    let zz_hair = zz_after.get_pixel(42, 32).0;
+    let zz_iris = zz_after.get_pixel(7, 10).0;
+    assert!(
+        zz_hair[2] > zz_hair[0],
+        "ZZMI hair must turn Blue, got {zz_hair:?}"
+    );
+    assert!(
+        zz_iris[0] > 140 && zz_iris[0] > zz_iris[2] + 60,
+        "ZZMI embedded iris must NEVER turn blue during Hair Recolor! got {zz_iris:?}"
+    );
+
+    // Verify ZZMI left SoloHeadDiffuse (Face) 100% untouched!
+    let (_, zz_solo_img) = decode_dds_to_image(&dir.path().join("SoloHeadDiffuse.dds")).unwrap();
+    let zz_solo_px = zz_solo_img.to_rgba8().get_pixel(42, 32).0;
+    assert!(
+        zz_solo_px[0] > 170 && zz_solo_px[2] < 90,
+        "ZZMI *HeadDiffuse (Face) must stay 100% untouched during Hair Recolor, got {zz_solo_px:?}"
+    );
+
+    // On GIMI, standalone `*HeadDiffuse` IS Hair — verify hair turns Blue while iris-only disk stays crimson!
+    apply_glossy_skin(
+        dir.path(),
+        GameType::Gimi,
+        &["SoloHeadDiffuse.dds".to_string()],
+        &params,
+        &FaceSyncContext::default(),
+    )
+    .unwrap();
+    let (_, solo_after_img) = decode_dds_to_image(&dir.path().join("SoloHeadDiffuse.dds")).unwrap();
+    let solo_after = solo_after_img.to_rgba8();
+    let solo_hair = solo_after.get_pixel(42, 32).0;
+    let solo_iris = solo_after.get_pixel(7, 11).0;
+    assert!(
+        solo_hair[2] > solo_hair[0],
+        "GIMI HeadDiffuse hair must turn Blue, got {solo_hair:?}"
+    );
+    assert!(
+        solo_iris[0] > 155 && solo_iris[0] > solo_iris[2] + 70,
+        "GIMI HeadDiffuse embedded iris disk must NEVER turn blue during Hair Recolor! got {solo_iris:?}"
+    );
+}
+
+#[test]
+fn hairflow_5point_tonal_ramp_ombre_accessory_guard_sheen_and_palette_extract() {
+    // 1. Multi-stop anime tonal ramp + Ombre root-to-tip dip-dye across a vertical hair strip.
+    let mut strip = RgbaImage::new(32, 64);
+    for y in 0..64 {
+        for x in 0..32 {
+            // Varying strand luminance across X (shadow on left, highlight on right)
+            let v = (48 + x * 5).min(235) as u8;
+            strip.put_pixel(
+                x,
+                y,
+                Rgba([v, v.saturating_sub(8), v.saturating_sub(12), 255]),
+            );
+        }
+    }
+    let full_mask = vec![255_u8; 32 * 64];
+    recolor::apply_oklch_recolor(
+        &mut strip,
+        &full_mask,
+        &RecolorParams {
+            target: RecolorTarget::Hair,
+            preset: RecolorPreset::Sunset,
+            target_hex: "#ec7a48".to_string(),
+            strength: 100,
+            tip_hex: Some("#2563eb".to_string()),
+            gradient_start: 45,
+            gradient_fade: 30,
+            gradient_mix: 95,
+            strand_contrast: 20,
+            ..RecolorParams::default()
+        },
+    );
+    let top_px = strip.get_pixel(16, 6);
+    let bot_px = strip.get_pixel(16, 58);
+    assert!(
+        top_px[0] > top_px[2] + 35,
+        "Top root of Sunset ombre hair must stay warm orange, got {:?}",
+        top_px
+    );
+    assert!(
+        bot_px[2] > bot_px[0] + 30,
+        "Bottom tip of dip-dye ombre hair must shift toward blue tip_hex, got {:?}",
+        bot_px
+    );
+
+    // 2. Auto-Exclude Hair Accessories + Hair LightMap Sheen on a shared Head atlas.
+    let dir = TempDir::new().unwrap();
+    let mut h_lm = RgbaImage::new(32, 32);
+    let mut h_diff = RgbaImage::new(32, 32);
+    for y in 0..32 {
+        for x in 0..32 {
+            if x < 6 && y < 12 {
+                // Minority red ribbon accessory on distinct Material-ID alpha bucket (A=32)
+                h_lm.put_pixel(x, y, Rgba([20, 64, 20, 32]));
+                h_diff.put_pixel(x, y, Rgba([215, 42, 48, 255]));
+            } else {
+                // Dominant textured brown hair strands on Material-ID alpha bucket (A=255)
+                let wave = if (x + y) % 2 == 0 { 16 } else { 0 };
+                h_lm.put_pixel(x, y, Rgba([24, 64, 24, 255]));
+                h_diff.put_pixel(x, y, Rgba([130 + wave, 86 + wave, 58 + wave, 255]));
+            }
+        }
+    }
+    write_rgba8_dds(&dir.path().join("HeroHeadLightMap.dds"), &h_lm);
+    write_rgba8_dds(&dir.path().join("HeroHeadDiffuse.dds"), &h_diff);
+
+    let mut params = default_params(GlossyPreset::None, false);
+    params.recolor_layers = vec![RecolorParams {
+        target: RecolorTarget::Hair,
+        preset: RecolorPreset::Midnight,
+        target_hex: "#223056".to_string(),
+        strength: 100,
+        hair_sheen: HairSheenPreset::Silk,
+        exclude_hair_accessories: true,
+        ..RecolorParams::default()
+    }];
+    apply_glossy_skin(
+        dir.path(),
+        GameType::Gimi,
+        &["HeroHeadLightMap.dds".to_string()],
+        &params,
+        &FaceSyncContext::default(),
+    )
+    .unwrap();
+
+    let (_, out_diff) = decode_dds_to_image(&dir.path().join("HeroHeadDiffuse.dds")).unwrap();
+    let d_rgba = out_diff.to_rgba8();
+    let ribbon_px = d_rgba.get_pixel(2, 5);
+    assert!(
+        ribbon_px[0] > ribbon_px[2] + 80,
+        "Auto-exclude hair accessory guard must keep red ribbon red, got {:?}",
+        ribbon_px
+    );
+    let hair_px = d_rgba.get_pixel(20, 20);
+    assert!(
+        hair_px[2] > hair_px[0],
+        "Dominant hair strands must shift to Midnight blue, got {:?}",
+        hair_px
+    );
+
+    let (_, out_lm) = decode_dds_to_image(&dir.path().join("HeroHeadLightMap.dds")).unwrap();
+    let lm_rgba = out_lm.to_rgba8();
+    let lm_px = lm_rgba.get_pixel(20, 20);
+    assert!(
+        lm_px[0] > 90 && lm_px[2] > 60 && lm_px[1] >= 56 && lm_px[1] <= 72,
+        "Hair Silk sheen must boost LightMap R/B while preserving G AO, got {:?}",
+        lm_px
+    );
+
+    // 3. Reference-Image Hair Palette Extractor (synthetic pink-to-violet ombre hair card).
+    let mut ref_img = RgbaImage::new(32, 32);
+    for y in 0..32 {
+        for x in 0..32 {
+            let px = if y < 4 {
+                Rgba([255, 244, 232, 255]) // bright highlight
+            } else if y < 8 {
+                Rgba([96, 36, 68, 255]) // deep plum shadow
+            } else if y < 24 {
+                Rgba([244, 152, 188, 255]) // sakura pink base
+            } else {
+                Rgba([72, 128, 236, 255]) // vibrant blue ombre tip
+            };
+            ref_img.put_pixel(x, y, px);
+        }
+    }
+    let extracted = extract_hair_palette_from_rgba(&ref_img).expect("extract palette");
+    assert!(extracted.base_hex.starts_with('#') && extracted.base_hex.len() == 7);
+    assert!(extracted.shadow_hex.starts_with('#') && extracted.shadow_hex.len() == 7);
+    assert!(extracted.highlight_hex.starts_with('#') && extracted.highlight_hex.len() == 7);
+    assert!(extracted.tip_hex.starts_with('#') && extracted.tip_hex.len() == 7);
+    assert!(
+        extracted.suggested_gradient_mix >= 35,
+        "Distinct blue bottom tip must suggest ombre gradient_mix >= 35, got {}",
+        extracted.suggested_gradient_mix
+    );
+    assert_ne!(extracted.base_hex, extracted.tip_hex);
+    assert!(extracted.sampled_pixels >= 500);
+}
+
+#[test]
+fn all_20_builtin_recolor_presets_produce_distinct_tonal_outputs() {
+    use std::collections::HashSet;
+
+    let presets = [
+        RecolorPreset::Ink,
+        RecolorPreset::Silver,
+        RecolorPreset::Sakura,
+        RecolorPreset::Violet,
+        RecolorPreset::Chestnut,
+        RecolorPreset::Honey,
+        RecolorPreset::Ocean,
+        RecolorPreset::Lavender,
+        RecolorPreset::Crimson,
+        RecolorPreset::Midnight,
+        RecolorPreset::Emerald,
+        RecolorPreset::Platinum,
+        RecolorPreset::Copper,
+        RecolorPreset::Mint,
+        RecolorPreset::RoseGold,
+        RecolorPreset::AshGray,
+        RecolorPreset::Sunset,
+        RecolorPreset::Frost,
+        RecolorPreset::Burgundy,
+        RecolorPreset::Matcha,
+    ];
+    let mut base = RgbaImage::new(16, 32);
+    for y in 0..32 {
+        let v = (40 + y * 6).min(245) as u8;
+        for x in 0..16 {
+            base.put_pixel(x, y, Rgba([v, v, v, 255]));
+        }
+    }
+    let full_mask = vec![255_u8; 16 * 32];
+    let mut unique_mid = HashSet::new();
+    for preset in presets {
+        let mut img = base.clone();
+        recolor::apply_oklch_recolor(
+            &mut img,
+            &full_mask,
+            &RecolorParams {
+                target: RecolorTarget::Hair,
+                preset,
+                strength: 100,
+                ..RecolorParams::default()
+            },
+        );
+        let mid = img.get_pixel(8, 14);
+        let hi = img.get_pixel(8, 30);
+        unique_mid.insert((mid[0], mid[1], mid[2]));
+        if preset == RecolorPreset::Ink {
+            assert!(
+                mid[0] < 90 && hi[0] > hi[2],
+                "Ink must stay dark in midtone and carry warm gold highlight, got mid={mid:?} hi={hi:?}"
+            );
+        }
+    }
+    assert_eq!(
+        unique_mid.len(),
+        20,
+        "All 20 built-in presets must produce 20 unique tonal midtones"
+    );
+}
+
+#[test]
+fn hair_recolor_prevents_opposite_hue_flip_across_dark_white_saturated_and_white_gutter_hairs() {
+    let mk_ramp = |lo: [u8; 3], mid: [u8; 3], hi: [u8; 3]| -> RgbaImage {
+        let mut img = RgbaImage::new(32, 32);
+        for y in 0..32 {
+            let rgb = if y < 8 {
+                lo
+            } else if y < 24 {
+                mid
+            } else {
+                hi
+            };
+            for x in 0..32 {
+                img.put_pixel(x, y, Rgba([rgb[0], rgb[1], rgb[2], 255]));
+            }
+        }
+        img
+    };
+    let full_mask = vec![255_u8; 32 * 32];
+
+    // 1. White/Silver hair (Anby/Robin archetype) + Ink at default 85% must stay dark Ink, NEVER khaki/blonde!
+    let mut white_to_ink = mk_ramp([185, 190, 210], [220, 224, 236], [244, 246, 250]);
+    recolor::apply_oklch_recolor(
+        &mut white_to_ink,
+        &full_mask,
+        &RecolorParams {
+            target: RecolorTarget::Hair,
+            preset: RecolorPreset::Ink,
+            strength: 85,
+            ..RecolorParams::default()
+        },
+    );
+    let ink_hi = white_to_ink.get_pixel(16, 28);
+    let (ink_l, ink_c, _) = color_math::srgb_to_oklch(ink_hi[0], ink_hi[1], ink_hi[2]);
+    assert!(
+        ink_l < 0.48 && ink_c < 0.035,
+        "White hair -> Ink highlight must stay dark neutral ink, got {ink_hi:?} (L={ink_l:.2}, C={ink_c:.3})"
+    );
+
+    // 2. White hair + Crimson at 85% must stay deep vivid red, NEVER washed-out baby pink!
+    let mut white_to_crimson = mk_ramp([185, 190, 210], [220, 224, 236], [244, 246, 250]);
+    recolor::apply_oklch_recolor(
+        &mut white_to_crimson,
+        &full_mask,
+        &RecolorParams {
+            target: RecolorTarget::Hair,
+            preset: RecolorPreset::Crimson,
+            strength: 85,
+            ..RecolorParams::default()
+        },
+    );
+    let cr_mid = white_to_crimson.get_pixel(16, 16);
+    let cr_hi = white_to_crimson.get_pixel(16, 28);
+    assert!(
+        cr_mid[0] > cr_mid[1] + 75 && cr_hi[0] > cr_hi[1] + 55,
+        "White hair -> Crimson must stay deep crimson red, got mid={cr_mid:?} hi={cr_hi:?}"
+    );
+
+    // 3. Vibrant Green hair + Sakura (opposite hue!) at default 85% must stay pink, NEVER muddy yellow/olive!
+    let mut green_to_sakura = mk_ramp([24, 120, 52], [45, 185, 85], [110, 225, 130]);
+    recolor::apply_oklch_recolor(
+        &mut green_to_sakura,
+        &full_mask,
+        &RecolorParams {
+            target: RecolorTarget::Hair,
+            preset: RecolorPreset::Sakura,
+            strength: 85,
+            ..RecolorParams::default()
+        },
+    );
+    let sk_mid = green_to_sakura.get_pixel(16, 16);
+    let sk_hi = green_to_sakura.get_pixel(16, 28);
+    assert!(
+        sk_mid[0] > sk_mid[1] + 45 && sk_hi[0] > sk_hi[1] + 20,
+        "Green hair -> Sakura must stay true pink (zero green/olive flip), got mid={sk_mid:?} hi={sk_hi:?}"
+    );
+
+    // 4. Vibrant Red hair + Mint & Silver at 85% must neutralize red completely!
+    let mut red_to_mint = mk_ramp([140, 20, 30], [210, 35, 45], [240, 85, 95]);
+    recolor::apply_oklch_recolor(
+        &mut red_to_mint,
+        &full_mask,
+        &RecolorParams {
+            target: RecolorTarget::Hair,
+            preset: RecolorPreset::Mint,
+            strength: 85,
+            ..RecolorParams::default()
+        },
+    );
+    let mt = red_to_mint.get_pixel(16, 16);
+    assert!(
+        mt[1] > mt[0] + 50 && mt[2] > mt[0] + 45,
+        "Red hair -> Mint must stay clean mint-teal, got {mt:?}"
+    );
+
+    let mut red_to_silver = mk_ramp([140, 20, 30], [210, 35, 45], [240, 85, 95]);
+    recolor::apply_oklch_recolor(
+        &mut red_to_silver,
+        &full_mask,
+        &RecolorParams {
+            target: RecolorTarget::Hair,
+            preset: RecolorPreset::Silver,
+            strength: 85,
+            ..RecolorParams::default()
+        },
+    );
+    let sv = red_to_silver.get_pixel(16, 16);
+    let (_, sv_c, _) = color_math::srgb_to_oklch(sv[0], sv[1], sv[2]);
+    assert!(
+        sv_c < 0.035 && sv[2] >= sv[0],
+        "Red hair -> Silver must stay cool neutral silver with zero red leak, got {sv:?} (C={sv_c:.3})"
+    );
+
+    // 5. Dark navy hair on 65% pure-white UV gutter (Clorinde archetype) + Honey at 85% must lift cleanly!
+    let mut clorinde = RgbaImage::from_pixel(64, 64, Rgba([255, 255, 255, 255]));
+    for y in 4..28 {
+        for x in 4..28 {
+            let v = if y < 12 {
+                38
+            } else if y < 20 {
+                52
+            } else {
+                70
+            };
+            clorinde.put_pixel(x, y, Rgba([v, v + 6, v + 24, 255]));
+        }
+    }
+    let mask64 = vec![255_u8; 64 * 64];
+    recolor::apply_oklch_recolor(
+        &mut clorinde,
+        &mask64,
+        &RecolorParams {
+            target: RecolorTarget::Hair,
+            preset: RecolorPreset::Honey,
+            strength: 85,
+            ..RecolorParams::default()
+        },
+    );
+    let ch = clorinde.get_pixel(16, 16);
+    let (ch_l, _, _) = color_math::srgb_to_oklch(ch[0], ch[1], ch[2]);
+    assert!(
+        ch_l > 0.72 && ch[0] > ch[2] + 60,
+        "Dark hair on 65% white gutter -> Honey must lift to warm golden blonde, got {ch:?} (L={ch_l:.2})"
+    );
+}
+
+#[test]
+fn dark_skin_baseline_damps_double_darkening_and_warm_gold_highlight_lifts_sheen() {
+    use crate::modules::library::application::mod_profile::SkinBaselineProfile;
+
+    let dark_base = RgbaImage::from_pixel(16, 16, Rgba([148, 102, 78, 255]));
+    let mut uncalibrated = dark_base.clone();
+    let mut calibrated = dark_base.clone();
+    let baseline = SkinBaselineProfile {
+        base_skin_l: 0.54,
+        base_skin_chroma: 0.06,
+        is_naturally_dark_skin: true,
+        sampled_skin_px: 256,
+    };
+
+    processor::transform_diffuse_tan_with_ref_and_baseline(
+        &mut uncalibrated,
+        None,
+        65,
+        SkinTanUndertone::Warm,
+        None,
+        true,
+        None,
+    );
+    processor::transform_diffuse_tan_with_ref_and_baseline(
+        &mut calibrated,
+        None,
+        65,
+        SkinTanUndertone::Warm,
+        None,
+        true,
+        Some(baseline),
+    );
+    let p_uncal = uncalibrated.get_pixel(8, 8);
+    let p_cal = calibrated.get_pixel(8, 8);
+    let (l_uncal, _, _) = color_math::srgb_to_oklch(p_uncal[0], p_uncal[1], p_uncal[2]);
+    let (l_cal, _, _) = color_math::srgb_to_oklch(p_cal[0], p_cal[1], p_cal[2]);
+    assert!(
+        l_cal > l_uncal + 0.03,
+        "Dark-skin baseline calibration must preserve luminous bronze (l_cal={l_cal:.3} > l_uncal={l_uncal:.3})"
+    );
+
+    // WarmGold Skin Highlight lifts lit skin peak while preserving golden chroma (never ashy grey).
+    let mut hl_img = calibrated.clone();
+    processor::apply_skin_highlight_diffuse(
+        &mut hl_img,
+        None,
+        80,
+        SkinHighlightTone::WarmGold,
+        SkinTanUndertone::Warm,
+        true,
+        false,
+        true,
+    );
+    let p_hl = hl_img.get_pixel(8, 8);
+    let (l_hl, c_hl, _) = color_math::srgb_to_oklch(p_hl[0], p_hl[1], p_hl[2]);
+    assert!(
+        l_hl > l_cal + 0.015 && c_hl >= 0.045,
+        "WarmGold highlight must visibly brighten bronze skin without bleaching chroma: L {l_cal:.3}->{l_hl:.3}, C={c_hl:.3}"
+    );
+}
+
+#[test]
+fn zzmi_material_map_with_whole_body_r_roughness_receives_glossy_and_wet() {
+    let dir = TempDir::new().unwrap();
+    let size = 16_u32;
+    // 100% of texels have R=128 (roughness/ID channel, NOT sparse transparency cutout).
+    let mat = RgbaImage::from_pixel(size, size, Rgba([128, 40, 20, 255]));
+    let diff = RgbaImage::from_pixel(size, size, Rgba([235, 200, 175, 255]));
+    let mat_path = dir.path().join("HeroBodyMaterialMap.dds");
+    write_rgba8_dds(&mat_path, &mat);
+    write_rgba8_dds(&dir.path().join("HeroBodyDiffuse.dds"), &diff);
+
+    let mut params = default_params(GlossyPreset::Level4, false);
+    params.auto_sync_face = false;
+    let res = apply_glossy_skin(
+        dir.path(),
+        GameType::Zzmi,
+        &["HeroBodyMaterialMap.dds".to_string()],
+        &params,
+        &FaceSyncContext::default(),
+    )
+    .unwrap();
+    assert_eq!(res.applied, 1);
+    let (_, decoded) = decode_dds_to_image(&mat_path).unwrap();
+    let out = decoded.to_rgba8();
+    let px = out.get_pixel(4, 4);
+    assert!(
+        px[2] >= 150,
+        "Whole-body R=128 ZZMI MaterialMap must boost B specular instead of skipping R>16, got {px:?}"
+    );
+}
+
+#[test]
+fn hair_recolor_3d_root_to_tip_map_overrides_2d_uv_direction_for_ombre() {
+    let mut img = RgbaImage::from_pixel(16, 16, Rgba([120, 120, 130, 255]));
+    let mask = vec![255_u8; 16 * 16];
+    // Simulate upside-down hair UV island: top UV rows (y=0..4) are 3D tips (255),
+    // bottom UV rows (y=12..16) are 3D crown roots (0).
+    let mut root_to_tip = vec![0_u8; 16 * 16];
+    for y in 0..16_usize {
+        let val = (((15 - y) as f32 / 15.0) * 255.0).round() as u8;
+        for x in 0..16_usize {
+            root_to_tip[y * 16 + x] = val;
+        }
+    }
+    let params = RecolorParams {
+        target: RecolorTarget::Hair,
+        preset: RecolorPreset::Blue,
+        strength: 95,
+        tip_hex: Some("#f472b6".to_string()),
+        gradient_mix: 100,
+        gradient_start: 35,
+        gradient_fade: 45,
+        ..RecolorParams::default()
+    };
+    recolor::apply_oklch_recolor_with_height_map(&mut img, &mask, &params, Some(&root_to_tip));
+
+    let top_tip = img.get_pixel(8, 1); // 3D tip -> Sakura pink (R > B)
+    let bot_root = img.get_pixel(8, 14); // 3D root -> Azure blue (B > R)
+    assert!(
+        top_tip[0] > top_tip[2] && bot_root[2] > bot_root[0],
+        "3D root-to-tip map must drive flipped UV ombre: top_tip={top_tip:?}, bot_root={bot_root:?}"
+    );
+}
+
+#[test]
+fn apply_glossy_skin_decode_failure_leaves_zero_orphaned_bak_and_untouched_original() {
+    let dir = TempDir::new().unwrap();
+    // 1. Corrupt diffuse-only face DDS must NOT create an orphaned `.glossy.bak`.
+    let face_path = dir.path().join("HeroFaceDiffuse.dds");
+    let corrupt_bytes = b"not a valid dds file".to_vec();
+    fs::write(&face_path, &corrupt_bytes).unwrap();
+
+    let mut tan_params = default_params(GlossyPreset::None, false);
+    tan_params.skin_tan_amount = 45;
+    tan_params.auto_sync_face = false;
+
+    let res = apply_glossy_skin(
+        dir.path(),
+        GameType::Gimi,
+        &["HeroFaceDiffuse.dds".to_string()],
+        &tan_params,
+        &FaceSyncContext::default(),
+    )
+    .unwrap();
+    assert_eq!(res.applied, 0);
+    assert_eq!(res.failed, 1);
+    assert!(
+        !detector::backup_path_for(&face_path).exists(),
+        "corrupt diffuse-only target must not leave orphaned .glossy.bak"
+    );
+    assert_eq!(fs::read(&face_path).unwrap(), corrupt_bytes);
+
+    // 2. Valid LightMap paired with corrupt Diffuse: failing paired Diffuse stage must leave
+    // BOTH originals untouched with zero orphaned `.glossy.bak` and `applied == 0`.
+    let dir2 = TempDir::new().unwrap();
+    let lm = RgbaImage::from_pixel(8, 8, Rgba([0, 128, 0, 180]));
+    let lm_path = dir2.path().join("HeroBodyLightMap.dds");
+    let diff_path = dir2.path().join("HeroBodyDiffuse.dds");
+    let orig_lm = write_rgba8_dds(&lm_path, &lm);
+    fs::write(&diff_path, &corrupt_bytes).unwrap();
+
+    let mut both_params = default_params(GlossyPreset::Level3, false);
+    both_params.skin_tan_amount = 40;
+    both_params.auto_sync_face = false;
+    let res2 = apply_glossy_skin(
+        dir2.path(),
+        GameType::Gimi,
+        &["HeroBodyLightMap.dds".to_string()],
+        &both_params,
+        &FaceSyncContext::default(),
+    )
+    .unwrap();
+    assert_eq!(res2.applied, 0);
+    assert_eq!(res2.failed, 1);
+    assert!(!detector::backup_path_for(&lm_path).exists());
+    assert!(!detector::backup_path_for(&diff_path).exists());
+    assert_eq!(fs::read(&lm_path).unwrap(), orig_lm);
+    assert_eq!(fs::read(&diff_path).unwrap(), corrupt_bytes);
+}
+
+#[test]
+fn multi_variant_upsert_maps_body_shape_and_paired_blend_with_spaces_and_preserves_on_failure() {
+    use crate::modules::library::application::body_shape::BodyShapeParams;
+
+    let dir = TempDir::new().unwrap();
+    let sub = dir.path().join("My Outfit__Set 1");
+    fs::create_dir_all(&sub).unwrap();
+
+    // Build minimal synthetic biped Position.buf (stride 40), Blend.buf (stride 32), and .ib
+    let mut pos = Vec::new();
+    let mut blend = Vec::new();
+    let mut push_vert = |p: [f32; 3], n: [f32; 3], bone: i32| {
+        for v in p {
+            pos.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in n {
+            pos.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [1.0_f32, 0.0, 0.0, 1.0] {
+            pos.extend_from_slice(&v.to_le_bytes());
+        }
+        for w in [1.0_f32, 0.0, 0.0, 0.0] {
+            blend.extend_from_slice(&w.to_le_bytes());
+        }
+        for b in [bone, 0, 0, 0] {
+            blend.extend_from_slice(&b.to_le_bytes());
+        }
+    };
+    push_vert([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 1);
+    push_vert([0.0, 1.70, 0.0], [0.0, 1.0, 0.0], 2);
+    for (bone, c, cnt) in [
+        (10, [-0.08_f32, 1.24, 0.18], 40_usize),
+        (11, [0.08_f32, 1.24, 0.18], 40_usize),
+        (20, [0.00_f32, 1.08, 0.06], 40_usize),
+        (30, [0.00_f32, 0.92, 0.05], 60_usize),
+        (40, [-0.08_f32, 0.70, 0.05], 40_usize),
+        (41, [0.08_f32, 0.70, 0.05], 40_usize),
+    ] {
+        for k in 0..cnt {
+            let ang = (k as f32 / cnt as f32) * std::f32::consts::TAU;
+            let dx = ang.cos() * 0.04;
+            let dz = ang.sin() * 0.04;
+            let dy = ((k % 5) as f32 - 2.0) * 0.015;
+            push_vert([c[0] + dx, c[1] + dy, c[2] + dz], [dx, 0.0, dz], bone);
+        }
+    }
+    let mut ib = Vec::new();
+    for k in 2_u32..38 {
+        ib.extend_from_slice(&k.to_le_bytes());
+        ib.extend_from_slice(&(k + 1).to_le_bytes());
+        ib.extend_from_slice(&(k + 2).to_le_bytes());
+    }
+
+    let pos_rel = "My Outfit__Set 1/Hero Body Position.buf";
+    let blend_rel = "My Outfit__Set 1/Hero Body Blend.buf";
+    fs::write(sub.join("Hero Body Position.buf"), &pos).unwrap();
+    fs::write(sub.join("Hero Body Blend.buf"), &blend).unwrap();
+    fs::write(sub.join("Hero Body.ib"), &ib).unwrap();
+    fs::write(
+        dir.path().join("mod.ini"),
+        "[ResourceHeroPos]\ntype = Buffer\nstride = 40\nfilename = My Outfit__Set 1\\Hero Body Position.buf\n\
+         [ResourceHeroBlend]\ntype = Buffer\nstride = 32\nfilename = My Outfit__Set 1\\Hero Body Blend.buf\n\
+         [ResourceHeroIB]\ntype = Buffer\nformat = DXGI_FORMAT_R32_UINT\nfilename = My Outfit__Set 1\\Hero Body.ib\n",
+    )
+    .unwrap();
+
+    let body_params = BodyShapeParams {
+        chest: 40,
+        chest_jiggle: 80,
+        ..BodyShapeParams::default()
+    };
+    let created = variants::upsert_variant(
+        dir.path(),
+        GameType::Gimi,
+        variants::StudioVariantUpsertInput {
+            id: Some("curvy_v1".to_string()),
+            name: "Curvy + Jiggle".to_string(),
+            glossy_params: default_params(GlossyPreset::None, false),
+            body_params: Some(body_params.clone()),
+            target_paths: Vec::new(),
+            body_paths: vec![pos_rel.to_string()],
+        },
+        &FaceSyncContext::default(),
+    )
+    .unwrap();
+
+    let entry = &created.manifest.variants[0];
+    assert!(
+        entry.styled_files.contains_key(pos_rel),
+        "Position.buf with spaces/__ must be mapped losslessly: {:?}",
+        entry.styled_files
+    );
+    assert!(
+        entry.styled_files.contains_key(blend_rel),
+        "Paired Blend.buf with spaces/__ must be mapped via EMMM_BodyShapeOrig_/Var_: {:?}",
+        entry.styled_files
+    );
+    let var_dir = dir.path().join(variants::VARIANTS_DIR).join("curvy_v1");
+    let pos_var_file = var_dir.join(&entry.styled_files[pos_rel]);
+    let saved_pos_var_bytes = fs::read(&pos_var_file).unwrap();
+
+    // Now trigger a failed update to the SAME variant id (corrupt DDS target) and verify
+    // the previously saved `.emmm_variants/curvy_v1/` directory is preserved intact!
+    fs::write(dir.path().join("BrokenLightMap.dds"), b"corrupt dds").unwrap();
+    let mut bad_glossy = default_params(GlossyPreset::Level3, false);
+    bad_glossy.auto_sync_face = false;
+    let failed_update = variants::upsert_variant(
+        dir.path(),
+        GameType::Gimi,
+        variants::StudioVariantUpsertInput {
+            id: Some("curvy_v1".to_string()),
+            name: "Curvy Broken Update".to_string(),
+            glossy_params: bad_glossy,
+            body_params: Some(body_params),
+            target_paths: vec!["BrokenLightMap.dds".to_string()],
+            body_paths: vec![pos_rel.to_string()],
+        },
+        &FaceSyncContext::default(),
+    );
+    assert!(
+        failed_update.is_err(),
+        "failed variant stage must return an error instead of overwriting existing variant"
+    );
+    assert_eq!(
+        fs::read(&pos_var_file).unwrap(),
+        saved_pos_var_bytes,
+        "existing variant files must remain intact after a failed update"
+    );
+    let leftover_tmps: Vec<_> = fs::read_dir(dir.path().join(variants::VARIANTS_DIR))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".tmp_"))
+        .collect();
+    assert!(
+        leftover_tmps.is_empty(),
+        "failed update must clean up temporary staging dirs"
+    );
+}
+
+#[test]
+fn sanitize_face_hash_candidate_rejects_traversal_query_fragment_and_slashes() {
+    for bad in [
+        "",
+        "   ",
+        ".",
+        "..",
+        "../secret",
+        "foo..bar",
+        "foo/bar",
+        r"foo\bar",
+        "HuTao?raw=1",
+        "HuTao#frag",
+        "Hu%20Tao",
+        "HuTao\nEvil",
+        "HuTao\0",
+    ] {
+        assert!(
+            face_sync::sanitize_face_hash_candidate(bad).is_none(),
+            "unsafe candidate {bad:?} must be rejected"
+        );
+    }
+    assert_eq!(
+        face_sync::sanitize_face_hash_candidate("Raiden Shogun").as_deref(),
+        Some("Raiden%20Shogun")
+    );
+    assert_eq!(
+        face_sync::sanitize_face_hash_candidate("Dr. Ratio").as_deref(),
+        Some("Dr.%20Ratio")
+    );
+    assert_eq!(
+        face_sync::sanitize_face_hash_candidate("Furina").as_deref(),
+        Some("Furina")
+    );
+}
+
+#[test]
+fn validate_face_hash_url_enforces_https_port443_and_github_raw_hosts() {
+    let ok_raw = reqwest::Url::parse(
+        "https://raw.githubusercontent.com/SilentNightSound/GI-Model-Importer-Assets/main/PlayerCharacterData/Furina/hash.json",
+    )
+    .unwrap();
+    assert!(face_sync::validate_face_hash_url(&ok_raw).is_ok());
+
+    let ok_obj =
+        reqwest::Url::parse("https://objects.githubusercontent.com/some/object/hash.json").unwrap();
+    assert!(face_sync::validate_face_hash_url(&ok_obj).is_ok());
+
+    for bad_url in [
+        "http://raw.githubusercontent.com/a/b/hash.json",
+        "https://raw.githubusercontent.com:8443/a/b/hash.json",
+        "https://user:pass@raw.githubusercontent.com/a/b/hash.json",
+        "https://evil.example.com/hash.json",
+        "https://127.0.0.1/hash.json",
+    ] {
+        let parsed = reqwest::Url::parse(bad_url).unwrap();
+        assert!(
+            face_sync::validate_face_hash_url(&parsed).is_err(),
+            "unsafe face hash URL must be rejected: {bad_url}"
+        );
+    }
+}
+
+#[test]
+fn preview_transformed_lightmaps_uses_fast_png_and_consistent_caches() {
+    use base64::Engine;
+
+    let dir = TempDir::new().unwrap();
+    let lm = RgbaImage::from_pixel(16, 16, Rgba([0, 140, 0, 180]));
+    let diff = RgbaImage::from_pixel(16, 16, Rgba([235, 200, 175, 255]));
+    write_rgba8_dds(&dir.path().join("HeroBodyLightMap.dds"), &lm);
+    write_rgba8_dds(&dir.path().join("HeroBodyDiffuse.dds"), &diff);
+
+    let mut params = default_params(GlossyPreset::Level3, false);
+    params.skin_tan_amount = 35;
+    params.auto_sync_face = false;
+
+    let first = preview_transformed_lightmaps(
+        dir.path(),
+        GameType::Gimi,
+        &["HeroBodyLightMap.dds".to_string()],
+        &params,
+        &FaceSyncContext::default(),
+    )
+    .unwrap();
+    let second = preview_transformed_lightmaps(
+        dir.path(),
+        GameType::Gimi,
+        &["HeroBodyLightMap.dds".to_string()],
+        &params,
+        &FaceSyncContext::default(),
+    )
+    .unwrap();
+    assert_eq!(first, second, "cached preview output must be deterministic");
+    let lm_url = first
+        .get("HeroBodyLightMap.dds")
+        .expect("lightmap preview data url");
+    let b64 = lm_url
+        .strip_prefix("data:image/png;base64,")
+        .expect("PNG data URL prefix");
+    let png_bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .expect("valid base64");
+    let decoded = image::load_from_memory(&png_bytes).expect("valid PNG image");
+    assert_eq!(decoded.width(), 16);
+    assert_eq!(decoded.height(), 16);
+}
+
+#[test]
+fn v4_eye_island_guard_protects_shaded_sclera_while_keeping_pale_cheeks_and_smooth_blush() {
+    // 1. Build a 128x128 synthetic FaceDiffuse:
+    //    - Broad pale porcelain cheek skin (`[245, 224, 214]`) across the canvas (Zibai case)
+    //    - Compact eye at `(32..48, 32..44)`: dark lash/iris rim (`[30, 25, 35]`) enclosing shaded sclera (`[212, 210, 215]`)
+    let mut face = RgbaImage::from_pixel(128, 128, Rgba([245, 224, 214, 255]));
+    for y in 30..46_u32 {
+        for x in 30..50_u32 {
+            let on_rim = y <= 32 || y >= 43 || x <= 32 || x >= 47;
+            let in_pupil = (37..=42).contains(&x) && (35..=40).contains(&y);
+            if on_rim || in_pupil {
+                face.put_pixel(x, y, Rgba([32, 24, 34, 255]));
+            } else {
+                // Shaded anime sclera (previously darkened into enlarged iris!)
+                face.put_pixel(x, y, Rgba([212, 210, 216, 255]));
+            }
+        }
+    }
+    let mut mask = vec![255_u8; 128 * 128];
+    eye_guard::exclude_face_eye_islands(&mut mask, &face);
+    // Shaded sclera inside eye must be strongly suppressed (0), while distant pale cheek stays 255!
+    assert_eq!(
+        mask[37 * 128 + 34],
+        0,
+        "Shaded sclera adjacent to lashes/iris must be excluded from skin tan"
+    );
+    assert_eq!(
+        mask[96 * 128 + 96],
+        255,
+        "Broad pale cheek far from eye island must stay fully included (fixes Zibai belang)"
+    );
+
+    // 2. Continuous blush blend weight transitions smoothly across cheek rosy chroma (fixes Kuki/Ayaka2 cutout).
+    let w_neutral = color_math::blush_blend_weight(true, 0.04, 0.72);
+    let w_mid = color_math::blush_blend_weight(true, 0.085, 0.42);
+    let w_strong = color_math::blush_blend_weight(true, 0.14, 0.42);
+    assert!(w_neutral < 0.1);
+    assert!(w_mid > w_neutral && w_mid < w_strong);
+    assert!(w_strong > 0.75);
+    assert_eq!(color_math::blush_blend_weight(false, 0.14, 0.42), 0.0);
+
+    // 3. White cloth & pastel pink/lavender cloth must be rejected by diffuse skin filter.
+    assert!(!skin_mask::is_diffuse_skin_tone(242, 240, 238)); // crisp white cloth
+    assert!(!skin_mask::is_diffuse_skin_tone(235, 195, 218)); // pastel lavender-pink cloth/hair
+    assert!(skin_mask::is_diffuse_skin_tone(242, 214, 198)); // true warm porcelain skin
+}
+
+#[test]
+fn hair_recolor_ombre_renormalizes_compressed_3d_height_map_with_collapsed_origin_verts() {
+    // Reproduces GIMI AmberBunnyGirl (`AmberHeadDiffuse.dds`) where hidden toggle vertices at
+    // `(0,0,0)` crushed the entire hair 3D height range into `[11..98]` (all below 52% = 133).
+    let mut img = RgbaImage::from_pixel(32, 32, Rgba([130, 125, 135, 255]));
+    let mask = vec![255_u8; 32 * 32];
+    let mut compressed_hmap = vec![0_u8; 32 * 32];
+    for y in 0..32_usize {
+        let val = (11.0 + (y as f32 / 31.0) * 87.0).round() as u8; // 11..=98
+        for x in 0..32_usize {
+            compressed_hmap[y * 32 + x] = val;
+        }
+    }
+    let params = RecolorParams {
+        target: RecolorTarget::Hair,
+        preset: RecolorPreset::Custom,
+        target_hex: "#2563eb".to_string(),
+        strength: 90,
+        tip_hex: Some("#ec4899".to_string()),
+        gradient_start: 52,
+        gradient_fade: 35,
+        gradient_mix: 90,
+        ..RecolorParams::default()
+    };
+    recolor::apply_oklch_recolor_with_height_map(&mut img, &mask, &params, Some(&compressed_hmap));
+
+    let root_px = img.get_pixel(16, 2);
+    let tip_px = img.get_pixel(16, 29);
+    assert!(
+        root_px[2] > root_px[0] + 40,
+        "Hair crown (compressed height 16) must stay blue: {root_px:?}"
+    );
+    assert!(
+        tip_px[0] > tip_px[2] + 30,
+        "Hair tips (compressed height 92) must shift strongly to pink ombre after post-mask renormalization: {tip_px:?}"
+    );
+}
+
+#[test]
+fn hair_recolor_ombre_uses_vivid_oklch_arc_instead_of_muddy_gray_midpoint() {
+    // Blue (#2563eb) -> Yellow (#facc15) in linear OKLab crosses near-zero chroma at dip_w ~ 0.5;
+    // shortest-arc OKLCH interpolation must keep vivid chroma at the transition midpoint.
+    let mut img = RgbaImage::from_pixel(16, 32, Rgba([140, 140, 140, 255]));
+    let mask = vec![255_u8; 16 * 32];
+    let params = RecolorParams {
+        target: RecolorTarget::Hair,
+        preset: RecolorPreset::Custom,
+        target_hex: "#2563eb".to_string(),
+        strength: 100,
+        tip_hex: Some("#facc15".to_string()),
+        gradient_start: 20,
+        gradient_fade: 60,
+        gradient_mix: 100,
+        ..RecolorParams::default()
+    };
+    recolor::apply_oklch_recolor(&mut img, &mask, &params);
+    // Midpoint row (y=16 -> v_local ~ 0.516, dip_w ~ 0.54)
+    let mid = img.get_pixel(8, 16);
+    let (_, ma, mb) = color_math::srgb_to_oklab(mid[0], mid[1], mid[2]);
+    let mid_chroma = ma.hypot(mb);
+    assert!(
+        mid_chroma >= 0.08,
+        "Midpoint of Blue->Yellow ombre must preserve vivid OKLCH chroma >= 0.08 (not muddy gray), got C={mid_chroma:.4}, rgb={mid:?}"
+    );
+}
+
+#[test]
+fn hair_recolor_ombre_falls_back_to_2d_island_for_unprojected_pixels() {
+    // Reproduces GIMI Alice/Aether/Albedo/ZZMI Caesar where 45%-80% of hair pixels have no 3D
+    // projection coverage (`coverage = 0`): unprojected right hair island must fall back to its
+    // 2D vertical UV gradient instead of being forced to `v_local = 0.0` (zero ombre).
+    let mut img = RgbaImage::from_pixel(32, 32, Rgba([130, 125, 135, 255]));
+    let mut mask = vec![0_u8; 32 * 32];
+    let mut heights = vec![0_u8; 32 * 32];
+    let mut coverage = vec![0_u8; 32 * 32];
+    for y in 2..30_usize {
+        for x in 2..14_usize {
+            // Left hair island: projected in 3D
+            mask[y * 32 + x] = 255;
+            heights[y * 32 + x] = (((y - 2) as f32 / 27.0) * 255.0).round() as u8;
+            coverage[y * 32 + x] = 255;
+        }
+        for x in 18..30_usize {
+            // Right hair island: unprojected in 3D (coverage = 0, height = 0)
+            mask[y * 32 + x] = 255;
+            heights[y * 32 + x] = 0;
+            coverage[y * 32 + x] = 0;
+        }
+    }
+    let params = RecolorParams {
+        target: RecolorTarget::Hair,
+        preset: RecolorPreset::Custom,
+        target_hex: "#2563eb".to_string(),
+        strength: 95,
+        tip_hex: Some("#ec4899".to_string()),
+        gradient_start: 42,
+        gradient_fade: 32,
+        gradient_mix: 90,
+        ..RecolorParams::default()
+    };
+    recolor::apply_oklch_recolor_with_projected_height(
+        &mut img,
+        &mask,
+        &params,
+        Some(&heights),
+        Some(&coverage),
+    );
+    let right_root = img.get_pixel(24, 4);
+    let right_tip = img.get_pixel(24, 27);
+    assert!(
+        right_root[2] > right_root[0] + 40,
+        "Unprojected right hair island root must stay blue: {right_root:?}"
+    );
+    assert!(
+        right_tip[0] > right_tip[2] + 30,
+        "Unprojected right hair island tip must fall back to 2D island ombre (pink): {right_tip:?}"
+    );
+}
+
+#[test]
+fn srmi_porcelain_skin_bucket_beats_larger_dark_cloth_bucket() {
+    // Reproduces `SRMI Bronya`: cool rosy porcelain nude body (`[226, 214, 229]`,
+    // meanLab=(86.8, +6.2, -5.9), A=8) must be detected as skin and beat dark cloth (`[155, 134, 126]`,
+    // meanLab=(58.7, +6.9, +5.3), A=104).
+    let (w, h) = (64_u32, 64_u32);
+    let mut lm = RgbaImage::new(w, h);
+    let mut diff = RgbaImage::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            if x < 36 {
+                // Larger dark brown cloth/tights bucket (A=104, bucket 6)
+                lm.put_pixel(x, y, Rgba([255, 100, 0, 104]));
+                diff.put_pixel(x, y, Rgba([155, 134, 126, 255]));
+            } else {
+                // Cool rosy porcelain nude body skin bucket (A=8, bucket 0)
+                lm.put_pixel(x, y, Rgba([255, 100, 0, 8]));
+                diff.put_pixel(x, y, Rgba([226, 214, 229, 255]));
+            }
+        }
+    }
+    let (mask, _cov) = skin_mask::compute_skin_mask(
+        GameType::Srmi,
+        GlossyTargetKind::SrmiLightMap,
+        &lm,
+        Some(&diff),
+    );
+    let dark_cloth = mask[32 * w as usize + 16];
+    let porcelain_body = mask[32 * w as usize + 50];
+    assert!(
+        porcelain_body > 200,
+        "Cool rosy porcelain A=8 body skin must be masked as skin, got {porcelain_body}"
+    );
+    assert!(
+        dark_cloth < 32,
+        "Dark brown A=104 cloth bucket must be excluded from skin mask, got {dark_cloth}"
+    );
+}
+
+#[test]
+fn weiszfeld_hair_palette_suppresses_sky_and_skin_outliers_and_preserves_ombre_tip() {
+    // 64x64 image:
+    // - top 14 rows: bright pale sky-blue backdrop outlier
+    // - middle 8 rows (center-ish): anime peach skin outlier
+    // - main hair body: deep crimson red with subtle highlight/shadow shading
+    // - bottom 14 rows: vibrant gold ombre tip
+    let mut img = RgbaImage::new(64, 64);
+    for y in 0..64 {
+        for x in 0..64 {
+            let px = if y < 14 {
+                Rgba([168, 214, 248, 255]) // bright sky outlier
+            } else if y < 22 && (16..48).contains(&x) {
+                Rgba([242, 200, 174, 255]) // peach skin outlier
+            } else if y < 24 {
+                Rgba([235, 118, 128, 255]) // crimson highlight
+            } else if y < 30 {
+                Rgba([88, 18, 32, 255]) // deep crimson shadow
+            } else if y < 50 {
+                Rgba([186, 36, 56, 255]) // crimson base
+            } else {
+                Rgba([242, 198, 64, 255]) // distinct gold ombre tip
+            };
+            img.put_pixel(x, y, px);
+        }
+    }
+
+    let extracted = extract_hair_palette_from_rgba(&img).expect("extract crimson-to-gold palette");
+    let base_rgb = recolor::parse_hex_rgb(&extracted.base_hex);
+    let tip_rgb = recolor::parse_hex_rgb(&extracted.tip_hex);
+    assert!(
+        base_rgb.0 > base_rgb.2 + 70 && base_rgb.0 > base_rgb.1 + 60,
+        "Weiszfeld dominant cluster must stay crimson red despite sky/skin outliers, got base={} ({base_rgb:?})",
+        extracted.base_hex
+    );
+    assert!(
+        tip_rgb.0 > 180 && tip_rgb.1 > 140 && tip_rgb.2 < 120,
+        "Gold ombre tip must be extracted accurately, got tip={} ({tip_rgb:?})",
+        extracted.tip_hex
+    );
+    assert!(
+        extracted.suggested_gradient_mix >= 35,
+        "Crimson->gold ombre must suggest gradient mix >= 35, got {}",
+        extracted.suggested_gradient_mix
+    );
+}
+
+#[test]
+fn strand_depth_zero_is_bit_identical_and_nonzero_separates_uv_islands_in_oklab_l() {
+    // Two disconnected 16x16 UV islands side-by-side inside a 64x32 image, filled identically.
+    let w = 64_usize;
+    let h = 32_usize;
+    let mut base_img = RgbaImage::new(w as u32, h as u32);
+    let mut mask = vec![0_u8; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            base_img.put_pixel(x as u32, y as u32, Rgba([150, 150, 160, 255]));
+            let in_island_a = (4..20).contains(&x) && (6..26).contains(&y);
+            let in_island_b = (40..56).contains(&x) && (6..26).contains(&y);
+            if in_island_a || in_island_b {
+                mask[y * w + x] = 255;
+            }
+        }
+    }
+
+    // 1. Default strand_depth == 0 must be bit-identical whether set explicitly or via Default.
+    let mut out_default = base_img.clone();
+    recolor::apply_oklch_recolor_with_projected_height(
+        &mut out_default,
+        &mask,
+        &RecolorParams {
+            target: RecolorTarget::Hair,
+            preset: RecolorPreset::Blue,
+            strength: 90,
+            ..RecolorParams::default()
+        },
+        None,
+        None,
+    );
+    let mut out_zero = base_img.clone();
+    recolor::apply_oklch_recolor_with_projected_height(
+        &mut out_zero,
+        &mask,
+        &RecolorParams {
+            target: RecolorTarget::Hair,
+            preset: RecolorPreset::Blue,
+            strength: 90,
+            strand_depth: 0,
+            ..RecolorParams::default()
+        },
+        None,
+        None,
+    );
+    assert_eq!(out_default.as_raw(), out_zero.as_raw());
+    let px_a0 = out_zero.get_pixel(12, 16);
+    let px_b0 = out_zero.get_pixel(48, 16);
+    assert_eq!(
+        px_a0, px_b0,
+        "Identical islands must remain identical at strand_depth=0"
+    );
+
+    // 2. strand_depth > 0 must introduce deterministic OKLab L separation between distinct islands.
+    let mut out_depth = base_img;
+    recolor::apply_oklch_recolor_with_projected_height(
+        &mut out_depth,
+        &mask,
+        &RecolorParams {
+            target: RecolorTarget::Hair,
+            preset: RecolorPreset::Blue,
+            strength: 90,
+            strand_depth: 100,
+            ..RecolorParams::default()
+        },
+        None,
+        None,
+    );
+    let px_a1 = out_depth.get_pixel(12, 16);
+    let px_b1 = out_depth.get_pixel(48, 16);
+    let la = color_math::srgb_to_oklab(px_a1[0], px_a1[1], px_a1[2]).0;
+    let lb = color_math::srgb_to_oklab(px_b1[0], px_b1[1], px_b1[2]).0;
+    assert_ne!(
+        px_a1, px_b1,
+        "Disconnected islands must receive deterministic lightness separation at strand_depth=100"
+    );
+    assert!(
+        (la - lb).abs() <= 0.12 && (la - lb).abs() > 0.002,
+        "Inter-island OKLab L delta must be bounded within +-0.055 per island, got |{la:.4} - {lb:.4}|"
+    );
+
+    // 3. Re-running with same parameters is completely deterministic.
+    let mut out_depth_repeat =
+        RgbaImage::from_pixel(w as u32, h as u32, Rgba([150, 150, 160, 255]));
+    recolor::apply_oklch_recolor_with_projected_height(
+        &mut out_depth_repeat,
+        &mask,
+        &RecolorParams {
+            target: RecolorTarget::Hair,
+            preset: RecolorPreset::Blue,
+            strength: 90,
+            strand_depth: 100,
+            ..RecolorParams::default()
+        },
+        None,
+        None,
+    );
+    assert_eq!(out_depth.as_raw(), out_depth_repeat.as_raw());
+
+    // 4. Outfit target must ignore strand_depth (Hair only).
+    let mut out_outfit_zero = RgbaImage::from_pixel(w as u32, h as u32, Rgba([150, 150, 160, 255]));
+    let mut out_outfit_depth = out_outfit_zero.clone();
+    recolor::apply_oklch_recolor_with_projected_height(
+        &mut out_outfit_zero,
+        &mask,
+        &RecolorParams {
+            target: RecolorTarget::Outfit,
+            preset: RecolorPreset::Blue,
+            strength: 90,
+            strand_depth: 0,
+            ..RecolorParams::default()
+        },
+        None,
+        None,
+    );
+    recolor::apply_oklch_recolor_with_projected_height(
+        &mut out_outfit_depth,
+        &mask,
+        &RecolorParams {
+            target: RecolorTarget::Outfit,
+            preset: RecolorPreset::Blue,
+            strength: 90,
+            strand_depth: 100,
+            ..RecolorParams::default()
+        },
+        None,
+        None,
+    );
+    assert_eq!(out_outfit_zero.as_raw(), out_outfit_depth.as_raw());
 }

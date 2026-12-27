@@ -8,9 +8,9 @@ use std::time::UNIX_EPOCH;
 static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const TEXTURE_CACHE_DIR_NAME: &str = "mod3d-textures";
-const MAX_CACHE_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_CACHE_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 const MIN_TARGET_DIMENSION: u32 = 256;
-const MAX_TARGET_DIMENSION: u32 = 2_048;
+const MAX_TARGET_DIMENSION: u32 = 4_096;
 
 pub fn texture_cache_dir(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(TEXTURE_CACHE_DIR_NAME)
@@ -49,7 +49,7 @@ fn texture_cache_key_with_mode(
     hasher.update(&modified_ns.to_le_bytes());
     hasher.update(b"|");
     hasher.update(&max_dimension.to_le_bytes());
-    hasher.update(if fix_zero_alpha { b"|a1" } else { b"|a0" });
+    hasher.update(if fix_zero_alpha { b"|a1v3" } else { b"|a0v3" });
     if force_opaque {
         hasher.update(b"|f2");
     }
@@ -57,7 +57,27 @@ fn texture_cache_key_with_mode(
 }
 
 fn is_face_diffuse_path(rel_path: &str) -> bool {
-    rel_path.to_ascii_lowercase().contains("face")
+    let lower = rel_path.to_ascii_lowercase();
+    let fname = lower.rsplit('/').next().unwrap_or(&lower);
+    // Preserve genuine alpha-cutout overlays (eyelashes, eye highlights, tear/effect layers).
+    if fname.contains("lash")
+        || fname.contains("eyestar")
+        || fname.contains("effect")
+        || fname.contains("tear")
+        || fname.contains("shadow")
+    {
+        return false;
+    }
+    if fname.contains("face") {
+        return true;
+    }
+    // SRMI, ZZMI, and HIMI often pack face diffuse textures under `*HeadADiffuse*` / `*HeadDiffuse*`.
+    fname.contains("head")
+        && (fname.contains("diffuse")
+            || fname.contains("albedo")
+            || fname.contains("basecolor")
+            || fname.ends_with("heada.dds")
+            || fname.ends_with("head_d.dds"))
 }
 
 /// Forces every pixel's alpha channel to 255. Genshin/HoYo face diffuses pack blush/shadow masks
@@ -69,21 +89,28 @@ pub fn force_opaque_alpha(rgba: &mut image::RgbaImage) {
     }
 }
 
-/// Reads `DXGI_FORMAT` from a DDS DX10 header without decoding pixel data.
-/// Returns `None` for non-DDS, legacy FourCC-only, or truncated files.
+/// Reads `DXGI_FORMAT` from a DDS DX10 header (or maps legacy `BC5U`/`BC5S`/`ATI2` FourCCs to `83`/`84`)
+/// without decoding pixel data.
 pub fn probe_dds_dxgi_format(path: &Path) -> Option<u32> {
     use std::io::Read;
     let mut file = std::fs::File::open(path).ok()?;
     let mut header = [0_u8; 148];
-    file.read_exact(&mut header).ok()?;
-    if &header[0..4] != b"DDS " {
+    let n = file.read(&mut header).ok()?;
+    if n < 128 || &header[0..4] != b"DDS " {
         return None;
     }
     let pf_flags = u32::from_le_bytes(header[80..84].try_into().ok()?);
-    if pf_flags & 0x4 == 0 || &header[84..88] != b"DX10" {
+    if pf_flags & 0x4 == 0 {
         return None;
     }
-    Some(u32::from_le_bytes(header[128..132].try_into().ok()?))
+    match &header[84..88] {
+        b"DX10" if n >= 148 => Some(u32::from_le_bytes(header[128..132].try_into().ok()?)),
+        b"BC5U" | b"ATI2" => Some(83),
+        b"BC5S" => Some(84),
+        b"BC4U" | b"ATI1" => Some(80),
+        b"BC4S" => Some(81),
+        _ => None,
+    }
 }
 
 fn is_dds_extension(path: &Path) -> bool {
@@ -201,7 +228,7 @@ pub fn resolve_mod_3d_texture_preview_path(
             .min(clamped_dim as f32 / rgba.height() as f32);
         let nw = ((rgba.width() as f32 * scale).round() as u32).max(1);
         let nh = ((rgba.height() as f32 * scale).round() as u32).max(1);
-        rgba = image::imageops::resize(&rgba, nw, nh, FilterType::Triangle);
+        rgba = image::imageops::resize(&rgba, nw, nh, FilterType::CatmullRom);
     }
 
     std::fs::create_dir_all(&cache_dir)?;
@@ -219,37 +246,8 @@ pub fn resolve_mod_3d_texture_preview_path(
     })?;
     std::fs::write(&temp, png_bytes)?;
     std::fs::rename(&temp, &target)?;
-    let _ = prune_lru_cache(&cache_dir, MAX_CACHE_TOTAL_BYTES);
+    let _ = super::prune_lru_cache(&cache_dir, "png", MAX_CACHE_TOTAL_BYTES);
     Ok(target)
-}
-
-fn prune_lru_cache(dir: &Path, max_bytes: u64) -> Result<(), std::io::Error> {
-    let mut entries: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
-    let mut total = 0_u64;
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("png") {
-            continue;
-        }
-        let meta = entry.metadata()?;
-        let modified = meta.modified().unwrap_or(UNIX_EPOCH);
-        total += meta.len();
-        entries.push((path, meta.len(), modified));
-    }
-    if total <= max_bytes {
-        return Ok(());
-    }
-    entries.sort_by_key(|(_, _, modified)| *modified);
-    for (path, size, _) in entries {
-        if total <= max_bytes {
-            break;
-        }
-        if std::fs::remove_file(&path).is_ok() {
-            total = total.saturating_sub(size);
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

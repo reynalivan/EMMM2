@@ -88,6 +88,7 @@
     "camera_front": "Depan",
     "camera_side": "Samping",
     "camera_back": "Belakang",
+    "camera_portrait": "Potret",
     "turntable": "Putar",
     "anim_pose": "Pose",
     "anim_idle": "Idle",
@@ -96,6 +97,13 @@
     "anim_mixamo_loaded": "Memuat {{clip}} ({{count}} tulang cocok)",
     "anim_mixamo_no_rig": "Unduh wajah bawaan dulu untuk memakai animasi.",
     "jiggle_bounce": "Bounce",
+    "export_menu": "Ekspor",
+    "export_glb": "Ekspor .glb",
+    "record_turntable": "Rekam 360° (.webm)",
+    "record_head_turn": "Rekam Putar Kepala (.webm)",
+    "recording_stop": "Hentikan",
+    "export_saved": "Tersimpan {{file}}",
+    "export_failed": "Ekspor gagal: {{error}}",
     "texture_only_notice": "Hanya perubahan warna/tekstur — mod ini memakai model bawaan game."
   },
   "folder_conflict": {
@@ -517,7 +525,20 @@
     "allow_missing": "Izinkan pustaka bantu yang hilang",
     "save_rules": "Simpan aturan",
     "missing_libs": "Pustaka bantu yang hilang: {{libs}}",
-    "generated_details": "Detail aturan yang dibuat"
+    "generated_details": "Detail aturan yang dibuat",
+    "trigger_region": "Peta / Wilayah",
+    "trigger_health_bar": "HP / Kesehatan",
+    "trigger_tracking": "Status karakter",
+    "trigger_offset": "Waktu / Offset",
+    "op_eq": "sama dengan (=)",
+    "op_neq": "tidak sama dengan (≠)",
+    "op_lte": "paling banyak (≤)",
+    "op_gte": "paling sedikit (≥)",
+    "op_lt": "kurang dari (<)",
+    "op_gt": "lebih dari (>)",
+    "saved_toast": "Aturan ganti otomatis disimpan ke mod ini",
+    "removed_toast": "Aturan ganti otomatis dihapus dari mod ini",
+    "not_found_toast": "Tidak ada aturan ganti otomatis ditemukan pada mod ini"
   },
   "preferences": {
     "title": "Tampilan & opsi",

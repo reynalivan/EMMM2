@@ -3,6 +3,7 @@
 
 pub(crate) mod color_math;
 pub mod detector;
+pub(crate) mod eye_guard;
 pub mod face_sync;
 pub mod material_segment;
 pub mod outfit_finish;
@@ -22,75 +23,24 @@ pub use material_segment::{
 };
 pub use outfit_finish::OutfitFinishPreset;
 pub use processor::{apply_glossy_skin, preview_transformed_lightmaps, revert_glossy_skin};
-pub use recolor::{RecolorParams, RecolorPreset, RecolorTarget};
+pub use recolor::{
+    extract_hair_palette_from_path, extract_hair_palette_from_rgba, ExtractedHairPalette,
+    HairSheenPreset, RecolorParams, RecolorPreset, RecolorTarget,
+};
 pub use wet_fx::{WetFxParams, WetPreset};
 
 use crate::modules::games::api::domain::models::GameType;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub const GLOSSY_BACKUP_SUFFIX: &str = ".glossy.bak";
+pub use crate::modules::library::application::mod_profile::primitives::GLOSSY_BACKUP_SUFFIX;
+pub(crate) use crate::modules::library::application::mod_profile::primitives::{
+    expression_face_penalty, is_excluded_non_skin_diffuse,
+};
 pub const GLOSSY_META_FILENAME: &str = ".glossy.meta.json";
 pub const GLOSSY_FACE_SIDECAR_INI: &str = ".emmm_glossy_face.ini";
 pub const GLOSSY_FACE_SIDECAR_DDS: &str = ".emmm_glossy_face.dds";
 pub const AUTO_FACE_PREVIEW_KEY: &str = "__emmm_auto_face__";
-
-const EXCLUDED_DIFFUSE_TOKENS: &[&str] = &[
-    "weapon",
-    "glider",
-    "wing",
-    "shadow",
-    "ramp",
-    "icon",
-    "ui",
-    "effect",
-    "fx",
-    "metal",
-    "eye",
-    "eyes",
-    "iris",
-    "pupil",
-    "lash",
-    "brow",
-    "effectmap",
-    "highlight",
-    "glare",
-    "cornea",
-    "tear",
-    "tongue",
-    "teeth",
-];
-
-const EXPRESSION_FACE_TOKENS: &[&str] = &[
-    "blush", "bukkake", "ahegao", "sad", "angry", "happy", "crying", "wink", "sweat",
-];
-
-/// Returns `true` for non-skin Diffuse textures (weapons, UI, eyes, pupils, iris, brows, etc.)
-/// that must never be tanned or glossed. Checks filename tokens safely (even if path has `head`).
-pub(crate) fn is_excluded_non_skin_diffuse(rel_or_name_lower: &str) -> bool {
-    let file_name = rel_or_name_lower
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(rel_or_name_lower);
-    EXCLUDED_DIFFUSE_TOKENS
-        .iter()
-        .any(|tok| file_name.contains(tok))
-}
-
-/// Scores a face diffuse path so neutral base faces (`0`) rank ahead of expression/overlay
-/// variants (`1`) or subfolder variants (`2`).
-pub(crate) fn expression_face_penalty(rel_or_name_lower: &str) -> u8 {
-    if EXPRESSION_FACE_TOKENS
-        .iter()
-        .any(|tok| rel_or_name_lower.contains(tok))
-    {
-        return 2;
-    }
-    if rel_or_name_lower.contains('/') || rel_or_name_lower.contains('\\') {
-        return 1;
-    }
-    0
-}
 
 fn default_true() -> bool {
     true
@@ -120,14 +70,25 @@ pub enum GlossyPreset {
     Custom,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub(crate) fn game_type_cache_key(game_type: GameType) -> u8 {
+    match game_type {
+        GameType::Gimi => 1,
+        GameType::Srmi => 2,
+        GameType::Zzmi => 3,
+        GameType::Wwmi => 4,
+        GameType::Himi => 5,
+        GameType::Efmi => 6,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum GlossyScope {
     AutoSkin,
     WholeTexture,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum GlossyTargetKind {
     GimiLightMap,
@@ -164,6 +125,25 @@ pub enum SkinTanUndertone {
     Cool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SkinHighlightTone {
+    #[default]
+    Auto,
+    WarmGold,
+    Neutral,
+    CrispWet,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum StockingTargetMode {
+    #[default]
+    Auto,
+    LegSkin,
+    LegCloth,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct GlossyActiveState {
     pub preset: GlossyPreset,
@@ -189,6 +169,10 @@ pub struct GlossyActiveState {
     #[serde(default)]
     pub skin_contour_amount: u8,
     #[serde(default)]
+    pub skin_highlight_intensity: Option<u8>,
+    #[serde(default)]
+    pub skin_highlight_tone: SkinHighlightTone,
+    #[serde(default)]
     pub outfit_finish: OutfitFinishPreset,
     #[serde(default)]
     pub wet_fx: WetFxParams,
@@ -208,6 +192,8 @@ pub struct GlossyActiveState {
     pub stocking_tint_hex: Option<String>,
     #[serde(default)]
     pub stocking_sheer: u8,
+    #[serde(default)]
+    pub stocking_target: StockingTargetMode,
     #[serde(default)]
     pub variant_mode: bool,
     #[serde(default)]
@@ -250,6 +236,10 @@ pub struct GlossySkinParams {
     #[serde(default)]
     pub skin_contour_amount: u8,
     #[serde(default)]
+    pub skin_highlight_intensity: Option<u8>,
+    #[serde(default)]
+    pub skin_highlight_tone: SkinHighlightTone,
+    #[serde(default)]
     pub outfit_finish: OutfitFinishPreset,
     #[serde(default)]
     pub wet_fx: WetFxParams,
@@ -270,6 +260,8 @@ pub struct GlossySkinParams {
     #[serde(default)]
     pub stocking_sheer: u8,
     #[serde(default)]
+    pub stocking_target: StockingTargetMode,
+    #[serde(default)]
     pub variant_mode: bool,
     #[serde(default)]
     pub variant_hotkey: Option<String>,
@@ -279,7 +271,8 @@ impl GlossySkinParams {
     /// Resolves level defaults into concrete per-channel parameters while preserving
     /// independent `grainy`, `skin_tan_amount` (`0..=100`), and `skin_tan_undertone`.
     pub fn resolved(&self, game_type: GameType) -> ResolvedGlossyParams {
-        let apply_gloss = self.preset != GlossyPreset::None;
+        let explicit_hl = self.skin_highlight_intensity.map(|v| v.min(100));
+        let apply_gloss = self.preset != GlossyPreset::None || explicit_hl.is_some_and(|v| v > 0);
         let grain_spread = if self.grainy && apply_gloss {
             if self.grain_spread == 0 {
                 24
@@ -290,8 +283,18 @@ impl GlossySkinParams {
             0
         };
 
-        let (red_intensity, blue_sharpness) = match (self.preset, game_type) {
-            (GlossyPreset::None, _) => (0, 0),
+        let (mut red_intensity, mut blue_sharpness) = match (self.preset, game_type) {
+            (GlossyPreset::None, GameType::Zzmi) => match explicit_hl {
+                Some(v) if v > 0 => (0, (95.0 + (v as f32 / 100.0) * 150.0).round() as u8),
+                _ => (0, 0),
+            },
+            (GlossyPreset::None, _) => match explicit_hl {
+                Some(v) if v > 0 => (
+                    (115.0 + (v as f32 / 100.0) * 110.0).round().min(225.0) as u8,
+                    (45.0 + (v as f32 / 100.0) * 85.0).round().min(255.0) as u8,
+                ),
+                _ => (0, 0),
+            },
             (GlossyPreset::Level1, GameType::Gimi | GameType::Srmi | GameType::Himi) => (135, 55),
             (GlossyPreset::Level2, GameType::Gimi | GameType::Srmi | GameType::Himi) => (165, 75),
             (GlossyPreset::Level3, GameType::Gimi | GameType::Srmi | GameType::Himi) => (190, 90),
@@ -305,6 +308,15 @@ impl GlossySkinParams {
             // Cap GIMI R at 225 to avoid turning skin metallic.
             _ => (self.red_intensity.min(225), self.blue_sharpness),
         };
+
+        if self.preset != GlossyPreset::None {
+            if let Some(hl) = explicit_hl {
+                // Fine-tune LightMap highlight intensity around 50% neutral without losing preset balance.
+                let scale = 0.55 + (hl as f32 / 100.0) * 0.75;
+                red_intensity = ((red_intensity as f32) * scale).round().clamp(0.0, 225.0) as u8;
+                blue_sharpness = ((blue_sharpness as f32) * scale).round().clamp(0.0, 255.0) as u8;
+            }
+        }
 
         let suppress_black_edges = match self.black_edge_suppression {
             BlackEdgeSuppression::Always => true,
@@ -330,6 +342,8 @@ impl GlossySkinParams {
             subtle_face_gloss: self.subtle_face_gloss,
             skin_brighten_amount: self.skin_brighten_amount.min(100),
             skin_contour_amount: self.skin_contour_amount.min(100),
+            skin_highlight_intensity: explicit_hl,
+            skin_highlight_tone: self.skin_highlight_tone,
             outfit_finish: self.outfit_finish,
             wet_fx: self.wet_fx.clone(),
             recolor: self.recolor.clone(),
@@ -344,6 +358,7 @@ impl GlossySkinParams {
             },
             stocking_tint_hex: self.stocking_tint_hex.clone(),
             stocking_sheer: self.stocking_sheer.min(100),
+            stocking_target: self.stocking_target,
             variant_mode: self.variant_mode,
             variant_hotkey: self.variant_hotkey.clone(),
         }
@@ -369,6 +384,8 @@ pub struct ResolvedGlossyParams {
     pub subtle_face_gloss: bool,
     pub skin_brighten_amount: u8,
     pub skin_contour_amount: u8,
+    pub skin_highlight_intensity: Option<u8>,
+    pub skin_highlight_tone: SkinHighlightTone,
     pub outfit_finish: OutfitFinishPreset,
     pub wet_fx: WetFxParams,
     pub recolor: RecolorParams,
@@ -379,11 +396,27 @@ pub struct ResolvedGlossyParams {
     pub selected_cluster_ids: Vec<u8>,
     pub stocking_tint_hex: Option<String>,
     pub stocking_sheer: u8,
+    pub stocking_target: StockingTargetMode,
     pub variant_mode: bool,
     pub variant_hotkey: Option<String>,
 }
 
 impl ResolvedGlossyParams {
+    /// Resolves effective diffuse skin highlight intensity (`0..=100`).
+    /// Explicit slider always wins; otherwise dark/tanned skin or diffuse-only EFMI
+    /// automatically receives tuned satin sheen when Glossy is enabled.
+    pub fn effective_skin_highlight_intensity(&self, auto_enable_diffuse_sheen: bool) -> u8 {
+        if let Some(v) = self.skin_highlight_intensity {
+            return v.min(100);
+        }
+        if self.apply_gloss && (auto_enable_diffuse_sheen || self.skin_tan_amount >= 25) {
+            let spec = self.red_intensity.max(self.blue_sharpness) as f32;
+            ((spec / 245.0) * 76.0).round().clamp(18.0, 76.0) as u8
+        } else {
+            0
+        }
+    }
+
     /// Returns active multi-target recolor layers, falling back to legacy single `recolor`.
     pub fn effective_recolor_layers(&self) -> Vec<&RecolorParams> {
         let mut layers = Vec::new();
@@ -416,6 +449,7 @@ impl ResolvedGlossyParams {
         self.skin_tan_amount > 0
             || self.skin_brighten_amount > 0
             || self.skin_contour_amount > 0
+            || self.skin_highlight_intensity.is_some_and(|v| v > 0)
             || self.outfit_finish != OutfitFinishPreset::Off
             || self.stocking_sheer > 0
             || self.wet_fx.resolved().2
@@ -423,14 +457,22 @@ impl ResolvedGlossyParams {
     }
 
     pub fn has_skin_tone_fx(&self) -> bool {
-        self.skin_tan_amount > 0 || self.skin_brighten_amount > 0 || self.skin_contour_amount > 0
+        self.skin_tan_amount > 0
+            || self.skin_brighten_amount > 0
+            || self.skin_contour_amount > 0
+            || (self.subtle_face_gloss && self.skin_highlight_intensity.is_some_and(|v| v > 0))
     }
 
     pub fn has_lightmap_fx(&self) -> bool {
+        let has_hair_sheen = self
+            .effective_recolor_layers()
+            .iter()
+            .any(|l| l.target == RecolorTarget::Hair && l.hair_sheen != HairSheenPreset::Off);
         self.apply_gloss
             || self.outfit_finish != OutfitFinishPreset::Off
             || self.stocking_sheer > 0
             || self.wet_fx.preset != WetPreset::Off
+            || has_hair_sheen
     }
 }
 
@@ -463,6 +505,8 @@ pub struct GlossyPreviewPlan {
     pub has_zzmi_slotfix: bool,
     #[serde(default)]
     pub has_unmatched_normal_map: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mod_profile: Option<crate::modules::library::application::mod_profile::ModProfileSummary>,
     pub active_state: Option<GlossyActiveState>,
     pub entries: Vec<GlossyTargetEntry>,
 }

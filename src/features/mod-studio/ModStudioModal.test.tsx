@@ -3,6 +3,11 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ModStudioModal } from './ModStudioModal';
 import { BUILT_IN_RECIPES, exportRecipesJson, importRecipesJson } from './components/presetStorage';
 import { commands } from '@/shared/api/tauri/bindings';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({
+  open: vi.fn(),
+}));
 
 vi.mock('@/shared/ui/keybind', () => ({
   AdvancedKeybindModal: ({
@@ -69,6 +74,15 @@ vi.mock('@/shared/api/tauri/bindings', () => ({
       seed_v: 0.5,
       tolerance: 0.14,
     }),
+    glossyExtractHairPalette: vi.fn().mockResolvedValue({
+      base_hex: '#f8b0ca',
+      shadow_hex: '#7e3658',
+      highlight_hex: '#fff0dc',
+      tip_hex: '#7482ec',
+      suggested_gradient_mix: 64,
+      suggested_contrast: 15,
+      sampled_pixels: 4096,
+    }),
     downloadMod3dFaceAssetsCmd: vi.fn().mockResolvedValue(true),
     importMod3dFaceFromFrameDumpCmd: vi.fn().mockResolvedValue({
       imported_files: 2,
@@ -112,6 +126,7 @@ vi.mock('@/shared/api/tauri/bindings', () => ({
       .fn()
       .mockResolvedValue({ completed: 0, skipped: 0, failed: 0, cancelled: false, errors: [] }),
     textureToolsRestoreBackups: vi.fn().mockResolvedValue(0),
+    inspectModProfileCmd: vi.fn().mockResolvedValue(null),
     studioVariantsList: vi.fn().mockResolvedValue({
       cycle_key: 'ctrl alt v',
       cycle_back: 'ctrl alt shift v',
@@ -176,6 +191,7 @@ vi.mock('@/features/mod-3d-viewer/@x/mod-studio', () => ({
       lightMapRelPath: string | null;
       diffuseRelPath: string | null;
       vertexBufferRelPath: string | null;
+      uv?: { u: number; v: number } | null;
     }) => void;
   }) => (
     <div
@@ -201,21 +217,39 @@ vi.mock('@/features/mod-3d-viewer/@x/mod-studio', () => ({
         </button>
       )}
       {inspectMode && onPickMesh && (
-        <button
-          type="button"
-          data-testid="mock-pick-hair"
-          onClick={() =>
-            onPickMesh({
-              id: 'AmberHead',
-              label: 'Amber Hair',
-              lightMapRelPath: 'AmberHeadLightMap.dds',
-              diffuseRelPath: 'AmberHeadDiffuse.dds',
-              vertexBufferRelPath: null,
-            })
-          }
-        >
-          Pick Hair
-        </button>
+        <>
+          <button
+            type="button"
+            data-testid="mock-pick-hair"
+            onClick={() =>
+              onPickMesh({
+                id: 'AmberHead',
+                label: 'Amber Hair',
+                lightMapRelPath: 'AmberHeadLightMap.dds',
+                diffuseRelPath: 'AmberHeadDiffuse.dds',
+                vertexBufferRelPath: null,
+              })
+            }
+          >
+            Pick Hair
+          </button>
+          <button
+            type="button"
+            data-testid="mock-pick-body-uv"
+            onClick={() =>
+              onPickMesh({
+                id: 'AmberBody',
+                label: 'Amber Body',
+                lightMapRelPath: 'AmberBodyLightMap.dds',
+                diffuseRelPath: 'AmberBodyDiffuse.dds',
+                vertexBufferRelPath: null,
+                uv: { u: 0.42, v: 0.68 },
+              })
+            }
+          >
+            Pick Body UV
+          </button>
+        </>
       )}
     </div>
   ),
@@ -1685,5 +1719,625 @@ describe('ModStudioModal', () => {
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
     // Studio Lv 5 change remains intact while body history popped.
     expect(screen.getByRole('button', { name: /Lv 5/ })).toBeTruthy();
+  });
+
+  it('applies Body Shape from footer even when Skin/Material is Off and resets chest multiplier on preset click', async () => {
+    vi.mocked(commands.glossySkinPreview).mockResolvedValue({
+      game_type: 0,
+      supported: true,
+      unsupported_reason: null,
+      has_any_backup: false,
+      has_own_face_diffuse: true,
+      auto_face_available: false,
+      auto_face_source: null,
+      auto_face_hash: null,
+      active_state: null,
+      entries: [
+        {
+          rel_path: 'AmberBodyLightMap.dds',
+          target_kind: 'gimi_light_map',
+          paired_diffuse_rel_path: 'AmberBodyDiffuse.dds',
+          width: 2048,
+          height: 2048,
+          skin_coverage_pct: 24.0,
+          has_backup: false,
+          recommended: true,
+          mask_preview_data_url: null,
+        },
+      ],
+    });
+    vi.mocked(commands.bodyShapePreview).mockResolvedValue({
+      game_type: 0,
+      supported: true,
+      unsupported_reason: null,
+      has_any_backup: false,
+      active_state: null,
+      entries: [
+        {
+          rel_path: 'AmberPosition.buf',
+          paired_blend_rel_path: 'AmberBlend.buf',
+          paired_ib_rel_path: 'AmberBody.ib',
+          paired_ib_rel_paths: ['AmberBody.ib'],
+          vertex_count: 1000,
+          stride: 40,
+          has_backup: false,
+          recommended: true,
+          regions: {
+            detected_mode: 'bone_guided',
+            chest_bones: [0, 1],
+            waist_bones: [2],
+            hips_bones: [3],
+            thigh_bones: [4, 5],
+          },
+        },
+      ],
+    });
+    vi.mocked(commands.bodyShapeApply).mockResolvedValue({
+      applied: 1,
+      skipped: 0,
+      failed: 0,
+      errors: [],
+      warnings: [],
+    });
+
+    render(
+      <ModStudioModal
+        open
+        gameId="gi-1"
+        folderPath="C:/mods/Amber"
+        folderName="Amber"
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /glossy_skin\.tab_skin/ })).toBeTruthy();
+    });
+
+    // Turn Skin Gloss Off so studio.isRestoreNormal is true.
+    fireEvent.click(screen.getByRole('button', { name: /glossy_skin\.tab_skin/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'glossy_skin.levels.off' }));
+
+    // Open Body Shape tab, toggle 4x, then click standard preset Voluptuous — must reset multiplier to 1x!
+    fireEvent.click(screen.getByRole('button', { name: 'glossy_skin.tab_body_shape' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '4×' })).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole('button', { name: '4×' }));
+    expect(screen.getByRole('button', { name: '4×' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'glossy_skin.body_preset_voluptuous' }));
+    expect(screen.getByRole('button', { name: '1×' }).getAttribute('aria-pressed')).toBe('true');
+
+    // Footer primary button must be enabled and apply Body Shape instead of reverting glossy skin!
+    const footerBtn = screen.getByRole('button', { name: /glossy_skin\.body_apply/ });
+    expect((footerBtn as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(footerBtn);
+    await waitFor(() => {
+      expect(commands.bodyShapeApply).toHaveBeenCalledWith(
+        'gi-1',
+        'C:/mods/Amber',
+        ['AmberPosition.buf'],
+        expect.objectContaining({ chest: 50, chest_multiplier: 1 }),
+      );
+    });
+  });
+
+  it('wires 5-point HairFlow hair recolor (Match Image, Ombre, Sheen, Accessories, Tonal Stops) end-to-end to glossySkinApply', async () => {
+    vi.mocked(commands.glossySkinPreview).mockResolvedValue({
+      game_type: 0,
+      supported: true,
+      unsupported_reason: null,
+      has_any_backup: false,
+      has_own_face_diffuse: false,
+      auto_face_available: false,
+      auto_face_source: null,
+      auto_face_hash: null,
+      face_hash_conflicts: [],
+      has_zzmi_slotfix: false,
+      has_unmatched_normal_map: false,
+      active_state: null,
+      entries: [
+        {
+          rel_path: 'AmberHeadLightMap.dds',
+          target_kind: 'gimi_light_map',
+          paired_diffuse_rel_path: 'AmberHeadDiffuse.dds',
+          width: 1024,
+          height: 1024,
+          skin_coverage_pct: 0,
+          has_backup: false,
+          recommended: false,
+          mask_preview_data_url: null,
+        },
+        {
+          rel_path: 'AmberBodyLightMap.dds',
+          target_kind: 'gimi_light_map',
+          paired_diffuse_rel_path: 'AmberBodyDiffuse.dds',
+          width: 1024,
+          height: 1024,
+          skin_coverage_pct: 42,
+          has_backup: false,
+          recommended: true,
+          mask_preview_data_url: null,
+        },
+      ],
+    });
+    vi.mocked(openDialog).mockResolvedValue('C:/ref/sakura_hair.png');
+    vi.mocked(commands.glossySkinApply).mockResolvedValue({
+      applied: 1,
+      skipped: 0,
+      failed: 0,
+      errors: [],
+      warnings: [],
+    });
+
+    render(
+      <ModStudioModal
+        open
+        gameId="gi-1"
+        folderPath="C:/mods/Amber"
+        folderName="Amber"
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /glossy_skin\.tab_recolor/ })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /glossy_skin\.tab_recolor/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'glossy_skin.recolor_hair_match_image' }));
+
+    await waitFor(() => {
+      expect(commands.glossyExtractHairPalette).toHaveBeenCalledWith('C:/ref/sakura_hair.png');
+    });
+
+    // Hair card auto-activates with Silk sheen, Ombre enabled, and extracted tonal stops!
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'glossy_skin.recolor_hair_sheen_glossy' }),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'glossy_skin.recolor_hair_sheen_glossy' }));
+
+    const applyBtn = screen.getByRole('button', { name: /glossy_skin\.apply/ });
+    fireEvent.click(applyBtn);
+
+    await waitFor(() => {
+      expect(commands.glossySkinApply).toHaveBeenCalledWith(
+        'gi-1',
+        'C:/mods/Amber',
+        expect.arrayContaining(['AmberHeadLightMap.dds']),
+        expect.objectContaining({
+          recolor_layers: expect.arrayContaining([
+            expect.objectContaining({
+              target: 'hair',
+              preset: 'custom',
+              target_hex: '#f8b0ca',
+              shadow_hex: '#7e3658',
+              highlight_hex: '#fff0dc',
+              tip_hex: '#7482ec',
+              gradient_mix: 64,
+              strand_contrast: 15,
+              hair_sheen: 'glossy',
+              exclude_hair_accessories: true,
+            }),
+          ]),
+        }),
+      );
+    });
+  });
+
+  it('renders all 20 built-in recolor presets (Ink..Matcha) and applies Ink + Sunset defaults', async () => {
+    vi.mocked(commands.glossySkinPreview).mockResolvedValue({
+      game_type: 0,
+      supported: true,
+      unsupported_reason: null,
+      has_any_backup: false,
+      has_own_face_diffuse: false,
+      auto_face_available: false,
+      auto_face_source: null,
+      auto_face_hash: null,
+      face_hash_conflicts: [],
+      has_zzmi_slotfix: false,
+      has_unmatched_normal_map: false,
+      active_state: null,
+      entries: [
+        {
+          rel_path: 'AmberHeadLightMap.dds',
+          target_kind: 'gimi_light_map',
+          paired_diffuse_rel_path: 'AmberHeadDiffuse.dds',
+          width: 1024,
+          height: 1024,
+          skin_coverage_pct: 0,
+          has_backup: false,
+          recommended: false,
+          mask_preview_data_url: null,
+        },
+        {
+          rel_path: 'AmberBodyLightMap.dds',
+          target_kind: 'gimi_light_map',
+          paired_diffuse_rel_path: 'AmberBodyDiffuse.dds',
+          width: 1024,
+          height: 1024,
+          skin_coverage_pct: 42,
+          has_backup: false,
+          recommended: true,
+          mask_preview_data_url: null,
+        },
+      ],
+    });
+    vi.mocked(commands.glossySkinApply).mockResolvedValue({
+      applied: 1,
+      skipped: 0,
+      failed: 0,
+      errors: [],
+      warnings: [],
+    });
+
+    render(
+      <ModStudioModal
+        open
+        gameId="gi-1"
+        folderPath="C:/mods/Amber"
+        folderName="Amber"
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /glossy_skin\.tab_recolor/ })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /glossy_skin\.tab_recolor/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'glossy_skin.recolor_target_hair' }));
+
+    for (const id of [
+      'ink',
+      'silver',
+      'sakura',
+      'violet',
+      'chestnut',
+      'honey',
+      'ocean',
+      'lavender',
+      'crimson',
+      'midnight',
+      'emerald',
+      'platinum',
+      'copper',
+      'mint',
+      'rose_gold',
+      'ash_gray',
+      'sunset',
+      'frost',
+      'burgundy',
+      'matcha',
+    ]) {
+      expect(screen.getByRole('button', { name: `glossy_skin.recolor_color_${id}` })).toBeTruthy();
+    }
+
+    // Select Ink -> sets silk sheen & +10 strand contrast, shows tagline
+    fireEvent.click(screen.getByRole('button', { name: 'glossy_skin.recolor_color_ink' }));
+    expect(screen.getByText(/glossy_skin\.recolor_desc_ink/)).toBeTruthy();
+
+    // Select Sunset -> activates 72% ombre + tip_hex + silk sheen, then Apply
+    fireEvent.click(screen.getByRole('button', { name: 'glossy_skin.recolor_color_sunset' }));
+    expect(screen.getByText(/glossy_skin\.recolor_desc_sunset/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /glossy_skin\.apply/ }));
+    await waitFor(() => {
+      expect(commands.glossySkinApply).toHaveBeenCalledWith(
+        'gi-1',
+        'C:/mods/Amber',
+        expect.arrayContaining(['AmberHeadLightMap.dds']),
+        expect.objectContaining({
+          recolor_layers: expect.arrayContaining([
+            expect.objectContaining({
+              target: 'hair',
+              preset: 'sunset',
+              target_hex: '#ea763e',
+              tip_hex: '#dc5c82',
+              gradient_mix: 72,
+              strand_contrast: 5,
+              hair_sheen: 'silk',
+            }),
+          ]),
+        }),
+      );
+    });
+  });
+
+  it('renders ModProfile header badge and 3D Inspect 3-action contextual bar (Exclude + Inspect Texture)', async () => {
+    vi.mocked(commands.glossySkinPreview).mockResolvedValue({
+      game_type: 0,
+      supported: true,
+      unsupported_reason: null,
+      has_any_backup: false,
+      has_own_face_diffuse: true,
+      auto_face_available: false,
+      auto_face_source: null,
+      auto_face_hash: null,
+      face_hash_conflicts: [],
+      has_zzmi_slotfix: false,
+      has_unmatched_normal_map: false,
+      active_state: null,
+      mod_profile: {
+        fingerprint: 'fp-amber-01',
+        packaging: 'single_mod',
+        shader_convention: 'gimi_orfix_swapped',
+        body_archetype: 'full_with_hair',
+        has_orfix: true,
+        has_srgb_lightmap_mismatch: true,
+        ambiguous_texture_count: 1,
+        diagnostic_badges: ['GIMI ORFix Swapped', '1 sRGB LM', '1 Ambiguous'],
+      },
+      entries: [
+        {
+          rel_path: 'AmberBodyLightMap.dds',
+          target_kind: 'gimi_light_map',
+          paired_diffuse_rel_path: 'AmberBodyDiffuse.dds',
+          width: 2048,
+          height: 2048,
+          skin_coverage_pct: 36.0,
+          has_backup: false,
+          recommended: true,
+          mask_preview_data_url: 'data:image/png;base64,iVBORw0KGgo=',
+        },
+      ],
+    });
+    vi.mocked(commands.glossyPickUvCluster).mockResolvedValue({
+      coverage_pct: 18,
+      swatch_hex: '#3b82f6',
+      preview_data_url: 'data:image/png;base64,iVBORw0KGgo=',
+      seed_u: 0.42,
+      seed_v: 0.68,
+      tolerance: 0.14,
+    });
+    vi.mocked(commands.glossySkinApply).mockResolvedValue({
+      applied: 1,
+      skipped: 0,
+      failed: 0,
+      errors: [],
+      warnings: [],
+    });
+
+    render(
+      <ModStudioModal
+        open
+        gameId="gi-1"
+        folderPath="C:/mods/Amber"
+        folderName="Amber"
+        onClose={vi.fn()}
+      />,
+    );
+
+    const profilePill = await screen.findByText('GIMI ORFix Swapped');
+    const profileTitle = profilePill.closest('[title]')?.getAttribute('title') ?? '';
+    expect(profileTitle).toContain('glossy_skin.profile_srgb_hint');
+    expect(profileTitle).toContain('glossy_skin.profile_ambiguous_hint');
+
+    // Toggle 3D Inspect mode and pick body UV
+    fireEvent.click(screen.getByRole('button', { name: 'glossy_skin.inspect_mode' }));
+    fireEvent.click(screen.getByTestId('mock-pick-body-uv'));
+
+    // Floating 3-action contextual bar appears
+    expect(
+      screen.getByRole('button', { name: 'glossy_skin.inspect_action_select_uv' }),
+    ).toBeTruthy();
+    const excludeBtn = screen.getByRole('button', {
+      name: 'glossy_skin.inspect_action_exclude_uv',
+    });
+    expect(
+      screen.getByRole('button', { name: 'glossy_skin.inspect_action_open_texture' }),
+    ).toBeTruthy();
+
+    // Clicking Exclude dispatches UV pick and queues an exclude_mode custom_uv layer
+    fireEvent.click(excludeBtn);
+    await waitFor(() => {
+      expect(commands.glossyPickUvCluster).toHaveBeenCalledWith(
+        'gi-1',
+        'C:/mods/Amber',
+        'AmberBodyLightMap.dds',
+        0.42,
+        0.68,
+        expect.any(Number),
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /glossy_skin\.apply/ }));
+    await waitFor(() => {
+      expect(commands.glossySkinApply).toHaveBeenCalledWith(
+        'gi-1',
+        'C:/mods/Amber',
+        ['AmberBodyLightMap.dds'],
+        expect.objectContaining({
+          recolor_layers: expect.arrayContaining([
+            expect.objectContaining({
+              target: 'custom_uv',
+              exclude_mode: true,
+              custom_uv_seed: expect.objectContaining({ u: 0.42, v: 0.68 }),
+            }),
+          ]),
+        }),
+      );
+    });
+  });
+
+  it('displays V2 ModProfile evidence tags and Ambiguous warning inside Health tab', async () => {
+    vi.mocked(commands.glossySkinPreview).mockResolvedValue({
+      game_type: 0,
+      supported: true,
+      unsupported_reason: null,
+      has_any_backup: false,
+      has_own_face_diffuse: true,
+      auto_face_available: false,
+      auto_face_source: null,
+      auto_face_hash: null,
+      face_hash_conflicts: [],
+      has_zzmi_slotfix: false,
+      has_unmatched_normal_map: false,
+      active_state: null,
+      mod_profile: {
+        fingerprint: 'fp-v2-health',
+        packaging: 'single_mod',
+        shader_convention: 'gimi_classic',
+        body_archetype: 'weapon_attached',
+        has_orfix: false,
+        has_srgb_lightmap_mismatch: false,
+        ambiguous_texture_count: 1,
+        diagnostic_badges: ['GIMI Classic', '1 Ambiguous'],
+      },
+      entries: [],
+    });
+    vi.mocked(commands.inspectModProfileCmd).mockResolvedValue({
+      fingerprint: 'fp-v2-health',
+      game_type: 0,
+      packaging: 'single_mod',
+      shader_convention: 'gimi_classic',
+      body_archetype: 'weapon_attached',
+      up_axis: 'y',
+      has_orfix: false,
+      has_slotfix: false,
+      has_draw_type_guards: false,
+      has_lod_duplicates: false,
+      has_empty_default_swapvar: false,
+      has_resource_underscore_typo: false,
+      own_face_diffuse_rel: null,
+      channel_map: {
+        r: 'specular_intensity',
+        g: 'ambient_occlusion',
+        b: 'specular_sharpness',
+        a: 'material_id',
+        zzmi_mat_r_is_cutout: false,
+      },
+      skin_baseline: null,
+      variant_groups: [{ id: 'root', texture_rels: ['mystery_blob.dds'], vb0_rels: [] }],
+      diagnostic_badges: ['GIMI Classic', '1 Ambiguous'],
+      warnings: [],
+      textures: [
+        {
+          rel_path: 'mystery_blob.dds',
+          role: 'unknown',
+          confidence: 'ambiguous',
+          dxgi_format: 98,
+          fourcc: 'DX10',
+          is_srgb: false,
+          width: 512,
+          height: 512,
+          bound_slot: null,
+          paired_diffuse_rel: null,
+          paired_diffuse_rels: [],
+          paired_lightmap_rel: null,
+          paired_normal_rel: null,
+          paired_metal_rel: null,
+          paired_transparency_rel: null,
+          has_srgb_mismatch_warning: false,
+          score_margin: 0,
+          evidence_reasons: ['margin:0.0<15'],
+          variant_group: 'root',
+        },
+      ],
+    });
+
+    render(
+      <ModStudioModal
+        open
+        gameId="gi-1"
+        folderPath="C:/mods/Mystery"
+        folderName="Mystery"
+        onClose={vi.fn()}
+      />,
+    );
+
+    const healthBtn = await screen.findByRole('button', { name: /glossy_skin\.tab_fix_tools/ });
+    fireEvent.click(healthBtn);
+
+    await waitFor(() => {
+      expect(commands.inspectModProfileCmd).toHaveBeenCalledWith('gi-1', 'C:/mods/Mystery');
+      expect(screen.getByText(/glossy_skin\.profile_ambiguous_hint/)).toBeTruthy();
+      expect(screen.getByText('mystery_blob.dds')).toBeTruthy();
+      expect(screen.getByText('margin:0.0<15')).toBeTruthy();
+    });
+  });
+
+  it('forwards V3 Skin Highlight and Bare-Leg Stocking Target controls to glossySkinApply', async () => {
+    vi.mocked(commands.glossySkinPreview).mockResolvedValue({
+      game_type: 0,
+      supported: true,
+      unsupported_reason: null,
+      has_any_backup: false,
+      has_own_face_diffuse: true,
+      auto_face_available: false,
+      auto_face_source: null,
+      auto_face_hash: null,
+      face_hash_conflicts: [],
+      has_zzmi_slotfix: false,
+      has_unmatched_normal_map: false,
+      active_state: null,
+      entries: [
+        {
+          rel_path: 'ClorindeBodyLightMap.dds',
+          target_kind: 'gimi_light_map',
+          paired_diffuse_rel_path: 'ClorindeBodyDiffuse.dds',
+          width: 1024,
+          height: 1024,
+          skin_coverage_pct: 32,
+          has_backup: false,
+          recommended: true,
+          mask_preview_data_url: null,
+        },
+      ],
+    });
+    vi.mocked(commands.glossySkinApply).mockResolvedValue({
+      applied: 1,
+      skipped: 0,
+      failed: 0,
+      errors: [],
+      warnings: [],
+    });
+
+    render(
+      <ModStudioModal
+        open
+        gameId="gi-1"
+        folderPath="C:/mods/Clorinde"
+        folderName="Clorinde"
+        onClose={vi.fn()}
+      />,
+    );
+
+    const skinBtn = await screen.findByRole('button', { name: /glossy_skin\.tab_skin/ });
+    fireEvent.click(skinBtn);
+    const hlSlider = await screen.findByLabelText('glossy_skin.skin_highlight');
+    fireEvent.change(hlSlider, { target: { value: '75' } });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'glossy_skin.skin_highlight_tone_warm_gold' }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /glossy_skin\.tab_wet_cloth/ }));
+    const stockingToggle = await screen.findByRole('button', {
+      name: 'glossy_skin.outfit_off',
+      pressed: false,
+    });
+    fireEvent.click(stockingToggle);
+    const bareLegsBtn = await screen.findByRole('button', {
+      name: 'glossy_skin.stocking_target_leg_skin',
+    });
+    fireEvent.click(bareLegsBtn);
+
+    fireEvent.click(screen.getByRole('button', { name: /glossy_skin\.apply/ }));
+    await waitFor(() => {
+      expect(commands.glossySkinApply).toHaveBeenCalledWith(
+        'gi-1',
+        'C:/mods/Clorinde',
+        ['ClorindeBodyLightMap.dds'],
+        expect.objectContaining({
+          skin_highlight_intensity: 75,
+          skin_highlight_tone: 'warm_gold',
+          stocking_sheer: 55,
+          stocking_target: 'leg_skin',
+        }),
+      );
+    });
   });
 });

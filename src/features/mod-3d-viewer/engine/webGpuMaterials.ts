@@ -41,10 +41,16 @@ export function createAnimeOutlineMaterial(params: {
   TSL: typeof TslTypes;
   uOutlineWidth: TslLightingUniforms['uOutlineWidth'];
   isFace: boolean;
+  hasOutlineWeights?: boolean;
 }): ThreeTypes.Material {
-  const { THREE, WEBGPU, TSL, uOutlineWidth, isFace } = params;
+  const { THREE, WEBGPU, TSL, uOutlineWidth, isFace, hasOutlineWeights = false } = params;
   const mat = new WEBGPU.MeshBasicNodeMaterial();
-  const thickness = isFace ? uOutlineWidth.mul(0.32) : uOutlineWidth;
+  const baseThickness = isFace ? uOutlineWidth.mul(0.32) : uOutlineWidth;
+  const thickness = hasOutlineWeights
+    ? baseThickness.mul(
+        TSL.clamp(TSL.attribute('outlineWeight', 'float'), TSL.float(0.12), TSL.float(1.2)),
+      )
+    : baseThickness;
   mat.positionNode = TSL.positionLocal.add(TSL.normalLocal.mul(thickness));
   mat.colorNode = TSL.color(0x281b21);
   mat.side = THREE.BackSide;
@@ -101,13 +107,29 @@ export function createToonGradientMap(
   return tex;
 }
 
+function buildTslNormalMapNode(
+  TSL: typeof TslTypes,
+  normalTex: ThreeTypes.Texture,
+  reconstructNormalZ: boolean,
+) {
+  const ns = TSL.texture(normalTex);
+  if (!reconstructNormalZ) {
+    return TSL.normalMap(ns);
+  }
+  const nx = ns.r.mul(2).sub(1);
+  const ny = ns.g.mul(2).sub(1);
+  const nz = TSL.sqrt(TSL.max(TSL.float(0), TSL.float(1).sub(nx.mul(nx)).sub(ny.mul(ny))));
+  const packedNormal = TSL.vec4(ns.r, ns.g, nz.mul(0.5).add(0.5), 1);
+  const hasSignal = TSL.step(TSL.float(0.001), nx.mul(nx).add(ny.mul(ny)));
+  return TSL.mix(TSL.normalView, TSL.normalMap(packedNormal), hasSignal);
+}
+
 export function buildSurfaceMaterial(params: {
   THREE: typeof ThreeTypes;
   WEBGPU: typeof WebGpuTypes;
   TSL: typeof TslTypes;
   uniforms: TslLightingUniforms;
   profile: ShaderProfileDescriptor;
-  hasVertexColors: boolean;
   reconstructNormalZ: boolean;
   isFace?: boolean;
   gradientMap: ThreeTypes.DataTexture;
@@ -117,7 +139,6 @@ export function buildSurfaceMaterial(params: {
   normalMap: ThreeTypes.Texture | null;
   emissionMap: ThreeTypes.Texture | null;
   onRegisterMaterial: (mat: ThreeTypes.Material) => void;
-  onMarkTslActive: () => void;
 }): ThreeTypes.Material {
   const {
     THREE,
@@ -134,7 +155,6 @@ export function buildSurfaceMaterial(params: {
     normalMap,
     emissionMap,
     onRegisterMaterial,
-    onMarkTslActive,
   } = params;
   const isFullWire = matConfig.wireframeMode === 'wireframe';
   const useDiffuse = diffuseMap;
@@ -171,22 +191,44 @@ export function buildSurfaceMaterial(params: {
         uniforms.uRimLightColor.g,
         uniforms.uRimLightColor.b,
       );
-      const ndotl = TSL.normalWorld.dot(uniforms.uKeyLightDir).mul(0.5).add(0.5);
+      const useNormalInToon = Boolean(useNormal && profile.normalChannelRole !== 'none');
+      const shadeNormal =
+        useNormalInToon && useNormal
+          ? TSL.normalize(buildTslNormalMapNode(TSL, useNormal, reconstructNormalZ))
+          : TSL.normalWorld;
+      const keyDir = useNormalInToon
+        ? TSL.normalize(TSL.transformDirection(uniforms.uKeyLightDir, TSL.cameraViewMatrix))
+        : TSL.normalize(uniforms.uKeyLightDir);
+      const fillDir = useNormalInToon
+        ? TSL.normalize(TSL.transformDirection(uniforms.uFillLightDir, TSL.cameraViewMatrix))
+        : TSL.normalize(uniforms.uFillLightDir);
+      const viewDir = useNormalInToon
+        ? TSL.positionViewDirection
+        : TSL.normalize(TSL.cameraPosition.sub(TSL.positionWorld));
+
+      const rawNdotl = shadeNormal.dot(keyDir).mul(0.5).add(0.5);
+      // Soft spherical-biased ramp on faces prevents harsh polygon nose/cheek shadows.
+      const ndotl = isFace ? rawNdotl.mul(0.55).add(0.42) : rawNdotl;
 
       const hasLm = Boolean(useLightMap && profile.supportsLightMapRgba);
       const lmSample = hasLm && useLightMap ? TSL.texture(useLightMap) : null;
-      // StellarToon-inspired Hoyo LightMap unpacking: R = metal/spec hardness,
-      // G = toon shadow/AO mask, B = specular intensity mask.
-      const shadowSignal = lmSample ? ndotl.mul(0.58).add(lmSample.g.mul(0.42)) : ndotl;
-      const aoFactor = lmSample
-        ? TSL.float(1).sub(TSL.float(0.35).mul(TSL.float(1).sub(lmSample.g)).mul(0.32))
-        : TSL.float(1);
+      const isZzmiPacked = profile.id === 'zzmi_packed';
+      // HoYo LightMap unpacking (GIMI/SRMI): R = metal/spec hardness, G = toon shadow/AO, B = specular mask.
+      // ZZMI MaterialMap unpacking: R = transparency mask (never spec!), G = metallic, B = gloss/specular mask.
+      const shadowSignal =
+        lmSample && !isZzmiPacked ? ndotl.mul(0.58).add(lmSample.g.mul(0.42)) : ndotl;
+      const aoFactor =
+        lmSample && !isZzmiPacked
+          ? TSL.float(1).sub(TSL.float(0.35).mul(TSL.float(1).sub(lmSample.g)).mul(0.32))
+          : TSL.float(1);
       const specSignal = lmSample
-        ? TSL.max(lmSample.b, lmSample.r.mul(0.85)).mul(
-            TSL.smoothstep(TSL.float(0.05), TSL.float(0.25), lmSample.r.add(lmSample.b)),
-          )
+        ? isZzmiPacked
+          ? lmSample.b.mul(TSL.smoothstep(TSL.float(0.05), TSL.float(0.25), lmSample.b))
+          : TSL.max(lmSample.b, lmSample.r.mul(0.85)).mul(
+              TSL.smoothstep(TSL.float(0.05), TSL.float(0.25), lmSample.r.add(lmSample.b)),
+            )
         : TSL.float(0.2);
-      const metalRaw = lmSample ? lmSample.r : TSL.float(0);
+      const metalRaw = lmSample ? (isZzmiPacked ? lmSample.g : lmSample.r) : TSL.float(0);
       const metalMask = lmSample
         ? TSL.smoothstep(TSL.float(0.65), TSL.float(0.95), metalRaw)
             .mul(0.55)
@@ -203,7 +245,7 @@ export function buildSurfaceMaterial(params: {
         .mul(keyRgb)
         .mul(TSL.float(0.98).add(uniforms.uKeyLightIntensity.mul(0.18)));
       const midBandColor = litColor.mul(TSL.float(0.93));
-      const fillLift = TSL.max(TSL.float(0), TSL.normalWorld.dot(uniforms.uFillLightDir))
+      const fillLift = TSL.max(TSL.float(0), shadeNormal.dot(fillDir))
         .mul(0.1)
         .mul(uniforms.uFillIntensity);
       const shadowBaseFloor = isFace ? 0.84 : 0.66;
@@ -220,10 +262,9 @@ export function buildSurfaceMaterial(params: {
       const celBase = TSL.mix(shadowColor, midBandColor, celCore);
       const celSurface = TSL.mix(celBase, litColor, celUpper.mul(isFace ? 0.14 : 0.28));
 
-      // Crisp stepped anime hair/gloss specular chip + tight sheen band.
-      const viewDirW = TSL.normalize(TSL.cameraPosition.sub(TSL.positionWorld));
-      const halfVec = TSL.normalize(uniforms.uKeyLightDir.add(viewDirW));
-      const specDot = TSL.max(TSL.float(0), TSL.normalWorld.dot(halfVec));
+      // Crisp stepped anime hair/gloss specular chip + tight sheen band (respects wet/character NormalMap).
+      const halfVec = TSL.normalize(keyDir.add(viewDir));
+      const specDot = TSL.max(TSL.float(0), shadeNormal.dot(halfVec));
       const specChip = TSL.smoothstep(TSL.float(0.89), TSL.float(0.92), specDot);
       const specSheen = TSL.smoothstep(TSL.float(0.68), TSL.float(0.72), specDot).mul(0.08);
       const specWeight = isFace ? 0.05 : 0.34;
@@ -232,16 +273,36 @@ export function buildSurfaceMaterial(params: {
         .mul(specSignal)
         .mul(uniforms.uGlossy)
         .mul(specWeight);
+      // Warm up specular sheen slightly on dark/tanned skin tones (`R > B`, lower luma)
+      // so tanned/bronze skin gleams golden-bronze instead of chalky grey plastic.
+      const baseLuma = baseColor.r
+        .mul(0.299)
+        .add(baseColor.g.mul(0.587))
+        .add(baseColor.b.mul(0.114));
+      const warmSkinSignal = TSL.clamp(
+        baseColor.r.sub(baseColor.b).mul(2.5),
+        TSL.float(0),
+        TSL.float(1),
+      );
+      const darkSkinWarmth = TSL.smoothstep(TSL.float(0.62), TSL.float(0.26), baseLuma).mul(
+        warmSkinSignal,
+      );
+      const specTint = TSL.mix(
+        keyRgb,
+        keyRgb.mul(TSL.vec3(1.06, 0.9, 0.72)),
+        darkSkinWarmth.mul(0.65),
+      );
       const metalLift = metalMask
         .mul(uniforms.uGlossy)
         .mul(isFace ? 0.0 : 0.12)
         .mul(celCore);
 
       // Stepped anime Fresnel rim separates silhouette cleanly against dark backgrounds.
+      const fresnelNormal = useNormalInToon ? shadeNormal : TSL.normalView;
       const fresnel = TSL.smoothstep(
         TSL.float(0.66),
         TSL.float(0.72),
-        TSL.float(1).sub(TSL.abs(TSL.normalView.dot(TSL.positionViewDirection))),
+        TSL.float(1).sub(TSL.abs(fresnelNormal.dot(TSL.positionViewDirection))),
       );
       const rimGate = celCore.mul(0.75).add(0.25);
       const rimTerm = rimRgb
@@ -251,7 +312,7 @@ export function buildSurfaceMaterial(params: {
         .mul(isFace ? 0.1 : 0.28);
 
       let finalColor = celSurface
-        .add(keyRgb.mul(specHighlight))
+        .add(specTint.mul(specHighlight))
         .add(baseColor.mul(metalLift))
         .add(rimTerm);
       if (useEmissionMap) {
@@ -267,7 +328,6 @@ export function buildSurfaceMaterial(params: {
       }
       nodeMat.side = surfaceSide;
       nodeMat.wireframe = isFullWire;
-      onMarkTslActive();
       onRegisterMaterial(nodeMat);
       return nodeMat;
     } catch (error) {
@@ -296,17 +356,7 @@ export function buildSurfaceMaterial(params: {
         nodeMat.roughnessNode = TSL.mix(TSL.float(0.8), TSL.float(0.35), uniforms.uGlossy);
       }
       if (useNormal) {
-        const ns = TSL.texture(useNormal);
-        if (reconstructNormalZ) {
-          const nx = ns.r.mul(2).sub(1);
-          const ny = ns.g.mul(2).sub(1);
-          const nz = TSL.sqrt(TSL.max(TSL.float(0), TSL.float(1).sub(nx.mul(nx)).sub(ny.mul(ny))));
-          const packedNormal = TSL.vec4(ns.r, ns.g, nz.mul(0.5).add(0.5), 1);
-          const hasSignal = TSL.step(TSL.float(0.001), nx.mul(nx).add(ny.mul(ny)));
-          nodeMat.normalNode = TSL.mix(TSL.normalView, TSL.normalMap(packedNormal), hasSignal);
-        } else {
-          nodeMat.normalNode = TSL.normalMap(ns);
-        }
+        nodeMat.normalNode = buildTslNormalMapNode(TSL, useNormal, reconstructNormalZ);
       }
       if (useEmissionMap) {
         nodeMat.emissiveNode = TSL.texture(useEmissionMap).rgb.mul(uniforms.uEmissionStrength);
@@ -317,7 +367,6 @@ export function buildSurfaceMaterial(params: {
       }
       nodeMat.side = surfaceSide;
       nodeMat.wireframe = isFullWire;
-      onMarkTslActive();
       onRegisterMaterial(nodeMat);
       return nodeMat;
     } catch (error) {

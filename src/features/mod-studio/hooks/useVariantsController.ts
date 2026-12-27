@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { commands } from '@/shared/api/tauri/bindings';
 import type {
   StudioVariantUpsertInput,
@@ -29,26 +29,36 @@ export function useVariantsController({
   t,
 }: UseVariantsOptions) {
   const [manifest, setManifest] = useState<StudioVariantsManifest>(EMPTY_MANIFEST);
-  const [activeVariantId, setActiveVariantId] = useState<string | 'original' | 'draft'>('draft');
+  const [activeVariantId, setActiveVariantId] = useState<string | 'original' | null>(null);
   const [busy, setBusy] = useState(false);
+  const reqIdRef = useRef(0);
 
   const reload = useCallback(async () => {
     if (typeof commands.studioVariantsList !== 'function') return;
+    const reqId = ++reqIdRef.current;
     try {
       const next = await commands.studioVariantsList(gameId, folderPath);
+      if (reqId !== reqIdRef.current) return;
       setManifest(next);
     } catch (err) {
-      toast.error(formatAppError(err));
+      if (reqId === reqIdRef.current) {
+        toast.error(formatAppError(err));
+      }
     }
   }, [folderPath, gameId]);
 
   useEffect(() => {
+    reqIdRef.current += 1;
+    setManifest(EMPTY_MANIFEST);
+    setActiveVariantId(null);
     if (!open) {
-      setActiveVariantId('draft');
       return;
     }
     void reload();
-  }, [open, reload]);
+    return () => {
+      reqIdRef.current += 1;
+    };
+  }, [folderPath, gameId, open, reload]);
 
   const upsert = useCallback(
     async (input: StudioVariantUpsertInput) => {
@@ -79,8 +89,8 @@ export function useVariantsController({
   );
 
   const remove = useCallback(
-    async (variantId: string) => {
-      if (typeof commands.studioVariantDelete !== 'function') return;
+    async (variantId: string): Promise<StudioVariantsManifest | null> => {
+      if (typeof commands.studioVariantDelete !== 'function') return null;
       setBusy(true);
       try {
         const res = await commands.studioVariantDelete(gameId, folderPath, variantId);
@@ -90,8 +100,10 @@ export function useVariantsController({
         }
         toast.success(t('glossy_skin.variant_deleted_toast'));
         onMutated?.();
+        return res.manifest;
       } catch (err) {
         toast.error(formatAppError(err));
+        return null;
       } finally {
         setBusy(false);
       }

@@ -8,14 +8,167 @@ use bc7::decode_bc7_payload_strided;
 
 use crate::modules::library::application::mods::dds_inspector::{inspect_dds_file, DdsHeaderInfo};
 use crate::shared::errors::AppError;
-use image::{DynamicImage, Limits, RgbaImage};
+use image::{imageops::FilterType, DynamicImage, Limits, RgbaImage};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-const MAX_DDS_DECODE_DIMENSION: u32 = 8_192;
+const MAX_DDS_DECODE_DIMENSION: u32 = 16_384;
 const MAX_DDS_DECODE_ALLOC: u64 = 64 * 1024 * 1024;
-const MAX_DDS_FILE_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_DDS_FILE_BYTES: u64 = 512 * 1024 * 1024;
+
+#[inline]
+fn decode_rgb565(c: u16) -> [u8; 3] {
+    let r = (((c >> 11) & 0x1f) * 255 + 15) / 31;
+    let g = (((c >> 5) & 0x3f) * 255 + 31) / 63;
+    let b = ((c & 0x1f) * 255 + 15) / 31;
+    [r as u8, g as u8, b as u8]
+}
+
+fn decode_bc1_color_block(block: &[u8; 8], opaque_only: bool) -> [[u8; 4]; 16] {
+    let c0_raw = u16::from_le_bytes([block[0], block[1]]);
+    let c1_raw = u16::from_le_bytes([block[2], block[3]]);
+    let c0 = decode_rgb565(c0_raw);
+    let c1 = decode_rgb565(c1_raw);
+    let mut palette = [[0_u8; 4]; 4];
+    palette[0] = [c0[0], c0[1], c0[2], 255];
+    palette[1] = [c1[0], c1[1], c1[2], 255];
+    if opaque_only || c0_raw > c1_raw {
+        palette[2] = [
+            ((2 * u16::from(c0[0]) + u16::from(c1[0]) + 1) / 3) as u8,
+            ((2 * u16::from(c0[1]) + u16::from(c1[1]) + 1) / 3) as u8,
+            ((2 * u16::from(c0[2]) + u16::from(c1[2]) + 1) / 3) as u8,
+            255,
+        ];
+        palette[3] = [
+            ((u16::from(c0[0]) + 2 * u16::from(c1[0]) + 1) / 3) as u8,
+            ((u16::from(c0[1]) + 2 * u16::from(c1[1]) + 1) / 3) as u8,
+            ((u16::from(c0[2]) + 2 * u16::from(c1[2]) + 1) / 3) as u8,
+            255,
+        ];
+    } else {
+        palette[2] = [
+            ((u16::from(c0[0]) + u16::from(c1[0])) / 2) as u8,
+            ((u16::from(c0[1]) + u16::from(c1[1])) / 2) as u8,
+            ((u16::from(c0[2]) + u16::from(c1[2])) / 2) as u8,
+            255,
+        ];
+        palette[3] = [0, 0, 0, 0];
+    }
+    let indices = u32::from_le_bytes([block[4], block[5], block[6], block[7]]);
+    let mut out = [[0_u8; 4]; 16];
+    for (i, slot) in out.iter_mut().enumerate() {
+        *slot = palette[((indices >> (i * 2)) & 0x3) as usize];
+    }
+    out
+}
+
+fn decode_bc1_or_bc3_payload_strided(
+    width: u32,
+    height: u32,
+    payload: &[u8],
+    stride: usize,
+    is_bc3: bool,
+) -> Result<DynamicImage, AppError> {
+    let step = stride.max(1);
+    let block_bytes = if is_bc3 { 16 } else { 8 };
+    let blocks_x = width.div_ceil(4) as usize;
+    let blocks_y = height.div_ceil(4) as usize;
+    let needed = blocks_x
+        .saturating_mul(blocks_y)
+        .saturating_mul(block_bytes);
+    if payload.len() < needed {
+        return Err(AppError::Validation(
+            "Truncated BC1/BC3 DDS surface payload".into(),
+        ));
+    }
+    let out_w = (width as usize).div_ceil(step).max(1);
+    let out_h = (height as usize).div_ceil(step).max(1);
+    let mut rgba = vec![0_u8; out_w * out_h * 4];
+    for oy in 0..out_h {
+        let sy = (oy * step).min(height as usize - 1);
+        let by = sy / 4;
+        let py = sy % 4;
+        for ox in 0..out_w {
+            let sx = (ox * step).min(width as usize - 1);
+            let bx = sx / 4;
+            let px = sx % 4;
+            let off = (by * blocks_x + bx) * block_bytes;
+            let idx = py * 4 + px;
+            let pixel = if is_bc3 {
+                let a_block: [u8; 8] = payload[off..off + 8]
+                    .try_into()
+                    .map_err(|_| AppError::Validation("Invalid BC3 alpha block".into()))?;
+                let c_block: [u8; 8] = payload[off + 8..off + 16]
+                    .try_into()
+                    .map_err(|_| AppError::Validation("Invalid BC3 color block".into()))?;
+                let alpha = decode_bc4_block(&a_block, false)[idx];
+                let mut rgb = decode_bc1_color_block(&c_block, true)[idx];
+                rgb[3] = alpha;
+                rgb
+            } else {
+                let c_block: [u8; 8] = payload[off..off + 8]
+                    .try_into()
+                    .map_err(|_| AppError::Validation("Invalid BC1 block".into()))?;
+                decode_bc1_color_block(&c_block, false)[idx]
+            };
+            let dst = (oy * out_w + ox) * 4;
+            rgba[dst..dst + 4].copy_from_slice(&pixel);
+        }
+    }
+    let img = RgbaImage::from_raw(out_w as u32, out_h as u32, rgba)
+        .ok_or_else(|| AppError::Io("Failed assembling decoded BC1/BC3 RGBA buffer".into()))?;
+    Ok(DynamicImage::ImageRgba8(img))
+}
+
+fn decode_uncompressed_dx10_streaming_strided(
+    path: &Path,
+    data_offset: u64,
+    width: u32,
+    height: u32,
+    dxgi: u32,
+    stride: usize,
+) -> Result<DynamicImage, AppError> {
+    let step = stride.max(1);
+    let out_w = (width as usize).div_ceil(step).max(1);
+    let out_h = (height as usize).div_ceil(step).max(1);
+    let row_bytes = (width as usize).saturating_mul(4);
+    let mut row_buf = vec![0_u8; row_bytes];
+    let mut rgba = vec![0_u8; out_w * out_h * 4];
+    let swap_rb = matches!(dxgi, 87 | 88 | 90 | 91 | 93);
+    let force_opaque = matches!(dxgi, 88 | 93);
+    let mut file = File::open(path)?;
+    for oy in 0..out_h {
+        let sy = (oy * step).min(height as usize - 1);
+        file.seek(SeekFrom::Start(
+            data_offset.saturating_add((sy as u64).saturating_mul(row_bytes as u64)),
+        ))?;
+        file.read_exact(&mut row_buf).map_err(|_| {
+            AppError::Validation("Truncated uncompressed DDS surface payload".into())
+        })?;
+        for ox in 0..out_w {
+            let sx = (ox * step).min(width as usize - 1);
+            let src = sx * 4;
+            let dst = (oy * out_w + ox) * 4;
+            let mut px = [
+                row_buf[src],
+                row_buf[src + 1],
+                row_buf[src + 2],
+                row_buf[src + 3],
+            ];
+            if swap_rb {
+                px.swap(0, 2);
+            }
+            if force_opaque {
+                px[3] = 255;
+            }
+            rgba[dst..dst + 4].copy_from_slice(&px);
+        }
+    }
+    let img = RgbaImage::from_raw(out_w as u32, out_h as u32, rgba)
+        .ok_or_else(|| AppError::Io("Failed assembling strided uncompressed DDS buffer".into()))?;
+    Ok(DynamicImage::ImageRgba8(img))
+}
 
 fn decode_bc4_block(block: &[u8; 8], signed: bool) -> [u8; 16] {
     let mut palette = [0_i32; 8];
@@ -71,7 +224,7 @@ fn decode_bc4_block(block: &[u8; 8], signed: bool) -> [u8; 16] {
 
 fn dx10_mip_byte_len(dxgi: u32, width: u32, height: u32) -> usize {
     match dxgi {
-        79..=81 => (width.div_ceil(4) as usize)
+        70..=72 | 79..=81 => (width.div_ceil(4) as usize)
             .saturating_mul(height.div_ceil(4) as usize)
             .saturating_mul(8),
         27..=29 | 87 | 88 | 90 | 91 | 93 => (width as usize)
@@ -107,6 +260,90 @@ fn decode_dx10_payload_bounded(
         97..=99 => Ok(Some(decode_bc7_payload_strided(
             width, height, payload, bc7_stride,
         )?)),
+        70..=72 => Ok(Some(decode_bc1_or_bc3_payload_strided(
+            width, height, payload, bc7_stride, false,
+        )?)),
+        76..=78 => Ok(Some(decode_bc1_or_bc3_payload_strided(
+            width, height, payload, bc7_stride, true,
+        )?)),
+        73..=75 => {
+            let surface = image_dds::Surface {
+                width,
+                height,
+                depth: 1,
+                layers: 1,
+                mipmaps: 1,
+                image_format: image_dds::ImageFormat::BC2RgbaUnorm,
+                data: payload,
+            };
+            let decoded = surface.decode_rgba8().map_err(|e| {
+                AppError::Validation(format!("Failed decoding DXGI {dxgi} surface: {e}"))
+            })?;
+            let img = RgbaImage::from_raw(decoded.width, decoded.height, decoded.data)
+                .ok_or_else(|| AppError::Io("Failed assembling decoded DX10 surface".into()))?;
+            Ok(Some(DynamicImage::ImageRgba8(img)))
+        }
+        94..=96 => {
+            let image_format = if dxgi == 96 {
+                image_dds::ImageFormat::BC6hRgbSfloat
+            } else {
+                image_dds::ImageFormat::BC6hRgbUfloat
+            };
+            let surface = image_dds::Surface {
+                width,
+                height,
+                depth: 1,
+                layers: 1,
+                mipmaps: 1,
+                image_format,
+                data: payload,
+            };
+            let decoded = surface.decode_rgbaf32().map_err(|e| {
+                AppError::Validation(format!("Failed decoding DXGI {dxgi} BC6H surface: {e}"))
+            })?;
+            // Upstream `image_dds` decodes BC6H_SF16 (dxgi 96) with `is_signed = false`, which
+            // attenuates signed half-floats into `[0..0.005]`. Detect attenuated range via 99th
+            // percentile and normalize cleanly so textures never render pitch black.
+            let mut sample_vals: Vec<f32> = Vec::new();
+            let px_count = (decoded.width as usize).saturating_mul(decoded.height as usize);
+            let step = (px_count / 4096).max(1);
+            for i in (0..px_count).step_by(step) {
+                let off = i * 4;
+                for c in 0..3 {
+                    let v = decoded.data[off + c];
+                    if v.is_finite() && v > 0.0 {
+                        sample_vals.push(v);
+                    }
+                }
+            }
+            sample_vals.sort_by(|a, b| a.total_cmp(b));
+            let p99 = if !sample_vals.is_empty() {
+                sample_vals[(sample_vals.len() * 99) / 100]
+            } else {
+                1.0
+            };
+            let gain = if dxgi == 96 && p99 > 1e-6 && p99 < 0.12 {
+                1.0 / p99
+            } else {
+                1.0
+            };
+            let mut rgba = Vec::with_capacity(px_count * 4);
+            for px in decoded.data.as_chunks::<4>().0 {
+                for &ch in px.iter().take(3) {
+                    let v = if ch.is_finite() {
+                        (ch.max(0.0) * gain).min(1.0)
+                    } else {
+                        0.0
+                    };
+                    let mapped = if gain > 2.0 { v.powf(1.0 / 2.2) } else { v };
+                    rgba.push((mapped * 255.0).round().clamp(0.0, 255.0) as u8);
+                }
+                rgba.push(255);
+            }
+            let img = RgbaImage::from_raw(decoded.width, decoded.height, rgba)
+                .ok_or_else(|| AppError::Io("Failed assembling decoded BC6H surface".into()))?;
+            Ok(Some(DynamicImage::ImageRgba8(img)))
+        }
         79..=81 => {
             let signed = dxgi == 81;
             let needed = blocks_x.saturating_mul(blocks_y).saturating_mul(8);
@@ -312,8 +549,28 @@ fn decode_legacy_dds_payload(
     Ok(img)
 }
 
+/// Downscales an oversized decoded image to fit within `max_dim` using crisp anti-aliased
+/// Catmull-Rom resampling (instead of nearest-neighbor stride skipping).
+fn downscale_if_oversized(img: DynamicImage, max_dim: u32) -> DynamicImage {
+    let (w, h) = (img.width(), img.height());
+    if w <= max_dim && h <= max_dim {
+        return img;
+    }
+    let scale = (max_dim as f32 / w as f32).min(max_dim as f32 / h as f32);
+    let nw = ((w as f32 * scale).round() as u32).max(1);
+    let nh = ((h as f32 * scale).round() as u32).max(1);
+    let rgba = img.to_rgba8();
+    DynamicImage::ImageRgba8(image::imageops::resize(
+        &rgba,
+        nw,
+        nh,
+        FilterType::CatmullRom,
+    ))
+}
+
 /// Decodes any bounded `.dds` texture (including DX10 BC7, BC4, BC5, RGBA8/BGRA8, plus legacy DXT1/DXT3/DXT5)
-/// into a `DynamicImage`, using mip-level selection and BC7 block-stride downsampling when oversized.
+/// into a `DynamicImage`, using mip-level selection, anti-aliased downscaling for normal single-mip textures,
+/// and block-stride downsampling only when raw mip footprint exceeds the 64 MiB memory budget.
 pub fn decode_dds_to_image(path: &Path) -> Result<(DdsHeaderInfo, DynamicImage), AppError> {
     decode_dds_to_image_bounded(path, 4_096)
 }
@@ -325,7 +582,7 @@ pub fn decode_dds_to_image_bounded(
     let header = inspect_dds_file(path)?;
     if header.file_size_bytes > MAX_DDS_FILE_BYTES {
         return Err(AppError::Validation(format!(
-            "DDS texture exceeds 128 MB limit: {}",
+            "DDS texture exceeds 512 MB limit: {}",
             path.display()
         )));
     }
@@ -341,11 +598,12 @@ pub fn decode_dds_to_image_bounded(
     if header.has_dx10_header
         && matches!(
             header.dxgi_format,
-            Some(27..=29 | 79..=84 | 87 | 88 | 90 | 91 | 93 | 97..=99)
+            Some(27..=29 | 70..=84 | 87 | 88 | 90 | 91 | 93..=99)
         )
     {
         let dxgi = header.dxgi_format.unwrap_or(0);
-        let is_bc7 = matches!(dxgi, 97..=99);
+        let is_uncompressed = matches!(dxgi, 27..=29 | 87 | 88 | 90 | 91 | 93);
+        let supports_stride = is_uncompressed || matches!(dxgi, 70..=72 | 76..=78 | 97..=99);
         let mut mip_w = header.width;
         let mut mip_h = header.height;
         let mut mip_offset = 0_u64;
@@ -374,13 +632,22 @@ pub fn decode_dds_to_image_bounded(
             mip_h = next_h;
         }
 
-        let bc7_stride = if is_bc7 && (mip_w > max_dim || mip_h > max_dim) {
+        let raw_mip_bytes = u64::from(mip_w)
+            .saturating_mul(u64::from(mip_h))
+            .saturating_mul(4);
+        // Prefer full-mip decode + anti-aliased Catmull-Rom downscale whenever the mip fits
+        // in the 64 MiB RGBA decode budget (all <= 4096x4096 and 6144x2048 textures). Only fall
+        // back to point-sampled block-stride skipping for massive 8K/16K single-mip surfaces.
+        let decode_stride = if supports_stride
+            && (mip_w > max_dim || mip_h > max_dim)
+            && raw_mip_bytes > MAX_DDS_DECODE_ALLOC
+        {
             mip_w.max(mip_h).div_ceil(max_dim).max(1) as usize
         } else {
             1
         };
-        let out_w = mip_w.div_ceil(bc7_stride as u32).max(1);
-        let out_h = mip_h.div_ceil(bc7_stride as u32).max(1);
+        let out_w = mip_w.div_ceil(decode_stride as u32).max(1);
+        let out_h = mip_h.div_ceil(decode_stride as u32).max(1);
         let out_pixel_bytes = u64::from(out_w)
             .saturating_mul(u64::from(out_h))
             .saturating_mul(4);
@@ -390,15 +657,27 @@ pub fn decode_dds_to_image_bounded(
             ));
         }
 
+        if is_uncompressed && decode_stride > 1 {
+            let decoded = decode_uncompressed_dx10_streaming_strided(
+                path,
+                148_u64.saturating_add(mip_offset),
+                mip_w,
+                mip_h,
+                dxgi,
+                decode_stride,
+            )?;
+            return Ok((header, downscale_if_oversized(decoded, max_dim)));
+        }
+
         let bytes_needed = dx10_mip_byte_len(dxgi, mip_w, mip_h);
         let mut file = File::open(path)?;
         file.seek(SeekFrom::Start(148_u64.saturating_add(mip_offset)))?;
         let mut payload = Vec::with_capacity(bytes_needed);
         file.take(bytes_needed as u64).read_to_end(&mut payload)?;
         if let Some(decoded) =
-            decode_dx10_payload_bounded(&header, mip_w, mip_h, &payload, bc7_stride)?
+            decode_dx10_payload_bounded(&header, mip_w, mip_h, &payload, decode_stride)?
         {
-            return Ok((header, decoded));
+            return Ok((header, downscale_if_oversized(decoded, max_dim)));
         }
     }
 
@@ -412,7 +691,7 @@ pub fn decode_dds_to_image_bounded(
     }
 
     if let Some(decoded) = decode_legacy_dds_payload(&header, path)? {
-        return Ok((header, decoded));
+        return Ok((header, downscale_if_oversized(decoded, max_dim)));
     }
 
     let mut limits = Limits::default();
@@ -436,12 +715,49 @@ pub fn decode_dds_to_image_bounded(
         ))
     })?;
 
-    Ok((header, decoded))
+    Ok((header, downscale_if_oversized(decoded, max_dim)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downscales_single_mip_dds_with_filtering_instead_of_point_skipping() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("checker_256.dds");
+        let w = 256_u32;
+        let h = 256_u32;
+        let mut buf = vec![0_u8; 148 + (w * h * 4) as usize];
+        buf[0..4].copy_from_slice(b"DDS ");
+        buf[4..8].copy_from_slice(&124_u32.to_le_bytes());
+        buf[12..16].copy_from_slice(&h.to_le_bytes());
+        buf[16..20].copy_from_slice(&w.to_le_bytes());
+        buf[28..32].copy_from_slice(&1_u32.to_le_bytes());
+        buf[80..84].copy_from_slice(&0x4_u32.to_le_bytes());
+        buf[84..88].copy_from_slice(b"DX10");
+        buf[128..132].copy_from_slice(&28_u32.to_le_bytes()); // R8G8B8A8_UNORM
+
+        // Alternating black (0) and white (255) vertical stripes: stride-2 point sampling would
+        // drop every odd column and yield pure 0, whereas filtered resampling averages to ~128.
+        for y in 0..h {
+            for x in 0..w {
+                let off = 148 + ((y * w + x) * 4) as usize;
+                let v = if x % 2 == 0 { 0_u8 } else { 255_u8 };
+                buf[off..off + 4].copy_from_slice(&[v, v, v, 255]);
+            }
+        }
+        std::fs::write(&path, &buf).unwrap();
+
+        let (_hdr, img) = decode_dds_to_image_bounded(&path, 128).unwrap();
+        assert_eq!(img.width(), 128);
+        assert_eq!(img.height(), 128);
+        let center = img.to_rgba8().get_pixel(64, 64).0[0];
+        assert!(
+            (80..=175).contains(&center),
+            "expected filtered mid-gray (~128), got {center} (point-skipping regression)"
+        );
+    }
 
     #[test]
     fn decodes_synthetic_bc7_mode6_solid_block() {

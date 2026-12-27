@@ -1,8 +1,11 @@
 import type {
   GlossyPreset,
+  HairSheenPreset,
   OutfitFinishPreset,
   RecolorParams,
+  SkinHighlightTone,
   SkinTanUndertone,
+  StockingTargetMode,
   WetFxParams,
 } from '@/shared/api/tauri/bindings.gen';
 import type { GlossyFinish } from './studioConstants';
@@ -36,12 +39,17 @@ export interface StudioRecipePreset {
   builtIn?: boolean;
   level: GlossyPreset;
   finish: GlossyFinish;
+  redIntensity?: number;
+  blueSharpness?: number;
   skinTanAmount: number;
   skinContourAmount: number;
+  skinHighlightIntensity?: number | null;
+  skinHighlightTone?: SkinHighlightTone;
   skinTanUndertone: SkinTanUndertone;
   outfitFinish: OutfitFinishPreset;
   stockingTintHex?: string | null;
   stockingSheer?: number;
+  stockingTarget?: StockingTargetMode;
   wetFx: WetFxParams;
   recolor: RecolorParams;
   recolorLayers?: RecolorParams[];
@@ -69,7 +77,46 @@ const VALID_OUTFIT_FINISH = new Set<string>([
 ]);
 const VALID_WET_PRESET = new Set<string>(['off', 'light_mist', 'sweaty', 'soaked']);
 const VALID_RECOLOR_TARGET = new Set<string>(['off', 'hair', 'outfit', 'custom_uv']);
+const VALID_HAIR_SHEEN = new Set<string>(['off', 'soft', 'silk', 'glossy']);
+const VALID_HIGHLIGHT_TONES = new Set<string>(['auto', 'warm_gold', 'neutral', 'crisp_wet']);
+const VALID_STOCKING_TARGETS = new Set<string>(['auto', 'leg_skin', 'leg_cloth']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function optionalHex(val: unknown): string | null {
+  return typeof val === 'string' && HEX_COLOR_RE.test(val) ? val : null;
+}
+
+function normalizeRecolorLayer(raw: Record<string, unknown>): RecolorParams {
+  const target =
+    typeof raw.target === 'string' && VALID_RECOLOR_TARGET.has(raw.target)
+      ? (raw.target as RecolorParams['target'])
+      : 'off';
+  const sheen =
+    typeof raw.hair_sheen === 'string' && VALID_HAIR_SHEEN.has(raw.hair_sheen)
+      ? (raw.hair_sheen as HairSheenPreset)
+      : 'off';
+  const shadowHex = optionalHex(raw.shadow_hex);
+  const highlightHex = optionalHex(raw.highlight_hex);
+  const tipHex = optionalHex(raw.tip_hex);
+  return {
+    target,
+    preset: typeof raw.preset === 'string' ? (raw.preset as RecolorParams['preset']) : 'blue',
+    target_hex: optionalHex(raw.target_hex) ?? '#3b82f6',
+    strength: clampNum(raw.strength, 0, 100, 85),
+    preserve_metallic: raw.preserve_metallic !== false,
+    exclude_mode: Boolean(raw.exclude_mode),
+    ...(shadowHex ? { shadow_hex: shadowHex } : {}),
+    ...(highlightHex ? { highlight_hex: highlightHex } : {}),
+    ...(tipHex ? { tip_hex: tipHex } : {}),
+    gradient_start: clampNum(raw.gradient_start, 0, 100, 52),
+    gradient_fade: clampNum(raw.gradient_fade, 5, 100, 35),
+    gradient_mix: clampNum(raw.gradient_mix, 0, 100, 0),
+    hair_sheen: sheen,
+    strand_contrast: clampNum(raw.strand_contrast, -30, 50, 0),
+    strand_depth: clampNum(raw.strand_depth, 0, 100, 0),
+    exclude_hair_accessories: raw.exclude_hair_accessories !== false,
+  };
+}
 
 function clampNum(val: unknown, min: number, max: number, fallback: number): number {
   const n = typeof val === 'number' && Number.isFinite(val) ? val : fallback;
@@ -98,10 +145,6 @@ function normalizeRecipe(raw: unknown): StudioRecipePreset | null {
     typeof rawWet.preset === 'string' && VALID_WET_PRESET.has(rawWet.preset)
       ? (rawWet.preset as WetFxParams['preset'])
       : 'off';
-  const rcTarget =
-    typeof rawRecolor.target === 'string' && VALID_RECOLOR_TARGET.has(rawRecolor.target)
-      ? (rawRecolor.target as RecolorParams['target'])
-      : 'off';
   const normalizedLevel =
     typeof r.level === 'string' ? r.level.replace(/^level([1-5])$/, 'level_$1') : '';
   return {
@@ -112,8 +155,20 @@ function normalizeRecipe(raw: unknown): StudioRecipePreset | null {
       typeof r.finish === 'string' && VALID_FINISHES.has(r.finish)
         ? (r.finish as GlossyFinish)
         : 'smooth',
+    ...(typeof r.redIntensity === 'number' && Number.isFinite(r.redIntensity)
+      ? { redIntensity: clampNum(r.redIntensity, 0, 255, 190) }
+      : {}),
+    ...(typeof r.blueSharpness === 'number' && Number.isFinite(r.blueSharpness)
+      ? { blueSharpness: clampNum(r.blueSharpness, 0, 255, 90) }
+      : {}),
     skinTanAmount: clampNum(r.skinTanAmount, -100, 100, 0),
     skinContourAmount: clampNum(r.skinContourAmount, 0, 100, 0),
+    ...(typeof r.skinHighlightIntensity === 'number' && Number.isFinite(r.skinHighlightIntensity)
+      ? { skinHighlightIntensity: clampNum(r.skinHighlightIntensity, 0, 100, 0) }
+      : {}),
+    ...(typeof r.skinHighlightTone === 'string' && VALID_HIGHLIGHT_TONES.has(r.skinHighlightTone)
+      ? { skinHighlightTone: r.skinHighlightTone as SkinHighlightTone }
+      : {}),
     skinTanUndertone:
       typeof r.skinTanUndertone === 'string' && VALID_UNDERTONES.has(r.skinTanUndertone)
         ? (r.skinTanUndertone as SkinTanUndertone)
@@ -124,6 +179,9 @@ function normalizeRecipe(raw: unknown): StudioRecipePreset | null {
         : 'off',
     stockingTintHex: tintHex,
     stockingSheer: clampNum(r.stockingSheer, 0, 100, 0),
+    ...(typeof r.stockingTarget === 'string' && VALID_STOCKING_TARGETS.has(r.stockingTarget)
+      ? { stockingTarget: r.stockingTarget as StockingTargetMode }
+      : {}),
     wetFx: {
       preset: wetPreset,
       density: clampNum(rawWet.density, 0, 100, 0),
@@ -131,42 +189,14 @@ function normalizeRecipe(raw: unknown): StudioRecipePreset | null {
       wet_clothes: Boolean(rawWet.wet_clothes),
       sheer_damp: clampNum(rawWet.sheer_damp, 0, 30, 0),
     },
-    recolor: {
-      target: rcTarget,
-      preset:
-        typeof rawRecolor.preset === 'string'
-          ? (rawRecolor.preset as RecolorParams['preset'])
-          : 'blue',
-      target_hex:
-        typeof rawRecolor.target_hex === 'string' && HEX_COLOR_RE.test(rawRecolor.target_hex)
-          ? rawRecolor.target_hex
-          : '#3b82f6',
-      strength: clampNum(rawRecolor.strength, 0, 100, 85),
-    },
+    recolor: normalizeRecolorLayer(rawRecolor),
     ...(Array.isArray(r.recolorLayers)
       ? {
           recolorLayers: r.recolorLayers
             .filter((item): item is Record<string, unknown> =>
               Boolean(item && typeof item === 'object'),
             )
-            .map((layer) => {
-              const tgt =
-                typeof layer.target === 'string' && VALID_RECOLOR_TARGET.has(layer.target)
-                  ? (layer.target as RecolorParams['target'])
-                  : 'off';
-              return {
-                target: tgt,
-                preset:
-                  typeof layer.preset === 'string'
-                    ? (layer.preset as RecolorParams['preset'])
-                    : 'blue',
-                target_hex:
-                  typeof layer.target_hex === 'string' && HEX_COLOR_RE.test(layer.target_hex)
-                    ? layer.target_hex
-                    : '#3b82f6',
-                strength: clampNum(layer.strength, 0, 100, 85),
-              };
-            })
+            .map((layer) => normalizeRecolorLayer(layer))
             .filter((layer) => layer.target !== 'off' && layer.strength > 0),
         }
       : {}),

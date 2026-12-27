@@ -1,15 +1,16 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Check, FolderGit2, KeyRound, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { formatKeybindDisplay } from '@/shared/lib/keybindLabels';
 import type { StudioVariantEntry, StudioVariantsManifest } from '@/shared/api/tauri/bindings.gen';
 import { AdvancedKeybindModal } from '@/shared/ui/keybind';
+import { formatStudioSummary, hasActiveBodyShapeParams } from '../lib/studioDomain';
 
 interface VariantsSidebarProps {
   manifest: StudioVariantsManifest;
   existingModVariants?: string[];
   activeModVariant?: string | null;
-  activeVariantId: string | 'original' | 'draft';
+  activeVariantId: string | 'original' | null;
   isActiveDirty: boolean;
   busy: boolean;
   onSelectOriginal: () => void;
@@ -24,7 +25,7 @@ interface VariantsSidebarProps {
 const DEFAULT_CYCLE_KEY = 'ctrl alt v';
 const DEFAULT_CYCLE_BACK = 'ctrl alt shift v';
 
-export function VariantsSidebar({
+export const VariantsSidebar = memo(function VariantsSidebar({
   manifest,
   existingModVariants = [],
   activeModVariant = null,
@@ -58,36 +59,21 @@ export function VariantsSidebar({
     nextKey.trim().toLowerCase() !== normalizedManifestNext ||
     backKey.trim().toLowerCase() !== normalizedManifestBack;
 
-  const summarizeVariant = (v: StudioVariantEntry): string => {
-    const parts: string[] = [];
-    if (v.glossy_params.preset !== 'none') {
-      parts.push(v.glossy_params.preset.replace('level_', 'Lv '));
-    }
-    if ((v.glossy_params.skin_tan_amount ?? 0) > 0) {
-      parts.push(`Tan +${v.glossy_params.skin_tan_amount}%`);
-    }
-    if (v.glossy_params.wet_fx?.preset && v.glossy_params.wet_fx.preset !== 'off') {
-      parts.push('Wet');
-    }
-    if (
-      (v.glossy_params.recolor_layers ?? []).some(
-        (l) => l.target !== 'off' && (l.strength ?? 0) > 0,
-      ) ||
-      (v.glossy_params.recolor?.target !== 'off' && (v.glossy_params.recolor?.strength ?? 0) > 0)
-    ) {
-      parts.push('Color');
-    }
-    if (
-      v.body_params &&
-      (v.body_params.chest !== 0 ||
-        v.body_params.waist_belly !== 0 ||
-        v.body_params.hips !== 0 ||
-        v.body_params.thighs !== 0)
-    ) {
-      parts.push('Body');
-    }
-    return parts.length > 0 ? parts.join(' · ') : t('glossy_skin.active_normal');
-  };
+  const summarizeVariant = (v: StudioVariantEntry): string =>
+    formatStudioSummary(
+      {
+        level: v.glossy_params.preset,
+        skinTanAmount: v.glossy_params.skin_tan_amount,
+        skinBrightenAmount: v.glossy_params.skin_brighten_amount,
+        wetPreset: v.glossy_params.wet_fx?.preset,
+        outfitFinish: v.glossy_params.outfit_finish,
+        stockingSheer: v.glossy_params.stocking_sheer,
+        recolorLayers: v.glossy_params.recolor_layers,
+        recolor: v.glossy_params.recolor,
+        hasBodyShape: hasActiveBodyShapeParams(v.body_params),
+      },
+      t,
+    );
 
   const variantList = manifest.variants ?? [];
 
@@ -368,4 +354,4 @@ export function VariantsSidebar({
       />
     </aside>
   );
-}
+});

@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { commands } from '@/shared/api/tauri/bindings';
-import type { TextureBackupSummary, TextureBatchPlan } from '@/shared/api/tauri/bindings.gen';
+import type {
+  ModProfile,
+  TextureBackupSummary,
+  TextureBatchPlan,
+} from '@/shared/api/tauri/bindings.gen';
 import { formatAppError } from '@/shared/lib/appError';
 import { toast } from '@/shared/ui/toast';
 
@@ -25,6 +29,7 @@ export function useModDoctorController({
 }: UseModDoctorOptions) {
   const [texPlan, setTexPlan] = useState<TextureBatchPlan | null>(null);
   const [texBackup, setTexBackup] = useState<TextureBackupSummary | null>(null);
+  const [modProfile, setModProfile] = useState<ModProfile | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const reqIdRef = useRef(0);
@@ -35,15 +40,19 @@ export function useModDoctorController({
     const reqId = ++reqIdRef.current;
     setLoading(true);
     try {
-      const [nextPlan, nextBackup] = await Promise.all([
+      const [nextPlan, nextBackup, nextProfile] = await Promise.all([
         commands.textureToolsPreviewBatch(gameId, folderPath, TARGET_MAX_DIM),
         typeof commands.textureToolsInspectBackups === 'function'
           ? commands.textureToolsInspectBackups(gameId, folderPath)
           : Promise.resolve({ file_count: 0, total_bytes: 0 }),
+        typeof commands.inspectModProfileCmd === 'function'
+          ? commands.inspectModProfileCmd(gameId, folderPath).catch(() => null)
+          : Promise.resolve(null),
       ]);
       if (reqId !== reqIdRef.current) return;
       setTexPlan(nextPlan);
       setTexBackup(nextBackup);
+      setModProfile(nextProfile);
     } catch (err) {
       if (reqId === reqIdRef.current) {
         toast.error(formatAppError(err));
@@ -60,6 +69,7 @@ export function useModDoctorController({
       loadedOnceRef.current = false;
       setTexPlan(null);
       setTexBackup(null);
+      setModProfile(null);
       return;
     }
     if (!active || loadedOnceRef.current) return;
@@ -118,6 +128,7 @@ export function useModDoctorController({
   return {
     texPlan,
     texBackup,
+    modProfile,
     loading,
     busy,
     scan,

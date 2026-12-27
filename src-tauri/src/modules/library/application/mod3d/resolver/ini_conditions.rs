@@ -102,11 +102,42 @@ pub(super) fn sanitize_condition_expr(raw: &str, toggle_vars: &BTreeSet<String>)
             continue;
         }
         let vars = extract_condition_vars(part);
-        if !vars.is_empty()
-            && vars.iter().all(|v| {
-                is_frame_presence_var(v) || (!toggle_vars.is_empty() && !toggle_vars.contains(v))
-            })
-        {
+        // Strip 3DMigoto engine/pass predicates without any `$toggle` variable
+        // (e.g. `DRAW_TYPE == 1`, `DRAW_TYPE == 4`, `VERTEX_COUNT > 0`) so they never block
+        // matching peer `vb0` buffers against user `$toggle` draw branches.
+        if vars.is_empty() {
+            continue;
+        }
+        if vars.iter().all(|v| {
+            if is_frame_presence_var(v) {
+                return true;
+            }
+            if toggle_vars.is_empty() {
+                return false;
+            }
+            // Keep variables that match `toggle_vars` directly OR by namespace tail
+            // (`$\foo\swapvar` -> `$swapvar`), and NEVER strip variant-selector `$var == N`
+            // predicates (`$swapvar`, `$variant`, `$costume`, etc.) that prevent cross-joining
+            // mutually exclusive variant VB/IB pairs (e.g. `lumineblackswan`).
+            let tail = v
+                .rsplit_once('\\')
+                .map(|(_, t)| format!("${t}"))
+                .unwrap_or_else(|| v.clone());
+            let in_toggles = toggle_vars.contains(v) || toggle_vars.contains(&tail);
+            if in_toggles {
+                return false;
+            }
+            let is_variant_like = tail.contains("swap")
+                || tail.contains("var")
+                || tail.contains("toggle")
+                || tail.contains("outfit")
+                || tail.contains("dress")
+                || tail.contains("hair")
+                || tail.contains("body")
+                || tail.contains("mode")
+                || tail.contains("state");
+            !is_variant_like
+        }) {
             continue;
         }
         kept.push(normalize_var_casing(part));

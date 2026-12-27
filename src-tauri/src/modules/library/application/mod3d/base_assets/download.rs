@@ -354,6 +354,8 @@ fn try_download_from_repo(
     };
     let max_files = if game_type == GameType::Wwmi {
         24
+    } else if game_type == GameType::Srmi {
+        20
     } else {
         MAX_DOWNLOAD_FILES
     };
@@ -378,8 +380,12 @@ fn try_download_from_repo(
                             || fname.ends_with(".ib")))
                     || (fname.starts_with("components-") && fname.ends_with(".dds"))
             } else {
+                let want_part = is_target_file_name(&fname, game_type)
+                    || (game_type == GameType::Srmi
+                        && fname.contains("hair")
+                        && !fname.contains("shadow"));
                 fname == "hash.json"
-                    || (is_target_file_name(&fname, game_type)
+                    || (want_part
                         && (fname.ends_with(".txt")
                             || fname.contains("diffuse") && fname.ends_with(".dds")))
             }
@@ -431,7 +437,7 @@ fn try_download_from_repo(
     Ok(downloaded_any)
 }
 
-fn has_any_cached_fbx(game_cache_dir: &Path) -> bool {
+fn has_cached_fbx_matching(game_cache_dir: &Path, archetype_tag: &str) -> bool {
     let Ok(entries) = std::fs::read_dir(game_cache_dir) else {
         return false;
     };
@@ -448,13 +454,11 @@ fn has_any_cached_fbx(game_cache_dir: &Path) -> bool {
                 continue;
             };
             for f in files.flatten() {
-                if f.file_type().is_ok_and(|t| t.is_file() && !t.is_symlink())
-                    && f.file_name()
-                        .to_string_lossy()
-                        .to_ascii_lowercase()
-                        .ends_with(".fbx")
-                {
-                    return true;
+                if f.file_type().is_ok_and(|t| t.is_file() && !t.is_symlink()) {
+                    let lower = f.file_name().to_string_lossy().to_ascii_lowercase();
+                    if lower.ends_with(".fbx") && lower.contains(archetype_tag) {
+                        return true;
+                    }
                 }
             }
         }
@@ -524,25 +528,43 @@ pub(super) fn try_download_character_assets(
                     &client,
                 ) {
                     // Mirror repos (e.g. GI-Model-Importer-Assets) provide FaceDiffuse.dds without `.fbx`.
-                    // Ensure at least one lightweight template `.fbx` is cached so the 3D viewer can render it.
-                    if game_type == GameType::Gimi && !has_any_cached_fbx(&game_cache_dir) {
-                        let template_tokens = vec!["Amber".to_string()];
-                        let _ = try_download_from_repo(
-                            game_type,
-                            &game_cache_dir,
-                            owner,
-                            repo,
-                            branch,
-                            &template_tokens,
-                            &client,
-                        )
-                        .or_else(|_| {
-                            try_download_gimi_fbx_via_html_fallback(
-                                &game_cache_dir,
-                                &template_tokens,
-                                &client,
-                            )
-                        });
+                    // Ensure a matching-archetype template `.fbx` is cached so head proportions & UV match.
+                    if game_type == GameType::Gimi {
+                        let archetype = super::infer_gimi_archetype(char_tokens);
+                        let archetype_tag = format!("_{archetype}_");
+                        let has_matching_fbx =
+                            has_cached_fbx_matching(&game_cache_dir, &archetype_tag);
+                        if !has_matching_fbx {
+                            let template_candidates: &[&str] = match archetype {
+                                "loli" => &["Klee", "Qiqi"],
+                                "lady" => &["Eula", "Clorinde", "Jean"],
+                                "boy" => &["Aether", "Albedo"],
+                                "male" => &["Diluc", "Kaeya", "Baizhu"],
+                                _ => &["Amber", "Ganyu"],
+                            };
+                            for candidate in template_candidates {
+                                let template_tokens = vec![(*candidate).to_string()];
+                                let ok = try_download_from_repo(
+                                    game_type,
+                                    &game_cache_dir,
+                                    owner,
+                                    repo,
+                                    branch,
+                                    &template_tokens,
+                                    &client,
+                                )
+                                .or_else(|_| {
+                                    try_download_gimi_fbx_via_html_fallback(
+                                        &game_cache_dir,
+                                        &template_tokens,
+                                        &client,
+                                    )
+                                });
+                                if matches!(ok, Ok(true)) {
+                                    break;
+                                }
+                            }
+                        }
                     }
                     return Ok(true);
                 }

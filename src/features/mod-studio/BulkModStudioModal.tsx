@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Loader2, Sparkles, XCircle } from 'lucide-react';
+import { CheckCircle2, Info, Loader2, RotateCcw, Sparkles, X, XCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { commands } from '@/shared/api/tauri/bindings';
 import type {
   GlossyPreset,
   GlossySkinParams,
   OutfitFinishPreset,
+  RecolorParams,
+  SkinHighlightTone,
+  SkinTanUndertone,
+  StockingTargetMode,
+  WetFxParams,
   WetPreset,
 } from '@/shared/api/tauri/bindings.gen';
 import { formatAppError } from '@/shared/lib/appError';
@@ -17,6 +22,7 @@ import {
   DEFAULT_VARIANT_HOTKEY,
   DEFAULT_WET_FX,
   FINISH_LIST,
+  GAME_TYPE_ZZMI,
   isPresetLevel,
   LEVEL_DEFAULTS,
   LEVEL_LIST,
@@ -26,7 +32,8 @@ import {
   type GlossyFinish,
 } from './components/studioConstants';
 import { loadSavedRecipes, type StudioRecipePreset } from './components/presetStorage';
-import type { RecolorParams, SkinTanUndertone, WetFxParams } from '@/shared/api/tauri/bindings.gen';
+import { firstCustomUvSeed } from './lib/studioControlMappers';
+import { getActiveRecolorLayers, isHairEntryPath, normalizeOutfit } from './lib/studioDomain';
 import type { ModStudioTarget } from './store';
 
 type ItemStatus = 'pending' | 'running' | 'applied' | 'restored' | 'skipped' | 'failed';
@@ -41,18 +48,24 @@ export function BulkModStudioModal({ targets, onClose, onMutated }: BulkModStudi
   const { t } = useTranslation('common');
   const [level, setLevel] = useState<GlossyPreset>('level_3');
   const [finish, setFinish] = useState<GlossyFinish>('smooth');
+  const [customRedIntensity, setCustomRedIntensity] = useState<number | null>(null);
+  const [customBlueSharpness, setCustomBlueSharpness] = useState<number | null>(null);
   const [skinTanAmount, setSkinTanAmount] = useState(0);
   const [outfitFinish, setOutfitFinish] = useState<OutfitFinishPreset>('off');
   const [wetPreset, setWetPreset] = useState<WetPreset>('off');
   const [recipes] = useState<StudioRecipePreset[]>(() => loadSavedRecipes());
   const [activeRecipeName, setActiveRecipeName] = useState<string | null>(null);
+  const [activeRecipeHasBodyShape, setActiveRecipeHasBodyShape] = useState(false);
   const [skinContourAmount, setSkinContourAmount] = useState(0);
+  const [skinHighlightIntensity, setSkinHighlightIntensity] = useState<number | null>(null);
+  const [skinHighlightTone, setSkinHighlightTone] = useState<SkinHighlightTone>('auto');
   const [skinTanUndertone, setSkinTanUndertone] = useState<SkinTanUndertone>('warm');
   const [wetFxOverride, setWetFxOverride] = useState<WetFxParams | null>(null);
   const [recolorOverride, setRecolorOverride] = useState<RecolorParams>(DEFAULT_RECOLOR);
   const [recolorLayersOverride, setRecolorLayersOverride] = useState<RecolorParams[]>([]);
   const [stockingTintHex, setStockingTintHex] = useState<string>(DEFAULT_STOCKING_TINT_HEX);
   const [stockingSheer, setStockingSheer] = useState(0);
+  const [stockingTarget, setStockingTarget] = useState<StockingTargetMode>('auto');
   const [variantMode, setVariantMode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [completed, setCompleted] = useState(0);
@@ -68,42 +81,80 @@ export function BulkModStudioModal({ targets, onClose, onMutated }: BulkModStudi
       cancelRef.current = true;
     };
   }, []);
+
+  const activeRecolorLayers = getActiveRecolorLayers(recolorLayersOverride, recolorOverride);
+  const hasHiddenOverrides =
+    skinContourAmount > 0 ||
+    (skinHighlightIntensity ?? 0) > 0 ||
+    skinHighlightTone !== 'auto' ||
+    stockingSheer > 0 ||
+    stockingTarget !== 'auto' ||
+    activeRecolorLayers.length > 0 ||
+    wetFxOverride !== null ||
+    level === 'custom';
+
   const isRestoreNormal =
     level === 'none' &&
     skinTanAmount === 0 &&
     skinContourAmount === 0 &&
+    (skinHighlightIntensity ?? 0) === 0 &&
     outfitFinish === 'off' &&
     stockingSheer === 0 &&
     wetPreset === 'off' &&
-    recolorOverride.target === 'off' &&
-    recolorLayersOverride.length === 0;
+    activeRecolorLayers.length === 0;
+
+  const clearRecipeOverrides = () => {
+    setActiveRecipeName(null);
+    setActiveRecipeHasBodyShape(false);
+    setSkinContourAmount(0);
+    setSkinHighlightIntensity(null);
+    setSkinHighlightTone('auto');
+    setStockingSheer(0);
+    setStockingTintHex(DEFAULT_STOCKING_TINT_HEX);
+    setStockingTarget('auto');
+    setWetFxOverride(null);
+    setRecolorOverride(DEFAULT_RECOLOR);
+    setRecolorLayersOverride([]);
+    setCustomRedIntensity(null);
+    setCustomBlueSharpness(null);
+    if (level === 'custom') setLevel('level_3');
+  };
+
+  const resetToOriginal = () => {
+    clearRecipeOverrides();
+    setLevel('none');
+    setFinish('smooth');
+    setSkinTanAmount(0);
+    setSkinTanUndertone('warm');
+    setOutfitFinish('off');
+    setWetPreset('off');
+  };
 
   const applyRecipe = (recipe: StudioRecipePreset) => {
+    const { outfitFinish: nextOutfit, stockingSheer: nextSheer } = normalizeOutfit(
+      recipe.outfitFinish,
+      recipe.stockingSheer,
+    );
+    const nextLayers = getActiveRecolorLayers(recipe.recolorLayers, recipe.recolor);
     setActiveRecipeName(recipe.name);
+    setActiveRecipeHasBodyShape(Boolean(recipe.bodyShape));
     setLevel(recipe.level);
     setFinish(recipe.finish);
+    setCustomRedIntensity(recipe.redIntensity ?? null);
+    setCustomBlueSharpness(recipe.blueSharpness ?? null);
     setSkinTanAmount(recipe.skinTanAmount);
     setSkinContourAmount(recipe.skinContourAmount);
+    setSkinHighlightIntensity(recipe.skinHighlightIntensity ?? null);
+    setSkinHighlightTone(recipe.skinHighlightTone ?? 'auto');
     setSkinTanUndertone(recipe.skinTanUndertone);
-    setOutfitFinish(recipe.outfitFinish === 'stocking_sheen' ? 'off' : recipe.outfitFinish);
+    setOutfitFinish(nextOutfit);
     setWetPreset(recipe.wetFx.preset);
     setWetFxOverride(recipe.wetFx);
-    setRecolorOverride(recipe.recolor);
-    setRecolorLayersOverride(
-      recipe.recolorLayers && recipe.recolorLayers.length > 0
-        ? recipe.recolorLayers
-        : recipe.recolor.target !== 'off' && recipe.recolor.strength > 0
-          ? [recipe.recolor]
-          : [],
-    );
+    setRecolorOverride(nextLayers[0] ?? recipe.recolor);
+    setRecolorLayersOverride(nextLayers);
     setStockingTintHex(recipe.stockingTintHex ?? DEFAULT_STOCKING_TINT_HEX);
-    setStockingSheer(
-      recipe.stockingSheer && recipe.stockingSheer > 0
-        ? recipe.stockingSheer
-        : recipe.outfitFinish === 'stocking_sheen'
-          ? 55
-          : 0,
-    );
+    setStockingSheer(nextSheer);
+    setStockingTarget(recipe.stockingTarget ?? 'auto');
     toast.success(t('glossy_skin.recipe_applied', { name: recipe.name }));
   };
 
@@ -147,18 +198,44 @@ export function BulkModStudioModal({ targets, onClose, onMutated }: BulkModStudi
               skipCount += 1;
               setStatuses((prev) => ({ ...prev, [item.folderPath]: 'skipped' }));
             } else {
-              const recommended = plan.entries.filter((e) => e.recommended).map((e) => e.rel_path);
+              const selectedSet = new Set(
+                plan.entries.filter((e) => e.recommended).map((e) => e.rel_path),
+              );
+              if (activeRecolorLayers.some((l) => l.target === 'hair')) {
+                for (const entry of plan.entries) {
+                  if (isHairEntryPath(entry.rel_path, plan.game_type)) {
+                    selectedSet.add(entry.rel_path);
+                  }
+                }
+              }
               const selectedPaths =
-                recommended.length > 0 ? recommended : plan.entries.map((e) => e.rel_path);
-              const cfg =
-                level !== 'none' && level !== 'custom' ? LEVEL_DEFAULTS[level] : { r: 0, gimiB: 0 };
+                selectedSet.size > 0
+                  ? Array.from(selectedSet)
+                  : plan.entries.map((e) => e.rel_path);
+
+              const usesRedAndBlue = plan.game_type !== GAME_TYPE_ZZMI;
+              const cfg = isPresetLevel(level) ? LEVEL_DEFAULTS[level] : null;
+              const redIntensity = cfg
+                ? cfg.r
+                : level === 'custom'
+                  ? (customRedIntensity ?? LEVEL_DEFAULTS.level_3.r)
+                  : 0;
+              const blueSharpness = cfg
+                ? usesRedAndBlue
+                  ? cfg.gimiB
+                  : cfg.zzmiB
+                : level === 'custom'
+                  ? (customBlueSharpness ??
+                    (usesRedAndBlue ? LEVEL_DEFAULTS.level_3.gimiB : LEVEL_DEFAULTS.level_3.zzmiB))
+                  : 0;
+
               const params: GlossySkinParams = {
                 preset: level,
                 scope: 'auto_skin',
                 preserve_shadows: true,
                 grainy: finish === 'wet',
-                red_intensity: cfg.r,
-                blue_sharpness: cfg.gimiB,
+                red_intensity: redIntensity,
+                blue_sharpness: blueSharpness,
                 grain_spread: 24,
                 generate_mipmaps: true,
                 black_edge_suppression: 'auto_high',
@@ -170,6 +247,8 @@ export function BulkModStudioModal({ targets, onClose, onMutated }: BulkModStudi
                 subtle_face_gloss: false,
                 skin_brighten_amount: skinTanAmount < 0 ? Math.abs(skinTanAmount) : 0,
                 skin_contour_amount: skinContourAmount,
+                skin_highlight_intensity: skinHighlightIntensity,
+                skin_highlight_tone: skinHighlightTone,
                 outfit_finish: outfitFinish,
                 wet_fx:
                   wetPreset === 'off'
@@ -183,10 +262,12 @@ export function BulkModStudioModal({ targets, onClose, onMutated }: BulkModStudi
                           wet_clothes: false,
                           sheer_damp: 0,
                         },
-                recolor: recolorOverride,
-                recolor_layers: recolorLayersOverride,
+                recolor: activeRecolorLayers[0] ?? recolorOverride,
+                recolor_layers: activeRecolorLayers,
+                custom_uv_seed: firstCustomUvSeed(activeRecolorLayers),
                 stocking_tint_hex: stockingSheer > 0 ? stockingTintHex : null,
                 stocking_sheer: stockingSheer,
+                stocking_target: stockingTarget,
                 variant_mode: variantMode,
                 variant_hotkey: variantMode ? DEFAULT_VARIANT_HOTKEY : null,
               };
@@ -318,7 +399,9 @@ export function BulkModStudioModal({ targets, onClose, onMutated }: BulkModStudi
                       })
                     : t('glossy_skin.apply_tan', { pct: skinTanAmount, count: targets.length })
                   : t('glossy_skin.bulk_apply_all', {
-                      level: isPresetLevel(level) ? LEVEL_DEFAULTS[level].shortLabel : 'Custom',
+                      level: isPresetLevel(level)
+                        ? LEVEL_DEFAULTS[level].shortLabel
+                        : t('glossy_skin.summary_custom'),
                     })}
           </button>
         </>
@@ -334,6 +417,7 @@ export function BulkModStudioModal({ targets, onClose, onMutated }: BulkModStudi
               key={recipe.id}
               type="button"
               disabled={busy}
+              aria-pressed={activeRecipeName === recipe.name}
               className={`btn btn-xs px-2.5 text-[11px] ${
                 activeRecipeName === recipe.name
                   ? 'btn-primary'
@@ -346,12 +430,55 @@ export function BulkModStudioModal({ targets, onClose, onMutated }: BulkModStudi
           ))}
         </div>
 
+        {(activeRecipeName || hasHiddenOverrides) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary/8 px-2.5 py-1.5 text-[11px]">
+            <span className="min-w-0 flex-1 truncate font-medium">
+              {activeRecipeName
+                ? t('glossy_skin.bulk_active_recipe', { name: activeRecipeName })
+                : t('glossy_skin.bulk_recipe_overrides_active')}
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                disabled={busy}
+                className="btn btn-ghost btn-xs h-6 min-h-6 gap-1 px-2 text-[10px]"
+                onClick={clearRecipeOverrides}
+              >
+                <X size={11} aria-hidden="true" />
+                {t('glossy_skin.bulk_clear_recipe')}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                className="btn btn-outline btn-xs h-6 min-h-6 gap-1 px-2 text-[10px]"
+                onClick={resetToOriginal}
+              >
+                <RotateCcw size={11} aria-hidden="true" />
+                {t('glossy_skin.bulk_reset_original')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeRecipeHasBodyShape && (
+          <div className="flex items-start gap-2 rounded-lg border border-info/25 bg-info/10 px-2.5 py-1.5 text-[11px] text-info">
+            <Info size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span>{t('glossy_skin.bulk_body_shape_ignored')}</span>
+          </div>
+        )}
+
         <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg bg-base-300/60 p-0.5">
           <button
             type="button"
             disabled={busy}
             className={`btn btn-xs ${level === 'none' ? 'btn-neutral shadow-sm' : 'btn-ghost'}`}
-            onClick={() => setLevel('none')}
+            onClick={() => {
+              setActiveRecipeName(null);
+              setActiveRecipeHasBodyShape(false);
+              setCustomRedIntensity(null);
+              setCustomBlueSharpness(null);
+              setLevel('none');
+            }}
           >
             {t('glossy_skin.levels.off')}
           </button>
@@ -362,7 +489,13 @@ export function BulkModStudioModal({ targets, onClose, onMutated }: BulkModStudi
               disabled={busy}
               title={t(`glossy_skin.levels.${LEVEL_DEFAULTS[key].i18nKey}`)}
               className={`btn btn-xs ${level === key ? 'btn-primary shadow-sm' : 'btn-ghost'}`}
-              onClick={() => setLevel(key)}
+              onClick={() => {
+                setActiveRecipeName(null);
+                setActiveRecipeHasBodyShape(false);
+                setCustomRedIntensity(null);
+                setCustomBlueSharpness(null);
+                setLevel(key);
+              }}
             >
               {LEVEL_DEFAULTS[key].shortLabel}
             </button>
@@ -376,7 +509,11 @@ export function BulkModStudioModal({ targets, onClose, onMutated }: BulkModStudi
             finish,
             'btn-secondary',
             (item) => t(`glossy_skin.finish_${item}`),
-            setFinish,
+            (item) => {
+              setActiveRecipeName(null);
+              setActiveRecipeHasBodyShape(false);
+              setFinish(item);
+            },
             'w-12',
           )}
 
@@ -396,6 +533,7 @@ export function BulkModStudioModal({ targets, onClose, onMutated }: BulkModStudi
             className="range range-accent range-xs"
             onChange={(e) => {
               setActiveRecipeName(null);
+              setActiveRecipeHasBodyShape(false);
               setSkinTanAmount(Number(e.target.value));
             }}
           />
@@ -407,7 +545,12 @@ export function BulkModStudioModal({ targets, onClose, onMutated }: BulkModStudi
           wetPreset,
           'btn-info',
           (preset) => t(`glossy_skin.wet_${preset}`),
-          setWetPreset,
+          (preset) => {
+            setActiveRecipeName(null);
+            setActiveRecipeHasBodyShape(false);
+            setWetFxOverride(null);
+            setWetPreset(preset);
+          },
         )}
 
         {renderSegmentRow(
@@ -418,6 +561,7 @@ export function BulkModStudioModal({ targets, onClose, onMutated }: BulkModStudi
           (preset) => t(`glossy_skin.outfit_${preset}`),
           (preset) => {
             setActiveRecipeName(null);
+            setActiveRecipeHasBodyShape(false);
             setOutfitFinish(preset);
           },
         )}

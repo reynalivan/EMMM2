@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { WorkspaceExplorerNode } from '@/entities/workspace';
 import {
+  disposePooledCardViewport,
   invalidateMod3dSceneCache,
   loadPersistedLightingConfig,
   preloadWebGpuEngine,
@@ -58,10 +59,14 @@ export function useFolderGridStudio({
   }, [activeGameId]);
 
   useEffect(() => {
-    if (viewMode === 'cards3d') {
+    if (viewMode === 'cards3d' && !safeModeActive) {
       preloadWebGpuEngine();
+      return;
     }
-  }, [viewMode]);
+    disposePooledCardViewport();
+  }, [viewMode, safeModeActive]);
+
+  useEffect(() => () => disposePooledCardViewport(), []);
 
   useEffect(() => {
     setStudioToggleVars(undefined);

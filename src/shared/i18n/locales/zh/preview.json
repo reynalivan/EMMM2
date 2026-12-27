@@ -88,6 +88,7 @@
     "camera_front": "正面",
     "camera_side": "侧面",
     "camera_back": "背面",
+    "camera_portrait": "人像",
     "turntable": "旋转",
     "anim_pose": "姿势",
     "anim_idle": "待机",
@@ -96,6 +97,13 @@
     "anim_mixamo_loaded": "已加载 {{clip}}（匹配 {{count}} 个骨骼）",
     "anim_mixamo_no_rig": "请先获取默认面部以使用动画。",
     "jiggle_bounce": "晃动",
+    "export_menu": "导出",
+    "export_glb": "导出 .glb",
+    "record_turntable": "录制 360° (.webm)",
+    "record_head_turn": "录制转头 (.webm)",
+    "recording_stop": "停止录制",
+    "export_saved": "已保存 {{file}}",
+    "export_failed": "导出失败: {{error}}",
     "texture_only_notice": "仅颜色与纹理修改 — 该模组使用游戏默认模型。"
   },
   "folder_conflict": {
@@ -517,7 +525,20 @@
     "allow_missing": "允许缺少辅助库",
     "save_rules": "保存规则",
     "missing_libs": "缺少辅助库：{{libs}}",
-    "generated_details": "已生成的规则详情"
+    "generated_details": "已生成的规则详情",
+    "trigger_region": "地图 / 区域",
+    "trigger_health_bar": "HP / 生命值",
+    "trigger_tracking": "角色状态",
+    "trigger_offset": "时间 / 偏移",
+    "op_eq": "等于 (=)",
+    "op_neq": "不等于 (≠)",
+    "op_lte": "至多 (≤)",
+    "op_gte": "至少 (≥)",
+    "op_lt": "小于 (<)",
+    "op_gt": "大于 (>)",
+    "saved_toast": "已将自动切换规则保存到此模组",
+    "removed_toast": "已从此模组移除自动切换规则",
+    "not_found_toast": "此模组中未找到自动切换规则"
   },
   "preferences": {
     "title": "INI 变体与用户状态",

@@ -1,7 +1,116 @@
-import { Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { ImagePlus, Loader2, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { RecolorParams, RecolorTarget, UvPickResult } from '@/shared/api/tauri/bindings.gen';
-import { RECOLOR_SWATCHES } from './studioConstants';
+import type {
+  RecolorParams,
+  RecolorPreset,
+  RecolorTarget,
+  UvPickResult,
+} from '@/shared/api/tauri/bindings.gen';
+import {
+  HAIR_SHEEN_LIST,
+  RECOLOR_BUILTIN_PRESETS,
+  type RecolorBuiltinPreset,
+} from './studioConstants';
+import { getActiveRecolorLayers } from '../lib/studioDomain';
+
+function buildStrandSwatchBackground(sw: RecolorBuiltinPreset): string {
+  const bottom = sw.defaultGradMix ? (sw.tipHex ?? sw.hex) : sw.hex;
+  return [
+    `radial-gradient(ellipse 92% 24% at 50% 34%, ${sw.highlightHex} 0%, transparent 74%)`,
+    'repeating-linear-gradient(90deg, transparent 0px, transparent 3px, rgba(255,255,255,0.09) 3px, rgba(255,255,255,0.09) 5px, rgba(0,0,0,0.09) 5px, rgba(0,0,0,0.09) 7px)',
+    `linear-gradient(180deg, ${sw.shadowHex} 0%, ${sw.hex} 46%, ${bottom} 100%)`,
+  ].join(', ');
+}
+
+interface BuiltinPresetGridProps {
+  busy: boolean;
+  activePreset: RecolorPreset;
+  activeHex: string;
+  compact?: boolean;
+  onSelectPreset: (preset: RecolorBuiltinPreset) => void;
+  onSelectCustomHex: (hex: string) => void;
+}
+
+function BuiltinPresetGrid({
+  busy,
+  activePreset,
+  activeHex,
+  compact = false,
+  onSelectPreset,
+  onSelectCustomHex,
+}: BuiltinPresetGridProps) {
+  const { t } = useTranslation('common');
+  const activeMeta = RECOLOR_BUILTIN_PRESETS.find((p) => p.id === activePreset) ?? null;
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold opacity-70">
+          {t('glossy_skin.recolor_builtin_presets', { count: RECOLOR_BUILTIN_PRESETS.length })}
+        </span>
+        <label className="btn btn-ghost btn-xs h-6 min-h-6 gap-1 rounded-md border border-base-content/15 px-2 text-[10px]">
+          <input
+            type="color"
+            value={activeHex}
+            disabled={busy}
+            aria-label={t('glossy_skin.recolor_custom')}
+            className="h-3 w-3.5 cursor-pointer border-0 bg-transparent p-0"
+            onChange={(e) => onSelectCustomHex(e.target.value)}
+          />
+          <span>{t('glossy_skin.recolor_custom')}</span>
+        </label>
+      </div>
+
+      <div className="grid grid-cols-5 gap-1.5">
+        {RECOLOR_BUILTIN_PRESETS.map((sw) => {
+          const isSelected = activePreset === sw.id;
+          const label = t(`glossy_skin.recolor_color_${sw.id}`);
+          const desc = t(`glossy_skin.recolor_desc_${sw.id}`);
+          return (
+            <button
+              key={sw.id}
+              type="button"
+              disabled={busy}
+              aria-pressed={isSelected}
+              title={`${label} — ${desc}`}
+              className={`group flex flex-col overflow-hidden rounded-lg border text-left transition-all focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-secondary ${
+                isSelected
+                  ? 'border-secondary ring-1 ring-secondary shadow-sm'
+                  : 'border-base-content/15 hover:border-secondary/60'
+              }`}
+              onClick={() => onSelectPreset(sw)}
+            >
+              <span
+                aria-hidden="true"
+                className={`block w-full ${compact ? 'h-5' : 'h-7'}`}
+                style={{ background: buildStrandSwatchBackground(sw) }}
+              />
+              <span
+                className={`w-full truncate px-1 py-0.5 text-center text-[10px] leading-tight ${
+                  isSelected
+                    ? 'bg-secondary/15 font-semibold text-base-content'
+                    : 'bg-base-200/75 text-base-content/85 group-hover:text-base-content'
+                }`}
+              >
+                {label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {activeMeta && (
+        <p className="truncate text-[10px] opacity-70">
+          <span className="font-semibold opacity-95">
+            {t(`glossy_skin.recolor_color_${activeMeta.id}`)}
+          </span>
+          {' · '}
+          {t(`glossy_skin.recolor_desc_${activeMeta.id}`)}
+        </p>
+      )}
+    </div>
+  );
+}
 
 interface RecolorTabProps {
   busy: boolean;
@@ -9,13 +118,13 @@ interface RecolorTabProps {
   recolorLayers: RecolorParams[];
   uvTolerance: number;
   uvPickResult: UvPickResult | null;
-  hasCustomUvSeed: boolean;
   hasPairedDiffuse: boolean;
+  matchingHairImage?: boolean;
   activeUvLayerIdx?: number;
   onSelectUvLayerIdx?: (idx: number) => void;
-  onChangeRecolor: (updater: (prev: RecolorParams) => RecolorParams) => void;
   onChangeRecolorLayers: (next: RecolorParams[]) => void;
   onChangeUvTolerance: (value: number) => void;
+  onMatchHairFromImage?: () => void;
   onResetTab: () => void;
 }
 
@@ -33,34 +142,23 @@ export function RecolorTab({
   recolorLayers,
   uvTolerance,
   uvPickResult,
-  hasCustomUvSeed,
   hasPairedDiffuse,
+  matchingHairImage = false,
   activeUvLayerIdx = 0,
   onSelectUvLayerIdx,
-  onChangeRecolor,
   onChangeRecolorLayers,
   onChangeUvTolerance,
+  onMatchHairFromImage,
   onResetTab,
 }: RecolorTabProps) {
   const { t } = useTranslation('common');
 
-  const effectiveBase = (): RecolorParams[] =>
-    recolorLayers.length > 0
-      ? recolorLayers
-      : recolor.target !== 'off' && (recolor.strength ?? 0) > 0
-        ? [recolor]
-        : [];
+  const effectiveBase = (): RecolorParams[] => getActiveRecolorLayers(recolorLayers, recolor);
 
   const getActiveLayer = (
     target: Exclude<RecolorTarget, 'off' | 'custom_uv'>,
-  ): RecolorParams | null => {
-    const fromLayers = recolorLayers.find((l) => l.target === target && (l.strength ?? 0) > 0);
-    if (fromLayers) return fromLayers;
-    if (recolorLayers.length === 0 && recolor.target === target && (recolor.strength ?? 0) > 0) {
-      return recolor;
-    }
-    return null;
-  };
+  ): RecolorParams | null =>
+    effectiveBase().find((l) => l.target === target && (l.strength ?? 0) > 0) ?? null;
 
   const uvLayers = effectiveBase()
     .map((layer, rawIdx) => ({ layer, rawIdx }))
@@ -68,7 +166,6 @@ export function RecolorTab({
 
   const syncLayers = (updated: RecolorParams[]) => {
     onChangeRecolorLayers(updated);
-    onChangeRecolor(() => updated[0] ?? { ...recolor, target: 'off' });
   };
 
   const upsertSingleSlot = (
@@ -82,7 +179,7 @@ export function RecolorTab({
   const addUvLayer = () => {
     const base = effectiveBase().filter((l) => l.target !== 'off');
     const nextIdx = base.filter((l) => l.target === 'custom_uv').length;
-    const presetSwatch = RECOLOR_SWATCHES[(nextIdx + 6) % RECOLOR_SWATCHES.length];
+    const presetSwatch = RECOLOR_BUILTIN_PRESETS[(nextIdx + 3) % RECOLOR_BUILTIN_PRESETS.length];
     const next: RecolorParams = {
       target: 'custom_uv',
       preset: presetSwatch?.id ?? 'custom',
@@ -138,6 +235,15 @@ export function RecolorTab({
         const hex = active?.target_hex ?? DEFAULT_SLOT_HEX[target];
         const strength = active?.strength ?? 85;
         const preset = active?.preset ?? 'custom';
+        const isHair = target === 'hair';
+        const ombreActive = (active?.gradient_mix ?? 0) > 0;
+        const tipHex = active?.tip_hex ?? '#ec4899';
+        const gradStart = active?.gradient_start ?? 52;
+        const gradFade = active?.gradient_fade ?? 35;
+        const gradMix = active?.gradient_mix ?? 0;
+        const hairSheen = active?.hair_sheen ?? 'off';
+        const strandContrast = active?.strand_contrast ?? 0;
+        const strandDepth = active?.strand_depth ?? 0;
 
         return (
           <div
@@ -148,8 +254,8 @@ export function RecolorTab({
                 : 'border-base-content/10 bg-base-200/25'
             }`}
           >
-            <label className="flex cursor-pointer items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-2 text-xs font-semibold">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold">
                 <input
                   type="checkbox"
                   className="toggle toggle-secondary toggle-xs"
@@ -160,10 +266,18 @@ export function RecolorTab({
                     if (e.target.checked) {
                       upsertSingleSlot(target, {
                         target,
-                        preset: target === 'hair' ? 'blue' : 'black',
+                        preset: isHair ? 'blue' : 'black',
                         target_hex: DEFAULT_SLOT_HEX[target],
                         strength: 85,
                         custom_uv_seed: null,
+                        preserve_metallic: true,
+                        exclude_hair_accessories: true,
+                        hair_sheen: 'off',
+                        strand_contrast: 0,
+                        strand_depth: 0,
+                        gradient_start: 52,
+                        gradient_fade: 35,
+                        gradient_mix: 0,
                       });
                     } else {
                       upsertSingleSlot(target, null);
@@ -171,69 +285,86 @@ export function RecolorTab({
                   }}
                 />
                 <span>{t(`glossy_skin.recolor_target_${target}`)}</span>
-              </span>
-              {enabled && (
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-mono">
-                  <span
-                    aria-hidden="true"
-                    className="h-3 w-3 rounded-full border border-black/25"
-                    style={{ backgroundColor: hex }}
-                  />
-                  {strength}%
-                </span>
-              )}
-            </label>
+              </label>
+              <div className="flex items-center gap-2">
+                {isHair && onMatchHairFromImage && (
+                  <button
+                    type="button"
+                    disabled={busy || matchingHairImage}
+                    className="btn btn-outline btn-secondary btn-xs h-6 min-h-6 gap-1 px-2 text-[10px]"
+                    onClick={onMatchHairFromImage}
+                  >
+                    {matchingHairImage ? (
+                      <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ImagePlus size={11} aria-hidden="true" />
+                    )}
+                    <span>
+                      {matchingHairImage
+                        ? t('glossy_skin.recolor_hair_matching')
+                        : t('glossy_skin.recolor_hair_match_image')}
+                    </span>
+                  </button>
+                )}
+                {enabled && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-mono">
+                    <span
+                      aria-hidden="true"
+                      className="h-3 w-3 rounded-full border border-black/25"
+                      style={{
+                        background:
+                          isHair && ombreActive
+                            ? `linear-gradient(135deg, ${hex} 45%, ${tipHex} 100%)`
+                            : hex,
+                      }}
+                    />
+                    {strength}%
+                  </span>
+                )}
+              </div>
+            </div>
 
             {enabled && active && (
               <>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {RECOLOR_SWATCHES.map((sw) => {
-                    const isSwActive = preset === sw.id;
-                    return (
-                      <button
-                        key={sw.id}
-                        type="button"
-                        disabled={busy}
-                        className={`btn btn-xs h-7 min-h-7 gap-1 rounded-lg px-2 text-[11px] ${
-                          isSwActive
-                            ? 'btn-secondary shadow-sm'
-                            : 'btn-ghost border border-base-content/10'
-                        }`}
-                        onClick={() =>
-                          upsertSingleSlot(target, {
-                            ...active,
-                            preset: sw.id,
-                            target_hex: sw.hex,
-                          })
-                        }
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="h-2.5 w-2.5 rounded-full border border-black/25"
-                          style={{ backgroundColor: sw.hex }}
-                        />
-                        <span>{t(`glossy_skin.recolor_color_${sw.id}`)}</span>
-                      </button>
-                    );
-                  })}
-                  <label className="btn btn-ghost btn-xs h-7 min-h-7 gap-1 rounded-lg border border-base-content/10 px-2 text-[11px]">
-                    <input
-                      type="color"
-                      value={hex}
-                      disabled={busy}
-                      aria-label={t('glossy_skin.recolor_custom')}
-                      className="h-3.5 w-4 cursor-pointer border-0 bg-transparent p-0"
-                      onChange={(e) =>
-                        upsertSingleSlot(target, {
-                          ...active,
-                          preset: 'custom',
-                          target_hex: e.target.value,
-                        })
-                      }
-                    />
-                    <span>{t('glossy_skin.recolor_custom')}</span>
-                  </label>
-                </div>
+                <BuiltinPresetGrid
+                  busy={busy}
+                  activePreset={preset}
+                  activeHex={hex}
+                  onSelectPreset={(sw) => {
+                    const hasBuiltinOmbre = Boolean(sw.defaultGradMix && sw.defaultGradMix > 0);
+                    const keepExistingOmbre = !hasBuiltinOmbre && (active.gradient_mix ?? 0) > 0;
+                    upsertSingleSlot(target, {
+                      ...active,
+                      preset: sw.id,
+                      target_hex: sw.hex,
+                      shadow_hex: null,
+                      highlight_hex: null,
+                      ...(isHair
+                        ? {
+                            tip_hex: hasBuiltinOmbre
+                              ? (sw.tipHex ?? null)
+                              : keepExistingOmbre
+                                ? (active.tip_hex ?? sw.tipHex ?? tipHex)
+                                : (sw.tipHex ?? null),
+                            gradient_mix: hasBuiltinOmbre
+                              ? (sw.defaultGradMix ?? 0)
+                              : keepExistingOmbre
+                                ? (active.gradient_mix ?? 0)
+                                : 0,
+                            strand_contrast: sw.defaultContrast,
+                            hair_sheen: sw.defaultSheen,
+                          }
+                        : {}),
+                    });
+                  }}
+                  onSelectCustomHex={(nextHex) =>
+                    upsertSingleSlot(target, {
+                      ...active,
+                      preset: 'custom',
+                      target_hex: nextHex,
+                    })
+                  }
+                />
 
                 <input
                   type="range"
@@ -248,6 +379,283 @@ export function RecolorTab({
                     upsertSingleSlot(target, { ...active, strength: Number(e.target.value) })
                   }
                 />
+
+                {isHair && (
+                  <div className="flex flex-col gap-2.5 border-t border-base-content/10 pt-2.5">
+                    {/* Hair Sheen LightMap finish */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium opacity-75">
+                        {t('glossy_skin.recolor_hair_sheen')}
+                      </span>
+                      <div className="inline-flex items-center gap-0.5 rounded-lg bg-base-300/60 p-0.5">
+                        {HAIR_SHEEN_LIST.map((sh) => (
+                          <button
+                            key={sh}
+                            type="button"
+                            disabled={busy}
+                            className={`btn btn-xs h-6 min-h-6 px-2 text-[10px] ${
+                              hairSheen === sh ? 'btn-secondary shadow-sm' : 'btn-ghost'
+                            }`}
+                            onClick={() => upsertSingleSlot(target, { ...active, hair_sheen: sh })}
+                          >
+                            {t(`glossy_skin.recolor_hair_sheen_${sh}`)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Strand Contrast */}
+                    <label className="flex items-center gap-2 text-[11px]">
+                      <span className="w-24 shrink-0 opacity-70">
+                        {t('glossy_skin.recolor_hair_strand_contrast')}
+                      </span>
+                      <input
+                        type="range"
+                        min={-30}
+                        max={50}
+                        step={5}
+                        value={strandContrast}
+                        disabled={busy}
+                        aria-label={t('glossy_skin.recolor_hair_strand_contrast')}
+                        className="range range-secondary range-xs flex-1"
+                        onDoubleClick={() =>
+                          upsertSingleSlot(target, { ...active, strand_contrast: 0 })
+                        }
+                        onChange={(e) =>
+                          upsertSingleSlot(target, {
+                            ...active,
+                            strand_contrast: Number(e.target.value),
+                          })
+                        }
+                      />
+                      <span className="w-9 text-right font-mono text-[10px]">
+                        {strandContrast > 0 ? `+${strandContrast}` : strandContrast}
+                      </span>
+                    </label>
+
+                    {/* Per-Lock Strand Depth */}
+                    <label className="flex items-center gap-2 text-[11px]">
+                      <span className="w-24 shrink-0 opacity-70">
+                        {t('glossy_skin.recolor_hair_strand_depth')}
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={strandDepth}
+                        disabled={busy}
+                        aria-label={t('glossy_skin.recolor_hair_strand_depth')}
+                        className="range range-secondary range-xs flex-1"
+                        onDoubleClick={() =>
+                          upsertSingleSlot(target, { ...active, strand_depth: 0 })
+                        }
+                        onChange={(e) =>
+                          upsertSingleSlot(target, {
+                            ...active,
+                            strand_depth: Number(e.target.value),
+                          })
+                        }
+                      />
+                      <span className="w-9 text-right font-mono text-[10px]">{strandDepth}%</span>
+                    </label>
+
+                    {/* Root-to-Tip Ombre / Dip-Dye */}
+                    <div className="flex flex-col gap-2 rounded-xl border border-base-content/10 bg-base-100/40 p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="flex cursor-pointer items-center gap-2 text-[11px] font-medium">
+                          <input
+                            type="checkbox"
+                            className="toggle toggle-secondary toggle-xs"
+                            checked={ombreActive}
+                            disabled={busy}
+                            aria-label={t('glossy_skin.recolor_hair_ombre')}
+                            onChange={(e) =>
+                              upsertSingleSlot(target, {
+                                ...active,
+                                tip_hex: active.tip_hex ?? tipHex,
+                                gradient_start: e.target.checked
+                                  ? ombreActive
+                                    ? gradStart
+                                    : 42
+                                  : gradStart,
+                                gradient_fade: e.target.checked
+                                  ? ombreActive
+                                    ? gradFade
+                                    : 32
+                                  : gradFade,
+                                gradient_mix: e.target.checked ? Math.max(80, gradMix) : 0,
+                              })
+                            }
+                          />
+                          <span>{t('glossy_skin.recolor_hair_ombre')}</span>
+                        </label>
+                        {ombreActive && (
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[10px]">
+                            <span className="opacity-70">
+                              {t('glossy_skin.recolor_hair_tip_color')}
+                            </span>
+                            <input
+                              type="color"
+                              value={tipHex}
+                              disabled={busy}
+                              aria-label={t('glossy_skin.recolor_hair_tip_color')}
+                              className="h-5 w-6 cursor-pointer rounded border border-base-content/15 bg-transparent p-0"
+                              onChange={(e) =>
+                                upsertSingleSlot(target, { ...active, tip_hex: e.target.value })
+                              }
+                            />
+                          </label>
+                        )}
+                      </div>
+                      {ombreActive && (
+                        <div className="grid grid-cols-3 gap-2 pt-0.5 text-[10px]">
+                          <label className="flex flex-col gap-1">
+                            <div className="flex justify-between opacity-75">
+                              <span>{t('glossy_skin.recolor_hair_grad_start')}</span>
+                              <span className="font-mono">{gradStart}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={10}
+                              max={90}
+                              step={5}
+                              value={gradStart}
+                              disabled={busy}
+                              className="range range-secondary range-xs w-full"
+                              onChange={(e) =>
+                                upsertSingleSlot(target, {
+                                  ...active,
+                                  gradient_start: Number(e.target.value),
+                                })
+                              }
+                            />
+                          </label>
+                          <label className="flex flex-col gap-1">
+                            <div className="flex justify-between opacity-75">
+                              <span>{t('glossy_skin.recolor_hair_grad_fade')}</span>
+                              <span className="font-mono">{gradFade}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={10}
+                              max={80}
+                              step={5}
+                              value={gradFade}
+                              disabled={busy}
+                              className="range range-secondary range-xs w-full"
+                              onChange={(e) =>
+                                upsertSingleSlot(target, {
+                                  ...active,
+                                  gradient_fade: Number(e.target.value),
+                                })
+                              }
+                            />
+                          </label>
+                          <label className="flex flex-col gap-1">
+                            <div className="flex justify-between opacity-75">
+                              <span>{t('glossy_skin.recolor_hair_grad_mix')}</span>
+                              <span className="font-mono">{gradMix}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={10}
+                              max={100}
+                              step={5}
+                              value={gradMix}
+                              disabled={busy}
+                              className="range range-secondary range-xs w-full"
+                              onChange={(e) =>
+                                upsertSingleSlot(target, {
+                                  ...active,
+                                  gradient_mix: Number(e.target.value),
+                                })
+                              }
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Optional Shadow / Highlight Tonal Stop Overrides */}
+                    <details className="rounded-xl border border-base-content/10 bg-base-100/35 px-2.5 py-1.5">
+                      <summary className="cursor-pointer select-none text-[10px] font-medium opacity-70 hover:opacity-100">
+                        {t('glossy_skin.recolor_hair_tonal_stops')}
+                      </summary>
+                      <div className="flex flex-wrap items-center gap-3 pt-2 pb-1 text-[10px]">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5">
+                          <span className="opacity-75">
+                            {t('glossy_skin.recolor_hair_shadow_color')}
+                          </span>
+                          <input
+                            type="color"
+                            value={active.shadow_hex ?? '#241c38'}
+                            disabled={busy}
+                            aria-label={t('glossy_skin.recolor_hair_shadow_color')}
+                            className="h-5 w-6 cursor-pointer rounded border border-base-content/15 bg-transparent p-0"
+                            onChange={(e) =>
+                              upsertSingleSlot(target, { ...active, shadow_hex: e.target.value })
+                            }
+                          />
+                        </label>
+                        <label className="inline-flex cursor-pointer items-center gap-1.5">
+                          <span className="opacity-75">
+                            {t('glossy_skin.recolor_hair_highlight_color')}
+                          </span>
+                          <input
+                            type="color"
+                            value={active.highlight_hex ?? '#fff4e6'}
+                            disabled={busy}
+                            aria-label={t('glossy_skin.recolor_hair_highlight_color')}
+                            className="h-5 w-6 cursor-pointer rounded border border-base-content/15 bg-transparent p-0"
+                            onChange={(e) =>
+                              upsertSingleSlot(target, { ...active, highlight_hex: e.target.value })
+                            }
+                          />
+                        </label>
+                      </div>
+                    </details>
+
+                    {/* Auto-Exclude Accessories & Preserve Metal */}
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px]">
+                      <label className="flex cursor-pointer items-center gap-2">
+                        <input
+                          type="checkbox"
+                          className="checkbox checkbox-secondary checkbox-xs"
+                          checked={active.exclude_hair_accessories !== false}
+                          disabled={busy}
+                          onChange={(e) =>
+                            upsertSingleSlot(target, {
+                              ...active,
+                              exclude_hair_accessories: e.target.checked,
+                            })
+                          }
+                        />
+                        <span className="opacity-80">
+                          {t('glossy_skin.recolor_hair_exclude_accessories')}
+                        </span>
+                      </label>
+                      <label className="flex cursor-pointer items-center gap-2">
+                        <input
+                          type="checkbox"
+                          className="checkbox checkbox-secondary checkbox-xs"
+                          checked={active.preserve_metallic !== false}
+                          disabled={busy}
+                          onChange={(e) =>
+                            upsertSingleSlot(target, {
+                              ...active,
+                              preserve_metallic: e.target.checked,
+                            })
+                          }
+                        />
+                        <span className="opacity-80">
+                          {t('glossy_skin.recolor_preserve_metal')}
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                )}
+
                 {target === 'outfit' && (
                   <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-[11px]">
                     <input
@@ -315,11 +723,10 @@ export function RecolorTab({
           <div className="flex flex-col gap-2.5">
             {uvLayers.map(({ layer, rawIdx }, uvIdx) => {
               const isPickedTarget = activeUvLayerIdx === uvIdx;
-              const layerHasSeed =
-                Boolean(layer.custom_uv_seed) || (uvIdx === 0 && hasCustomUvSeed);
+              const layerHasSeed = Boolean(layer.custom_uv_seed);
               return (
                 <div
-                  key={`${layer.custom_uv_seed ?? 'no-seed'}-${layer.target_hex}-${rawIdx}`}
+                  key={`uv-layer-${rawIdx}`}
                   className={`flex flex-col gap-2 rounded-xl border p-2.5 transition-colors ${
                     isPickedTarget
                       ? 'border-info/55 bg-base-100/80 ring-1 ring-info/30'
@@ -373,45 +780,26 @@ export function RecolorTab({
 
                   {!layer.exclude_mode && (
                     <>
-                      <div className="flex flex-wrap items-center gap-1">
-                        {RECOLOR_SWATCHES.map((sw) => (
-                          <button
-                            key={sw.id}
-                            type="button"
-                            disabled={busy}
-                            className={`btn btn-xs h-6 min-h-6 gap-1 rounded-md px-1.5 text-[10px] ${
-                              layer.preset === sw.id
-                                ? 'btn-secondary'
-                                : 'btn-ghost border border-base-content/10'
-                            }`}
-                            onClick={() =>
-                              updateUvLayer(rawIdx, { preset: sw.id, target_hex: sw.hex })
-                            }
-                          >
-                            <span
-                              aria-hidden="true"
-                              className="h-2 w-2 rounded-full border border-black/25"
-                              style={{ backgroundColor: sw.hex }}
-                            />
-                            <span>{t(`glossy_skin.recolor_color_${sw.id}`)}</span>
-                          </button>
-                        ))}
-                        <label className="btn btn-ghost btn-xs h-6 min-h-6 gap-1 rounded-md border border-base-content/10 px-1.5 text-[10px]">
-                          <input
-                            type="color"
-                            value={layer.target_hex}
-                            disabled={busy}
-                            aria-label={t('glossy_skin.recolor_custom')}
-                            className="h-3 w-3.5 cursor-pointer border-0 bg-transparent p-0"
-                            onChange={(e) =>
-                              updateUvLayer(rawIdx, {
-                                preset: 'custom',
-                                target_hex: e.target.value,
-                              })
-                            }
-                          />
-                        </label>
-                      </div>
+                      <BuiltinPresetGrid
+                        busy={busy}
+                        compact
+                        activePreset={layer.preset}
+                        activeHex={layer.target_hex}
+                        onSelectPreset={(sw) =>
+                          updateUvLayer(rawIdx, {
+                            preset: sw.id,
+                            target_hex: sw.hex,
+                            shadow_hex: null,
+                            highlight_hex: null,
+                          })
+                        }
+                        onSelectCustomHex={(nextHex) =>
+                          updateUvLayer(rawIdx, {
+                            preset: 'custom',
+                            target_hex: nextHex,
+                          })
+                        }
+                      />
 
                       <input
                         type="range"

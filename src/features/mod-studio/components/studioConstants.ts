@@ -1,10 +1,9 @@
 import type {
-  GlossyActiveState,
   GlossyPreset,
+  HairSheenPreset,
   OutfitFinishPreset,
   RecolorParams,
   RecolorPreset,
-  RecolorTarget,
   WetFxParams,
   WetPreset,
 } from '@/shared/api/tauri/bindings.gen';
@@ -116,57 +115,194 @@ export const WET_DEFAULTS: Record<
   soaked: { density: 90, streak: 75 },
 };
 
-export const RECOLOR_TARGETS: RecolorTarget[] = ['off', 'hair', 'outfit', 'custom_uv'];
+export interface RecolorBuiltinPreset {
+  id: Exclude<RecolorPreset, 'custom'>;
+  hex: string;
+  shadowHex: string;
+  highlightHex: string;
+  tipHex?: string;
+  defaultGradMix?: number;
+  defaultContrast: number;
+  defaultSheen: HairSheenPreset;
+}
 
-export const RECOLOR_SWATCHES: { id: Exclude<RecolorPreset, 'custom'>; hex: string }[] = [
-  { id: 'black', hex: '#1e1b22' },
-  { id: 'white', hex: '#f1f5f9' },
-  { id: 'blonde', hex: '#f5d07a' },
-  { id: 'pink', hex: '#f472b6' },
-  { id: 'red', hex: '#dc2626' },
-  { id: 'blue', hex: '#3b82f6' },
-  { id: 'purple', hex: '#8b5cf6' },
-  { id: 'emerald', hex: '#10b981' },
+/** 20 canonical built-in recolor presets ordered as a 4×5 visual swatch gallery. */
+export const RECOLOR_BUILTIN_PRESETS: RecolorBuiltinPreset[] = [
+  // Row 1: Ink, Silver, Sakura, Violet, Chestnut
+  {
+    id: 'ink',
+    hex: '#2c2c32',
+    shadowHex: '#14141a',
+    highlightHex: '#f0d8b2',
+    defaultContrast: 10,
+    defaultSheen: 'silk',
+  },
+  {
+    id: 'silver',
+    hex: '#d8e0f0',
+    shadowHex: '#78809c',
+    highlightHex: '#f6faff',
+    defaultContrast: 0,
+    defaultSheen: 'silk',
+  },
+  {
+    id: 'sakura',
+    hex: '#f49cb8',
+    shadowHex: '#a4466c',
+    highlightHex: '#ffefe0',
+    tipHex: '#e06e98',
+    defaultContrast: 0,
+    defaultSheen: 'soft',
+  },
+  {
+    id: 'violet',
+    hex: '#7656a8',
+    shadowHex: '#3e2668',
+    highlightHex: '#ebd2ff',
+    defaultContrast: 5,
+    defaultSheen: 'silk',
+  },
+  {
+    id: 'chestnut',
+    hex: '#985436',
+    shadowHex: '#46221c',
+    highlightHex: '#f8d8a8',
+    defaultContrast: 5,
+    defaultSheen: 'soft',
+  },
+  // Row 2: Honey, Ocean, Lavender, Crimson, Midnight
+  {
+    id: 'honey',
+    hex: '#f4c872',
+    shadowHex: '#a86832',
+    highlightHex: '#fff6d2',
+    defaultContrast: 0,
+    defaultSheen: 'silk',
+  },
+  {
+    id: 'ocean',
+    hex: '#3e72a8',
+    shadowHex: '#18365c',
+    highlightHex: '#a4dcff',
+    defaultContrast: 5,
+    defaultSheen: 'silk',
+  },
+  {
+    id: 'lavender',
+    hex: '#946094',
+    shadowHex: '#58365c',
+    highlightHex: '#e2bee6',
+    defaultContrast: -5,
+    defaultSheen: 'soft',
+  },
+  {
+    id: 'crimson',
+    hex: '#b82436',
+    shadowHex: '#641222',
+    highlightHex: '#ffb4c4',
+    defaultContrast: 10,
+    defaultSheen: 'glossy',
+  },
+  {
+    id: 'midnight',
+    hex: '#1e2c52',
+    shadowHex: '#10182e',
+    highlightHex: '#98c2ff',
+    tipHex: '#142246',
+    defaultContrast: 10,
+    defaultSheen: 'silk',
+  },
+  // Row 3: Emerald, Platinum, Copper, Mint, RoseGold
+  {
+    id: 'emerald',
+    hex: '#328c68',
+    shadowHex: '#14483a',
+    highlightHex: '#b8f8d8',
+    defaultContrast: 5,
+    defaultSheen: 'silk',
+  },
+  {
+    id: 'platinum',
+    hex: '#ebe8ec',
+    shadowHex: '#9c96a4',
+    highlightHex: '#fffefc',
+    defaultContrast: -15,
+    defaultSheen: 'soft',
+  },
+  {
+    id: 'copper',
+    hex: '#c65c28',
+    shadowHex: '#682816',
+    highlightHex: '#ffd8a8',
+    defaultContrast: 5,
+    defaultSheen: 'silk',
+  },
+  {
+    id: 'mint',
+    hex: '#5cd0c8',
+    shadowHex: '#1e6e72',
+    highlightHex: '#e6ffff',
+    defaultContrast: 0,
+    defaultSheen: 'silk',
+  },
+  {
+    id: 'rose_gold',
+    hex: '#d8a298',
+    shadowHex: '#864e52',
+    highlightHex: '#fff2e4',
+    tipHex: '#c87c8a',
+    defaultGradMix: 45,
+    defaultContrast: 0,
+    defaultSheen: 'soft',
+  },
+  // Row 4: AshGray, Sunset, Frost, Burgundy, Matcha
+  {
+    id: 'ash_gray',
+    hex: '#9294a4',
+    shadowHex: '#4a4c5a',
+    highlightHex: '#e8eaf6',
+    defaultContrast: -5,
+    defaultSheen: 'soft',
+  },
+  {
+    id: 'sunset',
+    hex: '#ea763e',
+    shadowHex: '#78243c',
+    highlightHex: '#ffe6b4',
+    tipHex: '#dc5c82',
+    defaultGradMix: 72,
+    defaultContrast: 5,
+    defaultSheen: 'silk',
+  },
+  {
+    id: 'frost',
+    hex: '#b8d4f4',
+    shadowHex: '#6c86b8',
+    highlightHex: '#f8fcff',
+    tipHex: '#96b0e4',
+    defaultContrast: -5,
+    defaultSheen: 'silk',
+  },
+  {
+    id: 'burgundy',
+    hex: '#761e3c',
+    shadowHex: '#340c1c',
+    highlightHex: '#e89cb8',
+    defaultContrast: 10,
+    defaultSheen: 'soft',
+  },
+  {
+    id: 'matcha',
+    hex: '#94b87c',
+    shadowHex: '#486646',
+    highlightHex: '#e8f8d0',
+    defaultContrast: -5,
+    defaultSheen: 'soft',
+  },
 ];
+
+export const HAIR_SHEEN_LIST: HairSheenPreset[] = ['off', 'soft', 'silk', 'glossy'];
 
 export function isPresetLevel(choice: GlossyPreset): choice is PresetLevel {
   return choice !== 'none' && choice !== 'custom';
-}
-
-/** Shared active-effect badge summary used by both sidebar status pill and modal header. */
-export function formatActiveStudioParts(
-  activeState: GlossyActiveState | null | undefined,
-  bodyShapeActive: boolean,
-  t: (key: string, params?: Record<string, unknown>) => string,
-  customLabel = 'Custom',
-): string[] {
-  const parts: string[] = [];
-  if (activeState) {
-    if (activeState.preset === 'custom') parts.push(customLabel);
-    else if (activeState.preset !== 'none') {
-      parts.push(LEVEL_DEFAULTS[activeState.preset].shortLabel);
-    }
-    if ((activeState.skin_brighten_amount ?? 0) > 0) {
-      parts.push(t('glossy_skin.skin_brighten_badge', { pct: activeState.skin_brighten_amount }));
-    }
-    if ((activeState.skin_tan_amount ?? 0) > 0) {
-      parts.push(t('glossy_skin.tan_badge', { pct: activeState.skin_tan_amount }));
-    }
-    if ((activeState.skin_contour_amount ?? 0) > 0) {
-      parts.push(t('glossy_skin.contour_badge', { pct: activeState.skin_contour_amount }));
-    }
-    if (activeState.outfit_finish && activeState.outfit_finish !== 'off') {
-      parts.push(t(`glossy_skin.outfit_${activeState.outfit_finish}`));
-    }
-    if (activeState.wet_fx && activeState.wet_fx.preset !== 'off') {
-      parts.push(t(`glossy_skin.wet_${activeState.wet_fx.preset}`));
-    }
-    if (activeState.recolor && activeState.recolor.target !== 'off') {
-      parts.push(t('glossy_skin.recolor_badge'));
-    }
-  }
-  if (bodyShapeActive) {
-    parts.push(t('glossy_skin.tab_body_shape'));
-  }
-  return parts;
 }

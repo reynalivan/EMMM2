@@ -103,7 +103,7 @@ export function LightingStudioModal({
   );
 
   const handleDownloadFace = useCallback(async () => {
-    if (!gameId || !folderPath || downloadingFace) return;
+    if (!gameId || !folderPath || downloadingFace) return false;
     setDownloadingFace(true);
     try {
       const downloaded = await commands.downloadMod3dFaceAssetsCmd(gameId, folderPath);
@@ -113,8 +113,10 @@ export function LightingStudioModal({
       } else {
         toast.info(t('preview:studio3d.download_face_not_found'));
       }
+      return downloaded;
     } catch (err) {
       toast.error(t('preview:studio3d.download_face_failed', { error: formatAppError(err) }));
+      return false;
     } finally {
       setDownloadingFace(false);
     }
@@ -178,10 +180,20 @@ export function LightingStudioModal({
     [onToggleVarsChange],
   );
 
+  const modIdentity = folderPath ?? payload.title;
+  const toggleVarSchemaKey = useMemo(
+    () => toggles.map((item) => item.var_name).join('\0'),
+    [toggles],
+  );
+  const resetKey = `${open ? '1' : '0'}\0${modIdentity}\0${toggleVarSchemaKey}`;
+  const lastResetKeyRef = useRef<string>(resetKey);
+
   useEffect(() => {
+    if (lastResetKeyRef.current === resetKey) return;
+    lastResetKeyRef.current = resetKey;
     setHiddenDrawIds(new Set());
     setToggleVars(buildDefaultToggleVars(toggles));
-  }, [payload.title, toggles, open]);
+  }, [resetKey, toggles]);
 
   useEffect(() => {
     if (!open) return;
@@ -300,6 +312,8 @@ export function LightingStudioModal({
               isLoadingOverride={isLoading}
               hiddenDrawIdsOverride={effectiveHiddenDrawIds}
               showControls
+              onDownloadFace={gameId && folderPath ? handleDownloadFace : undefined}
+              downloadingFace={downloadingFace}
               onViewportHandle={(handle) => {
                 viewportHandleRef.current = handle;
               }}

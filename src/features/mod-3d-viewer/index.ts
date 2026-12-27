@@ -4,6 +4,7 @@ export { loadPersistedLightingConfig, type Mod3dLightingConfig } from './model/l
 export { resolveGameShaderProfileId } from './model/shaderProfiles';
 export { useMod3dScene } from './hooks/useMod3dScene';
 export { LiveMod3dViewport } from './components/LiveMod3dViewport';
+export { disposePooledCardViewport } from './components/SharedWebGpuViewport';
 export {
   BatchCoverGeneratorModal,
   type BatchCoverGeneratorModalProps,

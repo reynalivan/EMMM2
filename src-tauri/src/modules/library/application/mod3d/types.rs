@@ -1,3 +1,4 @@
+use crate::modules::library::application::mod_profile::ModProfileSummary;
 use serde::{Deserialize, Serialize};
 
 /// Structural shading profile ID (decoupled from game-name branching in shaders).
@@ -76,6 +77,26 @@ pub struct Mod3dFbxFaceFill {
     pub character_name: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum Mod3dHeadAnchorSource {
+    BlendBone,
+    BodyNeckLoop,
+    CavitySilhouette,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct Mod3dHeadAnchor {
+    pub neck_center: [f32; 3],
+    pub neck_radius: f32,
+    pub head_center: [f32; 3],
+    pub crown_y: f32,
+    pub face_width_w: f32,
+    pub has_built_in_face: bool,
+    pub source: Mod3dHeadAnchorSource,
+    pub confidence: f32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct Mod3dManifest {
     pub folder_path: String,
@@ -93,4 +114,8 @@ pub struct Mod3dManifest {
     pub toggles: Vec<Mod3dToggleOption>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_face_fbx: Option<Mod3dFbxFaceFill>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_anchor: Option<Mod3dHeadAnchor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mod_profile: Option<ModProfileSummary>,
 }

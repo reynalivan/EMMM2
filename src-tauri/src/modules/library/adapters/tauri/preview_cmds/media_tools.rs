@@ -198,6 +198,10 @@ pub async fn preview_optimize_run(
         None
     };
     let watcher_state = app.state::<WatcherState>();
+    let op_lock = app.state::<crate::modules::mutation::coordinator::MutationCoordinator>();
+    let _op_guard = op_lock
+        .acquire_exempt(crate::modules::mutation::coordinator::MutationExemption::PreviewFile)
+        .await?;
     let progress_app = app.clone();
     run_preview_optimize(
         state.inner(),

@@ -88,6 +88,7 @@
     "camera_front": "正面",
     "camera_side": "側面",
     "camera_back": "背面",
+    "camera_portrait": "ポートレート",
     "turntable": "回転",
     "anim_pose": "ポーズ",
     "anim_idle": "待機",
@@ -96,6 +97,13 @@
     "anim_mixamo_loaded": "{{clip}} を読込 ({{count}} ボーン一致)",
     "anim_mixamo_no_rig": "アニメーションを使うには先に標準の顔を取得してください。",
     "jiggle_bounce": "揺れ",
+    "export_menu": "書き出し",
+    "export_glb": ".glb を書き出し",
+    "record_turntable": "360°録画 (.webm)",
+    "record_head_turn": "首振り録画 (.webm)",
+    "recording_stop": "録画停止",
+    "export_saved": "{{file}} を保存しました",
+    "export_failed": "書き出しに失敗しました: {{error}}",
     "texture_only_notice": "色・テクスチャ変更のみ — この Mod はゲームの標準モデルを使用します。"
   },
   "folder_conflict": {
@@ -517,7 +525,20 @@
     "allow_missing": "不足している補助ライブラリを許可",
     "save_rules": "ルールを保存",
     "missing_libs": "不足している補助ライブラリ: {{libs}}",
-    "generated_details": "生成されたルールの詳細"
+    "generated_details": "生成されたルールの詳細",
+    "trigger_region": "マップ / 地域",
+    "trigger_health_bar": "HP / 体力",
+    "trigger_tracking": "キャラクター状態",
+    "trigger_offset": "時間 / オフセット",
+    "op_eq": "等しい (=)",
+    "op_neq": "等しくない (≠)",
+    "op_lte": "以下 (≤)",
+    "op_gte": "以上 (≥)",
+    "op_lt": "より小さい (<)",
+    "op_gt": "より大きい (>)",
+    "saved_toast": "自動切り替えルールをこの Mod に保存しました",
+    "removed_toast": "自動切り替えルールをこの Mod から削除しました",
+    "not_found_toast": "この Mod には自動切り替えルールが見つかりませんでした"
   },
   "preferences": {
     "title": "INI バリアントとユーザー状態",

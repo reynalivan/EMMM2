@@ -6,6 +6,7 @@ use crate::modules::library::application::body_shape::{
 };
 use crate::modules::mutation::coordinator::{MutationCoordinator, MutationExemption};
 use crate::modules::settings::api::config::ConfigService;
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::platform::fs::guard::validate_path;
 use crate::shared::errors::AppError;
 use tauri::{AppHandle, Manager, State};
@@ -14,14 +15,11 @@ use tauri::{AppHandle, Manager, State};
 #[tauri::command]
 pub async fn body_shape_status(
     config: State<'_, ConfigService>,
-    op_lock: State<'_, MutationCoordinator>,
+    _op_lock: State<'_, MutationCoordinator>,
     game_id: String,
     mod_path: String,
 ) -> Result<Option<BodyShapeActiveState>, AppError> {
     let target = validate_path(&config, &game_id, &mod_path)?.into_path_buf();
-    let _guard = op_lock
-        .acquire_exempt(MutationExemption::PreviewFile)
-        .await?;
     Ok(tokio::task::spawn_blocking(move || read_body_shape_active_state(&target)).await?)
 }
 
@@ -29,15 +27,11 @@ pub async fn body_shape_status(
 #[tauri::command]
 pub async fn body_shape_preview(
     config: State<'_, ConfigService>,
-    op_lock: State<'_, MutationCoordinator>,
     game_id: String,
     mod_path: String,
 ) -> Result<BodyShapePreviewPlan, AppError> {
     let game_type = resolve_game_type(&config, &game_id)?;
     let target = validate_path(&config, &game_id, &mod_path)?.into_path_buf();
-    let _guard = op_lock
-        .acquire_exempt(MutationExemption::PreviewFile)
-        .await?;
     tokio::task::spawn_blocking(move || preview_body_shape(&target, game_type)).await?
 }
 
@@ -45,7 +39,6 @@ pub async fn body_shape_preview(
 #[tauri::command]
 pub async fn body_shape_preview_meshes(
     config: State<'_, ConfigService>,
-    op_lock: State<'_, MutationCoordinator>,
     game_id: String,
     mod_path: String,
     target_rel_paths: Vec<String>,
@@ -53,9 +46,6 @@ pub async fn body_shape_preview_meshes(
 ) -> Result<Vec<BodyShapePreviewMesh>, AppError> {
     let game_type = resolve_game_type(&config, &game_id)?;
     let target = validate_path(&config, &game_id, &mod_path)?.into_path_buf();
-    let _guard = op_lock
-        .acquire_exempt(MutationExemption::PreviewFile)
-        .await?;
     tokio::task::spawn_blocking(move || {
         preview_body_shape_meshes(&target, game_type, &target_rel_paths, &params)
     })
@@ -64,6 +54,7 @@ pub async fn body_shape_preview_meshes(
 
 #[specta::specta]
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn body_shape_apply(
     app: AppHandle,
     config: State<'_, ConfigService>,
@@ -78,6 +69,8 @@ pub async fn body_shape_apply(
     let _guard = op_lock
         .acquire_exempt(MutationExemption::PreviewFile)
         .await?;
+    let _watcher_guard = Manager::try_state::<WatcherState>(&app)
+        .map(|watcher| watcher.suppressor.suppress_paths([&target]));
     let clamped = params.clamped();
     let mut parts = Vec::new();
     if clamped.chest != 0 {
@@ -144,6 +137,8 @@ pub async fn body_shape_revert(
     let _guard = op_lock
         .acquire_exempt(MutationExemption::PreviewFile)
         .await?;
+    let _watcher_guard = Manager::try_state::<WatcherState>(&app)
+        .map(|watcher| watcher.suppressor.suppress_paths([&target]));
     let result = tokio::task::spawn_blocking(move || revert_body_shape(&target)).await??;
     if result.restored > 0 {
         if let Some(pool) = Manager::try_state::<sqlx::SqlitePool>(&app) {

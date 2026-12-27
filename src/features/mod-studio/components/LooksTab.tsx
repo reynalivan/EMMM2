@@ -11,6 +11,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useDismissOnOutside } from '@/shared/hooks/useDismissOnOutside';
 import { buildOklchSphereGradient } from '../skinTanColor';
+import { formatStudioSummary, getActiveRecolorLayers } from '../lib/studioDomain';
 import type { StudioRecipePreset } from './presetStorage';
 
 interface LooksTabProps {
@@ -110,12 +111,7 @@ export function LooksTab({
       <div className="grid grid-cols-2 gap-3">
         {recipes.map((recipe) => {
           const isActive = activeRecipeId === recipe.id;
-          const activeRecolorList =
-            recipe.recolorLayers && recipe.recolorLayers.length > 0
-              ? recipe.recolorLayers.filter((l) => l.target !== 'off')
-              : recipe.recolor.target !== 'off'
-                ? [recipe.recolor]
-                : [];
+          const activeRecolorList = getActiveRecolorLayers(recipe.recolorLayers, recipe.recolor);
           const accentColor =
             activeRecolorList.length > 0
               ? activeRecolorList[0]!.target_hex
@@ -125,16 +121,20 @@ export function LooksTab({
                   ? '#38bdf8'
                   : null;
           const skinGrad = buildOklchSphereGradient(recipe.skinTanAmount, recipe.skinTanUndertone);
-          const summaryParts: string[] = [];
-          if (recipe.level !== 'none') summaryParts.push(recipe.level.replace('level_', 'Lv '));
-          if (recipe.skinTanAmount !== 0) {
-            summaryParts.push(
-              `Tan ${recipe.skinTanAmount > 0 ? `+${recipe.skinTanAmount}` : recipe.skinTanAmount}%`,
-            );
-          }
-          if (recipe.wetFx.preset !== 'off') summaryParts.push('Wet');
-          if (activeRecolorList.length > 1) summaryParts.push(`${activeRecolorList.length} Colors`);
-          else if (activeRecolorList.length === 1) summaryParts.push('Color');
+          const summaryText = formatStudioSummary(
+            {
+              level: recipe.level,
+              skinTanAmount: recipe.skinTanAmount,
+              wetPreset: recipe.wetFx.preset,
+              outfitFinish: recipe.outfitFinish,
+              stockingSheer: recipe.stockingSheer,
+              recolorLayers: recipe.recolorLayers,
+              recolor: recipe.recolor,
+              includeOutfitFinish: false,
+              includeStocking: false,
+            },
+            t,
+          );
 
           return (
             <div
@@ -184,11 +184,7 @@ export function LooksTab({
                 </div>
                 <div className="w-full min-w-0 px-3 py-2.5">
                   <div className="truncate text-xs font-semibold">{recipe.name}</div>
-                  <div className="truncate text-[11px] opacity-65">
-                    {summaryParts.length > 0
-                      ? summaryParts.join(' · ')
-                      : t('glossy_skin.active_normal')}
-                  </div>
+                  <div className="truncate text-[11px] opacity-65">{summaryText}</div>
                 </div>
               </button>
               {!recipe.builtIn && (

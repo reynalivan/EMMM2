@@ -22,6 +22,16 @@ export async function runWithConcurrency<T>(
   await Promise.all(runners);
 }
 
+export function isExternalAssetRef(relPath: string | null | undefined): boolean {
+  if (!relPath) return false;
+  const lower = relPath.toLowerCase();
+  return (
+    lower.startsWith('baseasset::') ||
+    lower.startsWith('cachedbaseasset::') ||
+    lower.startsWith('crossmod::')
+  );
+}
+
 export function resolveMeshTexSet(
   payload: Mod3dScenePayload,
   mesh?: ParsedMeshInput,

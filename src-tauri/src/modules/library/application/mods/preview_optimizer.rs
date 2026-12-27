@@ -341,7 +341,18 @@ where
         let game_id = game_id.clone();
         let emit_progress = Arc::clone(&emit_progress);
         move || {
-            let _suppression_guard = suppressor.suppress_paths([&mods_root_suppress]);
+            let candidate_parents: Vec<PathBuf> = candidates
+                .iter()
+                .filter_map(|c| c.path.parent().map(Path::to_path_buf))
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect();
+            let _suppression_guard = if candidate_parents.is_empty() {
+                None
+            } else {
+                Some(suppressor.suppress_paths(&candidate_parents))
+            };
+            let _ = &mods_root_suppress;
             let last_emit = Mutex::new(Instant::now() - PROGRESS_EMIT_INTERVAL);
             pool_rayon.install(|| {
                 candidates.par_iter().for_each(|cand| {

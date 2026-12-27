@@ -85,6 +85,9 @@ pub async fn resolve_mod_3d_manifest_cmd(
             effective_base_dir.as_deref(),
             auto_download,
         );
+        crate::modules::library::application::mod3d::resolver::finalize_augmented_manifest_fingerprint(
+            &mut manifest,
+        );
         Ok(manifest)
     })
     .await
@@ -362,6 +365,90 @@ pub async fn detect_blender_path_cmd() -> Result<Option<String>, AppError> {
     Ok(found.map(|p| p.to_string_lossy().to_string()))
 }
 
+fn is_unc_path_str(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    raw.starts_with(r"\\")
+        || raw.starts_with("//")
+        || lower.starts_with(r"\\?\unc")
+        || lower.starts_with(r"\\.\unc")
+}
+
+fn is_unc_canonical_path(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    if path.components().any(|c| {
+        matches!(
+            c,
+            Component::Prefix(p)
+                if matches!(p.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
+        )
+    }) {
+        return true;
+    }
+    let s = path.to_string_lossy();
+    let lower = s.to_ascii_lowercase();
+    s.starts_with("//") || lower.starts_with(r"\\?\unc") || lower.starts_with(r"\\.\unc")
+}
+
+pub(crate) fn validate_blender_exe_path(raw: &str) -> Result<PathBuf, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::Validation(
+            "Blender executable path cannot be empty.".to_string(),
+        ));
+    }
+    if is_unc_path_str(trimmed) {
+        return Err(AppError::Validation(
+            "UNC paths are not allowed for Blender executable.".to_string(),
+        ));
+    }
+    let p = PathBuf::from(trimmed);
+    if !p.is_absolute() || is_unc_canonical_path(&p) {
+        return Err(AppError::Validation(
+            "Blender executable path must be a local absolute path.".to_string(),
+        ));
+    }
+    let meta = std::fs::symlink_metadata(&p).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            AppError::NotFound(format!("Blender executable not found: {trimmed}"))
+        } else {
+            AppError::Validation(format!("Invalid Blender executable path: {err}"))
+        }
+    })?;
+    if meta.file_type().is_symlink() {
+        return Err(AppError::Validation(
+            "Symlinks are not allowed for Blender executable.".to_string(),
+        ));
+    }
+    if !meta.is_file() {
+        return Err(AppError::Validation(
+            "Blender executable path must point to a file.".to_string(),
+        ));
+    }
+    let canon = std::fs::canonicalize(&p)
+        .map_err(|err| AppError::Validation(format!("Failed to resolve Blender path: {err}")))?;
+    if is_unc_canonical_path(&canon) || !canon.is_file() {
+        return Err(AppError::Validation(
+            "Resolved Blender path must be a local file.".to_string(),
+        ));
+    }
+    let is_blender_name = canon
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| {
+            if cfg!(windows) {
+                name.eq_ignore_ascii_case("blender.exe")
+            } else {
+                name == "blender"
+            }
+        });
+    if !is_blender_name {
+        return Err(AppError::Validation(
+            "Executable must be named blender.exe.".to_string(),
+        ));
+    }
+    Ok(canon)
+}
+
 #[specta::specta]
 #[tauri::command]
 pub async fn open_mod_in_blender_cmd(
@@ -372,36 +459,133 @@ pub async fn open_mod_in_blender_cmd(
 ) -> Result<String, AppError> {
     let validated = validate_path(&config, &game_id, &folder_path)?;
     let mod_dir = validated.as_ref().to_path_buf();
-    let exe = match blender_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(raw) => {
-            let p = PathBuf::from(raw);
-            if !p.is_absolute() || !p.is_file() {
-                return Err(AppError::NotFound(format!(
-                    "Blender executable not found: {raw}"
-                )));
+    tokio::task::spawn_blocking(move || {
+        let exe = match blender_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => validate_blender_exe_path(raw)?,
+            None => {
+                let detected = find_installed_blender_exe().ok_or_else(|| {
+                    AppError::NotFound("Blender executable was not detected".to_string())
+                })?;
+                validate_blender_exe_path(&detected.to_string_lossy())?
             }
-            p
+        };
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.current_dir(&mod_dir);
+        if let Some(blend_file) = std::fs::read_dir(&mod_dir).ok().and_then(|entries| {
+            entries.flatten().map(|e| e.path()).find(|p| {
+                p.is_file()
+                    && p.extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("blend"))
+            })
+        }) {
+            cmd.arg(blend_file);
         }
-        None => find_installed_blender_exe()
-            .ok_or_else(|| AppError::NotFound("Blender executable was not detected".to_string()))?,
-    };
-    let mut cmd = std::process::Command::new(&exe);
-    cmd.current_dir(&mod_dir);
-    if let Some(blend_file) = std::fs::read_dir(&mod_dir).ok().and_then(|entries| {
-        entries.flatten().map(|e| e.path()).find(|p| {
-            p.is_file()
-                && p.extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("blend"))
-        })
-    }) {
-        cmd.arg(blend_file);
-    }
-    cmd.spawn()
-        .map_err(|err| AppError::Io(format!("Failed to launch Blender: {err}")))?;
-    Ok(exe.to_string_lossy().to_string())
+        cmd.spawn()
+            .map_err(|err| AppError::Io(format!("Failed to launch Blender: {err}")))?;
+        Ok(exe.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|err| AppError::Io(err.to_string()))?
 }
+
+pub(crate) const MAX_STUDIO_EXPORT_BYTES: usize = 128 * 1024 * 1024;
+const GLB_MAGIC: &[u8; 4] = b"glTF";
+const WEBM_EBML_MAGIC: &[u8; 4] = &[0x1A, 0x45, 0xDF, 0xA3];
+
+pub(crate) fn save_studio_export_bytes_to_path_with_limit(
+    dest: &Path,
+    bytes: &[u8],
+    max_bytes: usize,
+) -> Result<(), AppError> {
+    let raw_str = dest.to_string_lossy();
+    if raw_str.trim().is_empty() || is_unc_path_str(&raw_str) {
+        return Err(AppError::Validation(
+            "Export destination must be a non-empty local path.".to_string(),
+        ));
+    }
+    if !dest.is_absolute() || is_unc_canonical_path(dest) {
+        return Err(AppError::Validation(
+            "Export destination must be a local absolute path.".to_string(),
+        ));
+    }
+    let ext = dest
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext != "glb" && ext != "webm" {
+        return Err(AppError::Validation(format!(
+            "Unsupported studio export extension '.{ext}' (allowed: .glb, .webm)."
+        )));
+    }
+    if bytes.is_empty() {
+        return Err(AppError::Validation(
+            "Studio export payload cannot be empty.".to_string(),
+        ));
+    }
+    if bytes.len() > max_bytes {
+        return Err(AppError::Validation(format!(
+            "Studio export payload exceeds size limit ({} > {} bytes).",
+            bytes.len(),
+            max_bytes
+        )));
+    }
+    if ext == "glb" {
+        if bytes.len() < 12 || &bytes[0..4] != GLB_MAGIC {
+            return Err(AppError::Validation(
+                "Invalid GLB payload: missing 'glTF' magic header or truncated header.".to_string(),
+            ));
+        }
+    } else if bytes.len() < 4 || &bytes[0..4] != WEBM_EBML_MAGIC {
+        return Err(AppError::Validation(
+            "Invalid WebM payload: missing EBML header.".to_string(),
+        ));
+    }
+    let parent = dest.parent().ok_or_else(|| {
+        AppError::Validation("Export destination has no parent directory.".to_string())
+    })?;
+    if !parent.is_dir() {
+        return Err(AppError::Validation(format!(
+            "Export parent directory does not exist: {}",
+            parent.display()
+        )));
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(dest) {
+        if meta.file_type().is_symlink() {
+            return Err(AppError::Validation(
+                "Export destination cannot be a symlink.".to_string(),
+            ));
+        }
+        if meta.is_dir() {
+            return Err(AppError::Validation(
+                "Export destination points to a directory.".to_string(),
+            ));
+        }
+    }
+    crate::platform::fs::atomic_file::atomic_write(dest, bytes)
+}
+
+pub(crate) fn save_studio_export_bytes_to_path(dest: &Path, bytes: &[u8]) -> Result<(), AppError> {
+    save_studio_export_bytes_to_path_with_limit(dest, bytes, MAX_STUDIO_EXPORT_BYTES)
+}
+
+#[specta::specta]
+#[tauri::command]
+pub async fn save_studio_export_bytes_cmd(
+    dest_path: String,
+    bytes: Vec<u8>,
+) -> Result<(), AppError> {
+    let dest = PathBuf::from(dest_path.trim());
+    tokio::task::spawn_blocking(move || save_studio_export_bytes_to_path(&dest, &bytes))
+        .await
+        .map_err(|err| AppError::Io(err.to_string()))?
+}
+
+#[cfg(test)]
+#[path = "tests/studio_cmds_tests.rs"]
+mod studio_cmds_tests;

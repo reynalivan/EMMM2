@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { invalidateMod3dSceneCache } from '@/features/mod-3d-viewer/@x/mod-studio';
 import { publishQueryInvalidations, publishQueryScopes } from '@/shared/lib/queryRefresh';
 import { useModStudioModalStore } from './store';
 
@@ -15,6 +16,7 @@ function notifyStudioMutated(
   gameId: string,
   folderPath: string,
 ) {
+  invalidateMod3dSceneCache(gameId, folderPath);
   void publishQueryScopes(queryClient, ['previewDetails'], 'active');
   void publishQueryInvalidations(
     queryClient,

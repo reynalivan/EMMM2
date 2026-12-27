@@ -1,6 +1,8 @@
+import type { ModEntityKind } from '@/shared/api/tauri/bindings.gen';
 import type { Mod3dToggleOption } from '@/shared/api/tauri/bindings';
 import type { Mod3dLightingConfig } from '../model/lightingConfig';
 import type { Mod3dShaderProfileId } from '../model/shaderProfiles';
+import type { HeadAnchorLike } from './headFrame';
 
 export interface Mod3dTextureSetUrls {
   diffuseUrl: string | null;
@@ -20,6 +22,7 @@ export interface ParsedMeshInput {
   normals: Float32Array | null;
   uvs: Float32Array | null;
   colors?: Float32Array | null;
+  outlineWeights?: Float32Array | null;
   indices: Uint16Array | Uint32Array;
   condition?: string | null;
   textures?: Mod3dTextureSetUrls;
@@ -39,9 +42,9 @@ export interface Mod3dPickedMesh {
   uv?: { u: number; v: number } | null;
 }
 
-export type Mod3dCameraPreset = 'front' | 'back' | 'side';
+export type Mod3dCameraPreset = 'front' | 'back' | 'side' | 'portrait';
 export type Mod3dQualityTier = 'card' | 'studio';
-export type Mod3dAnimationMode = 'pose' | 'idle';
+export type Mod3dAnimationMode = 'pose' | 'idle' | 'head_turn';
 
 export interface WebGpuViewportOptions {
   qualityTier?: Mod3dQualityTier;
@@ -57,12 +60,13 @@ export interface Mod3dScenePayload {
   hasFaceOrTextureOverrideOnly?: boolean;
   faceSource?: 'none' | 'mod' | 'fbx' | 'base_asset';
   fallbackFaceFbxPath?: string | null;
-  hasVertexColors?: boolean;
   lightMapUrl?: string | null;
   normalMapUrl?: string | null;
   emissionMapUrl?: string | null;
   upAxis?: 'y' | 'z';
   reconstructNormalZ?: boolean;
+  entityKind?: ModEntityKind | null;
+  headAnchor?: HeadAnchorLike | null;
 }
 
 export interface WebGpuViewportHandle {
@@ -74,6 +78,11 @@ export interface WebGpuViewportHandle {
   setAnimationMode?: (mode: Mod3dAnimationMode) => void;
   setJiggleIntensity?: (intensity: number) => void;
   triggerJiggleImpulse?: (strength?: number) => void;
+  exportGlbBytes?: () => Promise<Uint8Array | null>;
+  recordShowcaseWebm?: (
+    kind: 'turntable' | 'head_turn',
+    options?: { onProgress?: (progress: number) => void; signal?: AbortSignal },
+  ) => Promise<Uint8Array>;
   fitToVisible: () => void;
   resetView: () => void;
   attachToContainer: (nextContainer: HTMLElement) => void;
@@ -91,6 +100,8 @@ export interface DrawNodeGroup {
   surface: { visible: boolean; material: unknown; geometry?: unknown };
   wireOverlay: { visible: boolean };
   outline?: { visible: boolean };
+  sourcePositions?: Float32Array;
+  sourceNormals?: Float32Array | null;
 }
 
 export interface LoadedTexRecord {

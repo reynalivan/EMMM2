@@ -1,10 +1,13 @@
 //! Pure-Rust non-destructive Body Shape deformer (Chest, Waist/Belly, Hips/Glutes, Thighs)
-//! for 3DMigoto/XXMI float32 `Position.buf` (stride 40) + `Blend.buf` (stride 32) meshes.
+//! for 3DMigoto/XXMI `Position.buf` (stride 40) + `Blend.buf` (stride 32) and EFMI
+//! `VB0`/`Position` (stride 16) + `VB2`/`Blend` (stride 12) meshes.
 
 pub mod bone_analyzer;
+pub mod buffer_validator;
 pub mod deformer;
 pub mod detector;
 pub mod jiggle_weights;
+pub(crate) mod laplacian;
 
 #[cfg(test)]
 mod tests;
@@ -22,6 +25,39 @@ pub const BODY_SHAPE_VARIANT_DIR: &str = ".emmm_bodyshape_variant";
 pub const DEFAULT_BODY_SHAPE_HOTKEY: &str = "ctrl alt b";
 pub const POSITION_STRIDE: usize = 40;
 pub const BLEND_STRIDE: usize = 32;
+pub const EFMI_POSITION_STRIDE: usize = 16;
+pub const EFMI_BLEND_STRIDE: usize = 12;
+/// Combined DrawVB strides observed across GIMI/ZZMI mods (`Pos40 + TC(12|20|24|28) + Blend32`).
+pub const COMBINED_DRAW_VB_STRIDES: &[usize] = &[84, 92, 96, 100];
+
+pub(crate) fn is_combined_draw_vb_stride(stride: usize) -> bool {
+    COMBINED_DRAW_VB_STRIDES.contains(&stride)
+}
+
+#[inline]
+pub(super) fn read_f32(buf: &[u8], off: usize) -> f32 {
+    f32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
+}
+
+/// Wendland C2 compactly-supported radial basis kernel (`0` for `r >= 1`, `1` at `r = 0`).
+#[inline]
+pub(super) fn wendland_c2(r: f32) -> f32 {
+    if r >= 1.0 {
+        return 0.0;
+    }
+    let t = (1.0 - r).max(0.0);
+    let t2 = t * t;
+    t2 * t2 * (4.0 * r + 1.0)
+}
+
+#[inline]
+pub(super) fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    if (edge1 - edge0).abs() < 1e-6 {
+        return 0.0;
+    }
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
 
 fn default_true() -> bool {
     true

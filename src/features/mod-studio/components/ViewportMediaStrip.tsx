@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Box, Eye, EyeOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { GlossyPreviewPlan } from '@/shared/api/tauri/bindings.gen';
@@ -18,7 +19,7 @@ function shortBasename(relPath: string): string {
   return base.replace(/\.dds$/i, '');
 }
 
-export function ViewportMediaStrip({
+export const ViewportMediaStrip = memo(function ViewportMediaStrip({
   plan,
   busy,
   isRestoreNormal,
@@ -120,4 +121,4 @@ export function ViewportMediaStrip({
       })}
     </div>
   );
-}
+});

@@ -213,9 +213,22 @@ pub fn import_face_from_frame_dump(
             None
         }
         .or_else(|| {
+            // Never pick an arbitrary UI quad or skybox draw call #1; only fall back if a draw
+            // has plausible character face/head geometry and texture sizes.
             draw_groups
                 .values()
-                .find(|g| g.vb0.is_some() && g.ib.is_some() && g.ps_t0.is_some())
+                .filter(|g| {
+                    let vb_ok = g
+                        .vb0
+                        .as_ref()
+                        .is_some_and(|(_, _, sz)| (16_000..=6_000_000).contains(sz));
+                    let ib_ok =
+                        g.ib.as_ref()
+                            .is_some_and(|(_, _, sz)| (1_500..=2_000_000).contains(sz));
+                    let tex_ok = g.ps_t0.as_ref().is_some_and(|(_, _, sz)| *sz >= 8_192);
+                    vb_ok && ib_ok && tex_ok
+                })
+                .min_by_key(|g| g.vb0.as_ref().map_or(u64::MAX, |(_, _, sz)| *sz))
         });
 
         if let Some(group) = chosen {

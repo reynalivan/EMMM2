@@ -87,6 +87,22 @@ pub(crate) fn is_blush_pixel(preserve_blush: bool, chroma: f32, hue: f32) -> boo
     preserve_blush && chroma > 0.068 && (0.05..=0.75).contains(&hue)
 }
 
+/// Continuous `0.0..=1.0` blush preservation weight in OKLCH space so rosy cheek blush
+/// blends smoothly onto tanned skin without hard pink sticker cutoffs (`Kuki`, `Ayaka2`).
+#[inline]
+pub(crate) fn blush_blend_weight(preserve_blush: bool, chroma: f32, hue: f32) -> f32 {
+    if !preserve_blush || !(0.02..=0.84).contains(&hue) || chroma <= 0.052 {
+        return 0.0;
+    }
+    let tc = ((chroma - 0.052) / 0.060).clamp(0.0, 1.0);
+    let c_w = tc * tc * (3.0 - 2.0 * tc);
+    // Smooth bell around rosy-pink/coral cheek hues (~0.38 rad), tapering smoothly at edges.
+    let h_dist = ((hue - 0.38).abs() / 0.42).clamp(0.0, 1.0);
+    let th = 1.0 - h_dist;
+    let h_w = th * th * (3.0 - 2.0 * th);
+    (c_w * h_w).clamp(0.0, 1.0)
+}
+
 #[inline]
 fn srgb_to_linear_f(c: u8) -> f32 {
     let s = c as f32 / 255.0;
@@ -187,6 +203,20 @@ pub(crate) fn oklch_to_srgb(ok_l: f32, c: f32, h: f32) -> (u8, u8, u8) {
         linear_to_srgb_u8(lg),
         linear_to_srgb_u8(lb),
     )
+}
+
+/// Converts Cartesian OKLab `(L, a, b)` to in-gamut sRGB with binary chroma rollback.
+#[inline]
+pub(crate) fn oklab_to_srgb(ok_l: f32, ok_a: f32, ok_b: f32) -> (u8, u8, u8) {
+    let c = ok_a.hypot(ok_b);
+    let h = if c > 1e-6 { ok_b.atan2(ok_a) } else { 0.0 };
+    oklch_to_srgb(ok_l, c, h)
+}
+
+/// Formats an RGB triple as lowercase `#rrggbb`.
+#[inline]
+pub(crate) fn format_hex_rgb(r: u8, g: u8, b: u8) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 /// Safely resizes a single-channel mask without panicking on dimension mismatches.

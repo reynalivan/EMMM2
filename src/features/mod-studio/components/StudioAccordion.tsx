@@ -10,7 +10,7 @@ export interface AccordionSectionItem {
   hasDot?: boolean;
   accentClass: string;
   Icon: typeof Sparkles;
-  content: ReactNode;
+  renderContent: () => ReactNode;
 }
 
 interface StudioAccordionProps {
@@ -79,7 +79,9 @@ export function StudioAccordion({
                 </span>
               </button>
               {isOpen && (
-                <div className="border-t border-base-content/5 px-4 py-3.5">{section.content}</div>
+                <div className="border-t border-base-content/5 px-4 py-3.5">
+                  {section.renderContent()}
+                </div>
               )}
             </section>
           );

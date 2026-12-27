@@ -88,6 +88,7 @@
     "camera_front": "정면",
     "camera_side": "측면",
     "camera_back": "후면",
+    "camera_portrait": "인물",
     "turntable": "회전",
     "anim_pose": "포즈",
     "anim_idle": "대기",
@@ -96,6 +97,13 @@
     "anim_mixamo_loaded": "{{clip}} 로드됨 (본 {{count}}개 매칭)",
     "anim_mixamo_no_rig": "애니메이션을 사용하려면 먼저 기본 얼굴을 받아 주세요.",
     "jiggle_bounce": "흔들기",
+    "export_menu": "내보내기",
+    "export_glb": ".glb 내보내기",
+    "record_turntable": "360° 녹화 (.webm)",
+    "record_head_turn": "고개 돌리기 녹화 (.webm)",
+    "recording_stop": "녹화 중지",
+    "export_saved": "{{file}} 저장됨",
+    "export_failed": "내보내기 실패: {{error}}",
     "texture_only_notice": "색상/텍스처 변경 전용 — 게임의 기본 모델을 사용합니다."
   },
   "folder_conflict": {
@@ -517,7 +525,20 @@
     "allow_missing": "누락된 보조 라이브러리 허용",
     "save_rules": "규칙 저장",
     "missing_libs": "누락된 보조 라이브러리: {{libs}}",
-    "generated_details": "생성된 규칙 세부 정보"
+    "generated_details": "생성된 규칙 세부 정보",
+    "trigger_region": "지도 / 지역",
+    "trigger_health_bar": "HP / 체력",
+    "trigger_tracking": "캐릭터 상태",
+    "trigger_offset": "시간 / 오프셋",
+    "op_eq": "같음 (=)",
+    "op_neq": "같지 않음 (≠)",
+    "op_lte": "이하 (≤)",
+    "op_gte": "이상 (≥)",
+    "op_lt": "미만 (<)",
+    "op_gt": "초과 (>)",
+    "saved_toast": "이 모드에 자동 전환 규칙을 저장했습니다",
+    "removed_toast": "이 모드에서 자동 전환 규칙을 제거했습니다",
+    "not_found_toast": "이 모드에서 자동 전환 규칙을 찾지 못했습니다"
   },
   "preferences": {
     "title": "INI 배리언트 및 사용자 상태",

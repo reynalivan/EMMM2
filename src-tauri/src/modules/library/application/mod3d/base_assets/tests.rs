@@ -6,6 +6,24 @@ use crate::modules::library::application::mod3d::types::{
 };
 use tempfile::TempDir;
 
+/// Builds a valid 160-vertex stride-40 humanoid face Position.buf (`Y=1.35m` for Y-up,
+/// `Z=1.35m` for Z-up) so tests exercise real face geometry instead of 1-vertex zero stubs.
+fn sample_face_position_buf(is_z_up: bool) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(160 * 40);
+    for i in 0..160_usize {
+        let mut rec = [0_u8; 40];
+        let x = ((i % 16) as f32 - 7.5) * 0.01;
+        let y = 1.30 + ((i / 16) as f32) * 0.018;
+        let z = 0.05_f32;
+        let (rx, ry, rz) = if is_z_up { (x, -z, y) } else { (x, y, z) };
+        rec[0..4].copy_from_slice(&rx.to_le_bytes());
+        rec[4..8].copy_from_slice(&ry.to_le_bytes());
+        rec[8..12].copy_from_slice(&rz.to_le_bytes());
+        buf.extend_from_slice(&rec);
+    }
+    buf
+}
+
 fn sample_manifest() -> Mod3dManifest {
     Mod3dManifest {
         folder_path: "AmberMod".to_string(),
@@ -37,6 +55,8 @@ fn sample_manifest() -> Mod3dManifest {
         reconstruct_normal_z: false,
         toggles: vec![],
         fallback_face_fbx: None,
+        head_anchor: None,
+        mod_profile: None,
     }
 }
 
@@ -48,7 +68,11 @@ fn binary_face_fill_prefers_mod_diffuse_override() {
 
     let char_dir = assets_dir.path().join("PlayerCharacterData").join("Amber");
     std::fs::create_dir_all(&char_dir).unwrap();
-    std::fs::write(char_dir.join("AmberFacePosition.buf"), vec![0u8; 40]).unwrap();
+    std::fs::write(
+        char_dir.join("AmberFacePosition.buf"),
+        sample_face_position_buf(false),
+    )
+    .unwrap();
     std::fs::write(char_dir.join("AmberFaceHead.ib"), vec![0u8; 6]).unwrap();
     std::fs::write(char_dir.join("AmberFaceHeadDiffuse.dds"), b"DDS ").unwrap();
 
@@ -111,7 +135,11 @@ fn reuses_sibling_mod_face_mesh_with_current_mod_diffuse() {
     let sibling_mod = char_group.join("AmberWithFace");
     std::fs::create_dir_all(&target_mod).unwrap();
     std::fs::create_dir_all(&sibling_mod).unwrap();
-    std::fs::write(sibling_mod.join("AmberFacePosition.buf"), vec![0u8; 40]).unwrap();
+    std::fs::write(
+        sibling_mod.join("AmberFacePosition.buf"),
+        sample_face_position_buf(false),
+    )
+    .unwrap();
     std::fs::write(sibling_mod.join("AmberFaceHead.ib"), vec![0u8; 6]).unwrap();
     std::fs::write(sibling_mod.join("AmberFaceHeadDiffuse.dds"), b"DDS ").unwrap();
 
@@ -291,7 +319,11 @@ fn reuses_nested_sibling_mod_inside_character_group_folder() {
     let sibling_mesh = char_group.join("ClassicOutfit").join("Mesh");
     std::fs::create_dir_all(&target_mod).unwrap();
     std::fs::create_dir_all(&sibling_mesh).unwrap();
-    std::fs::write(sibling_mesh.join("AmberFacePosition.buf"), vec![0u8; 40]).unwrap();
+    std::fs::write(
+        sibling_mesh.join("AmberFacePosition.buf"),
+        sample_face_position_buf(false),
+    )
+    .unwrap();
     std::fs::write(sibling_mesh.join("AmberFaceHead.ib"), vec![0u8; 6]).unwrap();
 
     let app_data = TempDir::new().unwrap();
@@ -352,7 +384,7 @@ fn reuses_disabled_sibling_mod_face_mesh() {
     std::fs::create_dir_all(&disabled_sibling).unwrap();
     std::fs::write(
         disabled_sibling.join("AmberFacePosition.buf"),
-        vec![0u8; 40],
+        sample_face_position_buf(false),
     )
     .unwrap();
     std::fs::write(disabled_sibling.join("AmberFaceHead.ib"), vec![0u8; 6]).unwrap();
@@ -551,7 +583,11 @@ fn augments_efmi_and_himi_from_local_and_sibling_mods() {
     let himi_sibling = himi_root.path().join("Kiana").join("DISABLED OldOutfit");
     std::fs::create_dir_all(&himi_target).unwrap();
     std::fs::create_dir_all(&himi_sibling).unwrap();
-    std::fs::write(himi_sibling.join("KianaHeadPosition.buf"), vec![0u8; 40]).unwrap();
+    std::fs::write(
+        himi_sibling.join("KianaHeadPosition.buf"),
+        sample_face_position_buf(false),
+    )
+    .unwrap();
     std::fs::write(himi_sibling.join("KianaHead.ib"), vec![0u8; 6]).unwrap();
 
     let mut himi_manifest = sample_manifest();
@@ -650,15 +686,16 @@ fn falls_back_to_template_fbx_when_character_only_has_cached_face_dds() {
     );
     assert_eq!(fbx.character_name, "Aino");
 
-    // Tall-female character without dedicated `.fbx` (e.g. Columbina) should prefer Lady template.
-    let columbina_dir = gimi_cache.join("Columbina");
-    std::fs::create_dir_all(&columbina_dir).unwrap();
-    std::fs::write(columbina_dir.join("ColumbinaFaceADiffuse.dds"), b"DDS ").unwrap();
-    let mut columbina_manifest = sample_manifest();
-    columbina_manifest.draws[0].section_name = "TextureOverrideColumbinaBody".to_string();
-    columbina_manifest.textures.clear();
+    // Girl character without dedicated `.fbx` (e.g. Columbina) prefers Girl template when only classic FBXs are cached;
+    // tall-female Lady character (e.g. Beidou) prefers Lady template (Eula).
+    let beidou_dir = gimi_cache.join("Beidou");
+    std::fs::create_dir_all(&beidou_dir).unwrap();
+    std::fs::write(beidou_dir.join("BeidouFaceHeadDiffuse.dds"), b"DDS ").unwrap();
+    let mut beidou_manifest = sample_manifest();
+    beidou_manifest.draws[0].section_name = "TextureOverrideBeidouBody".to_string();
+    beidou_manifest.textures.clear();
     augment_manifest_with_base_assets(
-        &mut columbina_manifest,
+        &mut beidou_manifest,
         mod_dir.path(),
         None,
         GameType::Gimi,
@@ -666,16 +703,16 @@ fn falls_back_to_template_fbx_when_character_only_has_cached_face_dds() {
         None,
         false,
     );
-    let col_fbx = columbina_manifest
+    let beidou_fbx = beidou_manifest
         .fallback_face_fbx
-        .expect("should resolve Lady template FBX for Columbina");
+        .expect("should resolve Lady template FBX for Beidou");
     assert_eq!(
-        col_fbx.fbx_rel_path,
+        beidou_fbx.fbx_rel_path,
         "cachedbaseasset::gimi/Eula/NPC_Avatar_Lady_Claymore_Eula (merge).fbx"
     );
     assert_eq!(
-        col_fbx.diffuse_rel_path.as_deref(),
-        Some("cachedbaseasset::gimi/Columbina/ColumbinaFaceADiffuse.dds")
+        beidou_fbx.diffuse_rel_path.as_deref(),
+        Some("cachedbaseasset::gimi/Beidou/BeidouFaceHeadDiffuse.dds")
     );
 }
 
@@ -719,4 +756,219 @@ fn expands_quickimportxxmi_aliases_and_strips_extended_part_suffixes() {
     push_token_with_aliases(&mut seen, &mut tokens, "HutaoCherriesSnowLaden".to_string());
     assert!(tokens.iter().any(|t| t == "HutaoCherry"));
     assert!(tokens.iter().any(|t| t == "Hutao"));
+}
+
+#[test]
+fn text_dump_parser_rejects_excessive_vertex_index_and_still_parses_valid_dump() {
+    let over_cap_vb = "stride: 40\nvb0[600000]+000 POSITION: 1.0, 2.0, 3.0\n";
+    let huge_vb = "stride: 40\nvb0[999999999]+000 POSITION: 1.0, 2.0, 3.0\n";
+    let ib = "0 1 2\n";
+    assert!(
+        parse_3dmigoto_text_dump_pair(over_cap_vb, ib).is_none(),
+        "vertex index above MAX_TEXT_DUMP_VERTICES must be rejected cleanly"
+    );
+    assert!(
+        parse_3dmigoto_text_dump_pair(huge_vb, ib).is_none(),
+        "huge vb0[999999999] index must be rejected without OOM or panic"
+    );
+
+    let valid_vb = "\
+stride: 40
+vb0[0]+000 POSITION: 1.0, 2.0, 3.0
+vb0[1]+000 POSITION: 4.0, 5.0, 6.0
+vb0[2]+000 POSITION: 7.0, 8.0, 9.0
+";
+    let (vb_bytes, ib_bytes, count) =
+        parse_3dmigoto_text_dump_pair(valid_vb, ib).expect("valid dump must still parse");
+    assert_eq!(vb_bytes.len(), 3 * 32);
+    assert_eq!(ib_bytes.len(), 12);
+    assert_eq!(count, 3);
+}
+
+#[test]
+fn v4_entity_gate_blocks_partner_face_injection_and_srmi_pairs_sibling_hair() {
+    use crate::modules::library::application::mod_profile::{
+        BodyArchetype, ModEntityKind, ModPackagingKind, ModProfileSummary, ShaderConvention,
+    };
+
+    // 1. PartnerOrSummon (`Yaoyao Kawaii Yuegui`) must NEVER receive a human face draw or FBX!
+    let mod_dir = TempDir::new().unwrap();
+    let assets_dir = TempDir::new().unwrap();
+    let app_data = TempDir::new().unwrap();
+    let char_dir = assets_dir.path().join("PlayerCharacterData").join("Amber");
+    std::fs::create_dir_all(&char_dir).unwrap();
+    std::fs::write(
+        char_dir.join("AmberFacePosition.buf"),
+        sample_face_position_buf(false),
+    )
+    .unwrap();
+    std::fs::write(char_dir.join("AmberFaceHead.ib"), vec![0u8; 6]).unwrap();
+
+    let mut partner_manifest = sample_manifest();
+    partner_manifest.mod_profile = Some(ModProfileSummary {
+        fingerprint: "test-partner".to_string(),
+        packaging: ModPackagingKind::SingleMod,
+        shader_convention: ShaderConvention::GimiClassic,
+        body_archetype: BodyArchetype::BodyPartOnly,
+        entity_kind: ModEntityKind::PartnerOrSummon,
+        has_orfix: false,
+        has_srgb_lightmap_mismatch: false,
+        ambiguous_texture_count: 0,
+        is_naturally_dark_skin: false,
+        variant_count: 1,
+        diagnostic_badges: vec!["Partner / Summon".to_string()],
+    });
+    augment_manifest_with_base_assets(
+        &mut partner_manifest,
+        mod_dir.path(),
+        None,
+        GameType::Gimi,
+        app_data.path(),
+        Some(assets_dir.path()),
+        false,
+    );
+    assert_eq!(
+        partner_manifest.draws.len(),
+        1,
+        "PartnerOrSummon must never get humanoid face injection"
+    );
+
+    // 2. SRMI body-only mod pairs both Head AND Hair from sibling mod (`Himeko`/`Robin`).
+    let mods_root = TempDir::new().unwrap();
+    let char_group = mods_root.path().join("Himeko");
+    let target_mod = char_group.join("HimekoBodyOnly");
+    let sibling_mod = char_group.join("DISABLED HimekoFull");
+    std::fs::create_dir_all(&target_mod).unwrap();
+    std::fs::create_dir_all(&sibling_mod).unwrap();
+    std::fs::write(
+        sibling_mod.join("HimekoHeadPosition.buf"),
+        sample_face_position_buf(false),
+    )
+    .unwrap();
+    std::fs::write(sibling_mod.join("HimekoHeadA.ib"), vec![0u8; 6]).unwrap();
+    std::fs::write(sibling_mod.join("HimekoHeadADiffuse.dds"), b"DDS ").unwrap();
+    std::fs::write(sibling_mod.join("HimekoHairPosition.buf"), vec![0u8; 40]).unwrap();
+    std::fs::write(sibling_mod.join("HimekoHairA.ib"), vec![0u8; 6]).unwrap();
+    std::fs::write(sibling_mod.join("HimekoHairADiffuse.dds"), b"DDS ").unwrap();
+
+    let mut srmi_manifest = sample_manifest();
+    srmi_manifest.draws[0].section_name = "TextureOverrideHimekoBodyA".to_string();
+    srmi_manifest.textures.clear();
+    augment_manifest_with_base_assets(
+        &mut srmi_manifest,
+        &target_mod,
+        Some(mods_root.path()),
+        GameType::Srmi,
+        app_data.path(),
+        None,
+        false,
+    );
+    assert!(
+        srmi_manifest
+            .draws
+            .iter()
+            .any(|d| d.section_name.to_ascii_lowercase().contains("facefill")),
+        "SRMI body-only mod must receive sibling Head/Face"
+    );
+    assert!(
+        srmi_manifest
+            .draws
+            .iter()
+            .any(|d| d.section_name.to_ascii_lowercase().contains("hairfill")),
+        "SRMI body-only mod must receive sibling Hair mesh"
+    );
+}
+
+#[test]
+fn rejects_pillow_prop_face_and_extracts_efmi_template_face() {
+    // 1. `CitlaliIdlePillowFacePosition.buf` (14 verts at waist Y=0.75m) must NEVER hijack face fill!
+    let mods_root = TempDir::new().unwrap();
+    let char_group = mods_root.path().join("Citlali");
+    let target_mod = char_group.join("CatgirlCitlali");
+    let prop_sibling = char_group.join("PillowPropMod");
+    std::fs::create_dir_all(&target_mod).unwrap();
+    std::fs::create_dir_all(&prop_sibling).unwrap();
+    let mut pillow_vb = Vec::with_capacity(14 * 40);
+    for _ in 0..14 {
+        let mut rec = [0_u8; 40];
+        rec[4..8].copy_from_slice(&0.75_f32.to_le_bytes());
+        pillow_vb.extend_from_slice(&rec);
+    }
+    std::fs::write(
+        prop_sibling.join("CitlaliIdlePillowFacePosition.buf"),
+        &pillow_vb,
+    )
+    .unwrap();
+    std::fs::write(
+        prop_sibling.join("CitlaliIdlePillowFaceHead.ib"),
+        vec![0u8; 42],
+    )
+    .unwrap();
+
+    let app_data = TempDir::new().unwrap();
+    let mut gimi_manifest = sample_manifest();
+    gimi_manifest.draws[0].section_name = "TextureOverrideCitlaliHead".to_string();
+    augment_manifest_with_base_assets(
+        &mut gimi_manifest,
+        &target_mod,
+        Some(mods_root.path()),
+        GameType::Gimi,
+        app_data.path(),
+        None,
+        false,
+    );
+    assert_eq!(
+        gimi_manifest.draws.len(),
+        1,
+        "14-vert waist pillow prop must NOT be reused as Citlali's face"
+    );
+
+    // 2. EFMI mod without face (`Ardelia`) extracts sibling EFMI template face (`Perlica`).
+    let efmi_root = TempDir::new().unwrap();
+    let ardelia_mod = efmi_root.path().join("ardelia");
+    let perlica_mod = efmi_root.path().join("Perlica").join("PerlicaMod");
+    let meshes_dir = perlica_mod.join("Meshes");
+    let tex_dir = perlica_mod.join("Textures");
+    std::fs::create_dir_all(&ardelia_mod).unwrap();
+    std::fs::create_dir_all(&meshes_dir).unwrap();
+    std::fs::create_dir_all(&tex_dir).unwrap();
+
+    // Synthetic Perlica Component1 face shell (900 verts, Z-up -> canonical Y=1.427..1.628, Z=+0.08)
+    let mut face_vb0 = Vec::with_capacity(900 * 16);
+    for i in 0..900_usize {
+        let mut rec = [0_u8; 16];
+        let x = ((i % 30) as f32 - 14.5) * 0.005;
+        let cy = 1.427 + ((i / 30) as f32 / 29.0) * 0.201;
+        let cz = if i % 2 == 0 { 0.085_f32 } else { -0.02_f32 };
+        let (rx, ry, rz) = (x, -cz, cy);
+        rec[0..4].copy_from_slice(&rx.to_le_bytes());
+        rec[4..8].copy_from_slice(&ry.to_le_bytes());
+        rec[8..12].copy_from_slice(&rz.to_le_bytes());
+        face_vb0.extend_from_slice(&rec);
+    }
+    std::fs::write(meshes_dir.join("Component1_VB0.buf"), &face_vb0).unwrap();
+    std::fs::write(meshes_dir.join("Component1_VB1.buf"), vec![0u8; 900 * 12]).unwrap();
+    std::fs::write(meshes_dir.join("Component1_IB.buf"), vec![0u8; 1800]).unwrap();
+    std::fs::write(tex_dir.join("Components-1 Diffuse.png"), b"PNG ").unwrap();
+
+    let mut efmi_manifest = sample_manifest();
+    efmi_manifest.profile_id = Mod3dProfileId::GenericUnlit;
+    efmi_manifest.up_axis = "z".to_string();
+    efmi_manifest.draws[0].section_name = "TextureOverride278e343e".to_string();
+    augment_manifest_with_base_assets(
+        &mut efmi_manifest,
+        &ardelia_mod,
+        Some(efmi_root.path()),
+        GameType::Efmi,
+        app_data.path(),
+        None,
+        false,
+    );
+    assert!(
+        efmi_manifest
+            .draws
+            .iter()
+            .any(|d| d.id.starts_with("baseasset-efmi-template-") && d.id.ends_with("-face")),
+        "Face-less EFMI mod must receive reusable EFMI template face draw"
+    );
 }

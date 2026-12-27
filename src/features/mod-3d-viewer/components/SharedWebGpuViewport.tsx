@@ -22,7 +22,17 @@ interface SharedWebGpuViewportProps {
 
 // Single reusable WebGPU renderer for 3D hover cards to avoid adapter init/shader compile per hover.
 let pooledCardViewport: WebGpuViewportHandle | null = null;
+let pooledCardInitPromise: Promise<WebGpuViewportHandle> | null = null;
 let pooledCardOwnerToken: symbol | null = null;
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function disposePooledCardViewport(): void {
+  const current = pooledCardViewport;
+  pooledCardViewport = null;
+  pooledCardInitPromise = null;
+  pooledCardOwnerToken = null;
+  current?.dispose();
+}
 
 export function SharedWebGpuViewport({
   payload,
@@ -38,11 +48,15 @@ export function SharedWebGpuViewport({
   const { t } = useTranslation(['preview']);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<WebGpuViewportHandle | null>(null);
+  const ownerTokenRef = useRef<symbol | null>(null);
   const payloadRef = useRef<Mod3dScenePayload>(payload);
   const configRef = useRef<Mod3dLightingConfig>(config);
+  const lastAppliedPayloadRef = useRef<Mod3dScenePayload | null>(null);
+  const lastAppliedConfigRef = useRef<Mod3dLightingConfig | null>(null);
   const onUnavailableRef = useRef(onUnavailable);
   const onReadyHandleRef = useRef(onReadyHandle);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const isCard = qualityTier === 'card';
 
   useEffect(() => {
     payloadRef.current = payload;
@@ -65,15 +79,19 @@ export function SharedWebGpuViewport({
     if (!container) return;
     let cancelled = false;
     const ownerToken = Symbol('card-viewport-owner');
-    const isCard = qualityTier === 'card';
+    ownerTokenRef.current = ownerToken;
 
     const init = async () => {
       try {
         if (isCard && pooledCardViewport) {
           pooledCardOwnerToken = ownerToken;
+          const nextConfig = configRef.current;
+          const nextPayload = payloadRef.current;
           pooledCardViewport.attachToContainer(container);
-          pooledCardViewport.updateLighting(configRef.current);
-          pooledCardViewport.setPayload(payloadRef.current);
+          pooledCardViewport.updateLighting(nextConfig);
+          pooledCardViewport.setPayload(nextPayload);
+          lastAppliedConfigRef.current = nextConfig;
+          lastAppliedPayloadRef.current = nextPayload;
           handleRef.current = pooledCardViewport;
           onReadyHandleRef.current?.(pooledCardViewport);
           setStatus('ready');
@@ -82,23 +100,42 @@ export function SharedWebGpuViewport({
 
         const { createWebGpuViewport } = await import('../engine/webGpuEngine');
         if (cancelled) return;
-        const handle = await createWebGpuViewport(
-          container,
-          payloadRef.current,
-          configRef.current,
-          { qualityTier },
-        );
-        if (cancelled) {
-          handle.dispose();
-          return;
-        }
+        const initConfig = configRef.current;
+        const initPayload = payloadRef.current;
+        let handle: WebGpuViewportHandle;
         if (isCard) {
-          if (pooledCardViewport && pooledCardViewport !== handle) {
-            pooledCardViewport.dispose();
+          const isCreator = !pooledCardInitPromise;
+          if (!pooledCardInitPromise) {
+            pooledCardInitPromise = createWebGpuViewport(container, initPayload, initConfig, {
+              qualityTier,
+            })
+              .then((created) => {
+                pooledCardViewport = created;
+                return created;
+              })
+              .finally(() => {
+                pooledCardInitPromise = null;
+              });
           }
-          pooledCardViewport = handle;
+          handle = await pooledCardInitPromise;
+          if (cancelled) return;
           pooledCardOwnerToken = ownerToken;
+          if (!isCreator) {
+            handle.attachToContainer(container);
+            handle.updateLighting(configRef.current);
+            handle.setPayload(payloadRef.current);
+          }
+        } else {
+          handle = await createWebGpuViewport(container, initPayload, initConfig, {
+            qualityTier,
+          });
+          if (cancelled) {
+            handle.dispose();
+            return;
+          }
         }
+        lastAppliedConfigRef.current = initConfig;
+        lastAppliedPayloadRef.current = initPayload;
         handleRef.current = handle;
         onReadyHandleRef.current?.(handle);
         setStatus('ready');
@@ -117,9 +154,14 @@ export function SharedWebGpuViewport({
       onReadyHandleRef.current?.(null);
       const current = handleRef.current;
       handleRef.current = null;
+      lastAppliedConfigRef.current = null;
+      lastAppliedPayloadRef.current = null;
+      if (ownerTokenRef.current === ownerToken) {
+        ownerTokenRef.current = null;
+      }
       if (!current) return;
-      if (isCard && current === pooledCardViewport) {
-        if (pooledCardOwnerToken === ownerToken) {
+      if (isCard) {
+        if (current === pooledCardViewport && pooledCardOwnerToken === ownerToken) {
           pooledCardOwnerToken = null;
           current.detachFromContainer();
         }
@@ -127,25 +169,29 @@ export function SharedWebGpuViewport({
       }
       current.dispose();
     };
-  }, [qualityTier]);
+  }, [isCard, qualityTier]);
 
   useEffect(() => {
-    if (status === 'ready') {
-      handleRef.current?.updateLighting(config);
-    }
-  }, [config, status]);
+    if (status !== 'ready') return;
+    if (isCard && pooledCardOwnerToken !== ownerTokenRef.current) return;
+    if (lastAppliedConfigRef.current === config) return;
+    lastAppliedConfigRef.current = config;
+    handleRef.current?.updateLighting(config);
+  }, [config, isCard, status]);
 
   useEffect(() => {
-    if (status === 'ready') {
-      handleRef.current?.setPayload(payload);
-    }
-  }, [payload, status]);
+    if (status !== 'ready') return;
+    if (isCard && pooledCardOwnerToken !== ownerTokenRef.current) return;
+    if (lastAppliedPayloadRef.current === payload) return;
+    lastAppliedPayloadRef.current = payload;
+    handleRef.current?.setPayload(payload);
+  }, [isCard, payload, status]);
 
   useEffect(() => {
-    if (status === 'ready' && hiddenDrawIds) {
-      handleRef.current?.setHiddenDrawIds(hiddenDrawIds);
-    }
-  }, [hiddenDrawIds, status]);
+    if (status !== 'ready' || !hiddenDrawIds) return;
+    if (isCard && pooledCardOwnerToken !== ownerTokenRef.current) return;
+    handleRef.current?.setHiddenDrawIds(hiddenDrawIds);
+  }, [hiddenDrawIds, isCard, status]);
 
   const hasMeshes = payload.meshes.length > 0;
   const showFallbackBackdrop =

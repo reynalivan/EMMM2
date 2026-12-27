@@ -3,7 +3,7 @@ export type ConditionVarMap = Readonly<Record<string, number>>;
 type Token =
   | { kind: 'var'; name: string }
   | { kind: 'num'; value: number }
-  | { kind: 'op'; value: '&&' | '||' | '==' | '!=' | '!' | '(' | ')' };
+  | { kind: 'op'; value: '&&' | '||' | '==' | '!=' | '<=' | '>=' | '<' | '>' | '!' | '(' | ')' };
 
 function tokenize(expr: string): Token[] | null {
   const tokens: Token[] = [];
@@ -20,13 +20,20 @@ function tokenize(expr: string): Token[] | null {
       continue;
     }
     const two = expr.slice(i, i + 2);
-    if (two === '&&' || two === '||' || two === '==' || two === '!=') {
+    if (
+      two === '&&' ||
+      two === '||' ||
+      two === '==' ||
+      two === '!=' ||
+      two === '<=' ||
+      two === '>='
+    ) {
       tokens.push({ kind: 'op', value: two });
       i += 2;
       continue;
     }
-    if (ch === '!') {
-      tokens.push({ kind: 'op', value: '!' });
+    if (ch === '!' || ch === '<' || ch === '>') {
+      tokens.push({ kind: 'op', value: ch });
       i += 1;
       continue;
     }
@@ -104,15 +111,34 @@ class ConditionParser {
   private parseComparison(): boolean {
     const leftVal = this.parseAtom();
     const next = this.peek();
-    if (next?.kind === 'op' && (next.value === '==' || next.value === '!=')) {
+    if (
+      next?.kind === 'op' &&
+      (next.value === '==' ||
+        next.value === '!=' ||
+        next.value === '<' ||
+        next.value === '>' ||
+        next.value === '<=' ||
+        next.value === '>=')
+    ) {
       this.pos += 1;
       const rightVal = this.parseAtom();
       if (leftVal === null || rightVal === null) {
         return true;
       }
-      return next.value === '=='
-        ? Math.abs(leftVal - rightVal) < 1e-6
-        : Math.abs(leftVal - rightVal) >= 1e-6;
+      switch (next.value) {
+        case '==':
+          return Math.abs(leftVal - rightVal) < 1e-6;
+        case '!=':
+          return Math.abs(leftVal - rightVal) >= 1e-6;
+        case '<':
+          return leftVal < rightVal - 1e-6;
+        case '>':
+          return leftVal > rightVal + 1e-6;
+        case '<=':
+          return leftVal <= rightVal + 1e-6;
+        case '>=':
+          return leftVal >= rightVal - 1e-6;
+      }
     }
     if (leftVal === null) {
       return true;
@@ -135,7 +161,20 @@ class ConditionParser {
     }
     if (tok.kind === 'var') {
       this.pos += 1;
-      return this.vars[tok.name] ?? 0;
+      if (Object.prototype.hasOwnProperty.call(this.vars, tok.name)) {
+        return this.vars[tok.name]!;
+      }
+      // Support namespaced 3DMigoto variables like `$\kelin\master\swapvar` matching `$swapvar`.
+      if (tok.name.includes('\\')) {
+        const tail = tok.name.split('\\').pop();
+        if (tail) {
+          const shortKey = `$${tail}`;
+          if (Object.prototype.hasOwnProperty.call(this.vars, shortKey)) {
+            return this.vars[shortKey]!;
+          }
+        }
+      }
+      return 0;
     }
     if (tok.kind === 'num') {
       this.pos += 1;
@@ -195,4 +234,73 @@ export function computeHiddenDrawIdsByCondition(
     }
   });
   return hidden;
+}
+
+export interface ToggleDescriptorLike {
+  var_name: string;
+  values: number[];
+  default_value: number;
+}
+
+/**
+ * Selects active draws for the current toggle state, keeping base-asset face draws
+ * independent from mod body draws. When no explicit user toggle map is provided and the
+ * default toggle values activate zero mod draws (e.g. `$swapvar == 0` = vanilla/empty on
+ * multi-swap mods like Bronya), automatically falls back to the first variant value that
+ * activates at least one mod draw and updates the returned toggle defaults to stay in sync.
+ */
+export function resolveActiveDrawsWithFallback<
+  TDraw extends { id: string; condition?: string | null },
+  TToggle extends ToggleDescriptorLike,
+>(
+  draws: readonly TDraw[],
+  toggles: readonly TToggle[] | undefined,
+  explicitVars?: Readonly<Record<string, number>>,
+): {
+  activeDraws: TDraw[];
+  effectiveVars: Record<string, number>;
+  resolvedToggles: TToggle[];
+} {
+  const safeToggles = toggles ?? [];
+  const baseVars: Record<string, number> = explicitVars
+    ? { ...explicitVars }
+    : buildDefaultToggleVars(safeToggles);
+  const resolvedToggles = safeToggles.map((t) => ({ ...t }));
+
+  const isBaseAsset = (draw: TDraw): boolean => draw.id.startsWith('baseasset-');
+  const modDraws = draws.filter((d) => !isBaseAsset(d));
+  let activeModCount = modDraws.filter((d) => evaluateDrawCondition(d.condition, baseVars)).length;
+
+  let forcedModCondition: string | null = null;
+  if (!explicitVars && modDraws.length > 0 && activeModCount === 0) {
+    outer: for (let i = 0; i < resolvedToggles.length; i += 1) {
+      const toggle = resolvedToggles[i]!;
+      for (const candidateVal of toggle.values) {
+        if (Math.abs(candidateVal - toggle.default_value) < 1e-6) continue;
+        const nextVars = { ...baseVars, [toggle.var_name]: candidateVal };
+        const count = modDraws.filter((d) => evaluateDrawCondition(d.condition, nextVars)).length;
+        if (count > 0) {
+          baseVars[toggle.var_name] = candidateVal;
+          toggle.default_value = candidateVal;
+          activeModCount = count;
+          break outer;
+        }
+      }
+    }
+    if (activeModCount === 0) {
+      forcedModCondition = modDraws.find((d) => Boolean(d.condition))?.condition ?? null;
+    }
+  }
+
+  const activeDraws = draws.filter((d) => {
+    if (isBaseAsset(d)) {
+      return evaluateDrawCondition(d.condition, baseVars);
+    }
+    if (forcedModCondition !== null) {
+      return !d.condition || d.condition === forcedModCondition;
+    }
+    return evaluateDrawCondition(d.condition, baseVars);
+  });
+
+  return { activeDraws, effectiveVars: baseVars, resolvedToggles };
 }

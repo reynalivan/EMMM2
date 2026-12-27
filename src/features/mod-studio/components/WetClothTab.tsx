@@ -4,6 +4,7 @@ import type {
   MaterialClusterInfo,
   MaterialSegmentResult,
   OutfitFinishPreset,
+  StockingTargetMode,
   WetFxParams,
 } from '@/shared/api/tauri/bindings.gen';
 import {
@@ -25,6 +26,7 @@ interface WetClothTabProps {
   outfitFinish: OutfitFinishPreset;
   stockingTintHex: string;
   stockingSheer: number;
+  stockingTarget: StockingTargetMode;
   clusterK: number;
   clusterResult: MaterialSegmentResult | null;
   clusterBusy: boolean;
@@ -33,6 +35,7 @@ interface WetClothTabProps {
   onChangeOutfitFinish: (preset: OutfitFinishPreset) => void;
   onChangeStockingTintHex: (hex: string) => void;
   onChangeStockingSheer: (val: number) => void;
+  onChangeStockingTarget: (mode: StockingTargetMode) => void;
   onChangeClusterK: (k: number) => void;
   onDetectClusters: () => void;
   onToggleCluster: (cluster: MaterialClusterInfo) => void;
@@ -48,6 +51,7 @@ export function WetClothTab({
   outfitFinish,
   stockingTintHex,
   stockingSheer,
+  stockingTarget,
   clusterK,
   clusterResult,
   clusterBusy,
@@ -56,6 +60,7 @@ export function WetClothTab({
   onChangeOutfitFinish,
   onChangeStockingTintHex,
   onChangeStockingSheer,
+  onChangeStockingTarget,
   onChangeClusterK,
   onDetectClusters,
   onToggleCluster,
@@ -86,10 +91,6 @@ export function WetClothTab({
         return {
           backgroundImage:
             'linear-gradient(125deg, #94a3b8 0%, #f8fafc 28%, #475569 55%, #cbd5e1 80%, #334155 100%)',
-        };
-      case 'stocking_sheen':
-        return {
-          backgroundImage: `linear-gradient(145deg, color-mix(in srgb, ${stockingTintHex} ${Math.max(20, stockingSheer)}%, #f1c6a8) 0%, color-mix(in srgb, ${stockingTintHex} ${Math.min(95, stockingSheer + 20)}%, #b07d62) 100%)`,
         };
       default:
         return {
@@ -377,8 +378,26 @@ export function WetClothTab({
                 className="range range-primary range-xs flex-1"
                 onChange={(e) => onChangeStockingSheer(Number(e.target.value))}
               />
-              <span className="w-9 text-right font-mono font-semibold">{stockingSheer}%</span>
+              <span className="w-9 text-right font-mono font-semibold">{`${stockingSheer}%`}</span>
             </label>
+            <div className="flex items-center gap-2 text-[11px]">
+              <span className="w-20 shrink-0 opacity-65">{t('glossy_skin.stocking_target')}</span>
+              <div className="grid flex-1 grid-cols-3 gap-1 rounded-lg bg-base-300/50 p-0.5">
+                {(['auto', 'leg_skin', 'leg_cloth'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    disabled={busy}
+                    className={`btn btn-xs h-6 min-h-6 px-1.5 text-[10px] ${
+                      stockingTarget === mode ? 'btn-primary shadow-sm' : 'btn-ghost'
+                    }`}
+                    onClick={() => onChangeStockingTarget(mode)}
+                  >
+                    {t(`glossy_skin.stocking_target_${mode}`)}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         )}
       </div>

@@ -15,6 +15,7 @@ import type {
   BodyShapePreviewPlan,
   GlossyPreviewPlan,
   ModPreferencesDto,
+  ModProfile,
   TextureBackupSummary,
   TextureBatchPlan,
 } from '@/shared/api/tauri/bindings.gen';
@@ -28,6 +29,7 @@ interface FixToolsTabProps {
   prefs: ModPreferencesDto | null;
   texPlan: TextureBatchPlan | null;
   texBackup: TextureBackupSummary | null;
+  modProfile?: ModProfile | null;
   loading: boolean;
   busy: boolean;
   downloadingFace: boolean;
@@ -37,6 +39,7 @@ interface FixToolsTabProps {
   onOptimize2k: () => void;
   onRestoreTextures: () => void;
   onRestoreAll: () => void;
+  onAutoVariantMutated?: () => void;
   onOpenMerger?: () => void;
 }
 
@@ -53,6 +56,7 @@ export function FixToolsTab({
   prefs,
   texPlan,
   texBackup,
+  modProfile = null,
   loading,
   busy,
   downloadingFace,
@@ -62,6 +66,7 @@ export function FixToolsTab({
   onOptimize2k,
   onRestoreTextures,
   onRestoreAll,
+  onAutoVariantMutated,
   onOpenMerger,
 }: FixToolsTabProps) {
   const { t } = useTranslation('common');
@@ -189,6 +194,80 @@ export function FixToolsTab({
             </div>
           )}
 
+          {/* ModProfile Diagnostics */}
+          {modProfile && modProfile.diagnostic_badges.length > 0 && (
+            <div className="flex flex-col gap-1.5 rounded-lg border border-base-content/10 bg-base-100/50 px-3 py-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {modProfile.diagnostic_badges.map((badge) => (
+                  <span
+                    key={badge}
+                    className="badge badge-ghost badge-xs border border-base-content/15"
+                  >
+                    {badge}
+                  </span>
+                ))}
+                <span className="ml-auto font-mono text-[10px] opacity-60">
+                  {`${modProfile.textures.length} · ${modProfile.up_axis}`}
+                </span>
+              </div>
+              {modProfile.textures.some((tex) => tex.has_srgb_mismatch_warning) && (
+                <div className="flex items-center gap-1.5 text-[11px] text-warning">
+                  <AlertTriangle size={12} className="shrink-0" aria-hidden="true" />
+                  <span>{t('glossy_skin.profile_srgb_hint')}</span>
+                </div>
+              )}
+              {(() => {
+                const ambCount = modProfile.textures.filter(
+                  (tex) => tex.confidence === 'ambiguous',
+                ).length;
+                return ambCount > 0 ? (
+                  <div className="flex items-center gap-1.5 text-[11px] text-warning">
+                    <AlertTriangle size={12} className="shrink-0" aria-hidden="true" />
+                    <span>{t('glossy_skin.profile_ambiguous_hint', { count: ambCount })}</span>
+                  </div>
+                ) : null;
+              })()}
+              {modProfile.textures.length > 0 && (
+                <details className="mt-0.5 text-[11px]">
+                  <summary className="cursor-pointer select-none opacity-70 hover:opacity-100">
+                    {t('glossy_skin.profile_evidence_toggle', {
+                      count: modProfile.textures.length,
+                    })}
+                  </summary>
+                  <div className="mt-1.5 flex max-h-40 flex-col gap-1 overflow-y-auto pr-1">
+                    {modProfile.textures.slice(0, 24).map((tex) => {
+                      const baseName = tex.rel_path.split('/').pop() ?? tex.rel_path;
+                      const confBadge =
+                        tex.confidence === 'ambiguous'
+                          ? 'badge-warning badge-outline'
+                          : tex.confidence === 'inferred_filename'
+                            ? 'badge-ghost'
+                            : 'badge-success badge-outline';
+                      return (
+                        <div
+                          key={tex.rel_path}
+                          className="flex flex-wrap items-center justify-between gap-1 rounded border border-base-content/10 bg-base-200/35 px-2 py-1"
+                        >
+                          <span className="max-w-[155px] truncate font-mono text-[10px]">
+                            {baseName}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className={`badge badge-xs ${confBadge}`}>{tex.role}</span>
+                            {(tex.evidence_reasons ?? []).slice(0, 2).map((reason) => (
+                              <span key={reason} className="font-mono text-[9px] opacity-60">
+                                {reason}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </details>
+              )}
+            </div>
+          )}
+
           {/* ZZMI SlotFix / Unmatched NormalMap notices */}
           {plan?.has_zzmi_slotfix && (
             <div className="flex items-center gap-2 rounded-lg border border-info/25 bg-info/10 px-3 py-2">
@@ -251,7 +330,12 @@ export function FixToolsTab({
       </div>
 
       {gameId && folderPath && (
-        <AutoVariantSection gameId={gameId} folderPath={folderPath} disabled={busy} />
+        <AutoVariantSection
+          gameId={gameId}
+          folderPath={folderPath}
+          disabled={busy}
+          onMutated={onAutoVariantMutated}
+        />
       )}
 
       {onOpenMerger && (

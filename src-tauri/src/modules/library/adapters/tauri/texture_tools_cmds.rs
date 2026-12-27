@@ -5,6 +5,7 @@ use crate::modules::library::application::texture_tools::{
 };
 use crate::modules::mutation::coordinator::{MutationCoordinator, MutationExemption};
 use crate::modules::settings::api::config::ConfigService;
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::platform::fs::guard::validate_path;
 use crate::shared::errors::AppError;
 use std::collections::HashMap;
@@ -62,6 +63,7 @@ pub async fn texture_tools_execute_batch(
     app: AppHandle,
     config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     cancel_state: State<'_, TextureToolsCancelState>,
     game_id: String,
     job_id: String,
@@ -73,6 +75,7 @@ pub async fn texture_tools_execute_batch(
     let _guard = op_lock
         .acquire_exempt(MutationExemption::PreviewFile)
         .await?;
+    let _watcher_guard = watcher.suppressor.suppress_paths([&target]);
     let cancel_flag = cancel_state.register(&job_id);
     let create_backup = options.create_backup;
     let result = tokio::task::spawn_blocking(move || {
@@ -137,6 +140,7 @@ pub async fn texture_tools_cancel_batch(
 pub async fn texture_tools_restore_backups(
     config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     target_path: String,
 ) -> Result<u32, AppError> {
@@ -144,6 +148,7 @@ pub async fn texture_tools_restore_backups(
     let _guard = op_lock
         .acquire_exempt(MutationExemption::PreviewFile)
         .await?;
+    let _watcher_guard = watcher.suppressor.suppress_paths([&target]);
     tokio::task::spawn_blocking(move || restore_texture_backups(&target)).await?
 }
 
@@ -163,6 +168,7 @@ pub async fn texture_tools_inspect_backups(
 pub async fn texture_tools_delete_backups(
     config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     target_path: String,
 ) -> Result<TextureBackupSummary, AppError> {
@@ -175,5 +181,6 @@ pub async fn texture_tools_delete_backups(
     let _guard = op_lock
         .acquire_exempt(MutationExemption::PreviewFile)
         .await?;
+    let _watcher_guard = watcher.suppressor.suppress_paths([&target]);
     tokio::task::spawn_blocking(move || delete_texture_backups(&target)).await?
 }

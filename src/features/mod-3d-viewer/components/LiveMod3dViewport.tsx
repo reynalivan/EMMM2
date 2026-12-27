@@ -10,9 +10,12 @@ import {
   MousePointerClick,
   RotateCcw,
   RotateCw,
+  Square,
   Sun,
+  Video,
   Waves,
 } from 'lucide-react';
+import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { useTranslation } from 'react-i18next';
 import { commands } from '@/shared/api/tauri/bindings';
 import { useDismissOnOutside } from '@/shared/hooks/useDismissOnOutside';
@@ -35,6 +38,7 @@ import type {
 } from '../engine/webGpuEngineTypes';
 import { buildDefaultToggleVars, computeHiddenDrawIdsByCondition } from '../engine/conditionEval';
 import { invalidateMod3dSceneCache } from '../engine/loadMod3dScene';
+import { isExternalAssetRef } from '../engine/webGpuEngineHelpers';
 import { useMod3dScene } from '../hooks/useMod3dScene';
 import { SharedWebGpuViewport } from './SharedWebGpuViewport';
 
@@ -63,7 +67,6 @@ interface LiveMod3dViewportProps {
   onDownloadFace?: () => void | boolean | Promise<void | boolean>;
   downloadingFace?: boolean;
   jiggleIntensity?: number;
-  animationModeOverride?: Mod3dAnimationMode;
   onViewportHandle?: (handle: WebGpuViewportHandle | null) => void;
   className?: string;
   onSnapshotResolved?: (folderPath: string, snapshotUrl: string) => void;
@@ -98,7 +101,7 @@ export function LiveMod3dViewport({
   profileId,
   config,
   qualityTier = 'card',
-  maxTextureDim = 512,
+  maxTextureDim,
   payloadOverride,
   isLoadingOverride = false,
   hiddenDrawIdsOverride,
@@ -115,13 +118,13 @@ export function LiveMod3dViewport({
   onDownloadFace,
   downloadingFace = false,
   jiggleIntensity = 0,
-  animationModeOverride,
   onViewportHandle,
   className = 'h-full w-full',
   onSnapshotResolved,
 }: LiveMod3dViewportProps) {
   const { t } = useTranslation(['preview', 'common']);
   const useExternalPayload = payloadOverride !== undefined;
+  const resolvedMaxTextureDim = maxTextureDim ?? (qualityTier === 'studio' ? 2048 : 512);
   const loadedScene = useMod3dScene({
     gameId,
     folderPath,
@@ -129,7 +132,7 @@ export function LiveMod3dViewport({
     thumbnailPath,
     profileId,
     presetId: config.preset,
-    maxTextureDim,
+    maxTextureDim: resolvedMaxTextureDim,
     enabled: !useExternalPayload && Boolean(gameId && folderPath),
   });
   const payload = payloadOverride ?? loadedScene.payload;
@@ -178,13 +181,15 @@ export function LiveMod3dViewport({
           const relLower = (nextMesh.textures.diffuseRelPath ?? '').toLowerCase();
           const isFallbackOrExternal =
             !nextMesh.textures.diffuseRelPath ||
-            relLower.startsWith('baseasset::') ||
-            relLower.startsWith('cachedbaseasset::') ||
-            relLower.startsWith('crossmod::');
+            isExternalAssetRef(nextMesh.textures.diffuseRelPath);
+          const meshIdLower = (nextMesh.id ?? '').toLowerCase();
+          const isTemplateEyes =
+            meshIdLower.startsWith('baseasset-efmi-template-') && meshIdLower.endsWith('-eyes');
           const looksLikeFace =
-            (nextMesh.label ?? '').toLowerCase().includes('face') ||
-            (nextMesh.id ?? '').toLowerCase().includes('face') ||
-            relLower.includes('face');
+            !isTemplateEyes &&
+            ((nextMesh.label ?? '').toLowerCase().includes('face') ||
+              meshIdLower.includes('face') ||
+              relLower.includes('face'));
           if (isFallbackOrExternal && looksLikeFace) {
             diffOverride = autoFaceUrl;
           }
@@ -211,32 +216,38 @@ export function LiveMod3dViewport({
   const [autoRotate, setAutoRotate] = useState(false);
   const [animationMode, setAnimationMode] = useState<Mod3dAnimationMode>('pose');
   const [lightingMenuOpen, setLightingMenuOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [recordProgress, setRecordProgress] = useState<number | null>(null);
   const [localDownloadingFace, setLocalDownloadingFace] = useState(false);
   const lightingMenuRef = useRef<HTMLDivElement | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const recordAbortRef = useRef<AbortController | null>(null);
   const closeLightingMenu = useCallback(() => setLightingMenuOpen(false), []);
+  const closeExportMenu = useCallback(() => setExportMenuOpen(false), []);
   useDismissOnOutside(lightingMenuOpen, lightingMenuRef, closeLightingMenu);
-  const activeAnimationMode = animationModeOverride ?? animationMode;
+  useDismissOnOutside(exportMenuOpen, exportMenuRef, closeExportMenu);
+  const faceMatchRe = useMemo(
+    () => (profileId === 'gimi_toon' ? /face/i : /face|head/i),
+    [profileId],
+  );
   const hasFaceMesh =
     !isLoading &&
     payload.meshes.length > 0 &&
-    payload.meshes.some((m) => /face/i.test(m.label ?? m.id ?? ''));
+    (payload.meshes.some((m) => faceMatchRe.test(m.label ?? m.id ?? '')) ||
+      (profileId === 'wwmi_normal_data' && payload.meshes.length >= 2));
   const faceSource = useMemo<'none' | 'mod' | 'fbx' | 'base_asset'>(() => {
     if (!hasFaceMesh) return 'none';
     if (payload.faceSource && payload.faceSource !== 'none') return payload.faceSource;
     for (const m of payload.meshes) {
-      if (!/face/i.test(m.label ?? m.id ?? '')) continue;
+      if (!faceMatchRe.test(m.label ?? m.id ?? '')) continue;
       if (m.id?.startsWith('fbx-face-fill-')) return 'fbx';
-      const vb = (m.vertexBufferRelPath ?? '').toLowerCase();
-      if (
-        vb.startsWith('baseasset::') ||
-        vb.startsWith('cachedbaseasset::') ||
-        vb.startsWith('crossmod::')
-      ) {
+      if (isExternalAssetRef(m.vertexBufferRelPath)) {
         return 'base_asset';
       }
     }
     return 'mod';
-  }, [hasFaceMesh, payload.faceSource, payload.meshes]);
+  }, [faceMatchRe, hasFaceMesh, payload.faceSource, payload.meshes]);
   const missingFaceMesh = !isLoading && payload.meshes.length > 0 && !hasFaceMesh;
   const faceWarnings = useMemo(
     () => loadedScene.warnings.filter((w) => /fbx|face|base asset|rate limit/i.test(w)),
@@ -251,8 +262,9 @@ export function LiveMod3dViewport({
 
   const triggerDownloadFace = useCallback(async () => {
     if (onDownloadFace) {
+      if (downloadingFace) return;
       const res = await onDownloadFace();
-      if (res !== false) {
+      if (!useExternalPayload && res !== false) {
         loadedScene.reload();
       }
       return;
@@ -273,7 +285,16 @@ export function LiveMod3dViewport({
     } finally {
       setLocalDownloadingFace(false);
     }
-  }, [folderPath, gameId, loadedScene, localDownloadingFace, onDownloadFace, t]);
+  }, [
+    downloadingFace,
+    folderPath,
+    gameId,
+    loadedScene,
+    localDownloadingFace,
+    onDownloadFace,
+    t,
+    useExternalPayload,
+  ]);
   const capturedKeyRef = useRef<string | null>(null);
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -296,12 +317,86 @@ export function LiveMod3dViewport({
   }, [autoRotate, viewportHandle]);
 
   useEffect(() => {
-    viewportHandle?.setAnimationMode?.(activeAnimationMode);
-  }, [activeAnimationMode, viewportHandle]);
+    viewportHandle?.setAnimationMode?.(animationMode);
+  }, [animationMode, viewportHandle]);
 
   useEffect(() => {
     viewportHandle?.setJiggleIntensity?.(compareOriginal ? 0 : jiggleIntensity);
   }, [compareOriginal, jiggleIntensity, viewportHandle]);
+
+  useEffect(() => {
+    return () => {
+      recordAbortRef.current?.abort();
+      recordAbortRef.current = null;
+    };
+  }, []);
+
+  const safeFileStem = useMemo(
+    () =>
+      (title || 'model')
+        .replace(/[<>:"/\\|?*]/g, '_')
+        .trim()
+        .slice(0, 64) || 'model',
+    [title],
+  );
+
+  const handleExportGlb = useCallback(async () => {
+    if (!viewportHandle?.exportGlbBytes || exportBusy) return;
+    setExportMenuOpen(false);
+    setExportBusy(true);
+    try {
+      const destPath = await saveDialog({
+        defaultPath: `${safeFileStem}.glb`,
+        filters: [{ name: 'glTF Binary', extensions: ['glb'] }],
+      });
+      if (!destPath) return;
+      const bytes = await viewportHandle.exportGlbBytes();
+      if (!bytes || bytes.byteLength === 0) {
+        throw new Error('GLB export returned empty bytes.');
+      }
+      await commands.saveStudioExportBytesCmd(destPath, Array.from(bytes));
+      const file = destPath.split(/[\\/]/).pop() ?? `${safeFileStem}.glb`;
+      toast.success(t('preview:studio3d.export_saved', { file }));
+    } catch (err) {
+      toast.error(t('preview:studio3d.export_failed', { error: formatAppError(err) }));
+    } finally {
+      setExportBusy(false);
+    }
+  }, [exportBusy, safeFileStem, t, viewportHandle]);
+
+  const handleRecordWebm = useCallback(
+    async (kind: 'turntable' | 'head_turn') => {
+      if (!viewportHandle?.recordShowcaseWebm || exportBusy || recordProgress !== null) return;
+      setExportMenuOpen(false);
+      const destPath = await saveDialog({
+        defaultPath: `${safeFileStem}-${kind}.webm`,
+        filters: [{ name: 'WebM Video', extensions: ['webm'] }],
+      });
+      if (!destPath) return;
+      const abort = new AbortController();
+      recordAbortRef.current = abort;
+      setRecordProgress(0);
+      setExportBusy(true);
+      try {
+        const bytes = await viewportHandle.recordShowcaseWebm(kind, {
+          signal: abort.signal,
+          onProgress: (p) => setRecordProgress(Math.round(p * 100)),
+        });
+        await commands.saveStudioExportBytesCmd(destPath, Array.from(bytes));
+        const file = destPath.split(/[\\/]/).pop() ?? `${safeFileStem}-${kind}.webm`;
+        toast.success(t('preview:studio3d.export_saved', { file }));
+      } catch (err) {
+        if (!abort.signal.aborted) {
+          toast.error(t('preview:studio3d.export_failed', { error: formatAppError(err) }));
+        }
+      } finally {
+        recordAbortRef.current = null;
+        setRecordProgress(null);
+        setExportBusy(false);
+      }
+    },
+    [exportBusy, recordProgress, safeFileStem, t, viewportHandle],
+  );
 
   useEffect(() => {
     if (!useExternalPayload && snapshotUrl) {
@@ -574,7 +669,7 @@ export function LiveMod3dViewport({
                 <span className="mx-1 h-4 w-px bg-base-content/15" aria-hidden="true" />
               </>
             )}
-            {(['front', 'side', 'back'] as Mod3dCameraPreset[]).map((preset) => (
+            {(['front', 'side', 'back', 'portrait'] as Mod3dCameraPreset[]).map((preset) => (
               <button
                 key={preset}
                 type="button"
@@ -590,9 +685,9 @@ export function LiveMod3dViewport({
                 <button
                   key={animId}
                   type="button"
-                  aria-pressed={activeAnimationMode === animId}
+                  aria-pressed={animationMode === animId}
                   className={`btn btn-xs h-6 min-h-6 px-2 ${
-                    activeAnimationMode === animId ? 'btn-primary shadow-sm' : 'btn-ghost'
+                    animationMode === animId ? 'btn-primary shadow-sm' : 'btn-ghost'
                   }`}
                   onClick={() => setAnimationMode(animId)}
                 >
@@ -623,6 +718,63 @@ export function LiveMod3dViewport({
               <RotateCw size={11} aria-hidden="true" />
               {t('preview:studio3d.turntable')}
             </button>
+            {recordProgress !== null ? (
+              <button
+                type="button"
+                className="btn btn-warning btn-xs h-6 min-h-6 gap-1 px-2"
+                onClick={() => recordAbortRef.current?.abort()}
+              >
+                <Square size={10} aria-hidden="true" />
+                <span>
+                  {t('preview:studio3d.recording_stop')} {`(${recordProgress}%)`}
+                </span>
+              </button>
+            ) : (
+              <div ref={exportMenuRef} className="relative">
+                <button
+                  type="button"
+                  disabled={exportBusy || payload.meshes.length === 0}
+                  aria-expanded={exportMenuOpen}
+                  className="btn btn-ghost btn-xs h-6 min-h-6 gap-1 px-2"
+                  onClick={() => setExportMenuOpen((prev) => !prev)}
+                >
+                  {exportBusy ? (
+                    <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download size={11} aria-hidden="true" />
+                  )}
+                  <span>{t('preview:studio3d.export_menu')}</span>
+                </button>
+                {exportMenuOpen && (
+                  <div className="absolute right-0 bottom-8 z-20 flex w-48 flex-col gap-0.5 rounded-xl border border-base-content/15 bg-base-100/95 p-1 shadow-lg backdrop-blur">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs justify-start gap-1.5"
+                      onClick={() => void handleExportGlb()}
+                    >
+                      <Download size={11} aria-hidden="true" />
+                      {t('preview:studio3d.export_glb')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs justify-start gap-1.5"
+                      onClick={() => void handleRecordWebm('turntable')}
+                    >
+                      <Video size={11} aria-hidden="true" />
+                      {t('preview:studio3d.record_turntable')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs justify-start gap-1.5"
+                      onClick={() => void handleRecordWebm('head_turn')}
+                    >
+                      <Video size={11} aria-hidden="true" />
+                      {t('preview:studio3d.record_head_turn')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
             <button
               type="button"
               className="btn btn-ghost btn-xs h-6 min-h-6 gap-1 px-2"

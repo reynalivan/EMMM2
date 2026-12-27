@@ -1,7 +1,7 @@
 //! Procedural water/sweat droplets and wet-clothes darkening/sheen effects.
 //! Operates cleanly on LightMap (BC7 Linear), Diffuse (BC7 sRGB), and optional NormalMap.
 
-use super::color_math::{cell_hash_3d, oklch_to_srgb, srgb_to_oklch};
+use super::color_math::{cell_hash_3d, oklch_to_srgb, srgb_to_oklab};
 use super::GlossyTargetKind;
 use image::RgbaImage;
 use rayon::prelude::*;
@@ -128,6 +128,18 @@ pub fn apply_wet_lightmap(
     cloth_mask: Option<&[u8]>,
     params: &WetFxParams,
 ) {
+    apply_wet_lightmap_with_cutout(lm_img, target_kind, skin_mask, cloth_mask, params, true);
+}
+
+/// Extended wet LightMap transform respecting `ModProfile::channel_map.zzmi_mat_r_is_cutout`.
+pub fn apply_wet_lightmap_with_cutout(
+    lm_img: &mut RgbaImage,
+    target_kind: GlossyTargetKind,
+    skin_mask: &[u8],
+    cloth_mask: Option<&[u8]>,
+    params: &WetFxParams,
+    zzmi_mat_r_is_cutout: bool,
+) {
     let (density, streak, wet_clothes, _) = params.resolved();
     if density == 0 || target_kind.is_diffuse_only() {
         return;
@@ -158,61 +170,54 @@ pub fn apply_wet_lightmap(
                 let p = x_idx * 4;
                 let drop = droplet_height(x_idx as u32, y, cell, density_prob, streak_len);
 
-                if s_w > 0.0 && drop > 0.02 {
-                    let boost = s_w * drop;
-                    match target_kind {
-                        GlossyTargetKind::GimiLightMap
-                        | GlossyTargetKind::SrmiLightMap
-                        | GlossyTargetKind::HimiLightMap => {
-                            let r_tgt = (row[p] as f32 + (225.0 - row[p] as f32) * boost * 0.85)
-                                .round()
-                                .clamp(0.0, 225.0) as u8;
-                            let b_tgt = (row[p + 2] as f32
-                                + (195.0 - row[p + 2] as f32) * boost * 0.9)
-                                .round()
-                                .clamp(0.0, 255.0) as u8;
-                            row[p] = r_tgt;
-                            row[p + 2] = b_tgt;
-                        }
-                        GlossyTargetKind::ZzmiLightMap | GlossyTargetKind::ZzmiMaterialMap => {
-                            if target_kind == GlossyTargetKind::ZzmiMaterialMap && row[p] > 16 {
-                                continue;
-                            }
-                            let b_tgt = (row[p + 2] as f32
-                                + (248.0 - row[p + 2] as f32) * boost * 0.9)
-                                .round()
-                                .clamp(0.0, 255.0) as u8;
-                            row[p + 2] = b_tgt;
-                        }
-                        _ => {}
+                let skin_boost = if s_w > 0.0 && drop > 0.02 {
+                    s_w * drop
+                } else {
+                    0.0
+                };
+                let cloth_damp = if c_w > 0.0 {
+                    c_w * (0.42 + 0.58 * drop)
+                } else {
+                    0.0
+                };
+                if skin_boost <= 0.0 && cloth_damp <= 0.0 {
+                    continue;
+                }
+
+                match target_kind {
+                    GlossyTargetKind::GimiLightMap | GlossyTargetKind::HimiLightMap => {
+                        let r_cur = row[p] as f32;
+                        let b_cur = row[p + 2] as f32;
+                        let r_skin = r_cur + (225.0 - r_cur) * skin_boost * 0.85;
+                        let b_skin = b_cur + (195.0 - b_cur) * skin_boost * 0.9;
+                        let r_cloth = r_cur + (165.0 - r_cur) * cloth_damp * 0.65;
+                        let b_cloth = b_cur + (125.0 - b_cur) * cloth_damp * 0.65;
+                        row[p] = r_skin.max(r_cloth).round().clamp(0.0, 225.0) as u8;
+                        row[p + 2] = b_skin.max(b_cloth).round().clamp(0.0, 255.0) as u8;
                     }
-                } else if c_w > 0.0 {
-                    let damp = c_w * (0.42 + 0.58 * drop);
-                    match target_kind {
-                        GlossyTargetKind::GimiLightMap
-                        | GlossyTargetKind::SrmiLightMap
-                        | GlossyTargetKind::HimiLightMap => {
-                            let r_tgt = (row[p] as f32 + (165.0 - row[p] as f32) * damp * 0.65)
-                                .round()
-                                .clamp(0.0, 225.0) as u8;
-                            let b_tgt = (row[p + 2] as f32
-                                + (125.0 - row[p + 2] as f32) * damp * 0.65)
-                                .round()
-                                .clamp(0.0, 255.0) as u8;
-                            row[p] = r_tgt;
-                            row[p + 2] = b_tgt;
-                        }
-                        GlossyTargetKind::ZzmiLightMap | GlossyTargetKind::ZzmiMaterialMap => {
-                            if target_kind == GlossyTargetKind::ZzmiMaterialMap && row[p] > 16 {
-                                continue;
-                            }
-                            row[p + 2] = (row[p + 2] as f32
-                                + (190.0 - row[p + 2] as f32) * damp * 0.6)
-                                .round()
-                                .clamp(0.0, 255.0) as u8;
-                        }
-                        _ => {}
+                    GlossyTargetKind::SrmiLightMap => {
+                        // Preserve HSR LightMap.R (Ambient Occlusion); boost B (specular) & subtle G.
+                        let g_cur = row[p + 1] as f32;
+                        let b_cur = row[p + 2] as f32;
+                        let g_wet = g_cur + (180.0 - g_cur) * skin_boost.max(cloth_damp) * 0.45;
+                        let b_skin = b_cur + (215.0 - b_cur) * skin_boost * 0.9;
+                        let b_cloth = b_cur + (150.0 - b_cur) * cloth_damp * 0.65;
+                        row[p + 1] = g_wet.round().clamp(0.0, 220.0) as u8;
+                        row[p + 2] = b_skin.max(b_cloth).round().clamp(0.0, 255.0) as u8;
                     }
+                    GlossyTargetKind::ZzmiLightMap | GlossyTargetKind::ZzmiMaterialMap => {
+                        if target_kind == GlossyTargetKind::ZzmiMaterialMap
+                            && zzmi_mat_r_is_cutout
+                            && row[p] > 16
+                        {
+                            continue;
+                        }
+                        let b_cur = row[p + 2] as f32;
+                        let b_skin = b_cur + (248.0 - b_cur) * skin_boost * 0.9;
+                        let b_cloth = b_cur + (190.0 - b_cur) * cloth_damp * 0.6;
+                        row[p + 2] = b_skin.max(b_cloth).round().clamp(0.0, 255.0) as u8;
+                    }
+                    _ => {}
                 }
             }
         });
@@ -249,18 +254,24 @@ pub fn apply_wet_clothes_diffuse(
                 }
                 let eff = (m as f32 / 255.0) * strength;
                 let p = x_idx * 4;
-                let (l, c, hue) = srgb_to_oklch(row[p], row[p + 1], row[p + 2]);
+                let (l, mut a, mut b_ok) = srgb_to_oklab(row[p], row[p + 1], row[p + 2]);
                 // Wet fabric appears ~12-22% darker and slightly more saturated.
                 let mut nl = (l * (1.0 - 0.22 * eff)).clamp(0.05, 0.98);
-                let mut nc = (c * (1.0 + 0.14 * eff)).clamp(0.0, 0.22);
-                let mut nh = hue;
-                // Optional subtle sheer warm-skin bleed on light damp cloth.
+                let chroma_boost = 1.0 + 0.14 * eff;
+                a *= chroma_boost;
+                b_ok *= chroma_boost;
+                // Optional subtle sheer warm-skin bleed on light damp cloth in Cartesian OKLab
+                // (never wraps cool blue/violet hues through neon green!).
                 if sheer > 0.0 && l > 0.55 {
                     let s_eff = sheer * eff;
+                    let skin_a = 0.048 * 0.72_f32.cos();
+                    let skin_b = 0.048 * 0.72_f32.sin();
                     nl = nl * (1.0 - s_eff) + 0.72 * s_eff;
-                    nc = nc * (1.0 - s_eff) + 0.048 * s_eff;
-                    nh = hue + (0.72 - hue) * s_eff;
+                    a = a * (1.0 - s_eff) + skin_a * s_eff;
+                    b_ok = b_ok * (1.0 - s_eff) + skin_b * s_eff;
                 }
+                let nc = a.hypot(b_ok).clamp(0.0, 0.22);
+                let nh = b_ok.atan2(a);
                 let (nr, ng, nb) = oklch_to_srgb(nl, nc, nh);
                 row[p] = nr;
                 row[p + 1] = ng;
@@ -308,9 +319,20 @@ pub fn apply_wet_normal_map(normal_img: &mut RgbaImage, skin_mask: &[u8], params
                 let dy = (hc - hy) * 1.4 * w_f;
 
                 let p = x_idx * 4;
-                let mut nx = (row[p] as f32 / 127.5) - 1.0 + dx;
-                let mut ny = (row[p + 1] as f32 / 127.5) - 1.0 + dy;
-                let mut nz = ((row[p + 2] as f32 / 127.5) - 1.0).max(0.05);
+                let orig_nx = (row[p] as f32 / 127.5) - 1.0;
+                let orig_ny = (row[p + 1] as f32 / 127.5) - 1.0;
+                // Reconstruct Z for 2-channel BC5 XY normal maps (where decoded B is 0) instead of
+                // clamping to 0.05 and tilting the entire normal map sideways into black shading!
+                let orig_nz = if row[p + 2] < 32 {
+                    (1.0 - orig_nx * orig_nx - orig_ny * orig_ny)
+                        .max(0.05)
+                        .sqrt()
+                } else {
+                    ((row[p + 2] as f32 / 127.5) - 1.0).max(0.05)
+                };
+                let mut nx = orig_nx + dx;
+                let mut ny = orig_ny + dy;
+                let mut nz = orig_nz;
                 let len = (nx * nx + ny * ny + nz * nz).sqrt().max(1e-4);
                 nx /= len;
                 ny /= len;
@@ -320,6 +342,68 @@ pub fn apply_wet_normal_map(normal_img: &mut RgbaImage, skin_mask: &[u8], params
                 row[p + 1] = ((ny * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
                 row[p + 2] = ((nz * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
                 // Preserve alpha channel verbatim.
+            }
+        });
+}
+
+/// Adds subtle procedural water-droplet micro-specular glints directly on diffuse-only
+/// textures (e.g. EFMI sRGB albedos without HoYoverse LightMaps) so Wet Skin is visibly
+/// dewy/sweaty across every supported game.
+pub fn apply_wet_skin_diffuse_glints(
+    diff_img: &mut RgbaImage,
+    skin_mask: &[u8],
+    params: &WetFxParams,
+) {
+    let (density, streak, _, _) = params.resolved();
+    if density == 0 {
+        return;
+    }
+    let (w, h) = diff_img.dimensions();
+    let w_usize = w as usize;
+    if skin_mask.len() != w_usize * h as usize {
+        return;
+    }
+    let cell = (w.max(h) / 36).clamp(10, 64);
+    let density_prob = (density as f32 / 100.0) * 0.72;
+    let streak_len = streak as f32 / 100.0;
+    let strength = (density as f32 / 100.0).clamp(0.15, 1.0);
+
+    let raw = diff_img.as_mut();
+    raw.par_chunks_mut(w_usize * 4)
+        .enumerate()
+        .for_each(|(y_idx, row)| {
+            let y = y_idx as u32;
+            let row_off = y_idx * w_usize;
+            for x_idx in 0..w_usize {
+                let m = skin_mask[row_off + x_idx];
+                if m == 0 {
+                    continue;
+                }
+                let x = x_idx as u32;
+                let hc = droplet_height(x, y, cell, density_prob, streak_len);
+                if hc <= 0.08 {
+                    continue;
+                }
+                let hy = droplet_height(x, y.saturating_add(1), cell, density_prob, streak_len);
+                let w_f = (m as f32 / 255.0) * strength;
+                // Top-lit droplet glint highlight + tiny bottom contact shadow, tuned to stay
+                // crisply visible on Diffuse-only EFMI & dark-tanned skin without washing out tone.
+                let slope_y = (hc - hy).clamp(-0.6, 0.6);
+                let glint = (hc.powf(2.1) * 0.19 + (-slope_y).max(0.0) * 0.15) * w_f;
+                let rim_dark = slope_y.max(0.0) * 0.055 * w_f;
+                let p = x_idx * 4;
+                let (l, a, b_ok) = srgb_to_oklab(row[p], row[p + 1], row[p + 2]);
+                let nl = (l + glint - rim_dark).clamp(0.08, 0.98);
+                let c_keep = if l < 0.60 {
+                    (1.0 - glint * 0.75).max(0.72)
+                } else {
+                    (1.0 - glint * 1.25).max(0.58)
+                };
+                let nc = (a.hypot(b_ok) * c_keep).clamp(0.0, 0.20);
+                let (nr, ng, nb) = oklch_to_srgb(nl, nc, b_ok.atan2(a));
+                row[p] = nr;
+                row[p + 1] = ng;
+                row[p + 2] = nb;
             }
         });
 }

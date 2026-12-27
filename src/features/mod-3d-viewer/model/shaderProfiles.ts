@@ -7,7 +7,6 @@ export interface ShaderProfileDescriptor {
   supportsToonRamp: boolean;
   supportsLightMapRgba: boolean;
   normalChannelRole: 'normal_map' | 'normal_data' | 'none';
-  defaultSpecularStrength: number;
   defaultRimStrength: number;
 }
 
@@ -18,7 +17,6 @@ export const SHADER_PROFILES: Record<Mod3dShaderProfileId, ShaderProfileDescript
     supportsToonRamp: true,
     supportsLightMapRgba: true,
     normalChannelRole: 'normal_map',
-    defaultSpecularStrength: 0.45,
     defaultRimStrength: 0.35,
   },
   srmi_toon: {
@@ -27,7 +25,6 @@ export const SHADER_PROFILES: Record<Mod3dShaderProfileId, ShaderProfileDescript
     supportsToonRamp: true,
     supportsLightMapRgba: true,
     normalChannelRole: 'normal_map',
-    defaultSpecularStrength: 0.5,
     defaultRimStrength: 0.3,
   },
   zzmi_packed: {
@@ -36,7 +33,6 @@ export const SHADER_PROFILES: Record<Mod3dShaderProfileId, ShaderProfileDescript
     supportsToonRamp: true,
     supportsLightMapRgba: true,
     normalChannelRole: 'normal_map',
-    defaultSpecularStrength: 0.55,
     defaultRimStrength: 0.25,
   },
   wwmi_normal_data: {
@@ -45,7 +41,6 @@ export const SHADER_PROFILES: Record<Mod3dShaderProfileId, ShaderProfileDescript
     supportsToonRamp: true,
     supportsLightMapRgba: false,
     normalChannelRole: 'normal_data',
-    defaultSpecularStrength: 0.4,
     defaultRimStrength: 0.25,
   },
   generic_unlit: {
@@ -54,7 +49,6 @@ export const SHADER_PROFILES: Record<Mod3dShaderProfileId, ShaderProfileDescript
     supportsToonRamp: false,
     supportsLightMapRgba: false,
     normalChannelRole: 'none',
-    defaultSpecularStrength: 0.15,
     defaultRimStrength: 0.0,
   },
 };

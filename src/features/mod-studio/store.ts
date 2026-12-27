@@ -32,11 +32,3 @@ export function openBulkModStudioModal(targets: ModStudioTarget[]): void {
   if (targets.length === 0) return;
   useModStudioModalStore.getState().openBulk(targets);
 }
-
-export function closeModStudioModal(): void {
-  useModStudioModalStore.getState().close();
-}
-
-export function closeBulkModStudioModal(): void {
-  useModStudioModalStore.getState().closeBulk();
-}

@@ -1,5 +1,5 @@
-import type React from 'react';
-import { Columns2, Loader2 } from 'lucide-react';
+import { memo, type MouseEvent } from 'react';
+import { Columns2, Crosshair, Eye, Loader2, ShieldOff, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { GlossyPreviewPlan, GlossyTargetEntry } from '@/shared/api/tauri/bindings.gen';
 import {
@@ -47,11 +47,16 @@ interface StudioViewportStageProps {
   onDownloadFace: () => Promise<boolean>;
   onViewportHandle: (handle: WebGpuViewportHandle | null) => void;
   onToggleShowCompare: () => void;
-  onPickUv: (event: React.MouseEvent<HTMLImageElement>) => void;
+  onPickUv: (event: MouseEvent<HTMLImageElement>) => void;
   onChangeSplitPct: (pct: number) => void;
+  pickedInspectHit?: Mod3dPickedMesh | null;
+  onInspectSelectUv?: (hit: Mod3dPickedMesh) => void;
+  onInspectExcludeUv?: (hit: Mod3dPickedMesh) => void;
+  onInspectOpenTexture?: (hit: Mod3dPickedMesh) => void;
+  onDismissInspectHit?: () => void;
 }
 
-export function StudioViewportStage({
+export const StudioViewportStage = memo(function StudioViewportStage({
   gameId,
   folderPath,
   folderName,
@@ -87,6 +92,11 @@ export function StudioViewportStage({
   onToggleShowCompare,
   onPickUv,
   onChangeSplitPct,
+  pickedInspectHit = null,
+  onInspectSelectUv,
+  onInspectExcludeUv,
+  onInspectOpenTexture,
+  onDismissInspectHit,
 }: StudioViewportStageProps) {
   const { t } = useTranslation('common');
 
@@ -101,8 +111,8 @@ export function StudioViewportStage({
           profileId={resolveGameShaderProfileId(plan.game_type)}
           config={live3dConfig}
           qualityTier="studio"
-          maxTextureDim={1024}
-          lightMapOverrides={isRestoreNormal ? null : previewLightMaps}
+          maxTextureDim={2048}
+          lightMapOverrides={isRestoreNormal && !plan.has_any_backup ? null : previewLightMaps}
           meshGeometryOverrides={meshGeometryOverrides}
           overrideToggleVars={previewToggleVars}
           jiggleIntensity={jiggleIntensity}
@@ -122,6 +132,54 @@ export function StudioViewportStage({
           <div className="badge badge-neutral badge-sm absolute top-14 right-3 gap-1.5 px-3 py-2.5 opacity-95 shadow">
             <Loader2 size={12} className="animate-spin" aria-hidden="true" />
             {t('glossy_skin.scanning')}
+          </div>
+        )}
+        {inspectMode && pickedInspectHit && (
+          <div className="absolute bottom-14 left-1/2 z-20 flex max-w-[92%] -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-xl border border-base-content/15 bg-base-100/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
+            <span className="max-w-[160px] truncate font-semibold">
+              {pickedInspectHit.label || pickedInspectHit.id}
+            </span>
+            {pickedInspectHit.uv && onInspectSelectUv && (
+              <button
+                type="button"
+                className="btn btn-primary btn-xs h-6 min-h-6 gap-1 px-2"
+                onClick={() => onInspectSelectUv(pickedInspectHit)}
+              >
+                <Crosshair size={11} aria-hidden="true" />
+                <span>{t('glossy_skin.inspect_action_select_uv')}</span>
+              </button>
+            )}
+            {pickedInspectHit.uv && onInspectExcludeUv && (
+              <button
+                type="button"
+                className="btn btn-warning btn-outline btn-xs h-6 min-h-6 gap-1 px-2"
+                onClick={() => onInspectExcludeUv(pickedInspectHit)}
+              >
+                <ShieldOff size={11} aria-hidden="true" />
+                <span>{t('glossy_skin.inspect_action_exclude_uv')}</span>
+              </button>
+            )}
+            {(pickedInspectHit.diffuseRelPath || pickedInspectHit.lightMapRelPath) &&
+              onInspectOpenTexture && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs h-6 min-h-6 gap-1 px-2"
+                  onClick={() => onInspectOpenTexture(pickedInspectHit)}
+                >
+                  <Eye size={11} aria-hidden="true" />
+                  <span>{t('glossy_skin.inspect_action_open_texture')}</span>
+                </button>
+              )}
+            {onDismissInspectHit && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-square btn-xs h-6 min-h-6 w-6"
+                aria-label={t('glossy_skin.inspect_dismiss')}
+                onClick={onDismissInspectHit}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            )}
           </div>
         )}
       </>
@@ -206,4 +264,4 @@ export function StudioViewportStage({
       {t('glossy_skin.empty_scan')}
     </div>
   );
-}
+});

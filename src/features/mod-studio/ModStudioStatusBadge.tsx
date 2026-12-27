@@ -2,7 +2,11 @@ import { useQuery } from '@tanstack/react-query';
 import { Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { commands } from '@/shared/api/tauri/bindings';
-import { formatActiveStudioParts } from './components/studioConstants';
+import {
+  formatActiveStudioParts,
+  hasActiveBodyShapeParams,
+  isModStudioSupportedGameType,
+} from './lib/studioDomain';
 import { openModStudioModal } from './store';
 
 interface ModStudioStatusBadgeProps {
@@ -23,7 +27,7 @@ export function ModStudioStatusBadge({
   prominent = false,
 }: ModStudioStatusBadgeProps) {
   const { t } = useTranslation('common');
-  const supported = gameType === 0 || gameType === 1 || gameType === 3 || gameType === 5;
+  const supported = isModStudioSupportedGameType(gameType);
 
   const { data: activeState } = useQuery({
     queryKey: ['glossy-skin-status', gameId, folderPath],
@@ -48,13 +52,7 @@ export function ModStudioStatusBadge({
     return null;
   }
 
-  const hasActiveBodyShape = Boolean(
-    bodyShapeState &&
-    (bodyShapeState.chest !== 0 ||
-      bodyShapeState.waist_belly !== 0 ||
-      bodyShapeState.hips !== 0 ||
-      bodyShapeState.thighs !== 0),
-  );
+  const hasActiveBodyShape = hasActiveBodyShapeParams(bodyShapeState);
   const parts = formatActiveStudioParts(activeState, hasActiveBodyShape, t);
   const hasActive = parts.length > 0;
 
@@ -64,7 +62,7 @@ export function ModStudioStatusBadge({
         type="button"
         className={
           prominent
-            ? `btn btn-sm btn-primary h-9 min-h-9 w-full justify-center gap-2 border-0 font-semibold text-white hover:brightness-110`
+            ? `btn btn-sm btn-primary h-9 min-h-9 w-full justify-center gap-2 border-0 font-semibold text-primary-content hover:brightness-110`
             : `btn btn-xs h-6 min-h-6 max-w-full gap-1.5 px-2.5 text-[11px] font-medium ${
                 hasActive
                   ? 'btn-primary btn-outline'

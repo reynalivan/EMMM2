@@ -10,32 +10,34 @@ import type {
 import { formatAppError } from '@/shared/lib/appError';
 import { toast } from '@/shared/ui/toast';
 
-const TRIGGER_OPTIONS: Array<{ value: AutoVariantLibraryKind; label: string }> = [
-  { value: 'region', label: 'Map / Region' },
-  { value: 'health_bar', label: 'HP / Health' },
-  { value: 'tracking', label: 'Character state' },
-  { value: 'offset', label: 'Time / Offset' },
+const TRIGGER_OPTIONS: Array<{ value: AutoVariantLibraryKind; labelKey: string }> = [
+  { value: 'region', labelKey: 'preview:auto_variant.trigger_region' },
+  { value: 'health_bar', labelKey: 'preview:auto_variant.trigger_health_bar' },
+  { value: 'tracking', labelKey: 'preview:auto_variant.trigger_tracking' },
+  { value: 'offset', labelKey: 'preview:auto_variant.trigger_offset' },
 ];
 
-const OPERATOR_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: '==', label: 'equals (=)' },
-  { value: '!=', label: 'is not (≠)' },
-  { value: '<=', label: 'at most (≤)' },
-  { value: '>=', label: 'at least (≥)' },
-  { value: '<', label: 'less than (<)' },
-  { value: '>', label: 'greater than (>)' },
+const OPERATOR_OPTIONS: Array<{ value: string; labelKey: string }> = [
+  { value: '==', labelKey: 'preview:auto_variant.op_eq' },
+  { value: '!=', labelKey: 'preview:auto_variant.op_neq' },
+  { value: '<=', labelKey: 'preview:auto_variant.op_lte' },
+  { value: '>=', labelKey: 'preview:auto_variant.op_gte' },
+  { value: '<', labelKey: 'preview:auto_variant.op_lt' },
+  { value: '>', labelKey: 'preview:auto_variant.op_gt' },
 ];
 
 interface AutoVariantSectionProps {
   gameId: string;
   folderPath: string;
   disabled?: boolean;
+  onMutated?: () => void;
 }
 
 export function AutoVariantSection({
   gameId,
   folderPath,
   disabled = false,
+  onMutated,
 }: AutoVariantSectionProps) {
   const { t } = useTranslation(['preview', 'common']);
   const [open, setOpen] = useState(false);
@@ -66,8 +68,9 @@ export function AutoVariantSection({
     setBusy(true);
     try {
       await commands.applyAutoVariant(gameId, folderPath, rules, allowMissing);
-      toast.success('Saved auto-switch rules to this mod');
+      toast.success(t('preview:auto_variant.saved_toast'));
       setPreview(null);
+      onMutated?.();
     } catch (error) {
       toast.error(formatAppError(error));
     } finally {
@@ -80,9 +83,10 @@ export function AutoVariantSection({
     try {
       const removed = await commands.removeAutoVariant(gameId, folderPath);
       if (removed) {
-        toast.success('Removed auto-switch rules from this mod');
+        toast.success(t('preview:auto_variant.removed_toast'));
+        onMutated?.();
       } else {
-        toast.info('No auto-switch rules were found on this mod');
+        toast.info(t('preview:auto_variant.not_found_toast'));
       }
       setPreview(null);
     } catch (error) {
@@ -144,7 +148,7 @@ export function AutoVariantSection({
                 >
                   {TRIGGER_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
-                      {opt.label}
+                      {t(opt.labelKey)}
                     </option>
                   ))}
                 </select>
@@ -162,7 +166,7 @@ export function AutoVariantSection({
                 >
                   {OPERATOR_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
-                      {opt.label}
+                      {t(opt.labelKey)}
                     </option>
                   ))}
                 </select>

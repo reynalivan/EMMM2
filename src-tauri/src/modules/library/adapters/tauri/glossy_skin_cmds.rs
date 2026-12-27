@@ -6,26 +6,30 @@ use crate::modules::library::application::glossy_skin::{
         backup_path_for, resolve_paired_metal_map, resolve_paired_normal_map,
         resolve_paired_transparency_mask, scan_targets_light,
     },
+    extract_hair_palette_from_path,
+    face_sync::prefetch_auto_face_hash,
     material_segment::{
         cluster_materials_with_aux, encode_cluster_preview_with_highlight, encode_mask_overlay_png,
         pick_uv_island_mask, MaterialAuxMaps, MaterialSegmentResult, UvPickResult,
     },
-    preview_glossy_skin, preview_transformed_lightmaps, read_glossy_active_state,
-    revert_glossy_skin,
+    preview_glossy_skin, preview_transformed_lightmaps,
+    processor::decode_source_rgba,
+    read_glossy_active_state, revert_glossy_skin,
     variants::{
         delete_variant, list_variants, set_variant_hotkeys, upsert_variant, StudioVariantOpResult,
         StudioVariantUpsertInput, StudioVariantsManifest,
     },
-    FaceSyncContext, GlossyActiveState, GlossyApplyResult, GlossyPreviewPlan, GlossyRevertResult,
-    GlossySkinParams,
+    ExtractedHairPalette, FaceSyncContext, GlossyActiveState, GlossyApplyResult, GlossyPreviewPlan,
+    GlossyRevertResult, GlossySkinParams,
 };
 use crate::modules::library::application::mod3d::base_assets::resolve_effective_base_assets_dir;
-use crate::modules::library::application::mods::dds_decoder::decode_dds_to_image_bounded;
 use crate::modules::mutation::coordinator::{MutationCoordinator, MutationExemption};
 use crate::modules::settings::api::config::ConfigService;
+use crate::modules::workspace::api::scanner::watcher::WatcherState;
 use crate::platform::fs::guard::validate_path;
 use crate::shared::errors::AppError;
 use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf, Prefix};
 use tauri::{AppHandle, Manager, State};
 
 fn build_face_sync_context(app: &AppHandle, config: &ConfigService) -> FaceSyncContext {
@@ -39,41 +43,119 @@ fn build_face_sync_context(app: &AppHandle, config: &ConfigService) -> FaceSyncC
     }
 }
 
-async fn run_studio_blocking<T, F>(
+fn is_unc_path_str(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    raw.starts_with(r"\\")
+        || raw.starts_with("//")
+        || lower.starts_with(r"\\?\unc")
+        || lower.starts_with(r"\\.\unc")
+}
+
+fn is_unc_canonical_path(path: &Path) -> bool {
+    if path.components().any(|c| {
+        matches!(
+            c,
+            Component::Prefix(p)
+                if matches!(p.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
+        )
+    }) {
+        return true;
+    }
+    let s = path.to_string_lossy();
+    let lower = s.to_ascii_lowercase();
+    s.starts_with("//") || lower.starts_with(r"\\?\unc") || lower.starts_with(r"\\.\unc")
+}
+
+pub(crate) fn validate_reference_image_path(raw: &str) -> Result<PathBuf, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::Validation(
+            "Reference image path is empty.".to_string(),
+        ));
+    }
+    if is_unc_path_str(trimmed) {
+        return Err(AppError::Validation(
+            "UNC paths are not allowed for reference images.".to_string(),
+        ));
+    }
+    let path = PathBuf::from(trimmed);
+    if !path.is_absolute() || is_unc_canonical_path(&path) {
+        return Err(AppError::Validation(
+            "Reference image path must be a local absolute path.".to_string(),
+        ));
+    }
+    let meta = std::fs::symlink_metadata(&path)
+        .map_err(|err| AppError::Validation(format!("Reference image not readable: {err}")))?;
+    if meta.file_type().is_symlink() {
+        return Err(AppError::Validation(
+            "Symlinks are not allowed for reference images.".to_string(),
+        ));
+    }
+    if !meta.is_file() {
+        return Err(AppError::Validation(
+            "Reference image path must point to a file.".to_string(),
+        ));
+    }
+    let canon = std::fs::canonicalize(&path)
+        .map_err(|err| AppError::Validation(format!("Failed to resolve reference image: {err}")))?;
+    if is_unc_canonical_path(&canon) || !canon.is_file() {
+        return Err(AppError::Validation(
+            "Resolved reference image path must be a local file.".to_string(),
+        ));
+    }
+    Ok(canon)
+}
+
+async fn run_studio_read_blocking<T, F>(
     config: &ConfigService,
-    op_lock: &MutationCoordinator,
     game_id: &str,
     mod_path: &str,
     work: F,
 ) -> Result<T, AppError>
 where
     T: Send + 'static,
-    F: FnOnce(std::path::PathBuf) -> Result<T, AppError> + Send + 'static,
+    F: FnOnce(PathBuf) -> Result<T, AppError> + Send + 'static,
+{
+    let target = validate_path(config, game_id, mod_path)?.into_path_buf();
+    tokio::task::spawn_blocking(move || work(target)).await?
+}
+
+async fn run_studio_write_blocking<T, F>(
+    config: &ConfigService,
+    op_lock: &MutationCoordinator,
+    watcher: &WatcherState,
+    game_id: &str,
+    mod_path: &str,
+    work: F,
+) -> Result<T, AppError>
+where
+    T: Send + 'static,
+    F: FnOnce(PathBuf) -> Result<T, AppError> + Send + 'static,
 {
     let target = validate_path(config, game_id, mod_path)?.into_path_buf();
     let _guard = op_lock
         .acquire_exempt(MutationExemption::PreviewFile)
         .await?;
+    let _watcher_guard = watcher.suppressor.suppress_paths([&target]);
     tokio::task::spawn_blocking(move || work(target)).await?
 }
 
-fn load_dds_or_backup(target: &std::path::Path, rel: &str) -> Result<image::RgbaImage, AppError> {
+fn load_dds_or_backup(target: &Path, rel: &str) -> Result<image::RgbaImage, AppError> {
     let abs = target.join(rel);
     let bak = backup_path_for(&abs);
     let src = if bak.is_file() { bak } else { abs };
-    let (_, img) = decode_dds_to_image_bounded(&src, 256)?;
-    Ok(img.to_rgba8())
+    decode_source_rgba(&src, Some(256))
 }
 
 #[specta::specta]
 #[tauri::command]
 pub async fn glossy_skin_status(
     config: State<'_, ConfigService>,
-    op_lock: State<'_, MutationCoordinator>,
+    _op_lock: State<'_, MutationCoordinator>,
     game_id: String,
     mod_path: String,
 ) -> Result<Option<GlossyActiveState>, AppError> {
-    run_studio_blocking(&config, &op_lock, &game_id, &mod_path, |target| {
+    run_studio_read_blocking(&config, &game_id, &mod_path, |target| {
         Ok(read_glossy_active_state(&target))
     })
     .await
@@ -84,13 +166,12 @@ pub async fn glossy_skin_status(
 pub async fn glossy_skin_preview(
     app: AppHandle,
     config: State<'_, ConfigService>,
-    op_lock: State<'_, MutationCoordinator>,
     game_id: String,
     mod_path: String,
 ) -> Result<GlossyPreviewPlan, AppError> {
     let game_type = resolve_game_type(&config, &game_id)?;
     let face_ctx = build_face_sync_context(&app, &config);
-    run_studio_blocking(&config, &op_lock, &game_id, &mod_path, move |target| {
+    run_studio_read_blocking(&config, &game_id, &mod_path, move |target| {
         preview_glossy_skin(&target, game_type, &face_ctx)
     })
     .await
@@ -101,7 +182,6 @@ pub async fn glossy_skin_preview(
 pub async fn glossy_skin_preview_lightmaps(
     app: AppHandle,
     config: State<'_, ConfigService>,
-    op_lock: State<'_, MutationCoordinator>,
     game_id: String,
     mod_path: String,
     target_rel_paths: Vec<String>,
@@ -109,7 +189,7 @@ pub async fn glossy_skin_preview_lightmaps(
 ) -> Result<HashMap<String, String>, AppError> {
     let game_type = resolve_game_type(&config, &game_id)?;
     let face_ctx = build_face_sync_context(&app, &config);
-    run_studio_blocking(&config, &op_lock, &game_id, &mod_path, move |target| {
+    run_studio_read_blocking(&config, &game_id, &mod_path, move |target| {
         preview_transformed_lightmaps(&target, game_type, &target_rel_paths, &params, &face_ctx)
     })
     .await
@@ -117,6 +197,7 @@ pub async fn glossy_skin_preview_lightmaps(
 
 #[specta::specta]
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn glossy_skin_apply(
     app: AppHandle,
     config: State<'_, ConfigService>,
@@ -129,9 +210,26 @@ pub async fn glossy_skin_apply(
     let game_type = resolve_game_type(&config, &game_id)?;
     let target = validate_path(&config, &game_id, &mod_path)?.into_path_buf();
     let face_ctx = build_face_sync_context(&app, &config);
+
+    // Pre-fetch optional upstream `hash.json` BEFORE acquiring `op_lock` so network latency
+    // never holds the global mutation lock.
+    let resolved_preview = params.resolved(game_type);
+    if resolved_preview.auto_sync_face
+        && (resolved_preview.has_skin_tone_fx() || resolved_preview.has_diffuse_fx())
+    {
+        let prefetch_target = target.clone();
+        let prefetch_ctx = face_ctx.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            prefetch_auto_face_hash(&prefetch_target, game_type, &prefetch_ctx);
+        })
+        .await;
+    }
+
     let _guard = op_lock
         .acquire_exempt(MutationExemption::PreviewFile)
         .await?;
+    let _watcher_guard = Manager::try_state::<WatcherState>(&app)
+        .map(|watcher| watcher.suppressor.suppress_paths([&target]));
     let mut summary_parts = vec![format!("{:?}", params.preset)];
     if params.skin_tan_amount > 0 {
         summary_parts.push(format!("Tan {}%", params.skin_tan_amount));
@@ -189,7 +287,7 @@ pub async fn glossy_skin_apply(
 }
 
 fn load_target_and_diffuse(
-    target: &std::path::Path,
+    target: &Path,
     game_type: GameType,
     target_rel_path: &str,
 ) -> Result<
@@ -218,7 +316,6 @@ fn load_target_and_diffuse(
 #[tauri::command]
 pub async fn glossy_detect_material_clusters(
     config: State<'_, ConfigService>,
-    op_lock: State<'_, MutationCoordinator>,
     game_id: String,
     mod_path: String,
     target_rel_path: String,
@@ -226,11 +323,7 @@ pub async fn glossy_detect_material_clusters(
     selected_ids: Option<Vec<u8>>,
 ) -> Result<MaterialSegmentResult, AppError> {
     let game_type = resolve_game_type(&config, &game_id)?;
-    let target = validate_path(&config, &game_id, &mod_path)?.into_path_buf();
-    let _guard = op_lock
-        .acquire_exempt(MutationExemption::PreviewFile)
-        .await?;
-    tokio::task::spawn_blocking(move || {
+    run_studio_read_blocking(&config, &game_id, &mod_path, move |target| {
         let (entry, target_rgba, diff_rgba) =
             load_target_and_diffuse(&target, game_type, &target_rel_path)?;
         let load_aux = |rel_opt: Option<String>| -> Option<image::RgbaImage> {
@@ -266,7 +359,7 @@ pub async fn glossy_detect_material_clusters(
             preview_data_url,
         })
     })
-    .await?
+    .await
 }
 
 #[specta::specta]
@@ -274,7 +367,6 @@ pub async fn glossy_detect_material_clusters(
 #[allow(clippy::too_many_arguments)]
 pub async fn glossy_pick_uv_cluster(
     config: State<'_, ConfigService>,
-    op_lock: State<'_, MutationCoordinator>,
     game_id: String,
     mod_path: String,
     target_rel_path: String,
@@ -283,11 +375,7 @@ pub async fn glossy_pick_uv_cluster(
     tolerance: Option<f32>,
 ) -> Result<UvPickResult, AppError> {
     let game_type = resolve_game_type(&config, &game_id)?;
-    let target = validate_path(&config, &game_id, &mod_path)?.into_path_buf();
-    let _guard = op_lock
-        .acquire_exempt(MutationExemption::PreviewFile)
-        .await?;
-    tokio::task::spawn_blocking(move || {
+    run_studio_read_blocking(&config, &game_id, &mod_path, move |target| {
         let (entry, target_rgba, diff_rgba) =
             load_target_and_diffuse(&target, game_type, &target_rel_path)?;
         let tol = tolerance.unwrap_or(0.14).clamp(0.03, 0.35);
@@ -320,6 +408,18 @@ pub async fn glossy_pick_uv_cluster(
             tolerance: tol,
         })
     })
+    .await
+}
+
+#[specta::specta]
+#[tauri::command]
+pub async fn glossy_extract_hair_palette(
+    image_path: String,
+) -> Result<ExtractedHairPalette, AppError> {
+    tokio::task::spawn_blocking(move || {
+        let validated = validate_reference_image_path(&image_path)?;
+        extract_hair_palette_from_path(&validated)
+    })
     .await?
 }
 
@@ -336,6 +436,8 @@ pub async fn glossy_skin_revert(
     let _guard = op_lock
         .acquire_exempt(MutationExemption::PreviewFile)
         .await?;
+    let _watcher_guard = Manager::try_state::<WatcherState>(&app)
+        .map(|watcher| watcher.suppressor.suppress_paths([&target]));
     let result = tokio::task::spawn_blocking(move || revert_glossy_skin(&target)).await??;
     if result.restored > 0 {
         if let Some(pool) = Manager::try_state::<sqlx::SqlitePool>(&app) {
@@ -366,11 +468,10 @@ pub async fn glossy_skin_revert(
 #[tauri::command]
 pub async fn studio_variants_list(
     config: State<'_, ConfigService>,
-    op_lock: State<'_, MutationCoordinator>,
     game_id: String,
     mod_path: String,
 ) -> Result<StudioVariantsManifest, AppError> {
-    run_studio_blocking(&config, &op_lock, &game_id, &mod_path, |target| {
+    run_studio_read_blocking(&config, &game_id, &mod_path, |target| {
         Ok(list_variants(&target))
     })
     .await
@@ -382,16 +483,32 @@ pub async fn studio_variant_upsert(
     app: AppHandle,
     config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     mod_path: String,
     input: StudioVariantUpsertInput,
 ) -> Result<StudioVariantOpResult, AppError> {
     let game_type = resolve_game_type(&config, &game_id)?;
     let face_ctx = build_face_sync_context(&app, &config);
-    run_studio_blocking(&config, &op_lock, &game_id, &mod_path, move |target| {
-        upsert_variant(&target, game_type, input, &face_ctx)
-    })
-    .await
+    let target = validate_path(&config, &game_id, &mod_path)?.into_path_buf();
+    let resolved_preview = input.glossy_params.resolved(game_type);
+    if !input.target_paths.is_empty()
+        && resolved_preview.auto_sync_face
+        && (resolved_preview.has_skin_tone_fx() || resolved_preview.has_diffuse_fx())
+    {
+        let prefetch_target = target.clone();
+        let prefetch_ctx = face_ctx.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            prefetch_auto_face_hash(&prefetch_target, game_type, &prefetch_ctx);
+        })
+        .await;
+    }
+    let _guard = op_lock
+        .acquire_exempt(MutationExemption::PreviewFile)
+        .await?;
+    let _watcher_guard = watcher.suppressor.suppress_paths([&target]);
+    tokio::task::spawn_blocking(move || upsert_variant(&target, game_type, input, &face_ctx))
+        .await?
 }
 
 #[specta::specta]
@@ -399,13 +516,19 @@ pub async fn studio_variant_upsert(
 pub async fn studio_variant_delete(
     config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     mod_path: String,
     variant_id: String,
 ) -> Result<StudioVariantOpResult, AppError> {
-    run_studio_blocking(&config, &op_lock, &game_id, &mod_path, move |target| {
-        delete_variant(&target, &variant_id)
-    })
+    run_studio_write_blocking(
+        &config,
+        &op_lock,
+        &watcher,
+        &game_id,
+        &mod_path,
+        move |target| delete_variant(&target, &variant_id),
+    )
     .await
 }
 
@@ -414,13 +537,34 @@ pub async fn studio_variant_delete(
 pub async fn studio_variant_set_hotkeys(
     config: State<'_, ConfigService>,
     op_lock: State<'_, MutationCoordinator>,
+    watcher: State<'_, WatcherState>,
     game_id: String,
     mod_path: String,
     cycle_key: String,
     cycle_back: String,
 ) -> Result<StudioVariantOpResult, AppError> {
-    run_studio_blocking(&config, &op_lock, &game_id, &mod_path, move |target| {
-        set_variant_hotkeys(&target, &cycle_key, &cycle_back)
+    run_studio_write_blocking(
+        &config,
+        &op_lock,
+        &watcher,
+        &game_id,
+        &mod_path,
+        move |target| set_variant_hotkeys(&target, &cycle_key, &cycle_back),
+    )
+    .await
+}
+
+#[specta::specta]
+#[tauri::command]
+pub async fn inspect_mod_profile_cmd(
+    config: State<'_, ConfigService>,
+    game_id: String,
+    mod_path: String,
+) -> Result<crate::modules::library::application::mod_profile::ModProfile, AppError> {
+    let game_type = resolve_game_type(&config, &game_id)?;
+    run_studio_read_blocking(&config, &game_id, &mod_path, move |target| {
+        crate::modules::library::application::mod_profile::profile_mod(&target, game_type)
+            .map(|arc| (*arc).clone())
     })
     .await
 }

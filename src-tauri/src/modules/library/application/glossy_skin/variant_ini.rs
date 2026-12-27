@@ -550,12 +550,12 @@ pub fn write_multi_variant_sidecar_ini(
             });
             if has_override {
                 lines.push(format!(
-                    "    {} = ref Resource\\EMMM\\StudioVariants\\ResourceEMMM_Var{slot_num}_{idx}",
+                    "    {} = ref Resource\\EMMM\\StudioVariants\\EMMM_Var{slot_num}_{idx}",
                     item.qualified_target
                 ));
             } else {
                 lines.push(format!(
-                    "    {} = ref Resource\\EMMM\\StudioVariants\\ResourceEMMM_VarOrig_{idx}",
+                    "    {} = ref Resource\\EMMM\\StudioVariants\\EMMM_VarOrig_{idx}",
                     item.qualified_target
                 ));
             }
@@ -564,7 +564,7 @@ pub fn write_multi_variant_sidecar_ini(
     lines.push("else".to_string());
     for (idx, item) in matches.iter().enumerate() {
         lines.push(format!(
-            "    {} = ref Resource\\EMMM\\StudioVariants\\ResourceEMMM_VarOrig_{idx}",
+            "    {} = ref Resource\\EMMM\\StudioVariants\\EMMM_VarOrig_{idx}",
             item.qualified_target
         ));
     }

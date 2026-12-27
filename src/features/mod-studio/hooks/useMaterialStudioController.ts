@@ -1,10 +1,17 @@
-import { type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { invalidateMod3dSceneCache } from '@/features/mod-3d-viewer/@x/mod-studio';
 import { commands } from '@/shared/api/tauri/bindings';
 import type {
   BlackEdgeSuppression,
   CustomUvSeed,
-  GlossyActiveState,
   GlossyPreset,
   GlossyPreviewPlan,
   GlossyScope,
@@ -13,7 +20,9 @@ import type {
   MaterialSegmentResult,
   OutfitFinishPreset,
   RecolorParams,
+  SkinHighlightTone,
   SkinTanUndertone,
+  StockingTargetMode,
   UvPickResult,
   WetFxParams,
 } from '@/shared/api/tauri/bindings.gen';
@@ -23,288 +32,31 @@ import type { StudioRecipePreset } from '../components/presetStorage';
 import {
   DEFAULT_RECOLOR,
   DEFAULT_STOCKING_TINT_HEX,
-  DEFAULT_VARIANT_HOTKEY,
   DEFAULT_WET_FX,
   GAME_TYPE_ZZMI,
-  isPresetLevel,
   LEVEL_DEFAULTS,
   type GlossyFinish,
   type PresetLevel,
   type StudioTab,
 } from '../components/studioConstants';
-import { useStudioHistory } from './useStudioHistory';
+import {
+  applyUvSeedToLayers,
+  buildGlossyParams,
+  computeSphereStrength,
+  controlsFromActiveState,
+  controlsFromParams,
+  controlsFromRecipe,
+  DEFAULT_CONTROLS,
+  defaultControlsForGame,
+  firstCustomUvSeed,
+  pickSnapshot,
+  type StudioControls,
+  type StudioSnapshot,
+} from '../lib/studioControlMappers';
+import { getActiveRecolorLayers, isHairEntryPath } from '../lib/studioDomain';
 import { useStudioRecipes } from './useStudioRecipes';
 
-const HAIR_PATH_TOKENS = ['hair', 'head', 'bangs', 'ponytail', 'twintail', 'braid', 'ahoge'];
-
-function isHairEntryPath(relPath: string): boolean {
-  const lower = relPath.toLowerCase();
-  if (lower.includes('face')) return false;
-  return HAIR_PATH_TOKENS.some((tok) => lower.includes(tok));
-}
-
-export interface StudioSnapshot {
-  level: GlossyPreset;
-  finish: GlossyFinish;
-  redIntensity: number;
-  blueSharpness: number;
-  skinTanAmount: number;
-  skinContourAmount: number;
-  skinTanUndertone: SkinTanUndertone;
-  outfitFinish: OutfitFinishPreset;
-  stockingTintHex: string;
-  stockingSheer: number;
-  wetFx: WetFxParams;
-  recolor: RecolorParams;
-  recolorLayers: RecolorParams[];
-  selectedClusterIds: number[];
-  customUvSeed: CustomUvSeed | null;
-  variantMode: boolean;
-  variantHotkey: string;
-}
-
-interface StudioControls extends StudioSnapshot {
-  autoSyncFace: boolean;
-  preserveBlush: boolean;
-  subtleFaceGloss: boolean;
-  scope: GlossyScope;
-  blackEdgeSuppression: BlackEdgeSuppression;
-  clusterK: number;
-}
-
-const DEFAULT_CONTROLS: StudioControls = {
-  level: 'level_3',
-  finish: 'smooth',
-  redIntensity: 190,
-  blueSharpness: 90,
-  skinTanAmount: 0,
-  skinContourAmount: 0,
-  skinTanUndertone: 'warm',
-  autoSyncFace: true,
-  preserveBlush: true,
-  subtleFaceGloss: false,
-  scope: 'auto_skin',
-  blackEdgeSuppression: 'auto_high',
-  outfitFinish: 'off',
-  stockingTintHex: DEFAULT_STOCKING_TINT_HEX,
-  stockingSheer: 0,
-  variantMode: false,
-  variantHotkey: DEFAULT_VARIANT_HOTKEY,
-  wetFx: DEFAULT_WET_FX,
-  recolor: DEFAULT_RECOLOR,
-  recolorLayers: [],
-  customUvSeed: null,
-  clusterK: 4,
-  selectedClusterIds: [],
-};
-
-function pickSnapshot(c: StudioControls): StudioSnapshot {
-  return {
-    level: c.level,
-    finish: c.finish,
-    redIntensity: c.redIntensity,
-    blueSharpness: c.blueSharpness,
-    skinTanAmount: c.skinTanAmount,
-    skinContourAmount: c.skinContourAmount,
-    skinTanUndertone: c.skinTanUndertone,
-    outfitFinish: c.outfitFinish,
-    stockingTintHex: c.stockingTintHex,
-    stockingSheer: c.stockingSheer,
-    wetFx: c.wetFx,
-    recolor: c.recolor,
-    recolorLayers: c.recolorLayers,
-    selectedClusterIds: c.selectedClusterIds,
-    customUvSeed: c.customUvSeed,
-    variantMode: c.variantMode,
-    variantHotkey: c.variantHotkey,
-  };
-}
-
-export function normalizeOutfit(
-  rawOutfit: OutfitFinishPreset | undefined,
-  rawSheer: number | undefined,
-): { outfitFinish: OutfitFinishPreset; stockingSheer: number } {
-  const outfit = rawOutfit ?? 'off';
-  const sheer = rawSheer ?? 0;
-  return {
-    outfitFinish: outfit === 'stocking_sheen' ? 'off' : outfit,
-    stockingSheer: sheer > 0 ? sheer : outfit === 'stocking_sheen' ? 55 : 0,
-  };
-}
-
-function finishFromFlags(grainy?: boolean, overlay?: boolean): GlossyFinish {
-  return grainy ? 'wet' : overlay ? 'pores' : 'smooth';
-}
-
-function signedTanAmount(tan?: number, brighten?: number): number {
-  return (brighten ?? 0) > 0 ? -(brighten ?? 0) : (tan ?? 0);
-}
-
-function controlsFromActiveState(active: GlossyActiveState): StudioControls {
-  const recolor = active.recolor ?? DEFAULT_RECOLOR;
-  const savedLayers = active.recolor_layers ?? [];
-  const recolorLayers =
-    savedLayers.length > 0
-      ? savedLayers
-      : recolor.target !== 'off' && (recolor.strength ?? 0) > 0
-        ? [recolor]
-        : [];
-  const selectedClusterIds = active.selected_cluster_ids?.length
-    ? active.selected_cluster_ids
-    : active.selected_cluster_id !== null && active.selected_cluster_id !== undefined
-      ? [active.selected_cluster_id]
-      : [];
-  return {
-    ...DEFAULT_CONTROLS,
-    level: active.preset,
-    finish: finishFromFlags(active.grainy, active.skin_texture_overlay),
-    redIntensity: active.red_intensity,
-    blueSharpness: active.blue_sharpness,
-    blackEdgeSuppression: active.black_edge_suppression ?? 'auto_high',
-    skinTanAmount: signedTanAmount(active.skin_tan_amount, active.skin_brighten_amount),
-    skinContourAmount: active.skin_contour_amount ?? 0,
-    skinTanUndertone: active.skin_tan_undertone ?? 'warm',
-    autoSyncFace: active.auto_sync_face ?? true,
-    preserveBlush: active.preserve_blush ?? true,
-    subtleFaceGloss: active.subtle_face_gloss ?? false,
-    ...normalizeOutfit(active.outfit_finish, active.stocking_sheer),
-    stockingTintHex: active.stocking_tint_hex ?? DEFAULT_STOCKING_TINT_HEX,
-    variantMode: Boolean(active.variant_mode),
-    variantHotkey: active.variant_hotkey ?? DEFAULT_VARIANT_HOTKEY,
-    wetFx: active.wet_fx ?? DEFAULT_WET_FX,
-    recolor,
-    recolorLayers,
-    customUvSeed: active.custom_uv_seed ?? null,
-    clusterK: active.cluster_k ?? 4,
-    selectedClusterIds,
-  };
-}
-
-function defaultControlsForGame(gameType: number): StudioControls {
-  const def = LEVEL_DEFAULTS.level_3;
-  return {
-    ...DEFAULT_CONTROLS,
-    redIntensity: def.r,
-    blueSharpness: gameType !== GAME_TYPE_ZZMI ? def.gimiB : def.zzmiB,
-  };
-}
-
-function controlsFromParams(prev: StudioControls, p: GlossySkinParams): StudioControls {
-  return {
-    ...prev,
-    level: p.preset,
-    scope: p.scope,
-    redIntensity: p.red_intensity,
-    blueSharpness: p.blue_sharpness,
-    finish: finishFromFlags(p.grainy, p.skin_texture_overlay),
-    blackEdgeSuppression: p.black_edge_suppression ?? 'auto_high',
-    skinTanAmount: signedTanAmount(p.skin_tan_amount, p.skin_brighten_amount),
-    skinContourAmount: p.skin_contour_amount ?? 0,
-    skinTanUndertone: p.skin_tan_undertone ?? 'warm',
-    ...normalizeOutfit(p.outfit_finish, p.stocking_sheer),
-    stockingTintHex: p.stocking_tint_hex ?? DEFAULT_STOCKING_TINT_HEX,
-    wetFx: p.wet_fx ?? DEFAULT_WET_FX,
-    recolor: p.recolor ?? DEFAULT_RECOLOR,
-    recolorLayers: p.recolor_layers ?? [],
-    customUvSeed: p.custom_uv_seed ?? null,
-    selectedClusterIds: p.selected_cluster_ids ?? [],
-  };
-}
-
-function controlsFromRecipe(
-  prev: StudioControls,
-  recipe: StudioRecipePreset,
-  usesRedAndBlue: boolean,
-): StudioControls {
-  const cfg = isPresetLevel(recipe.level) ? LEVEL_DEFAULTS[recipe.level] : null;
-  const recolorLayers =
-    recipe.recolorLayers && recipe.recolorLayers.length > 0
-      ? recipe.recolorLayers
-      : recipe.recolor.target !== 'off'
-        ? [recipe.recolor]
-        : [];
-  return {
-    ...prev,
-    level: recipe.level,
-    redIntensity: cfg ? cfg.r : prev.redIntensity,
-    blueSharpness: cfg ? (usesRedAndBlue ? cfg.gimiB : cfg.zzmiB) : prev.blueSharpness,
-    finish: recipe.finish,
-    skinTanAmount: recipe.skinTanAmount,
-    skinContourAmount: recipe.skinContourAmount,
-    skinTanUndertone: recipe.skinTanUndertone,
-    ...normalizeOutfit(recipe.outfitFinish, recipe.stockingSheer),
-    stockingTintHex: recipe.stockingTintHex ?? DEFAULT_STOCKING_TINT_HEX,
-    wetFx: recipe.wetFx,
-    recolor: recipe.recolor,
-    recolorLayers,
-  };
-}
-
-function buildGlossyParams(
-  c: StudioControls,
-  activeRecolorList: RecolorParams[],
-): GlossySkinParams {
-  return {
-    preset: c.level,
-    scope: c.scope,
-    preserve_shadows: true,
-    grainy: c.finish === 'wet',
-    red_intensity: c.redIntensity,
-    blue_sharpness: c.blueSharpness,
-    grain_spread: 24,
-    generate_mipmaps: true,
-    black_edge_suppression: c.blackEdgeSuppression,
-    skin_texture_overlay: c.finish === 'pores',
-    skin_tan_amount: Math.max(0, c.skinTanAmount),
-    skin_brighten_amount: c.skinTanAmount < 0 ? Math.abs(c.skinTanAmount) : 0,
-    skin_contour_amount: c.skinContourAmount,
-    skin_tan_undertone: c.skinTanUndertone,
-    auto_sync_face: c.autoSyncFace,
-    preserve_blush: c.preserveBlush,
-    subtle_face_gloss: c.subtleFaceGloss,
-    outfit_finish: c.outfitFinish,
-    wet_fx: c.wetFx,
-    recolor: c.recolor,
-    recolor_layers: c.recolorLayers,
-    custom_uv_seed: activeRecolorList.some((l) => l.target === 'custom_uv') ? c.customUvSeed : null,
-    selected_cluster_id: c.selectedClusterIds[0] ?? null,
-    cluster_k: c.clusterK,
-    selected_cluster_ids: c.selectedClusterIds,
-    stocking_tint_hex: c.stockingSheer > 0 ? c.stockingTintHex : null,
-    stocking_sheer: c.stockingSheer,
-    variant_mode: c.variantMode,
-    variant_hotkey: c.variantMode ? c.variantHotkey : null,
-  };
-}
-
-function applyUvSeedToLayers(
-  layers: RecolorParams[],
-  nextSeed: CustomUvSeed,
-  activeUvLayerIdx: number,
-  createIfMissing: boolean,
-): RecolorParams[] {
-  const base = createIfMissing ? layers.filter((l) => l.target !== 'off') : layers;
-  const uvIndices = base
-    .map((l, idx) => (l.target === 'custom_uv' ? idx : -1))
-    .filter((idx) => idx >= 0);
-  if (uvIndices.length === 0) {
-    if (!createIfMissing) return layers;
-    return [
-      ...base,
-      {
-        target: 'custom_uv',
-        preset: 'custom',
-        target_hex: '#a855f7',
-        strength: 85,
-        custom_uv_seed: nextSeed,
-        preserve_metallic: true,
-        exclude_mode: false,
-      },
-    ];
-  }
-  const targetIdx = uvIndices[Math.min(activeUvLayerIdx, uvIndices.length - 1)]!;
-  return base.map((l, idx) => (idx === targetIdx ? { ...l, custom_uv_seed: nextSeed } : l));
-}
+export type { StudioSnapshot };
 
 interface ControllerOptions {
   open: boolean;
@@ -330,6 +82,7 @@ export function useMaterialStudioController({
   } | null>(null);
   const [downloadingFace, setDownloadingFace] = useState(false);
   const [importingFace, setImportingFace] = useState(false);
+  const [extractingHairPalette, setExtractingHairPalette] = useState(false);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   const [controls, setControls] = useState<StudioControls>(DEFAULT_CONTROLS);
@@ -347,6 +100,19 @@ export function useMaterialStudioController({
 
   const loadReqIdRef = useRef(0);
   const previewReqIdRef = useRef(0);
+  const uvPickReqIdRef = useRef(0);
+  const uvSeedSourceRelByLayerRef = useRef<Map<number, string>>(new Map());
+  const controlsRef = useRef(controls);
+  const planRef = useRef(plan);
+  const selectedPathsRef = useRef(selectedPaths);
+  const previewPathRef = useRef(previewPath);
+  useLayoutEffect(() => {
+    controlsRef.current = controls;
+    planRef.current = plan;
+    selectedPathsRef.current = selectedPaths;
+    previewPathRef.current = previewPath;
+  }, [controls, plan, previewPath, selectedPaths]);
+
   const recipeCtrl = useStudioRecipes(t);
 
   const setField = useCallback(
@@ -362,29 +128,58 @@ export function useMaterialStudioController({
     [],
   );
 
-  const captureSnapshot = useCallback(() => pickSnapshot(controls), [controls]);
+  const setters = useMemo(
+    () => ({
+      setLevel: (v: SetStateAction<GlossyPreset>) => setField('level', v),
+      setFinish: (v: SetStateAction<GlossyFinish>) => setField('finish', v),
+      setSkinTanAmount: (v: SetStateAction<number>) => setField('skinTanAmount', v),
+      setSkinContourAmount: (v: SetStateAction<number>) => setField('skinContourAmount', v),
+      setSkinHighlightIntensity: (v: SetStateAction<number | null>) =>
+        setField('skinHighlightIntensity', v),
+      setSkinHighlightTone: (v: SetStateAction<SkinHighlightTone>) =>
+        setField('skinHighlightTone', v),
+      setSkinTanUndertone: (v: SetStateAction<SkinTanUndertone>) => setField('skinTanUndertone', v),
+      setAutoSyncFace: (v: SetStateAction<boolean>) => setField('autoSyncFace', v),
+      setPreserveBlush: (v: SetStateAction<boolean>) => setField('preserveBlush', v),
+      setSubtleFaceGloss: (v: SetStateAction<boolean>) => setField('subtleFaceGloss', v),
+      setScope: (v: SetStateAction<GlossyScope>) => setField('scope', v),
+      setBlackEdgeSuppression: (v: SetStateAction<BlackEdgeSuppression>) =>
+        setField('blackEdgeSuppression', v),
+      setOutfitFinish: (v: SetStateAction<OutfitFinishPreset>) => setField('outfitFinish', v),
+      setStockingTintHex: (v: SetStateAction<string>) => setField('stockingTintHex', v),
+      setStockingSheer: (v: SetStateAction<number>) => setField('stockingSheer', v),
+      setStockingTarget: (v: SetStateAction<StockingTargetMode>) => setField('stockingTarget', v),
+      setVariantMode: (v: SetStateAction<boolean>) => setField('variantMode', v),
+      setVariantHotkey: (v: SetStateAction<string>) => setField('variantHotkey', v),
+      setWetFx: (v: SetStateAction<WetFxParams>) => setField('wetFx', v),
+      setRecolor: (v: SetStateAction<RecolorParams>) => setField('recolor', v),
+    }),
+    [setField],
+  );
+
+  const getSnapshot = useCallback(() => pickSnapshot(controlsRef.current), []);
   const applySnapshot = useCallback((snap: StudioSnapshot) => {
     setControls((prev) => ({ ...prev, ...snap }));
   }, []);
 
-  const historyCtrl = useStudioHistory(captureSnapshot, applySnapshot, t);
-  const { pushUndo } = historyCtrl;
-
   const usesRedAndBlue = (plan?.game_type ?? 0) !== GAME_TYPE_ZZMI;
   const activeRecolorList = useMemo(
-    () =>
-      controls.recolorLayers.length > 0
-        ? controls.recolorLayers.filter((l) => l.target !== 'off' && l.strength > 0)
-        : controls.recolor.target !== 'off' && controls.recolor.strength > 0
-          ? [controls.recolor]
-          : [],
+    () => getActiveRecolorLayers(controls.recolorLayers, controls.recolor),
     [controls.recolor, controls.recolorLayers],
   );
+  const uvLayers = useMemo(
+    () => activeRecolorList.filter((l) => l.target === 'custom_uv'),
+    [activeRecolorList],
+  );
+  const activeUvSeed =
+    uvLayers[Math.max(0, Math.min(activeUvLayerIdx, Math.max(0, uvLayers.length - 1)))]
+      ?.custom_uv_seed ?? null;
+
   const hasReadyRecolor = activeRecolorList.some(
-    (l) => l.target !== 'custom_uv' || Boolean(l.custom_uv_seed) || controls.customUvSeed !== null,
+    (l) => l.target !== 'custom_uv' || Boolean(l.custom_uv_seed),
   );
   const missingCustomUvSeed = activeRecolorList.some(
-    (l) => l.target === 'custom_uv' && !l.custom_uv_seed && controls.customUvSeed === null,
+    (l) => l.target === 'custom_uv' && !l.custom_uv_seed,
   );
   const hasMaterialStudioFx =
     controls.outfitFinish !== 'off' ||
@@ -395,13 +190,14 @@ export function useMaterialStudioController({
     controls.level === 'none' &&
     controls.skinTanAmount === 0 &&
     controls.skinContourAmount === 0 &&
+    (controls.skinHighlightIntensity ?? 0) === 0 &&
     !hasMaterialStudioFx &&
     !missingCustomUvSeed;
 
-  const buildParams = useCallback(
-    () => buildGlossyParams(controls, activeRecolorList),
-    [activeRecolorList, controls],
-  );
+  const buildParams = useCallback(() => {
+    const c = controlsRef.current;
+    return buildGlossyParams(c, getActiveRecolorLayers(c.recolorLayers, c.recolor));
+  }, []);
 
   const loadPreview = useCallback(
     async (syncControls = false) => {
@@ -426,7 +222,8 @@ export function useMaterialStudioController({
           if (next.active_state) {
             const mapped = controlsFromActiveState(next.active_state);
             setControls(mapped);
-            if (mapped.customUvSeed) setUvTolerance(mapped.customUvSeed.tolerance);
+            const initialSeed = firstCustomUvSeed(mapped.recolorLayers) ?? mapped.customUvSeed;
+            if (initialSeed) setUvTolerance(initialSeed.tolerance);
           } else {
             setControls(defaultControlsForGame(next.game_type));
             setClusterResult(null);
@@ -442,16 +239,28 @@ export function useMaterialStudioController({
     [folderPath, gameId],
   );
 
-  const notifyMutated = useCallback(
-    async (syncControls: boolean) => {
-      invalidateMod3dSceneCache(gameId, folderPath);
+  const reloadPreview = useCallback(() => loadPreview(false), [loadPreview]);
+
+  const emitMutated = useCallback(() => {
+    invalidateMod3dSceneCache(gameId, folderPath);
+    if (onMutated) {
+      onMutated();
+    } else {
       window.dispatchEvent(
         new CustomEvent('emmm:glossy-skin-mutated', { detail: { gameId, folderPath } }),
       );
-      onMutated?.();
+    }
+  }, [folderPath, gameId, onMutated]);
+
+  const notifyMutated = useCallback(
+    async (syncControls: boolean, suppressNotify = false) => {
+      invalidateMod3dSceneCache(gameId, folderPath);
+      if (!suppressNotify) {
+        emitMutated();
+      }
       await loadPreview(syncControls);
     },
-    [folderPath, gameId, loadPreview, onMutated],
+    [emitMutated, folderPath, gameId, loadPreview],
   );
 
   useEffect(() => {
@@ -463,66 +272,86 @@ export function useMaterialStudioController({
     };
   }, [open, loadPreview]);
 
-  // Debounced UV re-pick when tolerance changes after an initial pick.
-  const hasCustomUvLayer = activeRecolorList.some((l) => l.target === 'custom_uv');
+  const handleSelectUvLayerIdx = useCallback(
+    (nextIdx: number) => {
+      setActiveUvLayerIdx(nextIdx);
+      const targetSeed = uvLayers[nextIdx]?.custom_uv_seed;
+      if (targetSeed) {
+        setUvTolerance(targetSeed.tolerance);
+      }
+    },
+    [uvLayers],
+  );
+
+  // Debounced UV re-pick when tolerance changes on the currently active Custom UV layer.
   useEffect(() => {
-    const seed = controls.customUvSeed;
-    if (!open || !seed || !hasCustomUvLayer || !previewPath) return;
-    if (Math.abs(seed.tolerance - uvTolerance) < 0.005) return;
+    const targetRel = uvSeedSourceRelByLayerRef.current.get(activeUvLayerIdx) ?? previewPath;
+    if (!open || !activeUvSeed || !targetRel) return;
+    if (Math.abs(activeUvSeed.tolerance - uvTolerance) < 0.005) return;
     let cancelled = false;
+    const targetLayerIdx = activeUvLayerIdx;
     const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      const reqId = ++uvPickReqIdRef.current;
       setUvPickBusy(true);
       void commands
-        .glossyPickUvCluster(gameId, folderPath, previewPath, seed.u, seed.v, uvTolerance)
+        .glossyPickUvCluster(
+          gameId,
+          folderPath,
+          targetRel,
+          activeUvSeed.u,
+          activeUvSeed.v,
+          uvTolerance,
+        )
         .then((res) => {
-          if (cancelled) return;
+          if (cancelled || reqId !== uvPickReqIdRef.current) return;
           const nextSeed: CustomUvSeed = { u: res.seed_u, v: res.seed_v, tolerance: res.tolerance };
           setUvPickResult(res);
-          setControls((prev) => ({
-            ...prev,
-            customUvSeed: nextSeed,
-            recolor:
-              prev.recolor.target === 'custom_uv'
-                ? { ...prev.recolor, custom_uv_seed: nextSeed }
-                : prev.recolor,
-            recolorLayers: applyUvSeedToLayers(
+          setControls((prev) => {
+            const nextLayers = applyUvSeedToLayers(
               prev.recolorLayers,
               nextSeed,
-              activeUvLayerIdx,
+              targetLayerIdx,
               false,
-            ),
-          }));
+            );
+            return {
+              ...prev,
+              customUvSeed: firstCustomUvSeed(nextLayers) ?? nextSeed,
+              recolor:
+                nextLayers[0] ??
+                (prev.recolor.target === 'custom_uv'
+                  ? { ...prev.recolor, custom_uv_seed: nextSeed }
+                  : prev.recolor),
+              recolorLayers: nextLayers,
+            };
+          });
         })
         .catch((err) => {
-          if (!cancelled) toast.error(formatAppError(err));
+          if (!cancelled && reqId === uvPickReqIdRef.current) toast.error(formatAppError(err));
         })
         .finally(() => {
-          if (!cancelled) setUvPickBusy(false);
+          if (reqId === uvPickReqIdRef.current) setUvPickBusy(false);
         });
     }, 180);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [
-    activeUvLayerIdx,
-    controls.customUvSeed,
-    folderPath,
-    gameId,
-    hasCustomUvLayer,
-    open,
-    previewPath,
-    uvTolerance,
-  ]);
+  }, [activeUvLayerIdx, activeUvSeed, folderPath, gameId, open, previewPath, uvTolerance]);
 
   // Real masked LightMap, Diffuse, Auto-Face, and wet NormalMap live 3D / Before-After preview sync.
+  const livePreviewParams = useMemo(
+    () => buildGlossyParams(controls, activeRecolorList),
+    [activeRecolorList, controls],
+  );
+
   useEffect(() => {
     const reqId = ++previewReqIdRef.current;
     if (
       !open ||
       (!show3dPreview && !showCompare) ||
       !plan?.supported ||
-      isRestoreNormal ||
+      (isRestoreNormal && !plan.has_any_backup) ||
       selectedPaths.size === 0
     ) {
       setPreviewLightMaps(null);
@@ -530,12 +359,11 @@ export function useMaterialStudioController({
       return;
     }
     const targets = Array.from(selectedPaths);
-    const params = buildParams();
     const timer = window.setTimeout(() => {
       if (reqId !== previewReqIdRef.current) return;
       setPreviewLoading(true);
       void commands
-        .glossySkinPreviewLightmaps(gameId, folderPath, targets, params)
+        .glossySkinPreviewLightmaps(gameId, folderPath, targets, livePreviewParams)
         .then((map) => {
           if (reqId !== previewReqIdRef.current) return;
           const clean: Record<string, string> = {};
@@ -558,10 +386,10 @@ export function useMaterialStudioController({
       window.clearTimeout(timer);
     };
   }, [
-    buildParams,
     folderPath,
     gameId,
     isRestoreNormal,
+    livePreviewParams,
     open,
     plan?.supported,
     selectedPaths,
@@ -569,44 +397,39 @@ export function useMaterialStudioController({
     showCompare,
   ]);
 
-  const sphereStrength =
-    controls.level === 'none'
-      ? 0
-      : isPresetLevel(controls.level)
-        ? LEVEL_DEFAULTS[controls.level].sphereStrength
-        : usesRedAndBlue
-          ? Math.max(0.1, Math.min(1, (controls.redIntensity - 80) / 145))
-          : Math.max(0.1, Math.min(1, (controls.blueSharpness - 80) / 175));
+  const sphereStrength = computeSphereStrength(controls, usesRedAndBlue);
 
-  const handleSelectPreviewPath = (relPath: string) => {
-    if (relPath === previewPath) return;
+  const handleSelectPreviewPath = useCallback((relPath: string) => {
+    if (relPath === previewPathRef.current) return;
     setPreviewPath(relPath);
     setClusterResult(null);
     setUvPickResult(null);
-    setControls((prev) => ({ ...prev, selectedClusterIds: [], customUvSeed: null }));
-  };
+    setControls((prev) => ({ ...prev, selectedClusterIds: [] }));
+  }, []);
 
-  const handleSelectLevel = (nextLevel: PresetLevel) => {
-    pushUndo();
-    const cfg = LEVEL_DEFAULTS[nextLevel];
-    setControls((prev) => ({
-      ...prev,
-      level: nextLevel,
-      redIntensity: cfg.r,
-      blueSharpness: usesRedAndBlue ? cfg.gimiB : cfg.zzmiB,
-    }));
-  };
+  const handleSelectLevel = useCallback(
+    (nextLevel: PresetLevel) => {
+      const cfg = LEVEL_DEFAULTS[nextLevel];
+      setControls((prev) => ({
+        ...prev,
+        level: nextLevel,
+        redIntensity: cfg.r,
+        blueSharpness: usesRedAndBlue ? cfg.gimiB : cfg.zzmiB,
+      }));
+    },
+    [usesRedAndBlue],
+  );
 
-  const togglePath = (relPath: string) => {
+  const togglePath = useCallback((relPath: string) => {
     setSelectedPaths((prev) => {
       const next = new Set(prev);
       if (next.has(relPath)) next.delete(relPath);
       else next.add(relPath);
       return next;
     });
-  };
+  }, []);
 
-  const handleDownloadFace = async (): Promise<boolean> => {
+  const handleDownloadFace = useCallback(async (): Promise<boolean> => {
     if (downloadingFace) return false;
     setDownloadingFace(true);
     try {
@@ -624,75 +447,86 @@ export function useMaterialStudioController({
     } finally {
       setDownloadingFace(false);
     }
-  };
+  }, [downloadingFace, folderPath, gameId, notifyMutated, t]);
 
-  const handleImportFace = async (dumpDir: string | null, charNameHint?: string) => {
-    if (importingFace || typeof commands.importMod3dFaceFromFrameDumpCmd !== 'function') return;
-    setImportingFace(true);
-    const cleanName =
-      (charNameHint ?? folderPath.split(/[\\/]/).pop() ?? 'Character')
-        .replace(/^(DISABLED\s+|disabled\s+)/, '')
-        .replace(/[^a-zA-Z0-9_-]/g, '') || 'Character';
-    try {
-      const res = await commands.importMod3dFaceFromFrameDumpCmd(
-        gameId,
-        cleanName,
-        dumpDir,
-        folderPath,
-      );
-      toast.success(
-        t('preview:studio3d.import_face_success', {
-          count: res.imported_files,
-          character: res.character_name,
-        }),
-      );
-      await notifyMutated(false);
-    } catch (err) {
-      toast.error(formatAppError(err));
-    } finally {
-      setImportingFace(false);
-    }
-  };
-
-  const handleRevert = async (options?: { silent?: boolean }) => {
-    setBusy(true);
-    try {
-      const result = await commands.glossySkinRevert(gameId, folderPath);
-      if (result.failed > 0 && result.restored === 0) {
-        toast.error(result.errors[0] ?? t('glossy_skin.revert_failed'));
-      } else if (!options?.silent) {
-        setAppliedSuccess({ count: result.restored, isRevert: true });
-        toast.success(t('glossy_skin.revert_summary', { restored: result.restored }));
+  const handleImportFace = useCallback(
+    async (dumpDir: string | null, charNameHint?: string) => {
+      if (importingFace || typeof commands.importMod3dFaceFromFrameDumpCmd !== 'function') return;
+      setImportingFace(true);
+      const cleanName =
+        (charNameHint ?? folderPath.split(/[\\/]/).pop() ?? 'Character')
+          .replace(/^(DISABLED\s+|disabled\s+)/, '')
+          .replace(/[^a-zA-Z0-9_-]/g, '') || 'Character';
+      try {
+        const res = await commands.importMod3dFaceFromFrameDumpCmd(
+          gameId,
+          cleanName,
+          dumpDir,
+          folderPath,
+        );
+        toast.success(
+          t('preview:studio3d.import_face_success', {
+            count: res.imported_files,
+            character: res.character_name,
+          }),
+        );
+        await notifyMutated(false);
+      } catch (err) {
+        toast.error(formatAppError(err));
+      } finally {
+        setImportingFace(false);
       }
-      setPreviewLightMaps(null);
-      setClusterResult(null);
-      setUvPickResult(null);
-      setControls((prev) => ({ ...prev, selectedClusterIds: [], customUvSeed: null }));
-      await notifyMutated(true);
-    } catch (err) {
-      toast.error(formatAppError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+    [folderPath, gameId, importingFace, notifyMutated, t],
+  );
 
-  const handleApply = async () => {
-    if (isRestoreNormal) {
-      await handleRevert();
-      return;
-    }
-    if (missingCustomUvSeed) {
-      toast.info(t('glossy_skin.uv_pick_required'));
-      return;
-    }
-    const targets = Array.from(selectedPaths);
-    if (targets.length === 0) return;
-    setBusy(true);
-    try {
-      const result = await commands.glossySkinApply(gameId, folderPath, targets, buildParams());
-      if (result.failed > 0 && result.applied === 0) {
-        toast.error(result.errors[0] ?? t('glossy_skin.apply_failed'));
-      } else {
+  const handleRevert = useCallback(
+    async (options?: { silent?: boolean; suppressNotify?: boolean }): Promise<boolean> => {
+      setBusy(true);
+      try {
+        const result = await commands.glossySkinRevert(gameId, folderPath);
+        if (result.failed > 0 && result.restored === 0) {
+          toast.error(result.errors[0] ?? t('glossy_skin.revert_failed'));
+          return false;
+        }
+        if (!options?.silent) {
+          setAppliedSuccess({ count: result.restored, isRevert: true });
+          toast.success(t('glossy_skin.revert_summary', { restored: result.restored }));
+        }
+        setPreviewLightMaps(null);
+        setClusterResult(null);
+        setUvPickResult(null);
+        setControls((prev) => ({ ...prev, selectedClusterIds: [], customUvSeed: null }));
+        await notifyMutated(true, options?.suppressNotify);
+        return true;
+      } catch (err) {
+        toast.error(formatAppError(err));
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [folderPath, gameId, notifyMutated, t],
+  );
+
+  const handleApply = useCallback(
+    async (options?: { suppressNotify?: boolean }): Promise<boolean> => {
+      if (isRestoreNormal) {
+        return handleRevert(options);
+      }
+      if (missingCustomUvSeed) {
+        toast.info(t('glossy_skin.uv_pick_required'));
+        return false;
+      }
+      const targets = Array.from(selectedPathsRef.current);
+      if (targets.length === 0) return false;
+      setBusy(true);
+      try {
+        const result = await commands.glossySkinApply(gameId, folderPath, targets, buildParams());
+        if (result.failed > 0 && result.applied === 0) {
+          toast.error(result.errors[0] ?? t('glossy_skin.apply_failed'));
+          return false;
+        }
         setAppliedSuccess({ count: result.applied, isRevert: false });
         toast.success(
           t('glossy_skin.apply_summary', {
@@ -701,77 +535,107 @@ export function useMaterialStudioController({
             failed: result.failed,
           }),
         );
+        setPreviewLightMaps(null);
+        await notifyMutated(false, options?.suppressNotify);
+        return true;
+      } catch (err) {
+        toast.error(formatAppError(err));
+        return false;
+      } finally {
+        setBusy(false);
       }
-      setPreviewLightMaps(null);
-      await notifyMutated(false);
-    } catch (err) {
-      toast.error(formatAppError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+    [
+      buildParams,
+      folderPath,
+      gameId,
+      handleRevert,
+      isRestoreNormal,
+      missingCustomUvSeed,
+      notifyMutated,
+      t,
+    ],
+  );
 
-  const runClusterDetect = async (kOverride?: number, idsOverride?: number[]) => {
-    const targetRel =
-      previewPath ??
-      plan?.entries.find((e) => e.recommended)?.rel_path ??
-      plan?.entries[0]?.rel_path;
-    if (!targetRel || clusterBusy) return;
-    const nextIds = idsOverride ?? controls.selectedClusterIds;
-    setClusterBusy(true);
-    try {
-      const res = await commands.glossyDetectMaterialClusters(
-        gameId,
-        folderPath,
-        targetRel,
-        kOverride ?? controls.clusterK,
-        nextIds.length > 0 ? nextIds : null,
-      );
-      setClusterResult(res);
-    } catch (err) {
-      toast.error(formatAppError(err));
-    } finally {
-      setClusterBusy(false);
-    }
-  };
-
-  const handleChangeClusterK = (nextK: number) => {
-    setControls((prev) => ({ ...prev, clusterK: nextK, selectedClusterIds: [] }));
-    if (clusterResult) void runClusterDetect(nextK, []);
-  };
-
-  const handleToggleCluster = (cluster: MaterialClusterInfo) => {
-    const exists = controls.selectedClusterIds.includes(cluster.id);
-    const nextIds = exists
-      ? controls.selectedClusterIds.filter((id) => id !== cluster.id)
-      : [...controls.selectedClusterIds, cluster.id];
-    setControls((prev) => {
-      if (exists) return { ...prev, selectedClusterIds: nextIds };
-      if (cluster.label === 'metallic') {
-        return { ...prev, selectedClusterIds: nextIds, outfitFinish: 'metallic' };
+  const runClusterDetect = useCallback(
+    async (kOverride?: number, idsOverride?: number[]) => {
+      const currentPlan = planRef.current;
+      const targetRel =
+        previewPathRef.current ??
+        currentPlan?.entries.find((e) => e.recommended)?.rel_path ??
+        currentPlan?.entries[0]?.rel_path;
+      if (!targetRel || clusterBusy) return;
+      const nextIds = idsOverride ?? controlsRef.current.selectedClusterIds;
+      setClusterBusy(true);
+      try {
+        const res = await commands.glossyDetectMaterialClusters(
+          gameId,
+          folderPath,
+          targetRel,
+          kOverride ?? controlsRef.current.clusterK,
+          nextIds.length > 0 ? nextIds : null,
+        );
+        setClusterResult(res);
+      } catch (err) {
+        toast.error(formatAppError(err));
+      } finally {
+        setClusterBusy(false);
       }
-      if (cluster.label !== 'hair' && cluster.label !== 'cloth') {
-        return { ...prev, selectedClusterIds: nextIds };
-      }
-      const target = cluster.label === 'hair' ? 'hair' : 'outfit';
-      const defaultLayer: RecolorParams =
-        target === 'hair'
-          ? { target: 'hair', preset: 'blue', target_hex: '#3b82f6', strength: 85 }
-          : { target: 'outfit', preset: 'black', target_hex: '#1e1b22', strength: 85 };
-      return {
-        ...prev,
-        selectedClusterIds: nextIds,
-        recolor: { ...prev.recolor, target },
-        recolorLayers: prev.recolorLayers.some((l) => l.target === target)
+    },
+    [clusterBusy, folderPath, gameId],
+  );
+
+  const handleChangeClusterK = useCallback(
+    (nextK: number) => {
+      setControls((prev) => ({ ...prev, clusterK: nextK, selectedClusterIds: [] }));
+      if (clusterResult) void runClusterDetect(nextK, []);
+    },
+    [clusterResult, runClusterDetect],
+  );
+
+  const handleToggleCluster = useCallback(
+    (cluster: MaterialClusterInfo) => {
+      const curIds = controlsRef.current.selectedClusterIds;
+      const exists = curIds.includes(cluster.id);
+      const nextIds = exists ? curIds.filter((id) => id !== cluster.id) : [...curIds, cluster.id];
+      setControls((prev) => {
+        if (exists) return { ...prev, selectedClusterIds: nextIds };
+        if (cluster.label === 'metallic') {
+          return { ...prev, selectedClusterIds: nextIds, outfitFinish: 'metallic' };
+        }
+        if (cluster.label !== 'hair' && cluster.label !== 'cloth') {
+          return { ...prev, selectedClusterIds: nextIds };
+        }
+        const target = cluster.label === 'hair' ? 'hair' : 'outfit';
+        const defaultLayer: RecolorParams =
+          target === 'hair'
+            ? { target: 'hair', preset: 'blue', target_hex: '#3b82f6', strength: 85 }
+            : { target: 'outfit', preset: 'black', target_hex: '#1e1b22', strength: 85 };
+        const nextLayers = prev.recolorLayers.some((l) => l.target === target)
           ? prev.recolorLayers
-          : [...prev.recolorLayers.filter((l) => l.target !== 'off'), defaultLayer],
-      };
-    });
-    void runClusterDetect(controls.clusterK, nextIds);
-  };
+          : [...prev.recolorLayers.filter((l) => l.target !== 'off'), defaultLayer];
+        return {
+          ...prev,
+          selectedClusterIds: nextIds,
+          recolor: nextLayers[0] ?? defaultLayer,
+          recolorLayers: nextLayers,
+        };
+      });
+      void runClusterDetect(controlsRef.current.clusterK, nextIds);
+    },
+    [runClusterDetect],
+  );
 
-  const handleResetTab = (tab: StudioTab) => {
-    pushUndo();
+  const handleClearClusters = useCallback(() => {
+    setField('selectedClusterIds', []);
+    void runClusterDetect(controlsRef.current.clusterK, []);
+  }, [runClusterDetect, setField]);
+
+  const handleDetectClusters = useCallback(() => {
+    void runClusterDetect(controlsRef.current.clusterK, controlsRef.current.selectedClusterIds);
+  }, [runClusterDetect]);
+
+  const handleResetTab = useCallback((tab: StudioTab) => {
     if (tab === 'skin') {
       setControls((prev) => ({
         ...prev,
@@ -779,6 +643,8 @@ export function useMaterialStudioController({
         finish: 'smooth',
         skinTanAmount: 0,
         skinContourAmount: 0,
+        skinHighlightIntensity: null,
+        skinHighlightTone: 'auto',
         skinTanUndertone: 'warm',
         preserveBlush: true,
         subtleFaceGloss: false,
@@ -792,6 +658,7 @@ export function useMaterialStudioController({
         outfitFinish: 'off',
         stockingTintHex: DEFAULT_STOCKING_TINT_HEX,
         stockingSheer: 0,
+        stockingTarget: 'auto',
         selectedClusterIds: [],
       }));
       setClusterResult(null);
@@ -804,11 +671,15 @@ export function useMaterialStudioController({
       customUvSeed: null,
     }));
     setUvPickResult(null);
-  };
+    setActiveUvLayerIdx(0);
+  }, []);
 
   const autoSelectHairEntries = useCallback(() => {
-    if (!plan) return;
-    const hairEntries = plan.entries.filter((e) => isHairEntryPath(e.rel_path));
+    const currentPlan = planRef.current;
+    if (!currentPlan) return;
+    const hairEntries = currentPlan.entries.filter((e) =>
+      isHairEntryPath(e.rel_path, currentPlan.game_type),
+    );
     if (hairEntries.length === 0) return;
     setSelectedPaths((prev) => {
       const next = new Set(prev);
@@ -817,63 +688,125 @@ export function useMaterialStudioController({
     });
     const firstPreview = hairEntries.find((e) => e.mask_preview_data_url);
     if (firstPreview) setPreviewPath(firstPreview.rel_path);
-  }, [plan]);
+  }, []);
 
-  const handleChangeRecolor = useCallback(
-    (updater: (prev: RecolorParams) => RecolorParams) => {
-      setControls((prev) => {
-        const next = updater(prev.recolor);
-        if (next.target === 'hair' && prev.recolor.target !== 'hair') autoSelectHairEntries();
-        return { ...prev, recolor: next };
-      });
+  const handleChangeRecolorLayers = useCallback(
+    (next: RecolorParams[]) => {
+      setControls((prev) => ({
+        ...prev,
+        recolorLayers: next,
+        recolor: next[0] ?? DEFAULT_RECOLOR,
+        customUvSeed: firstCustomUvSeed(next),
+      }));
+      if (next.some((l) => l.target === 'hair' && l.strength > 0)) autoSelectHairEntries();
     },
     [autoSelectHairEntries],
   );
 
-  const handleChangeRecolorLayers = useCallback(
-    (next: RecolorParams[]) => {
-      setField('recolorLayers', next);
-      if (next.some((l) => l.target === 'hair' && l.strength > 0)) autoSelectHairEntries();
+  const handleExtractHairPalette = useCallback(
+    async (imagePath: string, onBeforeApply?: () => void): Promise<boolean> => {
+      if (extractingHairPalette || !imagePath.trim()) return false;
+      setExtractingHairPalette(true);
+      try {
+        const res = await commands.glossyExtractHairPalette(imagePath);
+        onBeforeApply?.();
+        autoSelectHairEntries();
+        setControls((prev) => {
+          const base = getActiveRecolorLayers(prev.recolorLayers, prev.recolor);
+          const existingHair = base.find((l) => l.target === 'hair');
+          const nextHair: RecolorParams = {
+            target: 'hair',
+            preset: 'custom',
+            target_hex: res.base_hex,
+            strength: existingHair?.strength ?? 90,
+            custom_uv_seed: null,
+            preserve_metallic: existingHair?.preserve_metallic ?? true,
+            exclude_mode: false,
+            shadow_hex: res.shadow_hex,
+            highlight_hex: res.highlight_hex,
+            tip_hex: res.tip_hex,
+            gradient_start: existingHair?.gradient_start ?? 52,
+            gradient_fade: existingHair?.gradient_fade ?? 35,
+            gradient_mix: res.suggested_gradient_mix,
+            hair_sheen:
+              existingHair?.hair_sheen && existingHair.hair_sheen !== 'off'
+                ? existingHair.hair_sheen
+                : 'silk',
+            strand_contrast: res.suggested_contrast,
+            exclude_hair_accessories: existingHair?.exclude_hair_accessories ?? true,
+          };
+          const updated = [
+            ...base.filter((l) => l.target !== 'hair' && l.target !== 'off'),
+            nextHair,
+          ];
+          return {
+            ...prev,
+            recolor: updated[0] ?? nextHair,
+            recolorLayers: updated,
+          };
+        });
+        toast.success(t('glossy_skin.recolor_hair_matched', { base: res.base_hex }));
+        return true;
+      } catch (err) {
+        toast.error(formatAppError(err));
+        return false;
+      } finally {
+        setExtractingHairPalette(false);
+      }
     },
-    [autoSelectHairEntries, setField],
+    [autoSelectHairEntries, extractingHairPalette, t],
   );
 
-  const applyGlossyParams = useCallback(
-    (p: GlossySkinParams) => {
-      pushUndo();
-      setControls((prev) => controlsFromParams(prev, p));
+  const applyGlossyParams = useCallback((p: GlossySkinParams) => {
+    setControls((prev) => controlsFromParams(prev, p));
+    const seed =
+      firstCustomUvSeed(getActiveRecolorLayers(p.recolor_layers, p.recolor)) ?? p.custom_uv_seed;
+    if (seed) setUvTolerance(seed.tolerance);
+  }, []);
+
+  const handleApplyRecipe = useCallback(
+    (recipe: StudioRecipePreset) => {
+      const next = controlsFromRecipe(controlsRef.current, recipe, usesRedAndBlue);
+      setControls(next);
+      if (next.recolorLayers.some((l) => l.target === 'hair')) autoSelectHairEntries();
+      toast.success(t('glossy_skin.recipe_applied', { name: recipe.name }));
     },
-    [pushUndo],
+    [autoSelectHairEntries, t, usesRedAndBlue],
   );
 
-  const handleApplyRecipe = (recipe: StudioRecipePreset) => {
-    pushUndo();
-    const next = controlsFromRecipe(controls, recipe, usesRedAndBlue);
-    setControls(next);
-    if (next.recolorLayers.some((l) => l.target === 'hair')) autoSelectHairEntries();
-    toast.success(t('glossy_skin.recipe_applied', { name: recipe.name }));
-  };
-
-  const handleSaveRecipe = (name: string, bodyShapeExtra?: StudioRecipePreset['bodyShape']) => {
-    recipeCtrl.handleSaveRecipe(name, {
-      level: controls.level,
-      finish: controls.finish,
-      skinTanAmount: controls.skinTanAmount,
-      skinContourAmount: controls.skinContourAmount,
-      skinTanUndertone: controls.skinTanUndertone,
-      outfitFinish: controls.outfitFinish,
-      stockingTintHex: controls.stockingTintHex,
-      stockingSheer: controls.stockingSheer,
-      wetFx: controls.wetFx,
-      recolor: activeRecolorList[0] ?? controls.recolor,
-      ...(activeRecolorList.length > 0 ? { recolorLayers: activeRecolorList } : {}),
-      ...(bodyShapeExtra ? { bodyShape: bodyShapeExtra } : {}),
-    });
-  };
+  const handleSaveRecipe = useCallback(
+    (name: string, bodyShapeExtra?: StudioRecipePreset['bodyShape']) => {
+      const c = controlsRef.current;
+      const activeLayers = getActiveRecolorLayers(c.recolorLayers, c.recolor);
+      recipeCtrl.handleSaveRecipe(name, {
+        level: c.level,
+        finish: c.finish,
+        redIntensity: c.redIntensity,
+        blueSharpness: c.blueSharpness,
+        skinTanAmount: c.skinTanAmount,
+        skinContourAmount: c.skinContourAmount,
+        skinHighlightIntensity: c.skinHighlightIntensity,
+        skinHighlightTone: c.skinHighlightTone,
+        skinTanUndertone: c.skinTanUndertone,
+        outfitFinish: c.outfitFinish,
+        stockingTintHex: c.stockingTintHex,
+        stockingSheer: c.stockingSheer,
+        stockingTarget: c.stockingTarget,
+        wetFx: c.wetFx,
+        recolor: activeLayers[0] ?? c.recolor,
+        ...(activeLayers.length > 0 ? { recolorLayers: activeLayers } : {}),
+        ...(bodyShapeExtra ? { bodyShape: bodyShapeExtra } : {}),
+      });
+    },
+    [recipeCtrl],
+  );
 
   const handlePickUvCoords = useCallback(
-    async (targetRel: string, uRaw: number, vRaw: number) => {
-      if (!targetRel || uvPickBusy) return;
+    async (targetRel: string, uRaw: number, vRaw: number, uvLayerIdxOverride?: number) => {
+      if (!targetRel) return;
+      const reqId = ++uvPickReqIdRef.current;
+      const effectiveLayerIdx = uvLayerIdxOverride ?? activeUvLayerIdx;
+      uvSeedSourceRelByLayerRef.current.set(effectiveLayerIdx, targetRel);
       setPreviewPath(targetRel);
       setUvPickBusy(true);
       try {
@@ -885,34 +818,50 @@ export function useMaterialStudioController({
           Math.max(0, Math.min(1, vRaw)),
           uvTolerance,
         );
+        if (reqId !== uvPickReqIdRef.current) return;
         const nextSeed: CustomUvSeed = { u: res.seed_u, v: res.seed_v, tolerance: res.tolerance };
         setUvPickResult(res);
-        setControls((prev) => ({
-          ...prev,
-          customUvSeed: nextSeed,
-          recolor: { ...prev.recolor, target: 'custom_uv', custom_uv_seed: nextSeed },
-          recolorLayers: applyUvSeedToLayers(prev.recolorLayers, nextSeed, activeUvLayerIdx, true),
-        }));
+        setControls((prev) => {
+          const nextLayers = applyUvSeedToLayers(
+            prev.recolorLayers,
+            nextSeed,
+            effectiveLayerIdx,
+            true,
+          );
+          return {
+            ...prev,
+            customUvSeed: nextSeed,
+            recolor: nextLayers[0] ?? {
+              ...prev.recolor,
+              target: 'custom_uv',
+              custom_uv_seed: nextSeed,
+            },
+            recolorLayers: nextLayers,
+          };
+        });
       } catch (err) {
-        toast.error(formatAppError(err));
+        if (reqId === uvPickReqIdRef.current) toast.error(formatAppError(err));
       } finally {
-        setUvPickBusy(false);
+        if (reqId === uvPickReqIdRef.current) setUvPickBusy(false);
       }
     },
-    [activeUvLayerIdx, folderPath, gameId, uvPickBusy, uvTolerance],
+    [activeUvLayerIdx, folderPath, gameId, uvTolerance],
   );
 
-  const handlePickUv = async (event: React.MouseEvent<HTMLImageElement>) => {
-    const targetRel = previewPath ?? plan?.entries[0]?.rel_path;
-    if (!targetRel) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    await handlePickUvCoords(
-      targetRel,
-      (event.clientX - rect.left) / rect.width,
-      (event.clientY - rect.top) / rect.height,
-    );
-  };
+  const handlePickUv = useCallback(
+    async (event: React.MouseEvent<HTMLImageElement>) => {
+      const targetRel = previewPathRef.current ?? planRef.current?.entries[0]?.rel_path;
+      if (!targetRel) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      await handlePickUvCoords(
+        targetRel,
+        (event.clientX - rect.left) / rect.width,
+        (event.clientY - rect.top) / rect.height,
+      );
+    },
+    [handlePickUvCoords],
+  );
 
   return {
     plan,
@@ -922,33 +871,21 @@ export function useMaterialStudioController({
     setAppliedSuccess,
     downloadingFace,
     importingFace,
+    extractingHairPalette,
     selectedPaths,
+    setSelectedPaths,
     previewPath,
     ...controls,
-    setLevel: (v: SetStateAction<GlossyPreset>) => setField('level', v),
-    setFinish: (v: SetStateAction<GlossyFinish>) => setField('finish', v),
-    setSkinTanAmount: (v: SetStateAction<number>) => setField('skinTanAmount', v),
-    setSkinContourAmount: (v: SetStateAction<number>) => setField('skinContourAmount', v),
-    setSkinTanUndertone: (v: SetStateAction<SkinTanUndertone>) => setField('skinTanUndertone', v),
-    setAutoSyncFace: (v: SetStateAction<boolean>) => setField('autoSyncFace', v),
-    setPreserveBlush: (v: SetStateAction<boolean>) => setField('preserveBlush', v),
-    setSubtleFaceGloss: (v: SetStateAction<boolean>) => setField('subtleFaceGloss', v),
-    setScope: (v: SetStateAction<GlossyScope>) => setField('scope', v),
-    setBlackEdgeSuppression: (v: SetStateAction<BlackEdgeSuppression>) =>
-      setField('blackEdgeSuppression', v),
-    setOutfitFinish: (v: SetStateAction<OutfitFinishPreset>) => setField('outfitFinish', v),
-    setStockingTintHex: (v: SetStateAction<string>) => setField('stockingTintHex', v),
-    setStockingSheer: (v: SetStateAction<number>) => setField('stockingSheer', v),
-    setVariantMode: (v: SetStateAction<boolean>) => setField('variantMode', v),
-    setVariantHotkey: (v: SetStateAction<string>) => setField('variantHotkey', v),
-    setWetFx: (v: SetStateAction<WetFxParams>) => setField('wetFx', v),
-    setRecolor: (v: SetStateAction<RecolorParams>) => setField('recolor', v),
+    ...setters,
+    getSnapshot,
+    applySnapshot,
     activeTab,
     setActiveTab,
     handleChangeRecolorLayers,
-    handleChangeRecolor,
     buildParams,
     applyGlossyParams,
+    reloadPreview,
+    emitMutated,
     uvTolerance,
     setUvTolerance,
     clusterResult,
@@ -957,7 +894,7 @@ export function useMaterialStudioController({
     uvPickResult,
     uvPickBusy,
     activeUvLayerIdx,
-    setActiveUvLayerIdx,
+    setActiveUvLayerIdx: handleSelectUvLayerIdx,
     show3dPreview,
     setShow3dPreview,
     showCompare,
@@ -973,30 +910,19 @@ export function useMaterialStudioController({
     togglePath,
     handleDownloadFace,
     handleImportFace,
+    handleExtractHairPalette,
     handleRevert,
     handleApply,
-    handleDetectClusters: () => runClusterDetect(controls.clusterK, controls.selectedClusterIds),
+    handleDetectClusters,
     handleChangeClusterK,
     handleToggleCluster,
-    handleClearClusters: () => {
-      setField('selectedClusterIds', []);
-      void runClusterDetect(controls.clusterK, []);
-    },
+    handleClearClusters,
     handleResetTab,
     handleApplyRecipe,
     handleSaveRecipe,
     handleDeleteRecipe: recipeCtrl.handleDeleteRecipe,
     handleExportRecipes: recipeCtrl.handleExportRecipes,
     handleImportRecipes: recipeCtrl.handleImportRecipes,
-    canUndo: historyCtrl.canUndo,
-    canRedo: historyCtrl.canRedo,
-    handleUndo: historyCtrl.handleUndo,
-    handleRedo: historyCtrl.handleRedo,
-    snapshotA: historyCtrl.snapshotA,
-    snapshotB: historyCtrl.snapshotB,
-    activeSlot: historyCtrl.activeSlot,
-    handleSaveSlot: historyCtrl.handleSaveSlot,
-    handleLoadSlot: historyCtrl.handleLoadSlot,
     handlePickUv,
     handlePickUvCoords,
   };

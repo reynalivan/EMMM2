@@ -20,6 +20,12 @@ import {
   texSetKey,
 } from './webGpuEngineHelpers';
 import { createMotionController, type MotionMeshEntry } from './motionController';
+import {
+  computePortraitCropBounds,
+  estimateHeadFrame,
+  estimateHeadFrameFromAnchor,
+} from './headFrame';
+import { computeCanonicalAabb } from './meshMath';
 import type {
   DrawNodeGroup,
   LoadedTexRecord,
@@ -33,6 +39,27 @@ import type {
   WebGpuViewportOptions,
 } from './webGpuEngineTypes';
 
+const NON_HUMANOID_KINDS = new Set([
+  'weapon_only',
+  'partner_or_summon',
+  'creature_or_centaur',
+  'prop_or_accessory',
+  'lod_companion',
+  'texture_override_only',
+]);
+
+function isHumanoidLikeEntity(kind: Mod3dScenePayload['entityKind']): boolean {
+  return !kind || !NON_HUMANOID_KINDS.has(kind);
+}
+
+const EXPORT_EXCLUDE_NAMES = new Set([
+  '__emmm_skull_proxy__',
+  '__emmm_wire_overlay__',
+  '__emmm_outline_group__',
+  '__emmm_floor_disc__',
+  '__emmm_light_handle__',
+]);
+
 export type {
   Mod3dAnimationMode,
   Mod3dCameraPreset,
@@ -45,7 +72,12 @@ export type {
 };
 
 let cachedThreeModules: Promise<
-  [typeof import('three'), typeof import('three/webgpu'), typeof import('three/tsl')]
+  [
+    typeof import('three'),
+    typeof import('three/webgpu'),
+    typeof import('three/tsl'),
+    typeof import('three-mesh-bvh'),
+  ]
 > | null = null;
 
 function loadThreeModules() {
@@ -54,6 +86,7 @@ function loadThreeModules() {
       import('three'),
       import('three/webgpu'),
       import('three/tsl'),
+      import('three-mesh-bvh'),
     ]);
   }
   return cachedThreeModules;
@@ -78,19 +111,59 @@ export async function createWebGpuViewport(
   initialConfig: Mod3dLightingConfig,
   options: WebGpuViewportOptions = {},
 ): Promise<WebGpuViewportHandle> {
-  const [THREE, WEBGPU, TSL] = await loadThreeModules();
+  const [THREE, WEBGPU, TSL, BVH] = await loadThreeModules();
+  type BvhBufferGeometry = import('three').BufferGeometry<
+    import('three').NormalBufferAttributes
+  > & {
+    boundsTree?: InstanceType<typeof BVH.MeshBVH>;
+  };
+  type BvhRaycaster = InstanceType<typeof THREE.Raycaster> & {
+    firstHitOnly?: boolean;
+  };
   const isCardTier = options.qualityTier === 'card';
 
   const width = Math.max(container.clientWidth, 240);
   const height = Math.max(container.clientHeight, 240);
 
-  const renderer = new WEBGPU.WebGPURenderer({ antialias: !isCardTier, alpha: true });
-  const maxDpr = isCardTier ? 1.25 : 2;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
-  renderer.setSize(width, height);
+  const renderer = new WEBGPU.WebGPURenderer({
+    antialias: !isCardTier,
+    alpha: true,
+    ...(isCardTier ? {} : { powerPreference: 'high-performance' as const }),
+  });
+  const computeTargetPixelRatio = (cssW: number, cssH: number): number => {
+    const rawDpr = window.devicePixelRatio || 1;
+    if (isCardTier) {
+      return Math.min(Math.max(rawDpr, 1), 1.5);
+    }
+    const activeSamples =
+      typeof (renderer as { samples?: unknown }).samples === 'number'
+        ? (renderer as { samples: number }).samples
+        : 0;
+    // Studio tier: enforce >=2x SSAA when the backend disabled MSAA (e.g. WebGPU compatibilityMode),
+    // and >=1.5x supersampling even with 4x MSAA so thin outlines, alpha-cutout lashes, and 100% DPI
+    // displays render razor sharp.
+    const minStudioDpr = activeSamples >= 2 ? 1.5 : 2;
+    let desired = Math.min(Math.max(rawDpr, minStudioDpr), 2.5);
+    // Keep drawing buffer within a safe 4K GPU texture budget (<= 3840px on longest edge).
+    const maxEdge = Math.max(cssW, cssH, 1);
+    if (maxEdge * desired > 3840) {
+      desired = Math.max(1, 3840 / maxEdge);
+    }
+    return desired;
+  };
+  renderer.setPixelRatio(computeTargetPixelRatio(width, height));
+  renderer.setSize(width, height, false);
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1.08;
   await renderer.init();
+
+  // Re-sync DPR after init() because WebGPUBackend may clamp `renderer.samples = 0` in
+  // compatibilityMode, and query actual hardware anisotropy limit once the backend is ready.
+  const maxAnisotropy =
+    typeof (renderer as { getMaxAnisotropy?: unknown }).getMaxAnisotropy === 'function'
+      ? Math.max(1, (renderer as { getMaxAnisotropy: () => number }).getMaxAnisotropy())
+      : 1;
+  const textureAnisotropy = isCardTier ? Math.min(maxAnisotropy, 4) : Math.min(maxAnisotropy, 16);
 
   container.innerHTML = '';
   container.appendChild(renderer.domElement);
@@ -100,6 +173,15 @@ export async function createWebGpuViewport(
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(36, width / height, 0.05, 100);
+  const syncRendererSize = (nextW: number, nextH: number) => {
+    const safeW = Math.max(1, nextW);
+    const safeH = Math.max(1, nextH);
+    camera.aspect = safeW / safeH;
+    camera.updateProjectionMatrix();
+    renderer.setPixelRatio(computeTargetPixelRatio(safeW, safeH));
+    renderer.setSize(safeW, safeH, false);
+  };
+  syncRendererSize(Math.max(container.clientWidth, 240), Math.max(container.clientHeight, 240));
 
   const ambientLight = new THREE.HemisphereLight(0xb9c6db, 0x3b3648, 0.9);
   const keyLight = new THREE.DirectionalLight(0xfff7eb, 1.05);
@@ -148,7 +230,7 @@ export async function createWebGpuViewport(
   } = tslUniforms;
 
   // Subtle circular reference floor disc (hidden automatically during card snapshot capture).
-  const floorGeo = new THREE.CircleGeometry(1.15, 48);
+  const floorGeo = new THREE.CircleGeometry(1.15, 96);
   const floorMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
@@ -156,6 +238,7 @@ export async function createWebGpuViewport(
     depthWrite: false,
   });
   const floorDisc = new THREE.Mesh(floorGeo, floorMat);
+  floorDisc.name = '__emmm_floor_disc__';
   floorDisc.rotation.x = -Math.PI / 2;
   floorDisc.position.y = 0.01;
   scene.add(floorDisc);
@@ -165,8 +248,19 @@ export async function createWebGpuViewport(
 
   const modelGroup = new THREE.Group();
   const wireOverlayGroup = new THREE.Group();
+  wireOverlayGroup.name = '__emmm_wire_overlay__';
   const outlineGroup = new THREE.Group();
-  rootGroup.add(modelGroup, wireOverlayGroup, outlineGroup);
+  outlineGroup.name = '__emmm_outline_group__';
+  const skullProxyGeo = new THREE.IcosahedronGeometry(1, 3);
+  const skullProxyMat = new THREE.MeshStandardMaterial({
+    color: 0x8f96a3,
+    roughness: 0.92,
+    metalness: 0.0,
+  });
+  const skullProxyMesh = new THREE.Mesh(skullProxyGeo, skullProxyMat);
+  skullProxyMesh.name = '__emmm_skull_proxy__';
+  skullProxyMesh.visible = false;
+  rootGroup.add(modelGroup, wireOverlayGroup, outlineGroup, skullProxyMesh);
 
   let currentConfig = initialConfig;
   let currentPayload = initialPayload;
@@ -184,12 +278,19 @@ export async function createWebGpuViewport(
   let targetDistance = DEFAULT_DISTANCE;
   let autoRotate = false;
   let lastFrameMs = 0;
+  let cachedPortraitFraming: {
+    targetY: number;
+    targetX: number;
+    targetZ: number;
+    distance: number;
+  } | null = null;
   const motionController = !isCardTier ? createMotionController() : null;
   let motionMeshEntries: MotionMeshEntry[] = [];
   const panTarget = new THREE.Vector3(0, DEFAULT_TARGET_Y, 0);
   const desiredPanTarget = new THREE.Vector3(0, DEFAULT_TARGET_Y, 0);
   let dragMode: 'none' | 'orbit' | 'pan' = 'none';
   const loadedTextures: Array<{ dispose: () => void }> = [];
+  let activeGradientMap: { dispose: () => void } | null = null;
   const loadedTexSets = new Map<string, LoadedTexRecord>();
   const managedGeometries: Array<{ dispose: () => void }> = [];
   const managedMaterials: Array<{ dispose: () => void; userData?: Record<string, unknown> }> = [];
@@ -232,9 +333,16 @@ export async function createWebGpuViewport(
     activeSurfaceFactory = null;
     cachedSurfaceMaterials = [];
     loadedTexSets.clear();
+    activeGradientMap = null;
     activeWireOverlayMat = null;
 
-    for (const geo of managedGeometries) geo.dispose();
+    for (const geo of managedGeometries) {
+      const bvhGeo = geo as BvhBufferGeometry;
+      if (bvhGeo.boundsTree) {
+        bvhGeo.boundsTree = undefined;
+      }
+      geo.dispose();
+    }
     managedGeometries.length = 0;
     for (const mat of managedMaterials) mat.dispose();
     managedMaterials.length = 0;
@@ -437,6 +545,10 @@ export async function createWebGpuViewport(
           tex.flipY = flipY;
           tex.wrapS = THREE.RepeatWrapping;
           tex.wrapT = THREE.RepeatWrapping;
+          tex.generateMipmaps = true;
+          tex.minFilter = THREE.LinearMipmapLinearFilter;
+          tex.magFilter = THREE.LinearFilter;
+          tex.anisotropy = textureAnisotropy;
           tex.needsUpdate = true;
           loadedTextures.push(tex);
           resolve(tex);
@@ -450,6 +562,67 @@ export async function createWebGpuViewport(
     });
   };
 
+  const syncSkullProxyAndPortrait = () => {
+    const allowed = isHumanoidLikeEntity(currentPayload.entityKind);
+    if (!allowed || currentPayload.meshes.length === 0) {
+      skullProxyMesh.visible = false;
+      cachedPortraitFraming = null;
+      return;
+    }
+    const upAxis = currentPayload.upAxis === 'z' ? 'z' : 'y';
+    const bodyBounds = computeCanonicalAabb(currentPayload.meshes, upAxis);
+    if (!bodyBounds || bodyBounds.height < 0.25) {
+      skullProxyMesh.visible = false;
+      cachedPortraitFraming = null;
+      return;
+    }
+    const anchor = currentPayload.headAnchor ?? null;
+    const hf =
+      motionController?.getHeadFrame() ??
+      (anchor
+        ? estimateHeadFrameFromAnchor(anchor)
+        : estimateHeadFrame({
+            anatHeight: bodyBounds.height,
+            neckY: bodyBounds.minY + bodyBounds.height * 0.83,
+            centerX: (bodyBounds.minX + bodyBounds.maxX) * 0.5,
+            centerZ: (bodyBounds.minZ + bodyBounds.maxZ) * 0.5,
+            crownY: bodyBounds.maxY,
+          }));
+    skullProxyMesh.position.set(hf.skullCenter[0], hf.skullCenter[1], hf.skullCenter[2]);
+    skullProxyMesh.scale.set(hf.skullRadii[0], hf.skullRadii[1], hf.skullRadii[2]);
+
+    const hasFace =
+      currentPayload.faceSource === 'mod' ||
+      currentPayload.faceSource === 'fbx' ||
+      currentPayload.faceSource === 'base_asset' ||
+      drawNodes.some((n) => n.isFace);
+    const autoShow =
+      !hasFace &&
+      (currentPayload.entityKind === 'hair_only' ||
+        currentPayload.entityKind === 'humanoid_headless');
+    skullProxyMesh.visible = autoShow;
+
+    const crop = computePortraitCropBounds(bodyBounds, hf, 0.08);
+    const cropMidX = (crop.minX + crop.maxX) * 0.5;
+    const cropMidY = (crop.minY + crop.maxY) * 0.5;
+    const cropMidZ = (crop.minZ + crop.maxZ) * 0.5;
+    const worldCenter = new THREE.Vector3(cropMidX, cropMidY, cropMidZ).applyMatrix4(
+      rootGroup.matrixWorld,
+    );
+    const scaledCropH = crop.height * rootGroup.scale.y;
+    const halfFovTan = Math.tan(((camera.fov * Math.PI) / 180) * 0.5);
+    const portraitDist = Math.max(
+      0.45,
+      Math.min(3.5, (scaledCropH * 0.58) / Math.max(halfFovTan, 0.1)),
+    );
+    cachedPortraitFraming = {
+      targetX: worldCenter.x,
+      targetY: worldCenter.y,
+      targetZ: worldCenter.z,
+      distance: portraitDist,
+    };
+  };
+
   const buildModel = (payload: Mod3dScenePayload, config: Mod3dLightingConfig) => {
     const myGen = ++buildGeneration;
     clearModel();
@@ -457,6 +630,7 @@ export async function createWebGpuViewport(
     const profile = resolveShaderProfile(payload.profileId);
     const hasRealMeshes = payload.meshes.length > 0;
     const gradientMap = buildToonGradientMap(0.08, 0.5);
+    activeGradientMap = gradientMap;
     const isZUp = hasRealMeshes && payload.upAxis === 'z';
     const shouldReconstructNormalZ = payload.reconstructNormalZ !== false;
 
@@ -474,7 +648,6 @@ export async function createWebGpuViewport(
         TSL,
         uniforms: tslUniforms,
         profile,
-        hasVertexColors: Boolean(payload.hasVertexColors),
         reconstructNormalZ: shouldReconstructNormalZ,
         isFace,
         gradientMap,
@@ -484,7 +657,6 @@ export async function createWebGpuViewport(
         normalMap,
         emissionMap,
         onRegisterMaterial: (mat) => managedMaterials.push(mat),
-        onMarkTslActive: () => {},
       });
     activeSurfaceFactory = createSurfaceMaterialForConfig;
 
@@ -521,10 +693,12 @@ export async function createWebGpuViewport(
 
     payload.meshes.forEach((item, index) => {
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(item.positions, 3));
+      // Clone position/normal buffers so live motion deformation (idle/jiggle) never mutates
+      // shared payload or sceneContextCache Float32Arrays in place.
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(item.positions), 3));
       // ReNormal toggle (AnimeStudio Ctrl+N): authored normals vs recomputed vertex normals.
       if (item.normals && !config.recomputeNormals) {
-        geo.setAttribute('normal', new THREE.BufferAttribute(item.normals, 3));
+        geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(item.normals), 3));
       } else {
         geo.computeVertexNormals();
       }
@@ -533,6 +707,9 @@ export async function createWebGpuViewport(
       }
       if (item.colors) {
         geo.setAttribute('color', new THREE.BufferAttribute(item.colors, 3));
+      }
+      if (item.outlineWeights) {
+        geo.setAttribute('outlineWeight', new THREE.BufferAttribute(item.outlineWeights, 1));
       }
       geo.setIndex(new THREE.BufferAttribute(item.indices, 1));
       geo.computeBoundingBox();
@@ -561,6 +738,7 @@ export async function createWebGpuViewport(
             TSL,
             uOutlineWidth,
             isFace,
+            hasOutlineWeights: Boolean(item.outlineWeights),
           });
           managedMaterials.push(outlineMat);
           outlineMesh = new THREE.Mesh(geo, outlineMat);
@@ -577,6 +755,8 @@ export async function createWebGpuViewport(
         surface: mesh,
         wireOverlay: wireMesh,
         outline: outlineMesh,
+        sourcePositions: item.positions,
+        sourceNormals: item.normals,
       });
       if (!isCardTier) {
         motionMeshEntries.push({
@@ -589,6 +769,8 @@ export async function createWebGpuViewport(
     });
 
     if (motionController) {
+      motionController.setHairPhysicsAllowed(isHumanoidLikeEntity(payload.entityKind));
+      motionController.setHeadAnchor(payload.headAnchor ?? null);
       motionController.attachMeshes(motionMeshEntries);
     }
 
@@ -600,6 +782,8 @@ export async function createWebGpuViewport(
 
     syncDrawVisibility();
     fitToVisibleBounds();
+    rootGroup.updateMatrixWorld(true);
+    syncSkullProxyAndPortrait();
     applyLightingToScene(config);
 
     // Progressive reveal step 2: load unique texture sets in parallel (capped at 6) and swap materials without rebuilding geometry.
@@ -719,7 +903,7 @@ export async function createWebGpuViewport(
   });
 
   const onVisibilityChange = () => {
-    if (!document.hidden && autoRotate) {
+    if (!document.hidden && (autoRotate || motionController?.isActive())) {
       lastFrameMs = 0;
       scheduleRender();
     }
@@ -732,9 +916,7 @@ export async function createWebGpuViewport(
     if (!entry || disposed) return;
     const nextW = Math.max(1, Math.floor(entry.contentRect.width));
     const nextH = Math.max(1, Math.floor(entry.contentRect.height));
-    camera.aspect = nextW / nextH;
-    camera.updateProjectionMatrix();
-    renderer.setSize(nextW, nextH);
+    syncRendererSize(nextW, nextH);
     scheduleRender();
   });
   resizeObserver.observe(container);
@@ -758,7 +940,7 @@ export async function createWebGpuViewport(
       }
     },
     setPayload(nextPayload) {
-      const canPatchInPlace =
+      const hasMatchingTopology =
         drawNodes.length > 0 &&
         drawNodes.length === nextPayload.meshes.length &&
         currentPayload.upAxis === nextPayload.upAxis &&
@@ -767,8 +949,7 @@ export async function createWebGpuViewport(
           const node = drawNodes[idx];
           if (!node) return false;
           const expectedId = item.id ?? `draw-${idx}`;
-          const expectedTexKey = texSetKey(resolveMeshTexSet(nextPayload, item));
-          if (node.id !== expectedId || node.texKey !== expectedTexKey) return false;
+          if (node.id !== expectedId) return false;
           const geo = node.surface.geometry as
             InstanceType<typeof THREE.BufferGeometry> | undefined;
           const posAttr = geo?.getAttribute('position') as
@@ -776,15 +957,40 @@ export async function createWebGpuViewport(
           return Boolean(posAttr && posAttr.array.length === item.positions.length);
         });
 
-      if (canPatchInPlace) {
+      if (hasMatchingTopology) {
+        const nextTexKeys = nextPayload.meshes.map((item) =>
+          texSetKey(resolveMeshTexSet(nextPayload, item)),
+        );
+        const texturesChanged = nextTexKeys.some((k, idx) => drawNodes[idx]?.texKey !== k);
         currentPayload = nextPayload;
+
+        // Patch geometry attributes ONLY for meshes whose source position/normal buffers actually
+        // changed (Body Shape sliders). Texture-only hot-swaps (Hair Preset, Hair Sheen, Ombre,
+        // Skin/Tan/Wet) must leave geometry & motionController rest bases completely untouched.
+        const updatedMotionPositions: Array<{ index: number; positions: Float32Array }> = [];
+        let anyGeometryChanged = false;
         nextPayload.meshes.forEach((item, idx) => {
-          const geo = drawNodes[idx]!.surface.geometry as InstanceType<typeof THREE.BufferGeometry>;
-          const posAttr = geo.getAttribute('position') as InstanceType<
-            typeof THREE.BufferAttribute
-          >;
-          (posAttr.array as Float32Array).set(item.positions);
-          posAttr.needsUpdate = true;
+          const node = drawNodes[idx]!;
+          const positionsChanged = node.sourcePositions !== item.positions;
+          const normalsChanged = node.sourceNormals !== item.normals;
+          if (!positionsChanged && !normalsChanged) {
+            return;
+          }
+          anyGeometryChanged = true;
+          const geo = node.surface.geometry as InstanceType<typeof THREE.BufferGeometry>;
+          if (positionsChanged) {
+            const posAttr = geo.getAttribute('position') as InstanceType<
+              typeof THREE.BufferAttribute
+            >;
+            (posAttr.array as Float32Array).set(item.positions);
+            posAttr.needsUpdate = true;
+            const bvhGeo = geo as BvhBufferGeometry;
+            if (bvhGeo.boundsTree) {
+              bvhGeo.boundsTree = undefined;
+            }
+            node.sourcePositions = item.positions;
+            updatedMotionPositions.push({ index: idx, positions: item.positions });
+          }
           if (item.normals && !currentConfig.recomputeNormals) {
             const normAttr = geo.getAttribute('normal') as
               InstanceType<typeof THREE.BufferAttribute> | undefined;
@@ -792,15 +998,116 @@ export async function createWebGpuViewport(
               (normAttr.array as Float32Array).set(item.normals);
               normAttr.needsUpdate = true;
             } else {
-              geo.setAttribute('normal', new THREE.BufferAttribute(item.normals, 3));
+              geo.setAttribute(
+                'normal',
+                new THREE.BufferAttribute(new Float32Array(item.normals), 3),
+              );
             }
           } else {
             geo.computeVertexNormals();
           }
-          geo.computeBoundingSphere();
-          motionController?.updateBasePositions(idx, item.positions);
+          node.sourceNormals = item.normals;
+          if (positionsChanged) {
+            geo.computeBoundingBox();
+            geo.computeBoundingSphere();
+          }
         });
-        scheduleRender();
+
+        if (updatedMotionPositions.length > 0 && motionController) {
+          motionController.updateBasePositionsBatch(updatedMotionPositions);
+        }
+
+        if (!texturesChanged) {
+          if (anyGeometryChanged) {
+            scheduleRender();
+          }
+          return;
+        }
+
+        // Seamless in-place texture hot-swap (Skin/Tan/Wet/Recolor sliders):
+        // Load only newly-referenced texture sets and swap materials without clay flash or camera reset.
+        const myGen = ++buildGeneration;
+        const textureFlipY = true;
+        const shouldLoadAuxMaps = !isCardTier;
+        const missingSets = new Map<string, Mod3dTextureSetUrls>();
+        nextPayload.meshes.forEach((item, idx) => {
+          const key = nextTexKeys[idx]!;
+          if (!loadedTexSets.has(key) && !missingSets.has(key)) {
+            missingSets.set(key, resolveMeshTexSet(nextPayload, item));
+          }
+        });
+
+        const swapUrls = new Map<string, Promise<InstanceType<typeof THREE.Texture> | null>>();
+        const loadSwapUrl = (url: string | null | undefined, isSrgb: boolean) => {
+          if (!url) return Promise.resolve(null);
+          const ck = `${url}|${isSrgb ? 1 : 0}`;
+          const existing = swapUrls.get(ck);
+          if (existing) return existing;
+          const p = loadOptionalTexture(url, isSrgb, textureFlipY, myGen);
+          swapUrls.set(ck, p);
+          return p;
+        };
+
+        const applyHotSwap = async () => {
+          const entries = Array.from(missingSets.entries());
+          if (entries.length > 0) {
+            await runWithConcurrency(entries, 6, async ([key, set]) => {
+              const [diffuseMap, lightMap, normalMap, emissionMap] = await Promise.all([
+                loadSwapUrl(set.diffuseUrl, true),
+                shouldLoadAuxMaps ? loadSwapUrl(set.lightMapUrl, false) : null,
+                shouldLoadAuxMaps ? loadSwapUrl(set.normalMapUrl, false) : null,
+                shouldLoadAuxMaps ? loadSwapUrl(set.emissionMapUrl, true) : null,
+              ]);
+              if (disposed || myGen !== buildGeneration) return;
+              loadedTexSets.set(key, { diffuseMap, lightMap, normalMap, emissionMap });
+            });
+          }
+          if (disposed || myGen !== buildGeneration) return;
+          nextTexKeys.forEach((key, idx) => {
+            if (drawNodes[idx]) {
+              drawNodes[idx]!.texKey = key;
+            }
+          });
+          rebuildMaterialsOnly(currentConfig);
+
+          const activeTexKeys = new Set<string>();
+          for (const node of drawNodes) {
+            activeTexKeys.add(node.texKey);
+          }
+          for (const key of Array.from(loadedTexSets.keys())) {
+            if (!activeTexKeys.has(key)) {
+              loadedTexSets.delete(key);
+            }
+          }
+          const liveTextures = new Set<{ dispose: () => void }>();
+          if (activeGradientMap) {
+            liveTextures.add(activeGradientMap);
+          }
+          for (const record of loadedTexSets.values()) {
+            for (const tex of [
+              record.diffuseMap,
+              record.lightMap,
+              record.normalMap,
+              record.emissionMap,
+            ]) {
+              if (tex && typeof (tex as { dispose?: unknown }).dispose === 'function') {
+                liveTextures.add(tex as { dispose: () => void });
+              }
+            }
+          }
+          let writeIdx = 0;
+          for (let i = 0; i < loadedTextures.length; i += 1) {
+            const tex = loadedTextures[i]!;
+            if (liveTextures.has(tex)) {
+              loadedTextures[writeIdx] = tex;
+              writeIdx += 1;
+            } else {
+              tex.dispose();
+            }
+          }
+          loadedTextures.length = writeIdx;
+        };
+        currentBuildReady = applyHotSwap();
         return;
       }
 
@@ -812,6 +1119,21 @@ export async function createWebGpuViewport(
       scheduleRender();
     },
     setCameraPreset(preset) {
+      if (preset === 'portrait') {
+        syncSkullProxyAndPortrait();
+        if (cachedPortraitFraming) {
+          targetYaw = 0;
+          targetPitch = 0.04;
+          targetDistance = cachedPortraitFraming.distance;
+          desiredPanTarget.set(
+            cachedPortraitFraming.targetX,
+            cachedPortraitFraming.targetY,
+            cachedPortraitFraming.targetZ,
+          );
+          scheduleRender();
+          return;
+        }
+      }
       targetYaw = preset === 'back' ? Math.PI : preset === 'side' ? Math.PI / 2 : 0;
       targetPitch = 0.08;
       targetDistance = DEFAULT_DISTANCE;
@@ -845,6 +1167,101 @@ export async function createWebGpuViewport(
       lastFrameMs = 0;
       scheduleRender();
     },
+    async exportGlbBytes() {
+      if (disposed || currentPayload.meshes.length === 0) return null;
+      await currentBuildReady;
+      if (disposed || currentPayload.meshes.length === 0) return null;
+      motionController?.resetToNeutralPose();
+      const { exportSceneToGlbBytes } = await import('./glbExporter');
+      const exclude = new Set(EXPORT_EXCLUDE_NAMES);
+      for (const node of drawNodes) {
+        if (node.wireOverlay) {
+          const obj = node.wireOverlay as { name?: string };
+          if (obj.name) exclude.add(obj.name);
+        }
+      }
+      const prevWire = wireOverlayGroup.visible;
+      const prevOutline = outlineGroup.visible;
+      wireOverlayGroup.visible = false;
+      outlineGroup.visible = false;
+      try {
+        return await exportSceneToGlbBytes(rootGroup, { excludeNames: exclude });
+      } finally {
+        wireOverlayGroup.visible = prevWire;
+        outlineGroup.visible = prevOutline;
+        scheduleRender();
+      }
+    },
+    async recordShowcaseWebm(kind, options) {
+      if (disposed || currentPayload.meshes.length === 0) {
+        throw new Error('No 3D model loaded to record.');
+      }
+      await currentBuildReady;
+      const { recordCanvasShowcaseWebm } = await import('./showcaseRecorder');
+      const prevYaw = targetYaw;
+      const prevPitch = targetPitch;
+      const prevDist = targetDistance;
+      const prevPan = desiredPanTarget.clone();
+      const prevAutoRotate = autoRotate;
+      const prevAnim = motionController?.getAnimationMode() ?? 'pose';
+      const prevLightVis = lightHandle.visible;
+      const prevFloorVis = floorDisc.visible;
+
+      autoRotate = false;
+      lightHandle.visible = false;
+      floorDisc.visible = false;
+      if (kind === 'head_turn') {
+        syncSkullProxyAndPortrait();
+        if (cachedPortraitFraming) {
+          targetYaw = 0;
+          targetPitch = 0.04;
+          targetDistance = Math.min(2.4, cachedPortraitFraming.distance * 1.18);
+          desiredPanTarget.set(
+            cachedPortraitFraming.targetX,
+            cachedPortraitFraming.targetY,
+            cachedPortraitFraming.targetZ,
+          );
+        }
+        motionController?.setAnimationMode('head_turn');
+      } else {
+        targetPitch = 0.08;
+        targetDistance = DEFAULT_DISTANCE;
+        desiredPanTarget.set(0, DEFAULT_TARGET_Y, 0);
+      }
+      snapCameraToTargets();
+      renderOnce();
+
+      try {
+        return await recordCanvasShowcaseWebm({
+          canvas: renderer.domElement,
+          durationMs: 3000,
+          fps: 30,
+          onProgress: options?.onProgress,
+          signal: options?.signal,
+          driveFrame: (progress) => {
+            if (kind === 'turntable') {
+              targetYaw = prevYaw + progress * Math.PI * 2;
+              snapCameraToTargets();
+            } else {
+              motionController?.step(1 / 30, hiddenDrawIds);
+            }
+            renderOnce();
+          },
+        });
+      } finally {
+        targetYaw = prevYaw;
+        targetPitch = prevPitch;
+        targetDistance = prevDist;
+        desiredPanTarget.copy(prevPan);
+        snapCameraToTargets();
+        autoRotate = prevAutoRotate;
+        lightHandle.visible = prevLightVis;
+        floorDisc.visible = prevFloorVis;
+        motionController?.setAnimationMode(prevAnim);
+        renderOnce();
+        scheduleRender();
+      }
+    },
     fitToVisible() {
       fitToVisibleBounds();
       targetPitch = DEFAULT_PITCH;
@@ -869,13 +1286,16 @@ export async function createWebGpuViewport(
       nextContainer.appendChild(renderer.domElement);
       const nextW = Math.max(1, nextContainer.clientWidth || 240);
       const nextH = Math.max(1, nextContainer.clientHeight || 240);
-      camera.aspect = nextW / nextH;
-      camera.updateProjectionMatrix();
-      renderer.setSize(nextW, nextH);
+      syncRendererSize(nextW, nextH);
       resizeObserver.observe(nextContainer);
       scheduleRender();
     },
     detachFromContainer() {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      lastFrameMs = 0;
       if (observedContainer) {
         resizeObserver.unobserve(observedContainer);
         observedContainer = null;
@@ -896,13 +1316,34 @@ export async function createWebGpuViewport(
         ((clientX - rect.left) / rect.width) * 2 - 1,
         -((clientY - rect.top) / rect.height) * 2 + 1,
       );
-      const raycaster = new THREE.Raycaster();
+      const raycaster = new THREE.Raycaster() as BvhRaycaster;
+      raycaster.firstHitOnly = true;
       raycaster.setFromCamera(ndc, camera);
-      const targets = drawNodes
-        .filter((node) => node.surface.visible)
-        .map((node) => node.surface as unknown as InstanceType<typeof THREE.Object3D>);
-      if (targets.length === 0) return null;
-      const hits = raycaster.intersectObjects(targets, false);
+      const hits: Array<import('three').Intersection> = [];
+      const motionDeforming = Boolean(motionController?.isActive());
+      for (const node of drawNodes) {
+        if (!node.surface.visible) continue;
+        const mesh = node.surface as unknown as InstanceType<typeof THREE.Mesh>;
+        if (motionDeforming) {
+          mesh.raycast(raycaster, hits);
+          continue;
+        }
+        const bvhGeo = mesh.geometry as BvhBufferGeometry | undefined;
+        if (bvhGeo && !bvhGeo.boundsTree && bvhGeo.getAttribute('position')?.count >= 3) {
+          try {
+            bvhGeo.boundsTree = new BVH.MeshBVH(bvhGeo);
+          } catch {
+            // Fall back to standard Three.js raycast on degenerate geometry.
+          }
+        }
+        if (bvhGeo?.boundsTree) {
+          BVH.acceleratedRaycast.call(mesh, raycaster, hits);
+        } else {
+          mesh.raycast(raycaster, hits);
+        }
+      }
+      if (hits.length === 0) return null;
+      hits.sort((a, b) => a.distance - b.distance);
       const first = hits[0];
       if (!first) return null;
       const idx = first.object.userData.drawIndex as number | undefined;
@@ -946,16 +1387,20 @@ export async function createWebGpuViewport(
       return encoded;
     },
     dispose() {
+      if (disposed) return;
       disposed = true;
       buildGeneration += 1;
       if (rafId !== null) {
         cancelAnimationFrame(rafId);
+        rafId = null;
       }
       resizeObserver.disconnect();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       unbindPointerControls();
       motionController?.dispose();
       clearModel();
+      skullProxyGeo.dispose();
+      skullProxyMat.dispose();
       floorGeo.dispose();
       floorMat.dispose();
       lightHandleTex.dispose();

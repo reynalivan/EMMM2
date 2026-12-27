@@ -5,6 +5,7 @@ import type {
   GlossyPreset,
   GlossyPreviewPlan,
   GlossyScope,
+  SkinHighlightTone,
   SkinTanUndertone,
 } from '@/shared/api/tauri/bindings.gen';
 import { buildOklchSphereGradient, SKIN_TAN_SWATCHES, tanPreviewRgb } from '../skinTanColor';
@@ -20,12 +21,13 @@ interface SkinTabProps {
   plan: GlossyPreviewPlan | null;
   busy: boolean;
   isRestoreNormal: boolean;
-  showPreviewSphere?: boolean;
   level: GlossyPreset;
   finish: GlossyFinish;
   sphereStrength: number;
   skinTanAmount: number;
   skinContourAmount: number;
+  skinHighlightIntensity: number | null;
+  skinHighlightTone: SkinHighlightTone;
   skinTanUndertone: SkinTanUndertone;
   autoSyncFace: boolean;
   preserveBlush: boolean;
@@ -39,6 +41,8 @@ interface SkinTabProps {
   onSetFinish: (finish: GlossyFinish) => void;
   onSetSkinTanAmount: (value: number) => void;
   onSetSkinContourAmount: (value: number) => void;
+  onSetSkinHighlightIntensity: (value: number | null) => void;
+  onSetSkinHighlightTone: (value: SkinHighlightTone) => void;
   onSetSkinTanUndertone: (value: SkinTanUndertone) => void;
   onSetAutoSyncFace: (value: boolean) => void;
   onSetPreserveBlush: (value: boolean) => void;
@@ -55,12 +59,13 @@ export function SkinTab({
   plan,
   busy,
   isRestoreNormal,
-  showPreviewSphere = true,
   level,
   finish,
   sphereStrength,
   skinTanAmount,
   skinContourAmount,
+  skinHighlightIntensity,
+  skinHighlightTone,
   skinTanUndertone,
   autoSyncFace,
   preserveBlush,
@@ -74,6 +79,8 @@ export function SkinTab({
   onSetFinish,
   onSetSkinTanAmount,
   onSetSkinContourAmount,
+  onSetSkinHighlightIntensity,
+  onSetSkinHighlightTone,
   onSetSkinTanUndertone,
   onSetAutoSyncFace,
   onSetPreserveBlush,
@@ -92,57 +99,52 @@ export function SkinTab({
       <div className="flex flex-col gap-4 rounded-2xl border border-base-content/10 bg-base-200/35 p-4 sm:p-5">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3.5">
-            {showPreviewSphere && (
-              <div
-                aria-hidden="true"
-                className="relative h-14 w-14 shrink-0 overflow-hidden rounded-full border border-white/15 shadow-lg transition-all duration-150"
-                style={{
-                  backgroundImage: buildOklchSphereGradient(skinTanAmount, skinTanUndertone),
-                }}
-              >
-                {level !== 'none' && finish === 'pores' && (
-                  <span
-                    className="pointer-events-none absolute inset-0 rounded-full opacity-60"
-                    style={{
-                      backgroundImage:
-                        'radial-gradient(rgba(58,30,22,0.45) 0.7px, transparent 0.9px)',
-                      backgroundSize: '4px 4px',
-                    }}
-                  />
-                )}
+            <div
+              aria-hidden="true"
+              className="relative h-14 w-14 shrink-0 overflow-hidden rounded-full border border-white/15 shadow-lg transition-all duration-150"
+              style={{
+                backgroundImage: buildOklchSphereGradient(skinTanAmount, skinTanUndertone),
+              }}
+            >
+              {level !== 'none' && finish === 'pores' && (
                 <span
-                  className="pointer-events-none absolute inset-0 rounded-full transition-opacity duration-200"
+                  className="pointer-events-none absolute inset-0 rounded-full opacity-60"
                   style={{
-                    opacity: sphereStrength * (finish === 'pores' ? 0.65 : 0.95),
                     backgroundImage:
-                      'radial-gradient(circle at 34% 28%, rgba(255,255,255,0.85) 0%, rgba(255,255,255,0.32) 32%, rgba(255,255,255,0) 64%)',
+                      'radial-gradient(rgba(58,30,22,0.45) 0.7px, transparent 0.9px)',
+                    backgroundSize: '4px 4px',
                   }}
                 />
-                <span
-                  className="pointer-events-none absolute rounded-full bg-white blur-[1px] transition-all duration-200"
-                  style={{
-                    top: '18%',
-                    left: '22%',
-                    width: `${finish === 'wet' ? 12 : 16}px`,
-                    height: `${finish === 'wet' ? 8 : 10}px`,
-                    transform: 'rotate(-28deg)',
-                    opacity:
-                      sphereStrength === 0
-                        ? 0
-                        : Math.min(
-                            1,
-                            sphereStrength *
-                              (finish === 'wet' ? 1.15 : finish === 'pores' ? 0.45 : 0.85),
-                          ),
-                  }}
-                />
-              </div>
-            )}
+              )}
+              <span
+                className="pointer-events-none absolute inset-0 rounded-full transition-opacity duration-200"
+                style={{
+                  opacity: sphereStrength * (finish === 'pores' ? 0.65 : 0.95),
+                  backgroundImage:
+                    'radial-gradient(circle at 34% 28%, rgba(255,255,255,0.85) 0%, rgba(255,255,255,0.32) 32%, rgba(255,255,255,0) 64%)',
+                }}
+              />
+              <span
+                className="pointer-events-none absolute rounded-full bg-white blur-[1px] transition-all duration-200"
+                style={{
+                  top: '18%',
+                  left: '22%',
+                  width: `${finish === 'wet' ? 12 : 16}px`,
+                  height: `${finish === 'wet' ? 8 : 10}px`,
+                  transform: 'rotate(-28deg)',
+                  opacity:
+                    sphereStrength === 0
+                      ? 0
+                      : Math.min(
+                          1,
+                          sphereStrength *
+                            (finish === 'wet' ? 1.15 : finish === 'pores' ? 0.45 : 0.85),
+                        ),
+                }}
+              />
+            </div>
             <div className="flex flex-col gap-0.5">
               <span className="text-[13px] font-semibold">{t('glossy_skin.tab_skin')}</span>
-              {!showPreviewSphere && (
-                <span className="text-[11px] opacity-65">{t('glossy_skin.glossy_label')}</span>
-              )}
             </div>
           </div>
           <button
@@ -268,7 +270,7 @@ export function SkinTab({
           <label className="flex flex-col gap-2 text-xs">
             <div className="flex items-center justify-between">
               <span className="font-medium opacity-75">{t('glossy_skin.skin_contour')}</span>
-              <span className="font-mono font-semibold">{skinContourAmount}%</span>
+              <span className="font-mono font-semibold">{`${skinContourAmount}%`}</span>
             </div>
             <input
               type="range"
@@ -283,6 +285,51 @@ export function SkinTab({
               onChange={(e) => onSetSkinContourAmount(Number(e.target.value))}
             />
           </label>
+
+          <div className="flex flex-col gap-2">
+            <label className="flex flex-col gap-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-medium opacity-75">{t('glossy_skin.skin_highlight')}</span>
+                <span className="font-mono font-semibold">
+                  {skinHighlightIntensity === null
+                    ? t('glossy_skin.skin_highlight_auto')
+                    : `${skinHighlightIntensity}%`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={skinHighlightIntensity ?? 0}
+                disabled={busy}
+                aria-label={t('glossy_skin.skin_highlight')}
+                className="range range-primary range-sm w-full"
+                onDoubleClick={() => onSetSkinHighlightIntensity(null)}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  onSetSkinHighlightIntensity(val === 0 ? null : val);
+                }}
+              />
+            </label>
+            {(level !== 'none' || skinTanAmount !== 0 || (skinHighlightIntensity ?? 0) > 0) && (
+              <div className="grid grid-cols-4 gap-1 rounded-xl bg-base-300/50 p-1">
+                {(['auto', 'warm_gold', 'neutral', 'crisp_wet'] as const).map((tone) => (
+                  <button
+                    key={tone}
+                    type="button"
+                    disabled={busy}
+                    className={`btn btn-xs h-7 min-h-7 px-1.5 text-[11px] ${
+                      skinHighlightTone === tone ? 'btn-primary shadow-sm' : 'btn-ghost'
+                    }`}
+                    onClick={() => onSetSkinHighlightTone(tone)}
+                  >
+                    {t(`glossy_skin.skin_highlight_tone_${tone}`)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
           {skinTanAmount !== 0 && (
             <div className="flex items-center gap-3 pt-1">

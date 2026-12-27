@@ -342,3 +342,49 @@ fn classifies_hash_only_bc5_dds_as_normal_map_and_ignores_format_tokens() {
         .iter()
         .any(|t| t.rel_path == "01-2-BC7_UNORM_SRGB.dds" && t.role == Mod3dTextureRole::Diffuse));
 }
+
+#[test]
+fn resolves_efmi_ref_prefix_drawindexedinstanced_and_keeps_vb1_as_texcoord() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("Meshes")).unwrap();
+    std::fs::write(root.join("Meshes/Component0_VB0.buf"), vec![0_u8; 16 * 6]).unwrap();
+    std::fs::write(root.join("Meshes/Component0_VB1.buf"), vec![0_u8; 12 * 6]).unwrap();
+    std::fs::write(root.join("Meshes/Component0_VB2.buf"), vec![0_u8; 12 * 6]).unwrap();
+    std::fs::write(root.join("Meshes/Component0_IB.buf"), vec![0_u8; 2 * 6]).unwrap();
+    std::fs::write(
+        root.join("mod.ini"),
+        "\
+[CommandList_Draw_Component0]\n\
+ib = ref Resource_Component0_IB\n\
+vb0 = ref Resource_Component0_VB0\n\
+vb1 = ref Resource_Component0_VB1\n\
+vb2 = ref Resource_Component0_VB2\n\
+drawindexedinstanced = 6, INSTANCE_COUNT, 0, 0, FIRST_INSTANCE\n\n\
+[TextureOverride_Component0]\n\
+hash = deadbeef\n\
+run = CommandList_Draw_Component0\n\n\
+[Resource_Component0_IB]\ntype = Buffer\nformat = DXGI_FORMAT_R16_UINT\nfilename = Meshes/Component0_IB.buf\n\n\
+[Resource_Component0_VB0]\ntype = Buffer\nstride = 16\nfilename = Meshes/Component0_VB0.buf\n\n\
+[Resource_Component0_VB1]\ntype = Buffer\nstride = 12\nfilename = Meshes/Component0_VB1.buf\n\n\
+[Resource_Component0_VB2]\ntype = Buffer\nstride = 12\nfilename = Meshes/Component0_VB2.buf\n",
+    )
+    .unwrap();
+
+    let manifest = resolve_mod_3d_manifest(root, GameType::Efmi).unwrap();
+    assert_eq!(manifest.draws.len(), 1);
+    let draw = &manifest.draws[0];
+    assert_eq!(
+        draw.vertex_buffer.as_ref().map(|b| b.rel_path.as_str()),
+        Some("Meshes/Component0_VB0.buf")
+    );
+    assert_eq!(
+        draw.texcoord_buffer.as_ref().map(|b| b.rel_path.as_str()),
+        Some("Meshes/Component0_VB1.buf")
+    );
+    assert_eq!(
+        draw.blend_buffer.as_ref().map(|b| b.rel_path.as_str()),
+        Some("Meshes/Component0_VB2.buf")
+    );
+    assert_eq!(draw.index_count, Some(6));
+}

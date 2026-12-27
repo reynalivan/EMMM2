@@ -225,8 +225,20 @@ pub fn cluster_materials_with_aux(
             | GlossyTargetKind::SrmiLightMap
             | GlossyTargetKind::HimiLightMap
     );
-    let is_hair_file = rel_path_lower.contains("hair")
-        || (rel_path_lower.contains("head") && !rel_path_lower.contains("face"));
+    let file_name = rel_path_lower
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(rel_path_lower);
+    let head_is_hair = !matches!(
+        target_kind,
+        GlossyTargetKind::SrmiLightMap
+            | GlossyTargetKind::ZzmiLightMap
+            | GlossyTargetKind::ZzmiMaterialMap
+            | GlossyTargetKind::FaceDiffuse
+    );
+    let is_hair_file = !file_name.contains("headless")
+        && (file_name.contains("hair")
+            || (head_is_hair && file_name.contains("head") && !file_name.contains("face")));
 
     let (orig_w, orig_h) = target_img.dimensions();
     let work_target = if orig_w > SEGMENT_MAX_DIM || orig_h > SEGMENT_MAX_DIM {
@@ -609,11 +621,52 @@ pub fn build_cluster_mask(
 }
 
 /// Attenuates a mask where a paired `TransparencyMask` marks sheer/cutout lace pixels.
+/// Guards against solid-black TexFx outline or dummy maps (`max_lum <= 24`, e.g. `outline.dds`)
+/// so they can never zero out an entire hair or outfit recolor mask while still respecting genuine
+/// semi-transparent grey/cutout masks.
 pub fn apply_transparency_protection(mask: &mut [u8], trans_mask: &RgbaImage, w: u32, h: u32) {
     let Some(img) = resize_opt(Some(trans_mask), w, h) else {
         return;
     };
     let raw = img.as_raw();
+    let total = (w as usize) * (h as usize);
+    if total == 0 {
+        return;
+    }
+    let step = (total / 4096).max(1);
+    let mut max_lum = 0_u16;
+    let mut i = 0_usize;
+    while i < total {
+        let p = i * 4;
+        let lum = (raw[p] as u16 + raw[p + 1] as u16 + raw[p + 2] as u16) / 3;
+        if lum > max_lum {
+            max_lum = lum;
+        }
+        i += step;
+    }
+    if max_lum <= 24 {
+        return;
+    }
+    // Guard against TexFx black-void/alpha-zero cutout masks (`CitlaliHeadTransparency.dds` where
+    // opaque hair stores alpha=0 or lum=0): abort if black/transparent voids would wipe >= 80% of
+    // active pixels, while still respecting genuine semi-transparent grey masks (`lum=120`).
+    let mut active_before = 0_usize;
+    let mut would_zero_void = 0_usize;
+    for (idx, &m) in mask.iter().enumerate() {
+        if m <= 128 {
+            continue;
+        }
+        active_before += 1;
+        let p = idx * 4;
+        let lum = (raw[p] as u16 + raw[p + 1] as u16 + raw[p + 2] as u16) / 3;
+        let alpha = raw[p + 3];
+        if lum <= 28 || alpha <= 28 {
+            would_zero_void += 1;
+        }
+    }
+    if active_before > 0 && would_zero_void * 100 >= active_before * 80 {
+        return;
+    }
     for (idx, m) in mask.iter_mut().enumerate() {
         let p = idx * 4;
         let lum = (raw[p] as u16 + raw[p + 1] as u16 + raw[p + 2] as u16) / 3;

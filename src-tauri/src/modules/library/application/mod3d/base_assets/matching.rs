@@ -24,6 +24,7 @@ pub(super) fn repo_for_game(
     match game_type {
         GameType::Gimi => Some(("zeroruka", "GI-Assets", "main")),
         GameType::Srmi => Some(("SilentNightSound", "SR-Model-Importer-Assets", "main")),
+        GameType::Zzmi => Some(("leotorrez", "ZZ-Model-Importer-Assets", "main")),
         GameType::Wwmi => Some(("SpectrumQT", "WWMI-Assets", "main")),
         _ => None,
     }
@@ -52,14 +53,28 @@ pub(super) fn relative_contained_path(
     Some((abs, clean_rel))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BaseAssetPartKind {
+    FaceHead,
+    Hair,
+}
+
 pub(super) fn is_missing_target_part(manifest: &Mod3dManifest, game_type: GameType) -> bool {
     match game_type {
-        GameType::Gimi => !manifest.draws.iter().any(|draw| {
+        GameType::Gimi | GameType::Zzmi => !manifest.draws.iter().any(|draw| {
             let sec = draw.section_name.to_ascii_lowercase();
             let id = draw.id.to_ascii_lowercase();
-            sec.contains("face") || id.contains("face")
+            if sec.contains("face") || id.contains("face") {
+                return true;
+            }
+            // Prevent duplicate floating FBX/template face when a real 3D mesh draw already renders a FaceDiffuse.
+            draw.vertex_buffer.is_some()
+                && draw.textures.iter().any(|tex| {
+                    tex.role == Mod3dTextureRole::Diffuse
+                        && tex.rel_path.to_ascii_lowercase().contains("face")
+                })
         }),
-        GameType::Srmi | GameType::Zzmi | GameType::Himi => !manifest.draws.iter().any(|draw| {
+        GameType::Srmi | GameType::Himi => !manifest.draws.iter().any(|draw| {
             let sec = draw.section_name.to_ascii_lowercase();
             let id = draw.id.to_ascii_lowercase();
             sec.contains("face")
@@ -67,8 +82,53 @@ pub(super) fn is_missing_target_part(manifest: &Mod3dManifest, game_type: GameTy
                 || sec.contains("head")
                 || id.contains("head")
         }),
-        GameType::Wwmi | GameType::Efmi => manifest.draws.len() < 2,
+        GameType::Wwmi => manifest.draws.len() < 2,
+        GameType::Efmi => true,
     }
+}
+
+pub(super) fn is_missing_srmi_hair(manifest: &Mod3dManifest) -> bool {
+    let default_body_cond = manifest
+        .draws
+        .iter()
+        .find(|draw| {
+            if draw.vertex_buffer.is_none() {
+                return false;
+            }
+            let sec = draw.section_name.to_ascii_lowercase();
+            let id = draw.id.to_ascii_lowercase();
+            !sec.contains("hair")
+                && !id.contains("hair")
+                && !sec.contains("face")
+                && !id.contains("face")
+                && !sec.contains("head")
+                && !id.contains("head")
+        })
+        .and_then(|d| d.condition.as_deref());
+
+    !manifest.draws.iter().any(|draw| {
+        if draw.vertex_buffer.is_none() {
+            return false;
+        }
+        let sec = draw.section_name.to_ascii_lowercase();
+        let id = draw.id.to_ascii_lowercase();
+        if !sec.contains("hair") && !id.contains("hair") {
+            return false;
+        }
+        // Only count hair draws active in the default pose (unconditional, matching the first
+        // active body draw's condition, or allowing `$swapvar == 0` / `== 1`). Hair restricted to
+        // high swap indices (e.g. SRMI Bronya `$swapvar == 55..59`) leaves default preview bald!
+        match draw.condition.as_deref() {
+            None => true,
+            Some(cond) => {
+                if default_body_cond == Some(cond) {
+                    return true;
+                }
+                let compact: String = cond.chars().filter(|c| !c.is_whitespace()).collect();
+                compact.ends_with("==0") || compact.ends_with("==1")
+            }
+        }
+    })
 }
 
 fn strip_section_prefix(name: &str) -> &str {
@@ -176,6 +236,29 @@ fn expand_character_aliases(token: &str) -> &'static [&'static str] {
         }
         "dilucflames" | "dilucflamme" => &["Diluc", "DilucFlamme"],
         "monaglobal" => &["Mona"],
+        "archeron" | "acheron" => &["Acheron", "Archeron"],
+        "blackswan" => &["BlackSwan"],
+        "fuxuan" => &["FuXuan"],
+        "jingliu" => &["Jingliu", "JingLiu"],
+        "firefly" => &["Firefly", "Sam"],
+        "janedoe" | "jane" => &["Jane", "JaneDoe"],
+        "astrayao" | "astra" => &["Astra", "AstraYao"],
+        "caesarking" | "caesar" => &["Caesar", "CaesarKing"],
+        "ellenjoe" | "ellen" => &["Ellen", "EllenJoe"],
+        "gracehoward" | "grace" => &["Grace", "GraceHoward"],
+        "corinwickes" | "corin" => &["Corin", "CorinWickes"],
+        "anbydemara" | "anby" => &["Anby", "AnbyDemara"],
+        "burnicewhite" | "burnice" => &["Burnice", "BurniceWhite"],
+        "march7" | "march7th" | "march" => &["March7th", "March7", "March 7th"],
+        "ruanmei" => &["RuanMei", "Ruan Mei"],
+        "soldier" | "soldier11" => &["Soldier11", "Soldier 11"],
+        "trailblazer" | "stelle" | "stellesimpleblack" => &["Stelle", "Trailblazer", "PlayerGirl"],
+        "robin" | "robinbikini" | "robinbikiniidol" | "robinbikiniidoltoggle" => &["Robin"],
+        "sushang" => &["Sushang"],
+        "xueyi" => &["Xueyi"],
+        "keqingopulent" | "keqingopulentsplendor" => &["Keqing"],
+        "kiraraphantom" | "kiraraphantominboots" => &["Kirara"],
+        "lumineeye" | "lumineeyeofgraeae" => &["Lumine", "TravelerGirl"],
         _ => &[],
     }
 }
@@ -188,6 +271,12 @@ const SKIN_VARIANT_SUFFIXES: &[&str] = &[
     "costume",
     "summer",
     "swimsuit",
+    "bikini",
+    "idol",
+    "toggle",
+    "phantom",
+    "splendor",
+    "graeae",
     "winter",
     "spring",
     "newyear",
@@ -270,10 +359,7 @@ pub(super) fn collect_character_tokens(
         };
         if is_grouped_parent {
             if let Some(parent_name) = parent.file_name().and_then(|n| n.to_str()) {
-                let stripped = parent_name
-                    .strip_prefix("DISABLED ")
-                    .or_else(|| parent_name.strip_prefix("disabled "))
-                    .unwrap_or(parent_name);
+                let stripped = strip_disabled_prefix_ci(parent_name);
                 if let Some(tok) = extract_character_token(stripped) {
                     push_token_with_aliases(&mut seen, &mut tokens, tok);
                 }
@@ -286,10 +372,7 @@ pub(super) fn collect_character_tokens(
                 };
                 if is_grouped_gp {
                     if let Some(gp_name) = grandparent.file_name().and_then(|n| n.to_str()) {
-                        let stripped = gp_name
-                            .strip_prefix("DISABLED ")
-                            .or_else(|| gp_name.strip_prefix("disabled "))
-                            .unwrap_or(gp_name);
+                        let stripped = strip_disabled_prefix_ci(gp_name);
                         if let Some(tok) = extract_character_token(stripped) {
                             push_token_with_aliases(&mut seen, &mut tokens, tok);
                         }
@@ -304,10 +387,7 @@ pub(super) fn collect_character_tokens(
         }
     }
     if let Some(folder_name) = mod_root.file_name().and_then(|n| n.to_str()) {
-        let stripped = folder_name
-            .strip_prefix("DISABLED ")
-            .or_else(|| folder_name.strip_prefix("disabled "))
-            .unwrap_or(folder_name);
+        let stripped = strip_disabled_prefix_ci(folder_name);
         if let Some(tok) = extract_character_token(stripped) {
             push_token_with_aliases(&mut seen, &mut tokens, tok);
         }
@@ -367,9 +447,19 @@ fn collect_ini_hashes(mod_root: &Path, face_sections_only: bool) -> BTreeSet<Str
     hashes
 }
 
+pub(in crate::modules::library::application) fn is_disabled_or_hidden_entry(name: &str) -> bool {
+    crate::modules::workspace::api::domain::normalizer::is_disabled_folder(name)
+        || name.starts_with('.')
+}
+
+pub(in crate::modules::library::application) fn strip_disabled_prefix_ci(name: &str) -> &str {
+    name.strip_prefix("DISABLED ")
+        .or_else(|| name.strip_prefix("disabled "))
+        .unwrap_or(name)
+}
+
 pub(super) fn is_skipped_dir_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    lower.starts_with("disabled") || lower.starts_with('.') || name == "_converted"
+    is_disabled_or_hidden_entry(name) || name == "_converted"
 }
 
 pub(in crate::modules::library::application) fn is_cross_mod_skipped_dir_name(name: &str) -> bool {
@@ -454,10 +544,24 @@ pub(in crate::modules::library::application) fn find_matching_character_dir(
     None
 }
 
+const PROP_FACE_REJECT_TOKENS: &[&str] = &[
+    "pillow", "plush", "doll", "pet", "prop", "mask", "idle", "toy", "icon", "sticker", "sign",
+    "weapon",
+];
+
+pub(super) fn is_prop_or_idle_face_name(name_lower: &str) -> bool {
+    PROP_FACE_REJECT_TOKENS
+        .iter()
+        .any(|t| name_lower.contains(t))
+}
+
 pub(super) fn is_target_file_name(name_lower: &str, game_type: GameType) -> bool {
+    if is_prop_or_idle_face_name(name_lower) {
+        return false;
+    }
     match game_type {
-        GameType::Gimi => name_lower.contains("face"),
-        GameType::Srmi | GameType::Zzmi | GameType::Himi => {
+        GameType::Gimi | GameType::Zzmi => name_lower.contains("face"),
+        GameType::Srmi | GameType::Himi => {
             name_lower.contains("face") || name_lower.contains("head")
         }
         GameType::Wwmi | GameType::Efmi => {
@@ -468,25 +572,49 @@ pub(super) fn is_target_file_name(name_lower: &str, game_type: GameType) -> bool
     }
 }
 
-pub(super) fn find_mod_diffuse_override(
+pub(super) fn is_part_file_name(
+    name_lower: &str,
+    game_type: GameType,
+    part: BaseAssetPartKind,
+) -> bool {
+    match part {
+        BaseAssetPartKind::FaceHead => is_target_file_name(name_lower, game_type),
+        BaseAssetPartKind::Hair => {
+            game_type == GameType::Srmi
+                && name_lower.contains("hair")
+                && !name_lower.contains("shadow")
+        }
+    }
+}
+
+pub(super) fn find_mod_diffuse_override_for_part(
     manifest: &Mod3dManifest,
     game_type: GameType,
+    part: BaseAssetPartKind,
 ) -> Option<Mod3dTextureBinding> {
     manifest
         .textures
         .iter()
         .find(|tex| {
             tex.role == Mod3dTextureRole::Diffuse
-                && is_target_file_name(&tex.rel_path.to_ascii_lowercase(), game_type)
+                && is_part_file_name(&tex.rel_path.to_ascii_lowercase(), game_type, part)
         })
         .cloned()
 }
 
-pub(super) fn find_asset_diffuse(
+pub(super) fn find_mod_diffuse_override(
+    manifest: &Mod3dManifest,
+    game_type: GameType,
+) -> Option<Mod3dTextureBinding> {
+    find_mod_diffuse_override_for_part(manifest, game_type, BaseAssetPartKind::FaceHead)
+}
+
+pub(super) fn find_asset_diffuse_for_part(
     canonical_root: &Path,
     char_dir: &Path,
     prefix: &str,
     game_type: GameType,
+    part: BaseAssetPartKind,
 ) -> Option<Mod3dTextureBinding> {
     let entries = std::fs::read_dir(char_dir).ok()?;
     let mut best: Option<PathBuf> = None;
@@ -501,9 +629,11 @@ pub(super) fn find_asset_diffuse(
         if !lower.contains("diffuse") || !(lower.ends_with(".dds") || lower.ends_with(".png")) {
             continue;
         }
-        if is_target_file_name(&lower, game_type)
-            && (best.is_none() || lower.contains("facehead") || lower.contains("heada"))
-        {
+        let preferred = match part {
+            BaseAssetPartKind::FaceHead => lower.contains("facehead") || lower.contains("heada"),
+            BaseAssetPartKind::Hair => lower.contains("haira"),
+        };
+        if is_part_file_name(&lower, game_type, part) && (best.is_none() || preferred) {
             best = Some(entry.path());
         }
     }
@@ -513,4 +643,19 @@ pub(super) fn find_asset_diffuse(
         rel_path: format!("{prefix}{clean_rel}"),
         abs_path: abs.to_string_lossy().to_string(),
     })
+}
+
+pub(super) fn find_asset_diffuse(
+    canonical_root: &Path,
+    char_dir: &Path,
+    prefix: &str,
+    game_type: GameType,
+) -> Option<Mod3dTextureBinding> {
+    find_asset_diffuse_for_part(
+        canonical_root,
+        char_dir,
+        prefix,
+        game_type,
+        BaseAssetPartKind::FaceHead,
+    )
 }

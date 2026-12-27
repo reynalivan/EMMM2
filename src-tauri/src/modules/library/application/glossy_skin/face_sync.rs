@@ -3,7 +3,8 @@
 //! override without modifying any original mod `.ini` file.
 
 use super::processor::{
-    apply_diffuse_skin_fx, encode_dds_srgb, should_generate_mipmaps, write_atomic,
+    apply_diffuse_skin_fx_with_profile, compute_skin_mask_cached, decode_face_preview_rgba,
+    encode_dds_srgb, encode_png_data_url, should_generate_mipmaps, write_atomic,
 };
 use super::skin_mask::compute_skin_mask;
 use super::{
@@ -15,22 +16,25 @@ use crate::modules::library::application::ini::document::{list_ini_files, read_i
 use crate::modules::library::application::ini::syntax::strip_3dmigoto_comment;
 use crate::modules::library::application::mod3d::base_assets::{
     base_assets_cache_root, collect_mod_hashes, extract_character_token,
-    find_matching_character_dir, is_cross_mod_skipped_dir_name, push_token_with_aliases,
+    find_matching_character_dir, is_cross_mod_skipped_dir_name, is_disabled_or_hidden_entry,
+    push_token_with_aliases, strip_disabled_prefix_ci,
 };
 use crate::modules::library::application::mods::dds_decoder::decode_dds_to_image;
 use crate::shared::errors::AppError;
-use base64::Engine;
-use image::{imageops::FilterType, DynamicImage, ImageFormat, RgbaImage};
+use image::RgbaImage;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 const MAX_SIBLING_SCAN_FILES: usize = 500;
 const MAX_SIBLING_SCAN_DEPTH: usize = 4;
-const PREVIEW_FACE_MAX_DIM: u32 = 512;
+const PREVIEW_FACE_MAX_DIM: u32 = 1024;
+const MAX_FACE_HASH_REDIRECT_HOPS: usize = 5;
+const MAX_FACE_HASH_JSON_BYTES: u64 = 2 * 1024 * 1024;
+const ALLOWED_FACE_HASH_HOSTS: &[&str] =
+    &["raw.githubusercontent.com", "objects.githubusercontent.com"];
 
 #[derive(Debug, Clone)]
 pub struct ResolvedAutoFace {
@@ -58,10 +62,7 @@ fn collect_character_tokens_simple(mod_root: &Path) -> Vec<String> {
 
     if let Some(parent) = mod_root.parent() {
         if let Some(parent_name) = parent.file_name().and_then(|n| n.to_str()) {
-            let stripped = parent_name
-                .strip_prefix("DISABLED ")
-                .or_else(|| parent_name.strip_prefix("disabled "))
-                .unwrap_or(parent_name);
+            let stripped = strip_disabled_prefix_ci(parent_name);
             if let Some(tok) = extract_character_token(stripped) {
                 push_token_with_aliases(&mut seen, &mut tokens, tok);
             }
@@ -71,10 +72,7 @@ fn collect_character_tokens_simple(mod_root: &Path) -> Vec<String> {
             .and_then(|gp| gp.file_name())
             .and_then(|n| n.to_str())
         {
-            let stripped = gp_name
-                .strip_prefix("DISABLED ")
-                .or_else(|| gp_name.strip_prefix("disabled "))
-                .unwrap_or(gp_name);
+            let stripped = strip_disabled_prefix_ci(gp_name);
             if let Some(tok) = extract_character_token(stripped) {
                 push_token_with_aliases(&mut seen, &mut tokens, tok);
             }
@@ -82,10 +80,7 @@ fn collect_character_tokens_simple(mod_root: &Path) -> Vec<String> {
     }
 
     if let Some(folder_name) = mod_root.file_name().and_then(|n| n.to_str()) {
-        let stripped = folder_name
-            .strip_prefix("DISABLED ")
-            .or_else(|| folder_name.strip_prefix("disabled "))
-            .unwrap_or(folder_name);
+        let stripped = strip_disabled_prefix_ci(folder_name);
         if let Some(tok) = extract_character_token(stripped) {
             push_token_with_aliases(&mut seen, &mut tokens, tok);
         }
@@ -115,13 +110,23 @@ fn is_face_diffuse_name(name_lower: &str, game_type: GameType) -> bool {
         .strip_suffix(".dds")
         .or_else(|| name_lower.strip_suffix(".png"))
         .unwrap_or(name_lower);
+    if stem.contains("delete")
+        || stem.contains("blank")
+        || stem.contains("empty")
+        || stem.contains("outline")
+        || stem.contains("sdf")
+        || stem.contains("brainwash")
+        || stem.contains("corrupt")
+    {
+        return false;
+    }
     let has_albedo_role =
         stem.contains("_albedo") || stem.contains("-albedo") || stem.ends_with("albedo");
     if (!stem.contains("diffuse") && !has_albedo_role) || is_excluded_non_skin_diffuse(name_lower) {
         return false;
     }
     match game_type {
-        GameType::Gimi => stem.contains("face"),
+        GameType::Gimi | GameType::Efmi => stem.contains("face"),
         GameType::Srmi | GameType::Zzmi | GameType::Himi => {
             stem.contains("face") || stem.contains("head")
         }
@@ -152,9 +157,7 @@ fn face_candidate_rank(root: &Path, path: &Path) -> u8 {
 }
 
 fn is_disabled_entry_name(name_lower: &str) -> bool {
-    crate::modules::workspace::api::domain::normalizer::is_disabled_folder(name_lower)
-        || name_lower.starts_with("disabled_")
-        || name_lower.starts_with('.')
+    is_disabled_or_hidden_entry(name_lower)
 }
 
 fn find_face_diffuse_in_dir(dir: &Path, game_type: GameType, allow_png: bool) -> Option<PathBuf> {
@@ -191,7 +194,16 @@ fn find_face_diffuse_in_dir(dir: &Path, game_type: GameType, allow_png: bool) ->
             continue;
         }
         let is_supported_ext = name.ends_with(".dds") || (allow_png && name.ends_with(".png"));
-        if !is_supported_ext || !is_face_diffuse_name(&name, game_type) {
+        let is_gimi_swapped_face_nm = game_type == GameType::Gimi
+            && name.ends_with(".dds")
+            && name.contains("face")
+            && name.contains("normal")
+            && !is_excluded_non_skin_diffuse(&name)
+            && crate::modules::library::application::mods::dds_inspector::inspect_dds_file(path)
+                .is_ok_and(|h| h.is_srgb);
+        if !is_supported_ext
+            || (!is_face_diffuse_name(&name, game_type) && !is_gimi_swapped_face_nm)
+        {
             continue;
         }
         let rank = face_candidate_rank(dir, path);
@@ -399,8 +411,62 @@ fn game_cache_slug(game_type: GameType) -> Option<&'static str> {
         GameType::Srmi => Some("srmi"),
         GameType::Zzmi => Some("zzmi"),
         GameType::Himi => Some("himi"),
+        GameType::Efmi => Some("efmi"),
         _ => None,
     }
+}
+
+pub(crate) fn sanitize_face_hash_candidate(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains("..")
+        || trimmed
+            .chars()
+            .any(|c| matches!(c, '/' | '\\' | '?' | '#' | '%') || c.is_control())
+    {
+        return None;
+    }
+    Some(urlencoding::encode(trimmed).into_owned())
+}
+
+pub(crate) fn validate_face_hash_url(url: &reqwest::Url) -> Result<(), String> {
+    if url.scheme() != "https" {
+        return Err("Face hash fetch only allows HTTPS URLs".to_string());
+    }
+    if !matches!(url.port(), None | Some(443)) {
+        return Err("Face hash fetch only allows HTTPS port 443".to_string());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("Face hash fetch forbids embedded URL credentials".to_string());
+    }
+    let host = url
+        .host_str()
+        .map(|h| crate::platform::net::normalize_host(h).to_ascii_lowercase())
+        .ok_or_else(|| "Face hash URL is missing host".to_string())?;
+    if !ALLOWED_FACE_HASH_HOSTS.contains(&host.as_str()) {
+        return Err(format!("Blocked unexpected face hash host: {host}"));
+    }
+    Ok(())
+}
+
+fn read_capped_face_hash_text(resp: reqwest::blocking::Response) -> Option<String> {
+    use std::io::Read;
+    if resp
+        .content_length()
+        .is_some_and(|len| len > MAX_FACE_HASH_JSON_BYTES)
+    {
+        return None;
+    }
+    let mut buf = Vec::new();
+    resp.take(MAX_FACE_HASH_JSON_BYTES.saturating_add(1))
+        .read_to_end(&mut buf)
+        .ok()?;
+    if buf.len() as u64 > MAX_FACE_HASH_JSON_BYTES {
+        return None;
+    }
+    String::from_utf8(buf).ok()
 }
 
 fn try_fetch_and_cache_face_hash_json(
@@ -428,33 +494,57 @@ fn try_fetch_and_cache_face_hash_json(
         }
     }
 
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= MAX_FACE_HASH_REDIRECT_HOPS {
+            return attempt.error("Too many redirects while fetching face hash.json");
+        }
+        match validate_face_hash_url(attempt.url()) {
+            Ok(()) => attempt.follow(),
+            Err(err) => attempt.error(err),
+        }
+    });
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
         .user_agent("EMMM2-GlossyFaceSync/1.0")
+        .redirect(redirect_policy)
         .build()
         .ok()?;
 
     for candidate in candidates.into_iter().take(6) {
-        let encoded = candidate.replace(' ', "%20");
-        let url = format!("{repo_url_prefix}/{encoded}/hash.json");
-        let Ok(resp) = client.get(&url).send() else {
+        let Some(encoded) = sanitize_face_hash_candidate(&candidate) else {
             continue;
         };
-        if !resp.status().is_success() {
+        let url = format!("{repo_url_prefix}/{encoded}/hash.json");
+        let Ok(parsed_url) = reqwest::Url::parse(&url) else {
+            continue;
+        };
+        if validate_face_hash_url(&parsed_url).is_err() {
             continue;
         }
-        let Ok(text) = resp.text() else {
+        let Ok(resp) = client.get(parsed_url).send() else {
+            continue;
+        };
+        if validate_face_hash_url(resp.url()).is_err() || !resp.status().is_success() {
+            continue;
+        }
+        let Some(text) = read_capped_face_hash_text(resp) else {
             continue;
         };
         let Ok(json) = serde_json::from_str::<Value>(&text) else {
             continue;
         };
         if let Some(h) = extract_face_hash_from_json_value(&json, "") {
-            let _ = fs::write(char_dir.join("hash.json"), &text);
+            let _ = write_atomic(&char_dir.join("hash.json"), text.as_bytes());
             return Some(h);
         }
     }
     None
+}
+
+/// Pre-fetches and caches `hash.json` for a mod's auto-synced character face BEFORE acquiring
+/// global mutation locks so disk mutations never block on outbound HTTP calls.
+pub fn prefetch_auto_face_hash(mod_root: &Path, game_type: GameType, ctx: &FaceSyncContext) {
+    let _ = resolve_auto_face_with_mode(mod_root, game_type, ctx, true);
 }
 
 /// Ensures `hash.json` is fetched & cached for the matching character folder inside `game_cache_dir`.
@@ -525,6 +615,11 @@ fn resolve_from_siblings(
         if is_cross_mod_skipped_dir_name(&name) {
             continue;
         }
+        // In flat `Mods/` roots (`!parent_is_char_group`), never pull faces from `DISABLED `
+        // foreign-character mods (`Robin Bikini Idol Toggle` vs `DISABLED stelle_simple_black`).
+        if !parent_is_char_group && name.to_ascii_lowercase().starts_with("disabled") {
+            continue;
+        }
         let sibling_path = entry.path();
         if let (Some(self_c), Ok(sib_c)) = (canonical_self.as_ref(), sibling_path.canonicalize()) {
             if self_c == &sib_c {
@@ -588,17 +683,32 @@ pub(super) fn resolve_auto_face_with_mode(
 ) -> Option<ResolvedAutoFace> {
     if !matches!(
         game_type,
-        GameType::Gimi | GameType::Srmi | GameType::Zzmi | GameType::Himi
+        GameType::Gimi | GameType::Srmi | GameType::Zzmi | GameType::Himi | GameType::Efmi
     ) {
         return None;
     }
 
-    let char_tokens = collect_character_tokens_simple(mod_root);
-    let (sibling_face, sibling_hash) = resolve_from_siblings(mod_root, game_type, &char_tokens);
-    if sibling_face.as_ref().is_some_and(|f| f.face_hash.is_some()) {
-        return sibling_face;
+    // 0. If the active mod folder itself already contains its own non-disabled face diffuse
+    // (`SRMI Robin` `RobinModf0001/RobinHeadADiffuse.dds`), prefer its image directly so
+    // `__emmm_auto_face__` never borrows a foreign sibling (`DISABLED stelle_simple_black`),
+    // while still resolving `face_hash` from Base Assets or siblings when absent locally.
+    let own_face_in_mod = find_face_diffuse_in_dir(mod_root, game_type, false);
+    let own_hash_in_mod = own_face_in_mod
+        .as_ref()
+        .and_then(|_| extract_face_hash_from_mod_inis(mod_root));
+    if let (Some(own_face), Some(own_hash)) = (own_face_in_mod.as_ref(), own_hash_in_mod.as_ref()) {
+        return Some(ResolvedAutoFace {
+            image_path: own_face.clone(),
+            face_hash: Some(own_hash.clone()),
+            source_label: "Mod Face".to_string(),
+        });
     }
 
+    let char_tokens = collect_character_tokens_simple(mod_root);
+    let (sibling_face, sibling_hash) = resolve_from_siblings(mod_root, game_type, &char_tokens);
+
+    // Prefer canonical vanilla base-assets Face Diffuse BEFORE sibling mods so dark makeup /
+    // brainwash sibling faces (`ZZMI Anby yearning/makeup`) never corrupt Auto Sync Face.
     let mod_hashes = collect_mod_hashes(mod_root);
     let cached_root = ctx
         .app_data_dir
@@ -647,13 +757,63 @@ pub(super) fn resolve_auto_face_with_mode(
             face_hash = try_fetch_and_cache_face_hash_json(&char_dir, game_type, &char_tokens);
         }
         return Some(ResolvedAutoFace {
-            image_path,
+            image_path: own_face_in_mod.clone().unwrap_or(image_path),
             face_hash,
-            source_label: "Base Assets".to_string(),
+            source_label: if own_face_in_mod.is_some() {
+                "Mod Face".to_string()
+            } else {
+                "Base Assets".to_string()
+            },
         });
     }
 
-    sibling_face
+    if let Some(mut sib) = sibling_face {
+        if let Some(own_face) = own_face_in_mod {
+            sib.image_path = own_face;
+            sib.source_label = "Mod Face".to_string();
+        }
+        return Some(sib);
+    }
+
+    if let Some(own_face) = own_face_in_mod {
+        return Some(ResolvedAutoFace {
+            image_path: own_face,
+            face_hash: sibling_hash,
+            source_label: "Mod Face".to_string(),
+        });
+    }
+
+    // EFMI fallback: when a mod omits its vanilla face (`Ardelia`, `Chen Qianyu`, `Gilberta`),
+    // locate the sibling EFMI template face albedo (`Perlica Components-1 Diffuse.dds`) so Live
+    // 3D Preview `__emmm_auto_face__` tans the injected EFMI template face in sync with the body.
+    if game_type == GameType::Efmi {
+        let mods_root = mod_root
+            .ancestors()
+            .skip(1)
+            .take(5)
+            .find(|p| {
+                p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("mods"))
+            })
+            .map(Path::to_path_buf)
+            .or_else(|| mod_root.parent().map(Path::to_path_buf));
+        if let Some(tpl_face) =
+            crate::modules::library::application::mod3d::base_assets::find_efmi_template_face_albedo_path(
+                mod_root,
+                mods_root.as_deref(),
+                ctx.local_base_assets_dir.as_deref(),
+                ctx.app_data_dir.as_deref(),
+            )
+        {
+            return Some(ResolvedAutoFace {
+                image_path: tpl_face,
+                face_hash: None,
+                source_label: "EFMI Template Face".to_string(),
+            });
+        }
+    }
+
+    None
 }
 
 /// Decodes either a `.dds` texture (pure-Rust BC7 decoder) or a `.png`/`.jpg` base asset.
@@ -667,7 +827,7 @@ pub fn decode_any_face_image(path: &Path) -> Result<RgbaImage, AppError> {
         let (_, img) = decode_dds_to_image(path)?;
         Ok(img.to_rgba8())
     } else {
-        let img = image::open(path)
+        let img = crate::platform::images::decode_bounded_image_from_path(path)
             .map_err(|e| AppError::Io(format!("Failed to decode face image {:?}: {e}", path)))?;
         Ok(img.to_rgba8())
     }
@@ -748,17 +908,39 @@ pub fn apply_face_sidecar(
         }
         GlossyScope::WholeTexture => None,
     };
-    apply_diffuse_skin_fx(&mut face_img, mask.as_deref(), resolved_params, body_ref_l);
+    let skin_baseline =
+        crate::modules::library::application::mod_profile::profile_mod(mod_root, game_type)
+            .ok()
+            .and_then(|p| p.skin_baseline);
+    let safe_body_ref_l = body_ref_l.map(|l| {
+        if skin_baseline.is_some_and(|b| b.is_naturally_dark_skin) {
+            l
+        } else {
+            l.max(0.72)
+        }
+    });
+    apply_diffuse_skin_fx_with_profile(
+        &mut face_img,
+        mask.as_deref(),
+        resolved_params,
+        safe_body_ref_l,
+        skin_baseline,
+        true,
+        true,
+    );
 
-    let gen_mips = if resolved_face
+    let is_dds_source = resolved_face
         .image_path
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.eq_ignore_ascii_case("dds"))
-        .unwrap_or(false)
-    {
+        .unwrap_or(false);
+    let gen_mips = if is_dds_source {
         should_generate_mipmaps(resolved_params.generate_mipmaps, &resolved_face.image_path)
     } else {
+        // AssetStudio/GI-Assets PNG/JPG face textures are stored upright (OpenGL origin),
+        // whereas Unity/DirectX/3DMigoto `.dds` overrides expect vertically flipped rows.
+        image::imageops::flip_vertical_in_place(&mut face_img);
         resolved_params.generate_mipmaps
     };
     let (encoded, warning) = encode_dds_srgb(&face_img, gen_mips);
@@ -965,41 +1147,41 @@ pub fn remove_face_sidecar(mod_root: &Path) -> bool {
     removed
 }
 
-/// Returns an in-memory 512px PNG data URL of the tanned vanilla face for Live 3D Preview.
+/// Returns an in-memory 1024px PNG data URL of the tanned vanilla face for Live 3D Preview.
 pub fn preview_auto_face_data_url(
     game_type: GameType,
     resolved_face: &ResolvedAutoFace,
     resolved_params: &ResolvedGlossyParams,
     body_ref_l: Option<f32>,
 ) -> Result<String, AppError> {
-    let mut face_img = decode_any_face_image(&resolved_face.image_path)?;
-    // Flatten face diffuse alpha BEFORE resizing so premultiplied-alpha resampling never
-    // zeroes out A=0 eyebrows/lashes/mouth or creates halos around cheek blush ovals.
-    for alpha in face_img.as_mut().iter_mut().skip(3).step_by(4) {
-        *alpha = 255;
-    }
-    let (w, h) = face_img.dimensions();
-    if w > PREVIEW_FACE_MAX_DIM || h > PREVIEW_FACE_MAX_DIM {
-        face_img = DynamicImage::ImageRgba8(face_img)
-            .resize(
-                PREVIEW_FACE_MAX_DIM,
-                PREVIEW_FACE_MAX_DIM,
-                FilterType::Triangle,
-            )
-            .to_rgba8();
-    }
+    let mut face_img = decode_face_preview_rgba(&resolved_face.image_path, PREVIEW_FACE_MAX_DIM)?;
     let mask = match resolved_params.scope {
-        GlossyScope::AutoSkin => {
-            Some(compute_skin_mask(game_type, GlossyTargetKind::FaceDiffuse, &face_img, None).0)
-        }
+        GlossyScope::AutoSkin => Some(compute_skin_mask_cached(
+            game_type,
+            GlossyTargetKind::FaceDiffuse,
+            &resolved_face.image_path,
+            &face_img,
+            None,
+            None,
+        )),
         GlossyScope::WholeTexture => None,
     };
-    apply_diffuse_skin_fx(&mut face_img, mask.as_deref(), resolved_params, body_ref_l);
+    let min_ref_l = if resolved_params.skin_tan_amount >= 40 {
+        0.62
+    } else {
+        0.72
+    };
+    let safe_body_ref_l = body_ref_l.map(|l| l.max(min_ref_l));
+    apply_diffuse_skin_fx_with_profile(
+        &mut face_img,
+        mask.as_deref(),
+        resolved_params,
+        safe_body_ref_l,
+        None,
+        true,
+        true,
+    );
 
-    let mut png_bytes = Vec::new();
-    DynamicImage::ImageRgba8(face_img)
-        .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
-        .map_err(|e| AppError::Io(format!("Failed to encode auto-face preview PNG: {e}")))?;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
-    Ok(format!("data:image/png;base64,{encoded}"))
+    encode_png_data_url(&face_img)
+        .ok_or_else(|| AppError::Io("Failed to encode auto-face preview PNG".to_string()))
 }

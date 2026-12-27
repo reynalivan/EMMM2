@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { commands } from '@/shared/api/tauri/bindings';
 import { getFileUrl } from '@/shared/lib/utils';
 import { invalidateMod3dSceneCache, loadMod3dScene } from '../engine/loadMod3dScene';
@@ -88,7 +88,9 @@ export function useMod3dScene({
   const activeKey =
     enabled && gameId && folderPath ? `${gameId}::${folderPath}::${maxTextureDim}` : null;
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const lastLoadedActiveKeyRef = useRef<string | null>(null);
   const reload = useCallback(() => {
+    lastLoadedActiveKeyRef.current = null;
     invalidateMod3dSceneCache(gameId ?? undefined, folderPath ?? undefined);
     setRefreshNonce((prev) => prev + 1);
   }, [folderPath, gameId]);
@@ -118,6 +120,7 @@ export function useMod3dScene({
       return;
     }
 
+    const reuseCachedManifest = lastLoadedActiveKeyRef.current === activeKey;
     let cancelled = false;
     setState((prev) => ({
       key: activeKey,
@@ -127,9 +130,12 @@ export function useMod3dScene({
       isLoading: true,
     }));
 
-    loadMod3dScene(gameId, folderPath, title, thumbnailPath, profileId, maxTextureDim, toggleVars)
+    loadMod3dScene(gameId, folderPath, title, thumbnailPath, profileId, maxTextureDim, toggleVars, {
+      reuseCachedManifest,
+    })
       .then((result) => {
         if (cancelled) return;
+        lastLoadedActiveKeyRef.current = activeKey;
         setState({
           key: activeKey,
           payload: result.payload,

@@ -176,4 +176,107 @@ describe('LightingStudioModal', () => {
     );
     expect(onFaceImported).toHaveBeenCalledOnce();
   });
+
+  it('preserves toggleVars and hiddenDrawIds when parent reloads payload with cloned toggles array', () => {
+    mockSetHiddenDrawIds.mockClear();
+    const onToggleVarsChange = vi.fn();
+    const firstPayload = buildPayloadWithToggles();
+
+    const { rerender } = render(
+      <LightingStudioModal
+        open
+        gameId="gimi"
+        folderPath="Traveler/ModA"
+        payload={firstPayload}
+        initialConfig={DEFAULT_LIGHTING_CONFIG}
+        onConfigChange={vi.fn()}
+        onToggleVarsChange={onToggleVarsChange}
+        onClose={vi.fn()}
+      />,
+    );
+
+    // User selects toggle value 0 and manually hides draw-base in Parts tab.
+    fireEvent.click(screen.getByRole('button', { name: '0' }));
+    expect(mockSetHiddenDrawIds).toHaveBeenLastCalledWith(['draw-long']);
+
+    fireEvent.click(screen.getByRole('tab', { name: /Parts/i }));
+    const partButtons = screen.getAllByRole('button', { name: /TravelerBoyHead/i });
+    fireEvent.click(partButtons[0]!);
+    expect(mockSetHiddenDrawIds).toHaveBeenLastCalledWith(['draw-base', 'draw-long']);
+
+    // Simulate parent reloading payload with freshly cloned toggles array for the same mod.
+    const reloadedPayload = buildPayloadWithToggles();
+    rerender(
+      <LightingStudioModal
+        open
+        gameId="gimi"
+        folderPath="Traveler/ModA"
+        payload={reloadedPayload}
+        initialConfig={DEFAULT_LIGHTING_CONFIG}
+        onConfigChange={vi.fn()}
+        onToggleVarsChange={onToggleVarsChange}
+        onClose={vi.fn()}
+      />,
+    );
+
+    // Both toggle selection ($Hair=0 -> draw-long hidden) and manual hidden part (draw-base) persist.
+    expect(mockSetHiddenDrawIds).toHaveBeenLastCalledWith(['draw-base', 'draw-long']);
+
+    // Switching to a different mod resets toggleVars and hiddenDrawIds back to defaults.
+    rerender(
+      <LightingStudioModal
+        open
+        gameId="gimi"
+        folderPath="Traveler/ModB"
+        payload={buildPayloadWithToggles()}
+        initialConfig={DEFAULT_LIGHTING_CONFIG}
+        onConfigChange={vi.fn()}
+        onToggleVarsChange={onToggleVarsChange}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(mockSetHiddenDrawIds).toHaveBeenLastCalledWith(['draw-braid']);
+  });
+
+  it('delegates in-viewport Download Face click to handleDownloadFace and calls onFaceImported', async () => {
+    mockDownloadFace.mockReset();
+    let resolveDownload!: (value: boolean) => void;
+    mockDownloadFace.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveDownload = resolve;
+        }),
+    );
+    const onFaceImported = vi.fn();
+
+    render(
+      <LightingStudioModal
+        open
+        gameId="gimi"
+        folderPath="Amber/AmberBunnyGirl"
+        payload={buildPayloadWithToggles()}
+        initialConfig={DEFAULT_LIGHTING_CONFIG}
+        onConfigChange={vi.fn()}
+        onFaceImported={onFaceImported}
+        onClose={vi.fn()}
+      />,
+    );
+
+    // Both viewport overlay and sidebar render Get Face buttons; first is inside LiveMod3dViewport.
+    const downloadButtons = screen.getAllByRole('button', { name: /Get Face/i });
+    expect(downloadButtons.length).toBeGreaterThanOrEqual(2);
+
+    fireEvent.click(downloadButtons[0]!);
+    expect(mockDownloadFace).toHaveBeenCalledWith('gimi', 'Amber/AmberBunnyGirl');
+
+    // Busy state reflects in-flight download on viewport button too.
+    await waitFor(() => {
+      const busyButtons = screen.getAllByRole('button', { name: /Downloading/i });
+      expect(busyButtons.length).toBeGreaterThanOrEqual(2);
+      expect(busyButtons[0]).toBeDisabled();
+    });
+
+    resolveDownload(true);
+    await waitFor(() => expect(onFaceImported).toHaveBeenCalledOnce());
+  });
 });

@@ -88,6 +88,7 @@
     "camera_front": "Front",
     "camera_side": "Side",
     "camera_back": "Back",
+    "camera_portrait": "Portrait",
     "turntable": "Spin",
     "anim_pose": "Pose",
     "anim_idle": "Idle",
@@ -96,6 +97,13 @@
     "anim_mixamo_loaded": "Loaded {{clip}} ({{count}} bones matched)",
     "anim_mixamo_no_rig": "Download the default face first to use animations.",
     "jiggle_bounce": "Bounce",
+    "export_menu": "Export",
+    "export_glb": "Export .glb",
+    "record_turntable": "Record 360° (.webm)",
+    "record_head_turn": "Record Head Turn (.webm)",
+    "recording_stop": "Stop Rec",
+    "export_saved": "Saved {{file}}",
+    "export_failed": "Export failed: {{error}}",
     "texture_only_notice": "Colors & textures only — this mod uses the game's default model."
   },
   "folder_conflict": {
@@ -517,7 +525,20 @@
     "allow_missing": "Allow missing helper libraries",
     "save_rules": "Save rules",
     "missing_libs": "Missing helper libraries: {{libs}}",
-    "generated_details": "Generated rule details"
+    "generated_details": "Generated rule details",
+    "trigger_region": "Map / Region",
+    "trigger_health_bar": "HP / Health",
+    "trigger_tracking": "Character state",
+    "trigger_offset": "Time / Offset",
+    "op_eq": "equals (=)",
+    "op_neq": "is not (≠)",
+    "op_lte": "at most (≤)",
+    "op_gte": "at least (≥)",
+    "op_lt": "less than (<)",
+    "op_gt": "greater than (>)",
+    "saved_toast": "Saved auto-switch rules to this mod",
+    "removed_toast": "Removed auto-switch rules from this mod",
+    "not_found_toast": "No auto-switch rules were found on this mod"
   },
   "preferences": {
     "title": "Look & options",
