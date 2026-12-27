@@ -47,7 +47,8 @@ const unresolvedConflict: ConflictInfo = {
   evidence: [],
 };
 
-vi.mock('@/entities/game', () => ({
+vi.mock('@/entities/game', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/entities/game')>()),
   GAME_OPTIONS: [{ value: '0', label: 'GIMI' }],
   useActiveGame: () => ({ activeGame: game, games: [game], isLoading: false }),
   useRunningGameIds: () => ({

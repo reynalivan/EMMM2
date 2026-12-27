@@ -270,3 +270,127 @@ fn test_validate_pre_launch_executable_rejects_shells_scripts_and_unc() {
     fs::write(&valid_exe, "mz").unwrap();
     assert!(super::validate_pre_launch_executable(&valid_exe).is_ok());
 }
+
+#[test]
+fn test_ensure_official_launcher_file_accepts_exe_and_lnk_and_rejects_scripts() {
+    let tmp = TempDir::new().unwrap();
+    for ext in ["exe", "lnk"] {
+        let candidate = tmp.path().join(format!("HoYoPlay.{ext}"));
+        fs::write(&candidate, "mz").unwrap();
+        assert!(
+            super::ensure_official_launcher_file(&candidate).is_ok(),
+            "expected .{ext} to be accepted as official launcher"
+        );
+    }
+
+    for ext in ["bat", "cmd", "ps1"] {
+        let script = tmp.path().join(format!("Start.{ext}"));
+        fs::write(&script, "echo hi").unwrap();
+        assert!(
+            super::ensure_official_launcher_file(&script).is_err(),
+            "expected .{ext} to be rejected as official launcher"
+        );
+    }
+
+    let cmd_exe = tmp.path().join("cmd.exe");
+    fs::write(&cmd_exe, "mz").unwrap();
+    assert!(super::ensure_official_launcher_file(&cmd_exe).is_err());
+
+    assert!(
+        super::ensure_official_launcher_file(&PathBuf::from(r"\\server\share\launcher.exe"))
+            .is_err()
+    );
+}
+
+#[test]
+fn test_standalone_launch_target_roundtrip() {
+    use crate::modules::games::domain::models::StandaloneLaunchTarget;
+
+    assert_eq!(
+        StandaloneLaunchTarget::from_persisted("direct_exe"),
+        StandaloneLaunchTarget::DirectExe
+    );
+    assert_eq!(
+        StandaloneLaunchTarget::from_persisted("official_launcher"),
+        StandaloneLaunchTarget::OfficialLauncher
+    );
+    assert_eq!(
+        StandaloneLaunchTarget::from_persisted("loader_only"),
+        StandaloneLaunchTarget::LoaderOnly
+    );
+    assert_eq!(
+        StandaloneLaunchTarget::from_persisted("unknown_value"),
+        StandaloneLaunchTarget::DirectExe
+    );
+    assert_eq!(
+        StandaloneLaunchTarget::DirectExe.as_persisted(),
+        "direct_exe"
+    );
+    assert_eq!(
+        StandaloneLaunchTarget::OfficialLauncher.as_persisted(),
+        "official_launcher"
+    );
+    assert_eq!(
+        StandaloneLaunchTarget::LoaderOnly.as_persisted(),
+        "loader_only"
+    );
+}
+
+#[tokio::test]
+async fn test_launch_standalone_validates_loader_only_and_official_launcher_targets() {
+    use crate::modules::games::domain::models::{GameType, LaunchMode, StandaloneLaunchTarget};
+    use crate::modules::settings::api::config::GameConfig;
+
+    let base_game = GameConfig {
+        id: "g1".to_string(),
+        name: "Genshin".to_string(),
+        game_type: GameType::Gimi,
+        instance_path: PathBuf::from("C:/Games/GIMI"),
+        mod_path: PathBuf::from("C:/Games/GIMI/Mods"),
+        ready_to_move_path: None,
+        launch_mode: LaunchMode::Standalone,
+        game_exe: None,
+        loader_exe: None,
+        xxmi_launcher_exe: None,
+        launch_args: None,
+        pre_launch: None,
+        standalone_launch_target: StandaloneLaunchTarget::LoaderOnly,
+        official_launcher_exe: None,
+        warnings: vec![],
+    };
+
+    let err = super::launch_standalone_game(&base_game, true, false)
+        .await
+        .expect_err("loader_only without loader_exe must fail");
+    assert!(err
+        .to_string()
+        .contains("Loader executable is not configured"));
+
+    let official_game = GameConfig {
+        standalone_launch_target: StandaloneLaunchTarget::OfficialLauncher,
+        ..base_game.clone()
+    };
+    let err = super::launch_standalone_game(&official_game, true, false)
+        .await
+        .expect_err("official_launcher without official_launcher_exe must fail");
+    assert!(err
+        .to_string()
+        .contains("Official launcher executable is not configured"));
+
+    let direct_override_missing_loader = GameConfig {
+        standalone_launch_target: StandaloneLaunchTarget::DirectExe,
+        game_exe: Some(PathBuf::from("D:/Games/GenshinImpact.exe")),
+        loader_exe: None,
+        ..base_game.clone()
+    };
+    let err = super::launch_standalone_game(&direct_override_missing_loader, false, true)
+        .await
+        .expect_err("direct loader override must require loader_exe even if game_exe is set");
+    assert!(err
+        .to_string()
+        .contains("Loader executable is not configured"));
+
+    let err = super::validate_mode_requirements(&base_game, LaunchMode::XxmiManaged, false)
+        .expect_err("xxmi_managed must require xxmi_launcher_exe");
+    assert!(err.to_string().contains("XXMI launcher is not configured"));
+}

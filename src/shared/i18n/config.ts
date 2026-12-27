@@ -22,15 +22,15 @@ export const namespaces = [
   'history',
 ] as const;
 
-const BOOT_NAMESPACES = ['common', 'layout', 'dashboard', 'welcome'] as const;
+const BOOT_NAMESPACES = ['common', 'layout', 'dashboard', 'welcome', 'onboarding'] as const;
 
 type DynamicLocale = 'id' | 'zh' | 'ko' | 'ja';
 const DYNAMIC_LOCALES = new Set<string>(['id', 'zh', 'ko', 'ja']);
 
-// Only eager-bundle the 4 cold-start namespaces; all remaining EN/locale JSONs
+// Only eager-bundle the 5 cold-start namespaces; all remaining EN/locale JSONs
 // load on demand so they stay out of the critical startup bundle.
 const EN_BOOT_MODULES = import.meta.glob<{ default: Record<string, unknown> }>(
-  '../../shared/i18n/locales/en/{common,layout,dashboard,welcome}.json',
+  '../../shared/i18n/locales/en/{common,layout,dashboard,welcome,onboarding}.json',
   { eager: true },
 );
 

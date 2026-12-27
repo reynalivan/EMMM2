@@ -24,6 +24,8 @@ async fn test_game_crud() {
         xxmi_launcher_exe: None,
         launch_args: None,
         pre_launch_json: None,
+        standalone_launch_target: "direct_exe".to_string(),
+        official_launcher_exe: None,
     };
 
     // Insert
@@ -60,6 +62,8 @@ async fn test_count_games() {
         xxmi_launcher_exe: None,
         launch_args: None,
         pre_launch_json: None,
+        standalone_launch_target: "direct_exe".to_string(),
+        official_launcher_exe: None,
     };
     upsert_game(&pool, &game).await.unwrap();
     assert_eq!(count_games(&pool).await.unwrap(), 1);
@@ -83,6 +87,8 @@ async fn test_xxmi_managed_launch_fields_round_trip() {
         xxmi_launcher_exe: Some(launcher.into()),
         launch_args: None,
         pre_launch_json: None,
+        standalone_launch_target: "direct_exe".to_string(),
+        official_launcher_exe: None,
     };
 
     upsert_game(&pool, &game).await.unwrap();
@@ -110,6 +116,8 @@ async fn test_get_mod_path() {
         xxmi_launcher_exe: None,
         launch_args: None,
         pre_launch_json: None,
+        standalone_launch_target: "direct_exe".to_string(),
+        official_launcher_exe: None,
     };
     upsert_game(&pool, &game).await.unwrap();
 

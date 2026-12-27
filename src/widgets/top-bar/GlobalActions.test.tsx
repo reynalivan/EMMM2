@@ -94,6 +94,7 @@ describe('GlobalActions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useAppStore.setState({
+      activeGameId: activeGame.id,
       workspaceView: 'mods',
       isPreviewOpen: false,
       diskReconcileByGame: {},

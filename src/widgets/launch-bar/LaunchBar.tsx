@@ -1,13 +1,27 @@
-import { AlertTriangle, ChevronDown, Play, RefreshCw, Shuffle, Terminal, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ChevronDown,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  ShieldOff,
+  Shuffle,
+  Terminal,
+  X,
+} from 'lucide-react';
 import { useContext, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  isLaunchModeConfigured,
   launchConfiguredGame,
   requiresGameExecutable,
+  shouldSkipAutoCloseAfterLaunch,
   useActiveGame,
   useRunningGameIds,
+  useVanillaLaunchState,
+  type LaunchMode,
 } from '@/entities/game';
-import { useSettings } from '@/entities/settings';
+import { useSettingsValue } from '@/entities/settings';
 import { commands } from '@/shared/api/tauri/bindings';
 import { formatAppError } from '@/shared/lib/appError';
 import { toast } from '@/shared/ui/toast';
@@ -17,7 +31,6 @@ import { RandomizerModal } from '@/features/randomizer';
 import { buildConflictModSetKey, openConflictModal } from '@/features/conflict-report';
 import { useTranslation } from 'react-i18next';
 import { LaunchMenuTargetContext } from '@/shared/ui/components/layout/LaunchMenuTargetContext';
-import ConfirmDialog from '@/shared/ui/components/ui/ConfirmDialog';
 import { useGuardedLaunch, type LaunchPhase } from '@/shared/lib/hooks/useGuardedLaunch';
 import { useIdleReady } from '@/shared/lib/hooks/useIdleReady';
 import { useDeferredGameReload } from '@/shared/lib/hooks/useDeferredGameReload';
@@ -34,19 +47,24 @@ export default function LaunchBar() {
   const { activeGame } = useActiveGame();
   const { isGameRunning } = useRunningGameIds(Boolean(activeGame?.id));
   const isActiveGameRunning = isGameRunning(activeGame?.id);
+  const {
+    vanillaState,
+    isRestoring: isRestoringVanilla,
+    restoreMods,
+  } = useVanillaLaunchState(activeGame?.id);
   const autoCloseLauncher = useAppStore((state) => state.autoCloseLauncher);
   const workspaceView = useAppStore((state) => state.workspaceView);
   const setWorkspaceView = useAppStore((state) => state.setWorkspaceView);
   const setSettingsTab = useAppStore((state) => state.setSettingsTab);
+  const openLaunchSetup = useAppStore((state) => state.openLaunchSetup);
   const showConflictAction = workspaceView === 'mods';
   const { isLaunching, launchPhase, runLaunch } = useGuardedLaunch();
   const launchPhaseLabel = isLaunching && launchPhase ? LAUNCH_PHASE_LABELS[launchPhase] : null;
   const [randomizerOpen, setRandomizerOpen] = useState(false);
-  const [conflictLaunchConfirmOpen, setConflictLaunchConfirmOpen] = useState(false);
   const moreMenuTarget = useContext(LaunchMenuTargetContext);
   const { isPendingReload, isReloading, reloadBinding, dismissPendingReload, reloadGameNow } =
     useDeferredGameReload(activeGame?.id ?? null);
-  const { settings } = useSettings();
+  const { settings } = useSettingsValue();
   const globalCustomTools = useMemo(
     () => (settings?.external_tools?.custom_tools ?? []).filter((tool) => tool.scope === 'global'),
     [settings?.external_tools?.custom_tools],
@@ -107,23 +125,53 @@ export default function LaunchBar() {
   );
   const hasConflicts = (conflicts?.length ?? 0) > 0;
 
-  const executeLaunch = () => {
+  const executeLaunch = (modeOverride?: LaunchMode) => {
     if (!activeGame) return;
-    void runLaunch(() => launchConfiguredGame(activeGame.id, autoCloseLauncher));
+    const skipAutoClose = shouldSkipAutoCloseAfterLaunch(activeGame, modeOverride);
+    void runLaunch(async () => {
+      if (modeOverride || skipAutoClose) {
+        await launchConfiguredGame(activeGame.id, autoCloseLauncher, modeOverride, {
+          skipAutoClose,
+        });
+      } else {
+        await launchConfiguredGame(activeGame.id, autoCloseLauncher);
+      }
+      if (skipAutoClose) {
+        toast.info(
+          t('layout:launch_bar.loader_started_manual', {
+            defaultValue: 'Loader started. Open your game manually.',
+          }),
+        );
+      }
+    });
   };
 
-  const handleLaunch = () => {
+  const handleLaunch = (modeOverride?: LaunchMode) => {
     if (isLaunching || isActiveGameRunning || !activeGame) return;
-    if (requiresGameExecutable(activeGame)) {
-      setSettingsTab('games');
-      setWorkspaceView('settings');
+    if (requiresGameExecutable(activeGame, modeOverride)) {
+      const targetMode: LaunchMode = modeOverride ?? activeGame.launch_mode ?? 'standalone';
+      if (typeof openLaunchSetup === 'function') {
+        openLaunchSetup(activeGame.id, targetMode);
+      } else {
+        if (targetMode === 'standalone') {
+          toast.info(
+            t('layout:launch_bar.setup_direct_loader_first', {
+              defaultValue: 'Configure Direct Loader (loader .exe) in Settings → Games first.',
+            }),
+          );
+        } else if (targetMode === 'xxmi_managed') {
+          toast.info(
+            t('layout:launch_bar.setup_xxmi_first', {
+              defaultValue: 'Configure XXMI Launcher path in Settings → Games first.',
+            }),
+          );
+        }
+        setSettingsTab('games');
+        setWorkspaceView('settings');
+      }
       return;
     }
-    if (unresolvedConflicts.length > 0) {
-      setConflictLaunchConfirmOpen(true);
-      return;
-    }
-    executeLaunch();
+    executeLaunch(modeOverride);
   };
 
   if (!activeGame) return null;
@@ -370,6 +418,101 @@ export default function LaunchBar() {
                 )}
                 {isLaunching ? t('layout:launch_bar.launching') : t('layout:launch_bar.play')}
               </button>
+
+              {(() => {
+                const alternateMode: LaunchMode =
+                  activeGame.launch_mode === 'xxmi_managed' ? 'standalone' : 'xxmi_managed';
+                if (!isLaunchModeConfigured(activeGame, alternateMode)) return null;
+                return (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm h-9 min-h-9 w-full justify-start gap-2 text-xs text-base-content/75"
+                    onClick={(event) => {
+                      event.currentTarget.blur();
+                      void handleLaunch(alternateMode);
+                    }}
+                    disabled={isLaunching}
+                  >
+                    <Play size={12} aria-hidden="true" />
+                    <span>
+                      {alternateMode === 'xxmi_managed'
+                        ? t('layout:launch_bar.play_via_xxmi', {
+                            defaultValue: 'Play via XXMI Launcher',
+                          })
+                        : t('layout:launch_bar.play_via_direct', {
+                            defaultValue: 'Play via Direct Loader',
+                          })}
+                    </span>
+                  </button>
+                );
+              })()}
+
+              {vanillaState ? (
+                <button
+                  type="button"
+                  className="btn btn-warning btn-outline btn-sm h-9 min-h-9 w-full justify-start gap-2 text-xs"
+                  disabled={isRestoringVanilla}
+                  onClick={(event) => {
+                    event.currentTarget.blur();
+                    void restoreMods()
+                      .then((res) => {
+                        toast.success(
+                          t('layout:launch_bar.vanilla_restored', {
+                            count: res.restored_count,
+                            defaultValue: `Restored ${res.restored_count} mod(s).`,
+                          }),
+                        );
+                      })
+                      .catch((error) => toast.error(formatAppError(error)));
+                  }}
+                >
+                  <RotateCcw
+                    size={12}
+                    className={isRestoringVanilla ? 'animate-spin' : undefined}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {t('layout:launch_bar.restore_vanilla_btn', { defaultValue: 'Restore Mods' })}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm h-9 min-h-9 w-full justify-start gap-2 text-xs text-base-content/75"
+                  disabled={isLaunching || isActiveGameRunning}
+                  onClick={(event) => {
+                    event.currentTarget.blur();
+                    if (requiresGameExecutable(activeGame)) {
+                      const targetMode: LaunchMode = activeGame.launch_mode ?? 'standalone';
+                      if (typeof openLaunchSetup === 'function') {
+                        openLaunchSetup(activeGame.id, targetMode);
+                      } else {
+                        setSettingsTab('games');
+                        setWorkspaceView('settings');
+                      }
+                      return;
+                    }
+                    void runLaunch(async () => {
+                      await launchConfiguredGame(activeGame.id, autoCloseLauncher, undefined, {
+                        skipAutoClose: true,
+                        vanilla: true,
+                      });
+                      toast.info(
+                        t('layout:launch_bar.vanilla_started', {
+                          defaultValue: 'Vanilla launch started. Use Restore Mods when finished.',
+                        }),
+                      );
+                    });
+                  }}
+                >
+                  <ShieldOff size={12} aria-hidden="true" />
+                  <span>
+                    {t('layout:launch_bar.launch_vanilla', {
+                      defaultValue: 'Launch Vanilla (No Mods)',
+                    })}
+                  </span>
+                </button>
+              )}
             </div>
           </div>,
           moreMenuTarget,
@@ -379,20 +522,6 @@ export default function LaunchBar() {
         open={randomizerOpen}
         onClose={() => setRandomizerOpen(false)}
         gameId={activeGame.id}
-      />
-
-      <ConfirmDialog
-        open={conflictLaunchConfirmOpen}
-        title={t('layout:launch_bar.conflict_confirm_title')}
-        message={t('layout:launch_bar.conflict_confirm_message', {
-          count: unresolvedConflicts.length,
-        })}
-        confirmLabel={t('layout:launch_bar.conflict_confirm_play')}
-        onCancel={() => setConflictLaunchConfirmOpen(false)}
-        onConfirm={() => {
-          setConflictLaunchConfirmOpen(false);
-          executeLaunch();
-        }}
       />
     </>
   );

@@ -11,11 +11,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/app/store';
-import { commands } from '@/shared/api/tauri/bindings';
 import { formatAppError } from '@/shared/lib/appError';
 import { useToastStore } from '@/shared/ui/toast';
 import { useActiveGame } from '@/entities/game';
-import { applyDiskReconcileResult } from '@/features/file-watcher';
+import { requestDiskReconcile } from '@/features/file-watcher';
 import { LiquidSurface } from '@/shared/ui/liquid';
 import type { SafetyFilter } from '@/shared/ui/components/ui/SafetyFilterControl';
 import { LaunchMenuTargetContext } from '@/shared/ui/components/layout/LaunchMenuTargetContext';
@@ -65,14 +64,18 @@ export default function GlobalActions({
     );
 
     try {
-      const result = await commands.reconcileDiskStateCmd(
-        activeGame.id,
-        'ManualRepair',
-        null,
-        true,
-      );
-      applyDiskReconcileResult(result, queryClient, activeGame);
+      const { result, isStillActiveGame } = await requestDiskReconcile({
+        gameId: activeGame.id,
+        reason: 'ManualRepair',
+        scopePaths: null,
+        forceFull: true,
+        queryClient,
+        activeGame,
+      });
       toastStore.removeToast(pendingToastId);
+      if (!isStillActiveGame) {
+        return;
+      }
 
       switch (result.status) {
         case 'Applied':

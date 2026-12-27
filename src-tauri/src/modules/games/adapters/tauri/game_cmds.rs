@@ -1,5 +1,5 @@
 use crate::modules::games::application::game::validator;
-use crate::modules::games::domain::models::{GameType, LaunchMode};
+use crate::modules::games::domain::models::{GameType, LaunchMode, StandaloneLaunchTarget};
 use crate::modules::settings::api::config::{ConfigService, GameConfig};
 use crate::platform::fs::file_utils::{
     is_reparse_or_symlink as is_symlink_or_reparse, is_unc_or_device_path,
@@ -37,19 +37,23 @@ pub async fn auto_detect_games_inner(
     service: &ConfigService,
     root_path: &str,
 ) -> Result<Vec<GameConfig>, AppError> {
-    let root = Path::new(root_path);
-    if !root.exists() {
-        return Err(AppError::NotFound(format!(
-            "Path does not exist: {root_path}"
-        )));
-    }
-
-    let found = validator::scan_xxmi_root(root);
-    if found.is_empty() {
-        return Err(AppError::NotFound(
-            "No valid 3DMigoto instances found in standard XXMI folders.".to_string(),
-        ));
-    }
+    let owned_root = PathBuf::from(root_path);
+    let owned_root_display = root_path.to_string();
+    let found = tokio::task::spawn_blocking(move || {
+        if !owned_root.exists() {
+            return Err(AppError::NotFound(format!(
+                "Path does not exist: {owned_root_display}"
+            )));
+        }
+        let detected = validator::scan_xxmi_root(&owned_root);
+        if detected.is_empty() {
+            return Err(AppError::NotFound(
+                "No valid 3DMigoto instances found in standard XXMI folders.".to_string(),
+            ));
+        }
+        Ok(detected)
+    })
+    .await??;
 
     let mut new_games: Vec<GameConfig> = Vec::new();
     let settings = service.get_settings();
@@ -71,6 +75,8 @@ pub async fn auto_detect_games_inner(
             xxmi_launcher_exe: detected.xxmi_launcher_exe.clone(),
             launch_args: None,
             pre_launch: None,
+            standalone_launch_target: StandaloneLaunchTarget::default(),
+            official_launcher_exe: None,
             warnings: detected.warnings.clone(),
         };
 
@@ -112,10 +118,11 @@ pub async fn add_game_manual_inner(
 ) -> Result<GameConfig, AppError> {
     // Parse game type
     let gt: GameType = game_type.parse().map_err(AppError::Validation)?;
-    let folder = Path::new(path);
+    let folder = PathBuf::from(path);
 
-    // Validate folder structure (returns warnings, not hard errors, for missing files)
-    let (info, warnings) = validator::validate_instance(folder)?;
+    // Validate folder structure off the Tokio worker thread (returns warnings, not hard errors).
+    let (info, warnings) =
+        tokio::task::spawn_blocking(move || validator::validate_instance(&folder)).await??;
 
     let settings = service.get_settings();
 
@@ -145,6 +152,8 @@ pub async fn add_game_manual_inner(
         xxmi_launcher_exe: None,
         launch_args: None,
         pre_launch: None,
+        standalone_launch_target: StandaloneLaunchTarget::default(),
+        official_launcher_exe: None,
         warnings,
     };
 
@@ -168,6 +177,10 @@ pub async fn add_game_manual_inner(
 pub async fn save_onboarding_games(
     app: tauri::AppHandle,
     state: tauri::State<'_, ConfigService>,
+    disk_reconcile_state: tauri::State<
+        '_,
+        crate::modules::reconciliation::application::disk_reconcile::orchestrator::DiskReconcileState,
+    >,
     telemetry: tauri::State<'_, crate::modules::system::api::telemetry::TelemetryStore>,
     games: Vec<GameConfig>,
 ) -> Result<(), AppError> {
@@ -197,10 +210,49 @@ pub async fn save_onboarding_games(
             &game.mod_path,
             app_data_dir.as_deref(),
         )?;
+        for (label, path) in [
+            ("Game executable", game.game_exe.as_ref()),
+            ("Loader executable", game.loader_exe.as_ref()),
+            ("XXMI launcher executable", game.xxmi_launcher_exe.as_ref()),
+        ] {
+            if let Some(exe) = path {
+                let raw = exe.to_string_lossy();
+                if !raw.is_empty() {
+                    crate::modules::games::api::executable_profiles::validate_local_path(&raw)
+                        .map_err(|error| {
+                            AppError::Validation(format!("{label} is invalid: {error}"))
+                        })?;
+                }
+            }
+        }
+        if let Some(args) = &game.launch_args {
+            if args.contains(['\0', '\r', '\n']) {
+                return Err(AppError::Validation(
+                    "Launch arguments cannot contain newlines or NUL characters.".to_string(),
+                ));
+            }
+        }
     }
+    let _activation_guard = disk_reconcile_state.activation_guard().await;
     let result = save_onboarding_games_inner(&state, games).await;
     if result.is_ok() {
         crate::modules::system::api::sync_asset_protocol_scope(&app);
+        if let (Some(snapshot_dir), Some(pool)) =
+            (app_data_dir.clone(), app.try_state::<sqlx::SqlitePool>())
+        {
+            let snapshot_pool = pool.inner().clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(err) =
+                    crate::modules::system::application::backup::snapshot::ensure_daily_snapshot(
+                        &snapshot_dir,
+                        &snapshot_pool,
+                    )
+                    .await
+                {
+                    log::warn!("Post-onboarding daily snapshot skipped: {err}");
+                }
+            });
+        }
     }
     if diagnostics_enabled && result.is_ok() {
         let event = crate::modules::system::api::telemetry::TelemetryEvent::new(
@@ -302,6 +354,131 @@ pub async fn launch_game(
     telemetry: tauri::State<'_, crate::modules::system::api::telemetry::TelemetryStore>,
     game_id: String,
 ) -> Result<(), AppError> {
+    launch_game_inner(app, state, telemetry, game_id, None).await
+}
+
+/// Launch a game with an optional one-shot launch mode override (e.g. from the Play dropdown).
+#[specta::specta]
+#[tauri::command]
+pub async fn launch_game_with_mode(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, ConfigService>,
+    telemetry: tauri::State<'_, crate::modules::system::api::telemetry::TelemetryStore>,
+    game_id: String,
+    mode_override: Option<LaunchMode>,
+) -> Result<(), AppError> {
+    launch_game_inner(app, state, telemetry, game_id, mode_override).await
+}
+
+/// Launch a game temporarily without active mods (atomic disable + crash-recoverable restore).
+#[specta::specta]
+#[tauri::command]
+pub async fn launch_game_vanilla(
+    app: tauri::AppHandle,
+    pool: tauri::State<'_, sqlx::SqlitePool>,
+    state: tauri::State<'_, ConfigService>,
+    watcher: tauri::State<'_, crate::modules::workspace::api::scanner::watcher::WatcherState>,
+    telemetry: tauri::State<'_, crate::modules::system::api::telemetry::TelemetryStore>,
+    game_id: String,
+    mode_override: Option<LaunchMode>,
+) -> Result<crate::modules::games::application::vanilla_launch::VanillaLaunchStateDto, AppError> {
+    use crate::modules::games::application::vanilla_launch;
+    use tauri::Emitter;
+
+    let settings = state.get_settings();
+    let game = settings
+        .games
+        .into_iter()
+        .find(|g| g.id == game_id)
+        .ok_or_else(|| AppError::NotFound("Game config not found".to_string()))?;
+    let safe_mode_active = settings.safety.runtime_safe_mode_for(&game_id);
+    let effective_mode = mode_override.unwrap_or(game.launch_mode);
+    let require_loader = mode_override == Some(LaunchMode::Standalone);
+    // Fail fast before renaming any mod folders to DISABLED.
+    validate_mode_requirements(&game, effective_mode, require_loader)?;
+
+    let vanilla_state = vanilla_launch::prepare_vanilla_run(
+        &pool,
+        &game_id,
+        &game.mod_path,
+        Some(&watcher.suppressor),
+    )
+    .await?;
+
+    if let Err(err) = launch_game_inner(
+        app.clone(),
+        state.clone(),
+        telemetry,
+        game_id.clone(),
+        mode_override,
+    )
+    .await
+    {
+        let _ = vanilla_launch::restore_vanilla_run(
+            &pool,
+            &game_id,
+            safe_mode_active,
+            Some(&watcher.suppressor),
+        )
+        .await;
+        let _ = app.emit(vanilla_launch::VANILLA_STATE_CHANGED_EVENT, &game_id);
+        return Err(err);
+    }
+
+    vanilla_launch::spawn_vanilla_exit_monitor(
+        app.clone(),
+        pool.inner().clone(),
+        watcher.suppressor.clone(),
+        game.clone(),
+    );
+
+    let _ = app.emit(vanilla_launch::VANILLA_STATE_CHANGED_EVENT, &game_id);
+    Ok(vanilla_state)
+}
+
+#[specta::specta]
+#[tauri::command]
+pub async fn get_vanilla_launch_state(
+    pool: tauri::State<'_, sqlx::SqlitePool>,
+    game_id: String,
+) -> Result<
+    Option<crate::modules::games::application::vanilla_launch::VanillaLaunchStateDto>,
+    AppError,
+> {
+    crate::modules::games::application::vanilla_launch::get_vanilla_state_dto(&pool, &game_id).await
+}
+
+#[specta::specta]
+#[tauri::command]
+pub async fn restore_vanilla_launch_state(
+    app: tauri::AppHandle,
+    pool: tauri::State<'_, sqlx::SqlitePool>,
+    state: tauri::State<'_, ConfigService>,
+    watcher: tauri::State<'_, crate::modules::workspace::api::scanner::watcher::WatcherState>,
+    game_id: String,
+) -> Result<crate::modules::games::application::vanilla_launch::RestoreVanillaResultDto, AppError> {
+    use crate::modules::games::application::vanilla_launch;
+    use tauri::Emitter;
+
+    let safe_mode_active = state.get_settings().safety.runtime_safe_mode_for(&game_id);
+    let result = vanilla_launch::restore_vanilla_run(
+        &pool,
+        &game_id,
+        safe_mode_active,
+        Some(&watcher.suppressor),
+    )
+    .await?;
+    let _ = app.emit(vanilla_launch::VANILLA_STATE_CHANGED_EVENT, &game_id);
+    Ok(result)
+}
+
+async fn launch_game_inner(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, ConfigService>,
+    telemetry: tauri::State<'_, crate::modules::system::api::telemetry::TelemetryStore>,
+    game_id: String,
+    mode_override: Option<LaunchMode>,
+) -> Result<(), AppError> {
     use tauri::Emitter;
 
     let diagnostics_enabled = state.get_settings().diagnostics.telemetry_enabled;
@@ -312,6 +489,12 @@ pub async fn launch_game(
         .into_iter()
         .find(|g| g.id == game_id)
         .ok_or_else(|| AppError::NotFound("Game config not found".to_string()))?;
+
+    let effective_mode = mode_override.unwrap_or(game.launch_mode);
+    let require_loader = mode_override == Some(LaunchMode::Standalone);
+    let use_custom_args = effective_mode == game.launch_mode;
+
+    validate_mode_requirements(&game, effective_mode, require_loader)?;
 
     let _ = app.emit("launch:phase", "starting");
     if let Some(ref hook) = game.pre_launch {
@@ -332,9 +515,11 @@ pub async fn launch_game(
     }
 
     let _ = app.emit("launch:phase", "launching_game");
-    let result = match game.launch_mode {
-        LaunchMode::XxmiManaged => launch_xxmi_managed_game(&game).await,
-        LaunchMode::Standalone => launch_standalone_game(&game).await,
+    let result = match effective_mode {
+        LaunchMode::XxmiManaged => launch_xxmi_managed_game(&game, use_custom_args).await,
+        LaunchMode::Standalone => {
+            launch_standalone_game(&game, use_custom_args, require_loader).await
+        }
     };
     let _ = app.emit(
         "launch:phase",
@@ -496,7 +681,10 @@ fn apply_tokio_launch_arguments(command: &mut tokio::process::Command, arguments
     command.args(arguments.split_whitespace());
 }
 
-async fn launch_xxmi_managed_game(game: &GameConfig) -> Result<(), AppError> {
+async fn launch_xxmi_managed_game(
+    game: &GameConfig,
+    use_custom_args: bool,
+) -> Result<(), AppError> {
     let launcher_path = game
         .xxmi_launcher_exe
         .as_ref()
@@ -510,28 +698,33 @@ async fn launch_xxmi_managed_game(game: &GameConfig) -> Result<(), AppError> {
         .parent()
         .unwrap_or(&launcher_path)
         .to_path_buf();
-    let custom_args = game
-        .launch_args
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
+    let custom_args = use_custom_args
+        .then(|| {
+            game.launch_args
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        })
+        .flatten();
     if let Some(ref raw_args) = custom_args {
         validate_launch_arguments(raw_args)?;
     }
     let default_args = xxmi_launch_args(game.game_type);
     tokio::task::spawn_blocking(move || {
         if let Some(raw_args) = custom_args {
-            crate::platform::process::launch_elevated_with_raw_args(
+            crate::platform::process::launch_detached(
                 &launcher_path,
                 &launcher_dir,
                 Some(&raw_args),
+                true,
             )
         } else {
-            crate::platform::process::launch_elevated_with_args(
+            crate::platform::process::launch_detached_with_args(
                 &launcher_path,
                 &launcher_dir,
                 &default_args,
+                true,
             )
         }
         .map_err(|error| AppError::Io(format!("Failed to start XXMI launcher: {error}")))
@@ -550,8 +743,175 @@ fn xxmi_launch_args(game_type: GameType) -> [String; 3] {
     ]
 }
 
-async fn launch_standalone_game(game: &GameConfig) -> Result<(), AppError> {
+async fn start_configured_loader(launcher_path: &Path) -> Result<(), AppError> {
     use sysinfo::System;
+
+    ensure_executable_file(launcher_path, "Loader", false)?;
+
+    let probe_path = launcher_path.to_path_buf();
+    let is_loader_running = tokio::task::spawn_blocking(move || {
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(
+            sysinfo::ProcessesToUpdate::All,
+            true,
+            sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::OnlyIfNotSet),
+        );
+        configured_loader_is_running(
+            &probe_path,
+            sys.processes().values().filter_map(|process| process.exe()),
+        )
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("Loader probe failed: {error}")))??;
+
+    if !is_loader_running {
+        log::info!("Starting Loader: {}", launcher_path.display());
+
+        let launcher_path_owned = launcher_path.to_path_buf();
+        let launcher_dir = launcher_path
+            .parent()
+            .unwrap_or(launcher_path)
+            .to_path_buf();
+
+        #[cfg(target_os = "windows")]
+        {
+            tokio::task::spawn_blocking(move || {
+                crate::platform::process::launch_detached(
+                    &launcher_path_owned,
+                    &launcher_dir,
+                    None,
+                    true,
+                )
+            })
+            .await
+            .map_err(|error| AppError::Internal(format!("Loader launch failed: {error}")))??;
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            std::process::Command::new(&launcher_path_owned)
+                .current_dir(&launcher_dir)
+                .spawn()
+                .map_err(|error| AppError::Io(format!("Failed to start loader: {error}")))?;
+        }
+
+        wait_for_loader_startup(launcher_path).await;
+    }
+
+    Ok(())
+}
+
+fn has_configured_path(path: Option<&PathBuf>) -> bool {
+    path.is_some_and(|p| !p.as_os_str().is_empty() && !p.to_string_lossy().trim().is_empty())
+}
+
+fn validate_mode_requirements(
+    game: &GameConfig,
+    effective_mode: LaunchMode,
+    require_loader: bool,
+) -> Result<(), AppError> {
+    match effective_mode {
+        LaunchMode::XxmiManaged => {
+            if !has_configured_path(game.xxmi_launcher_exe.as_ref()) {
+                return Err(AppError::Validation(
+                    "XXMI launcher is not configured for this game.".to_string(),
+                ));
+            }
+        }
+        LaunchMode::Standalone => {
+            if (require_loader
+                || game.standalone_launch_target == StandaloneLaunchTarget::LoaderOnly)
+                && !has_configured_path(game.loader_exe.as_ref())
+            {
+                return Err(AppError::Validation(
+                    "Loader executable is not configured. Select your loader .exe in Launch settings."
+                        .to_string(),
+                ));
+            }
+            match game.standalone_launch_target {
+                StandaloneLaunchTarget::DirectExe => {
+                    if !has_configured_path(game.game_exe.as_ref()) {
+                        return Err(AppError::Validation(
+                            "Game executable is not configured. Select the game's .exe before using Play."
+                                .to_string(),
+                        ));
+                    }
+                }
+                StandaloneLaunchTarget::OfficialLauncher => {
+                    if !has_configured_path(game.official_launcher_exe.as_ref()) {
+                        return Err(AppError::Validation(
+                            "Official launcher executable is not configured. Select your launcher .exe in Launch settings."
+                                .to_string(),
+                        ));
+                    }
+                }
+                StandaloneLaunchTarget::LoaderOnly => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn launch_standalone_game(
+    game: &GameConfig,
+    use_custom_args: bool,
+    require_loader: bool,
+) -> Result<(), AppError> {
+    validate_mode_requirements(game, LaunchMode::Standalone, require_loader)?;
+    match game.standalone_launch_target {
+        StandaloneLaunchTarget::LoaderOnly => {
+            let launcher_path = game.loader_exe.as_ref().ok_or_else(|| {
+                AppError::Validation(
+                    "Loader executable is not configured. Select your loader .exe before using Loader Only."
+                        .to_string(),
+                )
+            })?;
+            start_configured_loader(launcher_path).await?;
+            return Ok(());
+        }
+        StandaloneLaunchTarget::OfficialLauncher => {
+            let official_path = game.official_launcher_exe.as_ref().ok_or_else(|| {
+                AppError::Validation(
+                    "Official launcher executable is not configured. Select your launcher .exe in Launch settings."
+                        .to_string(),
+                )
+            })?;
+            ensure_official_launcher_file(official_path)?;
+            if let Some(launcher_path) = &game.loader_exe {
+                start_configured_loader(launcher_path).await?;
+            }
+            let normalized_path =
+                crate::platform::process::strip_windows_verbatim_prefix(official_path);
+            let launcher_dir = normalized_path
+                .parent()
+                .unwrap_or(&normalized_path)
+                .to_path_buf();
+            log::info!("Starting Official Launcher: {}", normalized_path.display());
+            #[cfg(target_os = "windows")]
+            {
+                tokio::task::spawn_blocking(move || {
+                    crate::platform::process::launch_detached(
+                        &normalized_path,
+                        &launcher_dir,
+                        None,
+                        false,
+                    )
+                    .map_err(|e| AppError::Io(format!("Failed to start official launcher: {e}")))
+                })
+                .await
+                .map_err(|error| AppError::Internal(format!("Launch task failed: {error}")))??;
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                std::process::Command::new(&normalized_path)
+                    .current_dir(&launcher_dir)
+                    .spawn()
+                    .map_err(|e| AppError::Io(format!("Failed to start official launcher: {e}")))?;
+            }
+            return Ok(());
+        }
+        StandaloneLaunchTarget::DirectExe => {}
+    }
 
     let game_path = game.game_exe.as_ref().ok_or_else(|| {
         AppError::Validation(
@@ -562,52 +922,7 @@ async fn launch_standalone_game(game: &GameConfig) -> Result<(), AppError> {
     ensure_executable_file(game_path, "Game executable", true)?;
 
     if let Some(launcher_path) = &game.loader_exe {
-        ensure_executable_file(launcher_path, "Loader", false)?;
-
-        let probe_path = launcher_path.clone();
-        let is_loader_running = tokio::task::spawn_blocking(move || {
-            let mut sys = System::new();
-            sys.refresh_processes_specifics(
-                sysinfo::ProcessesToUpdate::All,
-                true,
-                sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::OnlyIfNotSet),
-            );
-            configured_loader_is_running(
-                &probe_path,
-                sys.processes().values().filter_map(|process| process.exe()),
-            )
-        })
-        .await
-        .map_err(|error| AppError::Internal(format!("Loader probe failed: {error}")))??;
-
-        if !is_loader_running {
-            log::info!("Starting Loader: {}", launcher_path.display());
-
-            let launcher_path_owned = launcher_path.clone();
-            let launcher_dir = launcher_path
-                .parent()
-                .unwrap_or(launcher_path)
-                .to_path_buf();
-
-            #[cfg(target_os = "windows")]
-            {
-                tokio::task::spawn_blocking(move || {
-                    crate::platform::process::launch_elevated(&launcher_path_owned, &launcher_dir)
-                })
-                .await
-                .map_err(|error| AppError::Internal(format!("Loader launch failed: {error}")))??;
-            }
-
-            #[cfg(not(target_os = "windows"))]
-            {
-                std::process::Command::new(&launcher_path_owned)
-                    .current_dir(&launcher_dir)
-                    .spawn()
-                    .map_err(|error| AppError::Io(format!("Failed to start loader: {error}")))?;
-            }
-
-            wait_for_loader_startup(launcher_path).await;
-        }
+        start_configured_loader(launcher_path).await?;
     }
 
     let normalized_game_path = crate::platform::process::strip_windows_verbatim_prefix(game_path);
@@ -621,11 +936,14 @@ async fn launch_standalone_game(game: &GameConfig) -> Result<(), AppError> {
         .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("bat") || ext.eq_ignore_ascii_case("cmd"));
-    let custom_args = game
-        .launch_args
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
+    let custom_args = use_custom_args
+        .then(|| {
+            game.launch_args
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        })
+        .flatten();
     if let Some(args_str) = custom_args {
         validate_launch_arguments_for_target(args_str, is_script)?;
     }
@@ -640,7 +958,7 @@ async fn launch_standalone_game(game: &GameConfig) -> Result<(), AppError> {
             ));
         }
         tokio::task::spawn_blocking(move || {
-            crate::platform::process::open_path(&normalized_game_path)
+            crate::platform::process::launch_detached(&normalized_game_path, &game_dir, None, false)
                 .map_err(|e| AppError::Io(format!("Failed to start game shortcut: {e}")))
         })
         .await
@@ -648,16 +966,35 @@ async fn launch_standalone_game(game: &GameConfig) -> Result<(), AppError> {
         return Ok(());
     }
 
-    let mut cmd = std::process::Command::new(&normalized_game_path);
-    cmd.current_dir(&game_dir);
-
-    // Apply args
-    if let Some(trimmed) = custom_args {
-        apply_launch_arguments(&mut cmd, trimmed);
+    #[cfg(target_os = "windows")]
+    {
+        let args_owned = custom_args.map(str::to_string);
+        tokio::task::spawn_blocking(move || {
+            crate::platform::process::launch_detached(
+                &normalized_game_path,
+                &game_dir,
+                args_owned.as_deref(),
+                false,
+            )
+            .map_err(|e| AppError::Io(format!("Failed to start game: {e}")))
+        })
+        .await
+        .map_err(|error| AppError::Internal(format!("Launch task failed: {error}")))??;
     }
 
-    cmd.spawn()
-        .map_err(|e| AppError::Io(format!("Failed to start game: {e}")))?;
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut cmd = std::process::Command::new(&normalized_game_path);
+        cmd.current_dir(&game_dir);
+
+        // Apply args
+        if let Some(trimmed) = custom_args {
+            apply_launch_arguments(&mut cmd, trimmed);
+        }
+
+        cmd.spawn()
+            .map_err(|e| AppError::Io(format!("Failed to start game: {e}")))?;
+    }
 
     Ok(())
 }
@@ -730,6 +1067,7 @@ fn validate_launch_arguments_for_target(arguments: &str, is_script: bool) -> Res
     Ok(())
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn apply_launch_arguments(command: &mut std::process::Command, arguments: &str) {
     #[cfg(windows)]
     {
@@ -740,10 +1078,14 @@ fn apply_launch_arguments(command: &mut std::process::Command, arguments: &str) 
     command.args(arguments.split_whitespace());
 }
 
-fn ensure_executable_file(path: &Path, label: &str, allow_scripts: bool) -> Result<(), AppError> {
-    if is_unc_or_device_path(path) {
+fn ensure_local_regular_file(
+    path: &Path,
+    label: &str,
+    require_absolute: bool,
+) -> Result<(), AppError> {
+    if (require_absolute && !path.is_absolute()) || is_unc_or_device_path(path) {
         return Err(AppError::Validation(format!(
-            "{label} must be a local path, not a UNC or device path: {}",
+            "{label} must use a local absolute path, not a UNC or device path: {}",
             path.display()
         )));
     }
@@ -759,6 +1101,35 @@ fn ensure_executable_file(path: &Path, label: &str, allow_scripts: bool) -> Resu
             path.display()
         )));
     }
+    Ok(())
+}
+
+pub(crate) fn ensure_official_launcher_file(path: &Path) -> Result<(), AppError> {
+    ensure_local_regular_file(path, "Official launcher", true)?;
+    let valid_ext = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("lnk"));
+    if !valid_ext {
+        return Err(AppError::Validation(
+            "Official launcher must be a .exe or .lnk file (batch scripts are disabled)."
+                .to_string(),
+        ));
+    }
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("cmd.exe"))
+    {
+        return Err(AppError::Validation(
+            "Direct invocation of cmd.exe as an official launcher is forbidden.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_executable_file(path: &Path, label: &str, allow_scripts: bool) -> Result<(), AppError> {
+    ensure_local_regular_file(path, label, true)?;
     let valid_ext = path
         .extension()
         .and_then(|ext| ext.to_str())
@@ -781,6 +1152,16 @@ fn ensure_executable_file(path: &Path, label: &str, allow_scripts: bool) -> Resu
                 path.display()
             )
         }));
+    }
+    if !allow_scripts
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("cmd.exe"))
+    {
+        return Err(AppError::Validation(format!(
+            "Direct elevated invocation of cmd.exe as {label} is forbidden."
+        )));
     }
 
     Ok(())

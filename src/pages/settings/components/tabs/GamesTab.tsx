@@ -3,7 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Plus, Edit2, Trash2, Play, Inbox, LoaderCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSettings } from '@/entities/settings';
-import type { GameConfig } from '@/entities/game';
+import {
+  launchConfiguredGame,
+  shouldSkipAutoCloseAfterLaunch,
+  type GameConfig,
+  type LaunchMode,
+} from '@/entities/game';
 import GameFormModal from '../../modals/GameFormModal';
 import { useAppStore } from '@/app/store';
 import { useQueryClient } from '@tanstack/react-query';
@@ -34,14 +39,18 @@ interface SourceChangeSummary {
 }
 
 export default function GamesTab() {
-  const { t } = useTranslation(['settings', 'common', 'grid']);
+  const { t } = useTranslation(['settings', 'common', 'grid', 'layout']);
   const { settings, saveSettingsAsync } = useSettings();
   const setActiveGameId = useAppStore((state) => state.setActiveGameId);
   const setWorkspaceView = useAppStore((state) => state.setWorkspaceView);
   const activeGameId = useAppStore((state) => state.activeGameId);
+  const autoCloseLauncher = useAppStore((state) => state.autoCloseLauncher);
+  const pendingLaunchSetup = useAppStore((state) => state.pendingLaunchSetup);
+  const clearPendingLaunchSetup = useAppStore((state) => state.clearPendingLaunchSetup);
   const queryClient = useQueryClient();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingGame, setEditingGame] = useState<GameConfig | null>(null);
+  const [launchSetupMode, setLaunchSetupMode] = useState<LaunchMode | null>(null);
   const [pendingSourceChange, setPendingSourceChange] = useState<PendingSourceChange | null>(null);
   const [sourceConfirmation, setSourceConfirmation] = useState('');
   const [sourceChangeError, setSourceChangeError] = useState<string | null>(null);
@@ -58,9 +67,10 @@ export default function GamesTab() {
     [],
   );
 
-  const openGameEditor = (game: GameConfig | null) => {
+  const openGameEditor = (game: GameConfig | null, setupMode: LaunchMode | null = null) => {
     editorSession.current += 1;
     setEditingGame(game);
+    setLaunchSetupMode(setupMode);
     setPendingSourceChange(null);
     setSourceConfirmation('');
     setSourceChangeError(null);
@@ -69,9 +79,19 @@ export default function GamesTab() {
     setIsModalOpen(true);
   };
 
+  useEffect(() => {
+    if (!pendingLaunchSetup || !settings) return;
+    const targetGame = settings.games.find((game) => game.id === pendingLaunchSetup.gameId);
+    clearPendingLaunchSetup();
+    if (targetGame) {
+      openGameEditor(targetGame, pendingLaunchSetup.mode);
+    }
+  }, [pendingLaunchSetup, settings, clearPendingLaunchSetup]);
+
   const closeGameEditor = () => {
     editorSession.current += 1;
     setIsModalOpen(false);
+    setLaunchSetupMode(null);
     setPendingSourceChange(null);
     setSourceConfirmation('');
     setSourceChangeError(null);
@@ -176,6 +196,27 @@ export default function GamesTab() {
     await saveSettingsAsync({ ...settings, games: newGames });
     if (index === -1 && !hasValidActiveGame) {
       await setActiveGameId(game.id).catch(() => undefined);
+    }
+    if (launchSetupMode) {
+      if (launchSetupMode === 'standalone' && game.loader_exe?.trim() && game.mod_path.trim()) {
+        await commands
+          .patchDirectLoaderIncludeMods(game.loader_exe.trim(), game.mod_path.trim())
+          .catch((error) => {
+            toast.warning(formatAppError(error));
+          });
+      }
+      const skipAutoClose = shouldSkipAutoCloseAfterLaunch(game, launchSetupMode);
+      void launchConfiguredGame(game.id, autoCloseLauncher, launchSetupMode, { skipAutoClose })
+        .then(() => {
+          if (skipAutoClose) {
+            toast.info(
+              t('layout:launch_bar.loader_started_manual', {
+                defaultValue: 'Loader started. Open your game manually.',
+              }),
+            );
+          }
+        })
+        .catch((error) => toast.error(formatAppError(error)));
     }
     return true;
   };
@@ -345,6 +386,7 @@ export default function GamesTab() {
         onClose={closeGameEditor}
         onSave={handleSave}
         initialData={editingGame}
+        launchSetupMode={launchSetupMode}
         existingModPaths={settings.games
           .filter((game) => game.id !== editingGame?.id)
           .map((game) => game.mod_path)}

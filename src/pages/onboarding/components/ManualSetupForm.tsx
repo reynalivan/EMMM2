@@ -43,7 +43,7 @@ function numericGameType(value: string): GameType | undefined {
 }
 
 export function ManualSetupForm({ onBack, onSuccess }: ManualSetupFormProps) {
-  const { t } = useTranslation('onboarding');
+  const { t } = useTranslation(['onboarding', 'settings']);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [executables, setExecutables] = useState<

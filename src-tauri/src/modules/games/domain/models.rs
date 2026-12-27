@@ -171,6 +171,34 @@ impl LaunchMode {
     }
 }
 
+/// Determines what happens after starting a standalone loader (e.g., 3DMigoto).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum StandaloneLaunchTarget {
+    #[default]
+    DirectExe,
+    OfficialLauncher,
+    LoaderOnly,
+}
+
+impl StandaloneLaunchTarget {
+    pub fn from_persisted(value: &str) -> Self {
+        match value {
+            "official_launcher" => Self::OfficialLauncher,
+            "loader_only" => Self::LoaderOnly,
+            _ => Self::DirectExe,
+        }
+    }
+
+    pub fn as_persisted(self) -> &'static str {
+        match self {
+            Self::DirectExe => "direct_exe",
+            Self::OfficialLauncher => "official_launcher",
+            Self::LoaderOnly => "loader_only",
+        }
+    }
+}
+
 /// Result of a successful folder validation
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct GameInfo {

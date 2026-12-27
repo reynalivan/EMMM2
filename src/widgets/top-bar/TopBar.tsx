@@ -23,7 +23,6 @@ import {
   Layers,
   LayoutGrid,
   LoaderCircle,
-  Play,
   Settings,
   ShieldCheck,
 } from 'lucide-react';
@@ -31,9 +30,13 @@ import { useAppStore } from '@/app/store';
 import {
   launchConfiguredGame,
   requiresGameExecutable,
+  shouldSkipAutoCloseAfterLaunch,
   useActiveGame,
   useRunningGameIds,
+  useVanillaLaunchState,
+  type LaunchMode,
 } from '@/entities/game';
+import { PlaySplitButton } from './PlaySplitButton';
 import { useSettingsValue } from '@/entities/settings';
 import { commands } from '@/shared/api/tauri/bindings';
 import { formatAppError } from '@/shared/lib/appError';
@@ -89,6 +92,7 @@ export default function TopBar({ launchBar, contextControls }: TopBarProps) {
   const previousWorkspaceView = useAppStore((state) => state.previousWorkspaceView);
   const setWorkspaceView = useAppStore((state) => state.setWorkspaceView);
   const setSettingsTab = useAppStore((state) => state.setSettingsTab);
+  const openLaunchSetup = useAppStore((state) => state.openLaunchSetup);
   const isAppMenuOpen = useAppStore((state) => state.isAppMenuOpen);
   const setAppMenuOpen = useAppStore((state) => state.setAppMenuOpen);
   const safetyFilter = useAppStore((state) => state.safetyFilter);
@@ -97,6 +101,11 @@ export default function TopBar({ launchBar, contextControls }: TopBarProps) {
   const { activeGame } = useActiveGame();
   const { isGameRunning } = useRunningGameIds(Boolean(activeGame?.id));
   const isActiveGameRunning = isGameRunning(activeGame?.id);
+  const {
+    vanillaState,
+    isRestoring: isRestoringVanilla,
+    restoreMods,
+  } = useVanillaLaunchState(activeGame?.id);
   const { settings } = useSettingsValue();
   const isSmUp = useSyncExternalStore(subscribeToSmBreakpoint, getSmBreakpointSnapshot);
   const queryClient = useQueryClient();
@@ -214,18 +223,87 @@ export default function TopBar({ launchBar, contextControls }: TopBarProps) {
     activeGame?.id && HISTORY_ENABLED_VIEWS.has(workspaceView),
   );
 
-  const handleQuickPlay = () => {
+  const executeQuickPlay = (modeOverride?: LaunchMode, vanilla = false) => {
+    if (!activeGame) return;
+    const skipAutoClose = vanilla || shouldSkipAutoCloseAfterLaunch(activeGame, modeOverride);
+    void runLaunch(async () => {
+      if (modeOverride || skipAutoClose || vanilla) {
+        await launchConfiguredGame(activeGame.id, autoCloseLauncher, modeOverride, {
+          skipAutoClose,
+          vanilla,
+        });
+      } else {
+        await launchConfiguredGame(activeGame.id, autoCloseLauncher);
+      }
+      if (vanilla) {
+        toast.info(
+          t('launch_bar.vanilla_started', {
+            defaultValue: 'Vanilla launch started. Use Restore Mods when finished.',
+          }),
+        );
+      } else if (skipAutoClose) {
+        toast.info(
+          t('launch_bar.loader_started_manual', {
+            defaultValue: 'Loader started. Open your game manually.',
+          }),
+        );
+      }
+      closeAppMenu();
+    });
+  };
+
+  const handleQuickPlay = (modeOverride?: LaunchMode) => {
     if (!activeGame || isActiveGameRunning) return;
+    if (requiresGameExecutable(activeGame, modeOverride)) {
+      const targetMode: LaunchMode = modeOverride ?? activeGame.launch_mode ?? 'standalone';
+      if (typeof openLaunchSetup === 'function') {
+        openLaunchSetup(activeGame.id, targetMode);
+      } else {
+        if (targetMode === 'standalone') {
+          toast.info(
+            t('launch_bar.setup_direct_loader_first', {
+              defaultValue: 'Configure Direct Loader (loader .exe) in Settings → Games first.',
+            }),
+          );
+        } else if (targetMode === 'xxmi_managed') {
+          toast.info(
+            t('launch_bar.setup_xxmi_first', {
+              defaultValue: 'Configure XXMI Launcher path in Settings → Games first.',
+            }),
+          );
+        }
+        setSettingsTab('games');
+        setWorkspaceView('settings');
+      }
+      closeAppMenu();
+      return;
+    }
+    executeQuickPlay(modeOverride, false);
+  };
+
+  const handleQuickPlayVanilla = () => {
+    if (!activeGame || isActiveGameRunning || vanillaState) return;
     if (requiresGameExecutable(activeGame)) {
       setSettingsTab('games');
       setWorkspaceView('settings');
       closeAppMenu();
       return;
     }
-    void runLaunch(async () => {
-      await launchConfiguredGame(activeGame.id, autoCloseLauncher);
-      closeAppMenu();
-    });
+    executeQuickPlay(undefined, true);
+  };
+
+  const handleRestoreVanilla = () => {
+    if (!activeGame || isRestoringVanilla) return;
+    void restoreMods()
+      .then((res) => {
+        toast.success(
+          t('launch_bar.vanilla_restored', {
+            count: res.restored_count,
+            defaultValue: `Restored ${res.restored_count} mod(s).`,
+          }),
+        );
+      })
+      .catch((error) => toast.error(formatAppError(error)));
   };
 
   const handleRuntimeRetry = async () => {
@@ -392,41 +470,21 @@ export default function TopBar({ launchBar, contextControls }: TopBarProps) {
                   <GameSelector
                     playControl={
                       activeGame ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleQuickPlay()}
-                          disabled={isLaunching || isActiveGameRunning}
-                          aria-label={
-                            isLaunching
-                              ? t('launch_bar.launching')
-                              : isActiveGameRunning
-                                ? t('launch_bar.running', { defaultValue: 'Running' })
-                                : t('launch_bar.play')
-                          }
-                          title={
-                            isLaunching
-                              ? t('launch_bar.launching')
-                              : isActiveGameRunning
-                                ? t('launch_bar.running', { defaultValue: 'Running' })
-                                : t('launch_bar.play')
-                          }
-                          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium text-base-content/80 transition-[background-color,color] duration-150 hover:bg-base-content/10 hover:text-base-content disabled:cursor-not-allowed disabled:opacity-70"
-                        >
-                          {isLaunching ? (
-                            <span className="loading loading-spinner loading-xs" />
-                          ) : isActiveGameRunning ? (
-                            <span className="h-2 w-2 rounded-full bg-success" aria-hidden="true" />
-                          ) : (
-                            <Play size={11} fill="currentColor" aria-hidden="true" />
-                          )}
-                          <span>
-                            {isLaunching
-                              ? t('launch_bar.launching')
-                              : isActiveGameRunning
-                                ? t('launch_bar.running', { defaultValue: 'Running' })
-                                : t('launch_bar.play')}
-                          </span>
-                        </button>
+                        <PlaySplitButton
+                          game={activeGame}
+                          isLaunching={isLaunching}
+                          isGameRunning={isActiveGameRunning}
+                          vanillaState={vanillaState}
+                          isRestoringVanilla={isRestoringVanilla}
+                          onLaunch={handleQuickPlay}
+                          onLaunchVanilla={handleQuickPlayVanilla}
+                          onRestoreVanilla={handleRestoreVanilla}
+                          onOpenLaunchSettings={() => {
+                            setSettingsTab('games');
+                            setWorkspaceView('settings');
+                            closeAppMenu();
+                          }}
+                        />
                       ) : undefined
                     }
                   />

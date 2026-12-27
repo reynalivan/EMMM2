@@ -19,6 +19,7 @@ import {
   type GameFormData,
 } from './gameFormSchema';
 import { GameLaunchModeSection } from './GameLaunchModeSection';
+import { DirectLoaderSetupWizard } from './DirectLoaderSetupWizard';
 import { GamePreLaunchSection } from './GamePreLaunchSection';
 
 interface GameFormModalProps {
@@ -28,10 +29,16 @@ interface GameFormModalProps {
   initialData?: GameConfig | null;
   existingModPaths: string[];
   isSourceMigrationPending?: boolean;
+  launchSetupMode?: 'standalone' | 'xxmi_managed' | null;
 }
 
 export default function GameFormModal(props: GameFormModalProps) {
-  return <GameFormSession key={`${props.isOpen}:${props.initialData?.id ?? 'new'}`} {...props} />;
+  return (
+    <GameFormSession
+      key={`${props.isOpen}:${props.initialData?.id ?? 'new'}:${props.launchSetupMode ?? 'full'}`}
+      {...props}
+    />
+  );
 }
 
 function GameFormSession({
@@ -41,9 +48,10 @@ function GameFormSession({
   initialData,
   existingModPaths,
   isSourceMigrationPending = false,
+  launchSetupMode = null,
 }: GameFormModalProps) {
   const { t } = useTranslation('settings');
-  const schema = getGameSchema(t, existingModPaths);
+  const schema = getGameSchema(t, existingModPaths, launchSetupMode);
   const {
     register,
     handleSubmit,
@@ -54,7 +62,7 @@ function GameFormSession({
   } = useForm<GameFormData>({
     resolver: zodResolver(schema),
     mode: 'onChange',
-    defaultValues: buildDefaultGameFormValues(null),
+    defaultValues: buildDefaultGameFormValues(initialData),
   });
 
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -62,6 +70,7 @@ function GameFormSession({
   const sessionActive = useRef(isOpen);
   const isBusy = isSubmitting || isSourceMigrationPending;
   const launchMode = useWatch({ control, name: 'launch_mode' });
+  const standaloneLaunchTarget = useWatch({ control, name: 'standalone_launch_target' });
   const gameType = useWatch({ control, name: 'game_type' });
   const { field: executableField } = useController({ control, name: 'game_exe' });
   const { field: modPathField } = useController({ control, name: 'mod_path' });
@@ -71,6 +80,10 @@ function GameFormSession({
   });
   const { field: loaderExeField } = useController({ control, name: 'loader_exe' });
   const { field: xxmiLauncherExeField } = useController({ control, name: 'xxmi_launcher_exe' });
+  const { field: officialLauncherExeField } = useController({
+    control,
+    name: 'official_launcher_exe',
+  });
   const xxmiLauncher = useWatch({ control, name: 'xxmi_launcher_exe' });
   const preLaunchEnabled = useWatch({ control, name: 'pre_launch.enabled' }) ?? false;
   const detectedExecutable = useRef<string | null>(null);
@@ -134,17 +147,21 @@ function GameFormSession({
     }
   };
 
-  const pickExe = async (field: 'loader_exe' | 'xxmi_launcher_exe') => {
+  const pickExe = async (field: 'loader_exe' | 'xxmi_launcher_exe' | 'official_launcher_exe') => {
     try {
+      const titleKey =
+        field === 'loader_exe'
+          ? 'games.form.validation.pick_loader_title'
+          : field === 'official_launcher_exe'
+            ? 'games.form.validation.pick_official_launcher_title'
+            : 'games.form.validation.pick_xxmi_title';
+      const extensions =
+        field === 'official_launcher_exe' ? ['exe', 'lnk'] : ['exe', 'lnk', 'bat', 'cmd'];
       const selected = await open({
         directory: false,
         multiple: false,
-        title: t(
-          field === 'loader_exe'
-            ? 'games.form.validation.pick_loader_title'
-            : 'games.form.validation.pick_xxmi_title',
-        ),
-        filters: [{ name: 'Launch Targets', extensions: ['exe', 'lnk', 'bat', 'cmd'] }],
+        title: t(titleKey, 'Select Executable'),
+        filters: [{ name: 'Launch Targets', extensions }],
       });
       if (sessionActive.current && selected && typeof selected === 'string') {
         setValue(field, selected, { shouldValidate: true });
@@ -165,10 +182,20 @@ function GameFormSession({
         if (sessionActive.current && !isBusy) onClose();
       }}
     >
-      <div className="modal-box flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col overflow-hidden rounded-lg border border-base-content/10 bg-base-100 p-0 shadow-none">
+      <div
+        className={`modal-box flex max-h-[calc(100dvh-1.5rem)] w-full flex-col overflow-hidden rounded-lg border border-base-content/10 bg-base-100 p-0 shadow-none ${
+          launchSetupMode === 'standalone' ? 'max-w-xl' : 'max-w-lg'
+        }`}
+      >
         <div className="flex shrink-0 items-center justify-between border-b border-base-content/10 bg-base-200 px-5 py-4">
           <h3 className="text-base font-medium">
-            {initialData ? t('games.form.title_edit') : t('games.form.title_add')}
+            {launchSetupMode === 'standalone'
+              ? t('games.form.setup_direct_title', 'Set up Direct Loader')
+              : launchSetupMode === 'xxmi_managed'
+                ? t('games.form.setup_xxmi_title', 'Set up XXMI Launcher')
+                : initialData
+                  ? t('games.form.title_edit')
+                  : t('games.form.title_add')}
           </h3>
           <button onClick={onClose} className="btn btn-ghost btn-sm btn-square" disabled={isBusy}>
             <X size={20} />
@@ -179,172 +206,230 @@ function GameFormSession({
           onSubmit={(event) => void handleSubmit(onSubmit)(event)}
           className={`min-h-0 flex-1 overflow-y-auto p-6 space-y-4 ${isSourceMigrationPending ? 'pointer-events-none opacity-70' : ''}`}
         >
-          {/* Name & Type */}
-          <div className="grid grid-cols-2 gap-4">
-            <div className="form-control">
-              <label className="label">
-                <span className="label-text font-medium">{t('games.form.name_label')}</span>
-              </label>
-              <input
-                type="text"
-                className={`input input-bordered w-full ${errors.name ? 'input-error' : ''}`}
-                placeholder={t('games.form.name_placeholder')}
-                {...register('name')}
-              />
-              {errors.name && (
-                <span className="text-error text-xs mt-1">{errors.name.message}</span>
+          {launchSetupMode === 'standalone' ? (
+            <DirectLoaderSetupWizard
+              gameType={gameType}
+              modsPath={modPathField.value ?? ''}
+              standaloneLaunchTarget={standaloneLaunchTarget ?? 'direct_exe'}
+              isBusy={isBusy}
+              isValid={isValid}
+              submitError={submitError}
+              register={register}
+              errors={errors}
+              setValue={setValue}
+              loaderExeField={loaderExeField}
+              executableField={executableField}
+              officialLauncherExeField={officialLauncherExeField}
+              xxmiRoots={[initialData?.instance_path ?? '', xxmiLauncher ?? '']}
+              onGameExeChange={(path, detected) => {
+                detectedExecutable.current = detected ? path : null;
+                executableField.onChange(path);
+              }}
+              onPickExe={(field) => void pickExe(field)}
+              onClose={onClose}
+            />
+          ) : (
+            <>
+              {launchSetupMode === 'xxmi_managed' ? (
+                <p className="text-xs text-base-content/65">
+                  {t(
+                    'games.form.setup_xxmi_desc',
+                    'Select your XXMI Launcher to enable XXMI launch.',
+                  )}
+                </p>
+              ) : (
+                <>
+                  {/* Name & Type */}
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="form-control">
+                      <label className="label">
+                        <span className="label-text font-medium">{t('games.form.name_label')}</span>
+                      </label>
+                      <input
+                        type="text"
+                        className={`input input-bordered w-full ${errors.name ? 'input-error' : ''}`}
+                        placeholder={t('games.form.name_placeholder')}
+                        {...register('name')}
+                      />
+                      {errors.name && (
+                        <span className="text-error text-xs mt-1">{errors.name.message}</span>
+                      )}
+                    </div>
+
+                    <div className="form-control">
+                      <label className="label">
+                        <span className="label-text font-medium">{t('games.form.type_label')}</span>
+                      </label>
+                      <select
+                        className="select select-bordered w-full"
+                        {...register('game_type', { valueAsNumber: true })}
+                      >
+                        <option value={GameType.GIMI}>{t('games.types.gimi')}</option>
+                        <option value={GameType.SRMI}>{t('games.types.srmi')}</option>
+                        <option value={GameType.ZZMI}>{t('games.types.zzmi')}</option>
+                        <option value={GameType.WWMI}>{t('games.types.wwmi')}</option>
+                        <option value={GameType.EFMI}>{t('games.types.efmi')}</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="form-control">
+                    <label className="label">
+                      <span className="label-text font-medium">
+                        {t('games.form.launch_mode_label')}
+                      </span>
+                    </label>
+                    <select className="select select-bordered w-full" {...register('launch_mode')}>
+                      <option value="standalone">{t('games.form.launch_mode_standalone')}</option>
+                      <option value="xxmi_managed">{t('games.form.launch_mode_xxmi')}</option>
+                    </select>
+                  </div>
+
+                  {/* Paths */}
+                  <div className="form-control">
+                    <label className="label">
+                      <span className="label-text font-medium">{t('games.form.path_label')}</span>
+                    </label>
+                    <div className="join w-full">
+                      <input
+                        type="text"
+                        className={`input input-bordered join-item w-full ${errors.mod_path ? 'input-error' : ''}`}
+                        placeholder={t('games.form.path_placeholder')}
+                        {...modPathField}
+                        value={formatWindowsPath(modPathField.value ?? '')}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void pickFolder('mod_path')}
+                        className="btn btn-primary join-item"
+                      >
+                        <FolderOpen size={18} />
+                      </button>
+                    </div>
+                    {errors.mod_path && (
+                      <span className="text-error text-xs mt-1">{errors.mod_path.message}</span>
+                    )}
+                    <div className="text-xs text-base-content/50 mt-1 ml-1">
+                      {t('games.form.path_help')}
+                    </div>
+                  </div>
+
+                  <div className="form-control">
+                    <label className="label">
+                      <span className="label-text font-medium">
+                        {t('games.form.ready_to_move_label')}
+                      </span>
+                    </label>
+                    <div className="join w-full">
+                      <input
+                        type="text"
+                        className="input input-bordered join-item w-full"
+                        placeholder={t('games.form.ready_to_move_placeholder')}
+                        {...readyToMovePathField}
+                        value={formatWindowsPath(readyToMovePathField.value ?? '')}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void pickFolder('ready_to_move_path')}
+                        className="btn btn-neutral join-item"
+                      >
+                        <FolderOpen size={18} />
+                      </button>
+                    </div>
+                    <div className="text-xs text-base-content/50 mt-1 ml-1">
+                      {t('games.form.ready_to_move_help')}
+                    </div>
+                  </div>
+                </>
               )}
-            </div>
 
-            <div className="form-control">
-              <label className="label">
-                <span className="label-text font-medium">{t('games.form.type_label')}</span>
-              </label>
-              <select
-                className="select select-bordered w-full"
-                {...register('game_type', { valueAsNumber: true })}
-              >
-                <option value={GameType.GIMI}>{t('games.types.gimi')}</option>
-                <option value={GameType.SRMI}>{t('games.types.srmi')}</option>
-                <option value={GameType.ZZMI}>{t('games.types.zzmi')}</option>
-                <option value={GameType.WWMI}>{t('games.types.wwmi')}</option>
-                <option value={GameType.EFMI}>{t('games.types.efmi')}</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="form-control">
-            <label className="label">
-              <span className="label-text font-medium">{t('games.form.launch_mode_label')}</span>
-            </label>
-            <select className="select select-bordered w-full" {...register('launch_mode')}>
-              <option value="standalone">{t('games.form.launch_mode_standalone')}</option>
-              <option value="xxmi_managed">{t('games.form.launch_mode_xxmi')}</option>
-            </select>
-          </div>
-
-          {/* Paths */}
-          <div className="form-control">
-            <label className="label">
-              <span className="label-text font-medium">{t('games.form.path_label')}</span>
-            </label>
-            <div className="join w-full">
-              <input
-                type="text"
-                className={`input input-bordered join-item w-full ${errors.mod_path ? 'input-error' : ''}`}
-                placeholder={t('games.form.path_placeholder')}
-                {...modPathField}
-                value={formatWindowsPath(modPathField.value ?? '')}
+              {!launchSetupMode && (
+                <GameExecutableField
+                  gameType={gameType}
+                  value={executableField.value ?? ''}
+                  xxmiRoots={[initialData?.instance_path ?? '', xxmiLauncher ?? '']}
+                  disabled={isBusy}
+                  onCandidateSelected={(candidate) => {
+                    if (!modPathField.value?.trim() && candidate.suggested_mods_path) {
+                      setValue('mod_path', formatWindowsPath(candidate.suggested_mods_path), {
+                        shouldValidate: true,
+                        shouldDirty: true,
+                      });
+                    }
+                    if (!xxmiLauncherExeField.value?.trim() && candidate.xxmi_launcher_exe) {
+                      setValue(
+                        'xxmi_launcher_exe',
+                        formatWindowsPath(candidate.xxmi_launcher_exe),
+                        {
+                          shouldValidate: true,
+                          shouldDirty: true,
+                        },
+                      );
+                    }
+                  }}
+                  onChange={(path, detected) => {
+                    detectedExecutable.current = detected ? path : null;
+                    executableField.onChange(path);
+                  }}
+                />
+              )}
+              <GameLaunchModeSection
+                gameType={gameType}
+                modsPath={modPathField.value ?? ''}
+                launchMode={launchMode}
+                standaloneLaunchTarget={standaloneLaunchTarget ?? 'direct_exe'}
+                compactSetupMode={launchSetupMode}
+                register={register}
+                errors={errors}
+                setValue={setValue}
+                loaderExeField={loaderExeField}
+                xxmiLauncherExeField={xxmiLauncherExeField}
+                officialLauncherExeField={officialLauncherExeField}
+                onPickExe={(field) => void pickExe(field)}
               />
-              <button
-                type="button"
-                onClick={() => void pickFolder('mod_path')}
-                className="btn btn-primary join-item"
-              >
-                <FolderOpen size={18} />
-              </button>
-            </div>
-            {errors.mod_path && (
-              <span className="text-error text-xs mt-1">{errors.mod_path.message}</span>
-            )}
-            <div className="text-xs text-base-content/50 mt-1 ml-1">
-              {t('games.form.path_help')}
-            </div>
-          </div>
 
-          <div className="form-control">
-            <label className="label">
-              <span className="label-text font-medium">{t('games.form.ready_to_move_label')}</span>
-            </label>
-            <div className="join w-full">
-              <input
-                type="text"
-                className="input input-bordered join-item w-full"
-                placeholder={t('games.form.ready_to_move_placeholder')}
-                {...readyToMovePathField}
-                value={formatWindowsPath(readyToMovePathField.value ?? '')}
-              />
-              <button
-                type="button"
-                onClick={() => void pickFolder('ready_to_move_path')}
-                className="btn btn-neutral join-item"
-              >
-                <FolderOpen size={18} />
-              </button>
-            </div>
-            <div className="text-xs text-base-content/50 mt-1 ml-1">
-              {t('games.form.ready_to_move_help')}
-            </div>
-          </div>
+              {!launchSetupMode && (
+                <GamePreLaunchSection
+                  preLaunchEnabled={preLaunchEnabled}
+                  sessionActive={sessionActive}
+                  register={register}
+                  errors={errors}
+                  setValue={setValue}
+                  onError={setSubmitError}
+                />
+              )}
 
-          <GameExecutableField
-            gameType={gameType}
-            value={executableField.value ?? ''}
-            xxmiRoots={[initialData?.instance_path ?? '', xxmiLauncher ?? '']}
-            disabled={isBusy}
-            onCandidateSelected={(candidate) => {
-              if (!modPathField.value?.trim() && candidate.suggested_mods_path) {
-                setValue('mod_path', formatWindowsPath(candidate.suggested_mods_path), {
-                  shouldValidate: true,
-                  shouldDirty: true,
-                });
-              }
-              if (!xxmiLauncherExeField.value?.trim() && candidate.xxmi_launcher_exe) {
-                setValue('xxmi_launcher_exe', formatWindowsPath(candidate.xxmi_launcher_exe), {
-                  shouldValidate: true,
-                  shouldDirty: true,
-                });
-              }
-            }}
-            onChange={(path, detected) => {
-              detectedExecutable.current = detected ? path : null;
-              executableField.onChange(path);
-            }}
-          />
-          <GameLaunchModeSection
-            launchMode={launchMode}
-            register={register}
-            errors={errors}
-            setValue={setValue}
-            loaderExeField={loaderExeField}
-            xxmiLauncherExeField={xxmiLauncherExeField}
-            onPickExe={(field) => void pickExe(field)}
-          />
+              {submitError && (
+                <div className="alert alert-error py-2 text-sm" role="alert">
+                  {submitError}
+                </div>
+              )}
+              {isSourceMigrationPending && (
+                <div className="alert alert-info py-2 text-sm" role="status">
+                  <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                  <span>{t('games.source_change_progress')}</span>
+                </div>
+              )}
 
-          <GamePreLaunchSection
-            preLaunchEnabled={preLaunchEnabled}
-            sessionActive={sessionActive}
-            register={register}
-            errors={errors}
-            setValue={setValue}
-            onError={setSubmitError}
-          />
-
-          {submitError && (
-            <div className="alert alert-error py-2 text-sm" role="alert">
-              {submitError}
-            </div>
+              <div className="modal-action">
+                <button type="button" className="btn" onClick={onClose} disabled={isBusy}>
+                  {launchSetupMode ? t('games.form.cancel', 'Cancel') : t('page.back')}
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  data-testid="game-form-submit"
+                  disabled={isBusy || !isValid}
+                >
+                  {launchSetupMode
+                    ? t('games.form.save_and_launch', 'Save & Play')
+                    : initialData
+                      ? t('games.form.save')
+                      : t('games.form.add_btn')}
+                </button>
+              </div>
+            </>
           )}
-          {isSourceMigrationPending && (
-            <div className="alert alert-info py-2 text-sm" role="status">
-              <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-              <span>{t('games.source_change_progress')}</span>
-            </div>
-          )}
-
-          <div className="modal-action">
-            <button type="button" className="btn" onClick={onClose} disabled={isBusy}>
-              {t('page.back')}
-            </button>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              data-testid="game-form-submit"
-              disabled={isBusy || !isValid}
-            >
-              {initialData ? t('games.form.save') : t('games.form.add_btn')}
-            </button>
-          </div>
         </form>
       </div>
     </dialog>

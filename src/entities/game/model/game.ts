@@ -1,6 +1,14 @@
 /** Shared game configuration types for the EMMM frontend. */
 
-export type { GameConfig } from '@/shared/api/tauri/bindings.gen';
+export type {
+  DirectLoaderConfigStatusDto,
+  GameConfig,
+  LaunchMode,
+  RestoreVanillaResultDto,
+  StandaloneLaunchTarget,
+  VanillaLaunchStateDto,
+  XxmiRuntimeStatusDto,
+} from '@/shared/api/tauri/bindings.gen';
 
 /**
  * Numeric on the wire (Rust `serde_repr`): the generated bindings type this as

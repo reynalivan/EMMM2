@@ -21,13 +21,20 @@ let activeGame: Pick<GameConfig, 'id' | 'game_exe' | 'launch_mode'> | null = {
 
 vi.mock('@/entities/settings', () => ({
   useSettings: () => ({ settings: { external_tools: { custom_tools: [] } } }),
+  useSettingsValue: () => ({ settings: { external_tools: { custom_tools: [] } } }),
 }));
-vi.mock('@/entities/game', () => ({
+vi.mock('@/entities/game', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/entities/game')>()),
   useActiveGame: vi.fn(() => ({ activeGame })),
   useRunningGameIds: vi.fn(() => ({
     runningGameIds: new Set<string>(),
     isGameRunning: () => false,
     isLoading: false,
+  })),
+  useVanillaLaunchState: vi.fn(() => ({
+    vanillaState: null,
+    isRestoring: false,
+    restoreMods: vi.fn(),
   })),
   launchConfiguredGame: (...args: unknown[]) => launchConfiguredGame(...args),
   requiresGameExecutable: (game: Pick<GameConfig, 'game_exe' | 'launch_mode'>) =>
@@ -65,7 +72,7 @@ vi.mock('@/app/store', () => ({
     }),
 }));
 vi.mock('@/shared/ui/toast', () => ({
-  toast: { error: (...args: unknown[]) => toastError(...args) },
+  toast: { error: (...args: unknown[]) => toastError(...args), info: vi.fn(), success: vi.fn() },
   useToastStore: Object.assign(
     vi.fn((selector?: (state: { addToast: ReturnType<typeof vi.fn> }) => unknown) => {
       const state = { addToast: vi.fn() };
@@ -256,18 +263,12 @@ describe('LaunchBar', () => {
     expect(screen.getByRole('button', { name: /reload_now_btn|Reload/i })).toBeInTheDocument();
   });
 
-  it('asks for confirmation before launching when unresolved conflicts exist on Dashboard', async () => {
+  it('launches directly without confirmation even when unresolved conflicts exist', async () => {
     workspaceView = 'dashboard';
     activeConflicts = [conflict('aaaaaaaa')];
     render(<LaunchBar />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
-    expect(launchConfiguredGame).not.toHaveBeenCalled();
-
-    const confirmBtn = await screen.findByRole('button', {
-      name: 'layout:launch_bar.conflict_confirm_play',
-    });
-    fireEvent.click(confirmBtn);
 
     await waitFor(() => {
       expect(launchConfiguredGame).toHaveBeenCalledWith('game-1', true);

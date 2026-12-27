@@ -34,8 +34,18 @@ vi.mock('@/entities/game', () => ({
     isGameRunning: () => false,
     isLoading: false,
   }),
+  useVanillaLaunchState: () => ({
+    vanillaState: null,
+    isRestoring: false,
+    restoreMods: vi.fn(),
+  }),
   requiresGameExecutable: (game: { game_exe?: string | null; launch_mode?: string }) =>
     game.launch_mode !== 'xxmi_managed' && !game.game_exe?.trim(),
+  shouldSkipAutoCloseAfterLaunch: () => false,
+}));
+vi.mock('@/features/mod-runtime', () => ({
+  useActiveConflicts: () => ({ data: [] }),
+  useIgnoredActiveModConflictGroupKeys: () => ({ data: [] }),
 }));
 
 vi.mock('@/shared/api/tauri/bindings', () => ({

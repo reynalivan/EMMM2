@@ -3,6 +3,10 @@ use sqlx::{Executor, QueryBuilder, Row, Sqlite, SqliteConnection, SqlitePool};
 
 use crate::modules::games::domain::models::GameType;
 
+fn default_standalone_launch_target() -> String {
+    "direct_exe".to_string()
+}
+
 /// Game configuration row stored in the `games` table.
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct GameRow {
@@ -20,6 +24,10 @@ pub struct GameRow {
     pub launch_args: Option<String>,
     #[serde(default)]
     pub pre_launch_json: Option<String>,
+    #[serde(default = "default_standalone_launch_target")]
+    pub standalone_launch_target: String,
+    #[serde(default)]
+    pub official_launcher_exe: Option<String>,
 }
 
 // ── Games CRUD ──────────────────────────────────────────────
@@ -40,7 +48,9 @@ pub async fn get_all_games(pool: &SqlitePool) -> Result<Vec<GameRow>, sqlx::Erro
             launch_mode,
             xxmi_launcher_exe,
             launch_args,
-            pre_launch_json
+            pre_launch_json,
+            standalone_launch_target,
+            official_launcher_exe
         FROM games
         ORDER BY name"#,
     )
@@ -66,6 +76,10 @@ pub async fn get_all_games(pool: &SqlitePool) -> Result<Vec<GameRow>, sqlx::Erro
             xxmi_launcher_exe: r.try_get("xxmi_launcher_exe")?,
             launch_args: r.try_get("launch_args")?,
             pre_launch_json: r.try_get("pre_launch_json").ok().flatten(),
+            standalone_launch_target: r
+                .try_get("standalone_launch_target")
+                .unwrap_or_else(|_| default_standalone_launch_target()),
+            official_launcher_exe: r.try_get("official_launcher_exe").ok().flatten(),
         });
     }
     Ok(out)
@@ -83,8 +97,8 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     sqlx::query(
-        "INSERT INTO games (id, name, game_type, path, mods_path, ready_to_move_path, game_exe, launcher_path, loader_exe, launch_mode, xxmi_launcher_exe, launch_args, pre_launch_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        "INSERT INTO games (id, name, game_type, path, mods_path, ready_to_move_path, game_exe, launcher_path, loader_exe, launch_mode, xxmi_launcher_exe, launch_args, pre_launch_json, standalone_launch_target, official_launcher_exe, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
          ON CONFLICT(id) DO UPDATE SET
            name = excluded.name,
            game_type = excluded.game_type,
@@ -97,7 +111,9 @@ where
            launch_mode = excluded.launch_mode,
            xxmi_launcher_exe = excluded.xxmi_launcher_exe,
            launch_args = excluded.launch_args,
-           pre_launch_json = excluded.pre_launch_json",
+           pre_launch_json = excluded.pre_launch_json,
+           standalone_launch_target = excluded.standalone_launch_target,
+           official_launcher_exe = excluded.official_launcher_exe",
     )
     .bind(&game.id)
     .bind(&game.name)
@@ -112,6 +128,8 @@ where
     .bind(&game.xxmi_launcher_exe)
     .bind(&game.launch_args)
     .bind(&game.pre_launch_json)
+    .bind(&game.standalone_launch_target)
+    .bind(&game.official_launcher_exe)
     .execute(executor)
     .await?;
     Ok(())

@@ -3,7 +3,11 @@ import type { TFunction } from 'i18next';
 import { GameType, type GameConfig } from '@/entities/game';
 import { pathsEqual } from '../../../shared/lib/pathKey';
 
-export function getGameSchema(t: TFunction, existingModPaths: string[]) {
+export function getGameSchema(
+  t: TFunction,
+  existingModPaths: string[],
+  launchSetupMode?: 'standalone' | 'xxmi_managed' | null,
+) {
   return z
     .object({
       id: z.string().optional(),
@@ -24,6 +28,8 @@ export function getGameSchema(t: TFunction, existingModPaths: string[]) {
       loader_exe: z.string().nullable().optional(),
       xxmi_launcher_exe: z.string().nullable().optional(),
       launch_args: z.string().nullable().optional(),
+      standalone_launch_target: z.enum(['direct_exe', 'official_launcher', 'loader_only']),
+      official_launcher_exe: z.string().nullable().optional(),
       pre_launch: z
         .object({
           enabled: z.boolean(),
@@ -38,11 +44,66 @@ export function getGameSchema(t: TFunction, existingModPaths: string[]) {
         .optional(),
     })
     .superRefine((data, context) => {
-      if (data.launch_mode === 'xxmi_managed' && !data.xxmi_launcher_exe?.trim()) {
+      if (
+        (data.launch_mode === 'xxmi_managed' || launchSetupMode === 'xxmi_managed') &&
+        !data.xxmi_launcher_exe?.trim()
+      ) {
         context.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['xxmi_launcher_exe'],
           message: t('games.form.validation.xxmi_required'),
+        });
+      }
+      if (launchSetupMode === 'standalone' && !data.loader_exe?.trim()) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['loader_exe'],
+          message: t(
+            'games.form.validation.loader_required',
+            'Loader executable is required for Direct Loader mode',
+          ),
+        });
+      }
+      if (
+        launchSetupMode === 'standalone' &&
+        data.standalone_launch_target === 'direct_exe' &&
+        !data.game_exe?.trim()
+      ) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['game_exe'],
+          message: t(
+            'games.form.validation.exe_required',
+            'Game executable is required for direct launch',
+          ),
+        });
+      }
+      if (
+        (data.launch_mode === 'standalone' || launchSetupMode === 'standalone') &&
+        data.standalone_launch_target === 'official_launcher' &&
+        !data.official_launcher_exe?.trim()
+      ) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['official_launcher_exe'],
+          message: t(
+            'games.form.validation.official_launcher_required',
+            'Official launcher executable is required',
+          ),
+        });
+      }
+      if (
+        data.launch_mode === 'standalone' &&
+        data.standalone_launch_target === 'loader_only' &&
+        !data.loader_exe?.trim()
+      ) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['loader_exe'],
+          message: t(
+            'games.form.validation.loader_required',
+            'Loader executable is required for Loader Only mode',
+          ),
         });
       }
       if (data.pre_launch?.enabled && !data.pre_launch.executable_path?.trim()) {
@@ -85,6 +146,8 @@ export function buildDefaultGameFormValues(initialData?: GameConfig | null): Gam
       loader_exe: '',
       xxmi_launcher_exe: '',
       launch_args: '',
+      standalone_launch_target: 'direct_exe',
+      official_launcher_exe: '',
       pre_launch: { ...DEFAULT_PRE_LAUNCH },
     };
   }
@@ -101,6 +164,8 @@ export function buildDefaultGameFormValues(initialData?: GameConfig | null): Gam
     loader_exe: initialData.loader_exe || '',
     xxmi_launcher_exe: initialData.xxmi_launcher_exe || '',
     launch_args: initialData.launch_args || '',
+    standalone_launch_target: initialData.standalone_launch_target || 'direct_exe',
+    official_launcher_exe: initialData.official_launcher_exe || '',
     pre_launch: {
       enabled: initialData.pre_launch?.enabled ?? false,
       executable_path: initialData.pre_launch?.executable_path ?? '',
@@ -127,9 +192,11 @@ export function toGameConfig(data: GameFormData): GameConfig {
     ready_to_move_path: data.ready_to_move_path || null,
     launch_mode: data.launch_mode,
     game_exe: data.game_exe?.trim() || null,
-    loader_exe: data.launch_mode === 'standalone' ? data.loader_exe || null : null,
-    xxmi_launcher_exe: data.launch_mode === 'xxmi_managed' ? data.xxmi_launcher_exe || null : null,
-    launch_args: data.launch_args || null,
+    loader_exe: data.loader_exe?.trim() || null,
+    xxmi_launcher_exe: data.xxmi_launcher_exe?.trim() || null,
+    launch_args: data.launch_args?.trim() || null,
+    standalone_launch_target: data.standalone_launch_target,
+    official_launcher_exe: data.official_launcher_exe?.trim() || null,
     pre_launch: hasPreLaunch
       ? {
           enabled: Boolean(preLaunch?.enabled),

@@ -533,4 +533,154 @@ describe('GameFormModal', () => {
       }),
     );
   });
+
+  it('renders 3-step Direct Loader setup wizard and preserves primary XXMI mode', async () => {
+    const onSave = vi.fn().mockResolvedValue(true);
+    const initialData: GameConfig = {
+      id: 'game-xxmi-1',
+      name: 'Genshin',
+      game_type: GameType.GIMI,
+      instance_path: 'E:/XXMI/GIMI',
+      mod_path: 'E:/XXMI/GIMI/Mods',
+      launch_mode: 'xxmi_managed',
+      xxmi_launcher_exe: 'E:/XXMI/Resources/Bin/XXMI Launcher.exe',
+      game_exe: 'D:/Games/GenshinImpact.exe',
+      loader_exe: null,
+      launch_args: null,
+      standalone_launch_target: 'direct_exe',
+      official_launcher_exe: null,
+    };
+
+    render(
+      <GameFormModal
+        isOpen
+        onClose={vi.fn()}
+        onSave={onSave}
+        initialData={initialData}
+        existingModPaths={[]}
+        launchSetupMode="standalone"
+      />,
+    );
+
+    expect(screen.queryByPlaceholderText('games.form.name_placeholder')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('games.form.path_placeholder')).not.toBeInTheDocument();
+    expect(screen.getByText('games.form.setup_direct_title')).toBeInTheDocument();
+
+    // Step 1: Location tip + Here vs Not here comparison (GIMI dynamic path)
+    expect(screen.getByText('games.wizard.loader_location_tip')).toBeInTheDocument();
+    expect(screen.getByText('3DMigoto Loader.exe')).toBeInTheDocument();
+    expect(screen.getByText('games.wizard.loader_conflict_reason')).toBeInTheDocument();
+    expect(screen.getByText('XXMI\\GIMI')).toBeInTheDocument();
+
+    const nextStep1 = screen.getByRole('button', { name: 'games.wizard.next', hidden: true });
+    expect(nextStep1).toBeDisabled();
+
+    fireEvent.change(screen.getByPlaceholderText('games.form.loader_placeholder'), {
+      target: { value: 'E:/Standalone/3DMigoto Loader.exe' },
+    });
+
+    await waitFor(() => expect(nextStep1).toBeEnabled());
+    fireEvent.click(nextStep1);
+
+    // Step 2: Required helpers check + Here vs Not here BufferValues comparison + Re-check button
+    expect(screen.getByText('games.wizard.helpers_desc')).toBeInTheDocument();
+    expect(screen.getAllByText('TexFx-main').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('games.wizard.helpers_conflict_reason')).toBeInTheDocument();
+    expect(screen.getByText('XXMI\\GIMI\\Mods\\BufferValues')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'games.wizard.recheck', hidden: true }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'games.wizard.continue_anyway', hidden: true }),
+    );
+
+    // Step 3: Found game shown cleanly without Browse button + Save & Play
+    expect(screen.getByText('games.wizard.game_found')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'games.form.browse', hidden: true })).toBeNull();
+    const submit = screen.getByTestId('game-form-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        launch_mode: 'xxmi_managed',
+        xxmi_launcher_exe: 'E:/XXMI/Resources/Bin/XXMI Launcher.exe',
+        loader_exe: 'E:/Standalone/3DMigoto Loader.exe',
+        game_exe: 'D:/Games/GenshinImpact.exe',
+      }),
+    );
+  });
+
+  it('auto-detects game executable in Step 3 and falls back to required picker when missing', async () => {
+    const detectedCandidate = {
+      game_type: GameType.GIMI,
+      executable_path: 'D:/Games/Genshin Impact/GenshinImpact.exe',
+      install_root: 'D:/Games/Genshin Impact',
+      process_executable_path: 'D:/Games/Genshin Impact/GenshinImpact.exe',
+      sources: ['hoyoplay_registry' as const],
+      region: null,
+      channel: null,
+    };
+    vi.mocked(commands.discoverGameExecutables).mockResolvedValueOnce({
+      candidates: [detectedCandidate],
+      issues: [],
+      complete: true,
+    });
+    vi.mocked(commands.validateGameExecutable).mockResolvedValueOnce(detectedCandidate);
+
+    const initialData: GameConfig = {
+      id: 'game-auto-1',
+      name: 'Genshin',
+      game_type: GameType.GIMI,
+      instance_path: 'E:/XXMI/GIMI',
+      mod_path: 'E:/XXMI/GIMI/Mods',
+      launch_mode: 'xxmi_managed',
+      xxmi_launcher_exe: 'E:/XXMI/Resources/Bin/XXMI Launcher.exe',
+      game_exe: null,
+      loader_exe: 'D:/Games/3dmigoto/3DMigoto Loader.exe',
+      launch_args: null,
+      standalone_launch_target: 'direct_exe',
+      official_launcher_exe: null,
+    };
+
+    const view = render(
+      <GameFormModal
+        isOpen
+        onClose={vi.fn()}
+        onSave={vi.fn().mockResolvedValue(true)}
+        initialData={initialData}
+        existingModPaths={[]}
+        launchSetupMode="standalone"
+      />,
+    );
+
+    await waitFor(() =>
+      expect(commands.discoverGameExecutables).toHaveBeenCalledWith({
+        game_types: [GameType.GIMI],
+        xxmi_roots: ['E:/XXMI/GIMI', 'E:/XXMI/Resources/Bin/XXMI Launcher.exe'],
+      }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'games.wizard.next', hidden: true }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'games.wizard.continue_anyway', hidden: true }),
+    );
+
+    expect(await screen.findByText('games.wizard.game_found')).toBeInTheDocument();
+    expect(
+      screen.getByText(formatWindowsPath(detectedCandidate.executable_path)),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'games.wizard.game_change', hidden: true }),
+    ).toBeInTheDocument();
+
+    // Clicking Change opens the native file picker directly instead of revealing an input box
+    vi.mocked(open).mockResolvedValueOnce('D:/Games/Other/GenshinImpact.exe');
+    fireEvent.click(screen.getByRole('button', { name: 'games.wizard.game_change', hidden: true }));
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('D:\\Games\\Other\\GenshinImpact.exe')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('games.form.exe_placeholder')).not.toBeInTheDocument();
+    view.unmount();
+  });
 });

@@ -141,6 +141,222 @@ fn quote_windows_argument(argument: &str) -> String {
     quoted
 }
 
+#[cfg(target_os = "windows")]
+struct ComInitGuard {
+    should_uninit: bool,
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for ComInitGuard {
+    fn drop(&mut self) {
+        if self.should_uninit {
+            unsafe {
+                windows::Win32::System::Com::CoUninitialize();
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+enum ExplorerLaunchError {
+    Unavailable(AppError),
+    ExecutionFailed(AppError),
+}
+
+#[cfg(target_os = "windows")]
+fn ensure_no_interior_nul(value: &str) -> Result<(), AppError> {
+    if value.contains('\0') {
+        return Err(AppError::Validation(
+            "Windows process argument contains an interior NUL character".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Launches an executable through the running Windows Desktop Shell (`explorer.exe`)
+/// via `IShellWindows` -> `IShellFolderViewDual` -> `IShellDispatch2::ShellExecute`.
+///
+/// This ensures the spawned process has `explorer.exe` as its parent process rather
+/// than `EMMM2.exe`, and inherits neither EMMM2's handles nor its job object.
+#[cfg(target_os = "windows")]
+fn launch_detached_via_explorer(
+    verb: &str,
+    path: &Path,
+    parameters: Option<&str>,
+    working_directory: Option<&Path>,
+) -> Result<(), ExplorerLaunchError> {
+    use windows::core::{Interface, BSTR};
+    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, IDispatch, IServiceProvider, CLSCTX_LOCAL_SERVER,
+        COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Shell::{
+        IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellWindows, SID_STopLevelBrowser,
+        ShellWindows, CSIDL_DESKTOP, SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let normalized_path = strip_windows_verbatim_prefix(path);
+    let normalized_dir = working_directory.map(strip_windows_verbatim_prefix);
+    let path_str = normalized_path.to_string_lossy();
+    let dir_str = normalized_dir
+        .as_deref()
+        .map(|directory| directory.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let params_str = parameters
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_default();
+
+    ensure_no_interior_nul(verb).map_err(ExplorerLaunchError::ExecutionFailed)?;
+    ensure_no_interior_nul(&path_str).map_err(ExplorerLaunchError::ExecutionFailed)?;
+    ensure_no_interior_nul(params_str).map_err(ExplorerLaunchError::ExecutionFailed)?;
+    ensure_no_interior_nul(&dir_str).map_err(ExplorerLaunchError::ExecutionFailed)?;
+
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let _com_guard = if hr.is_ok() {
+            ComInitGuard {
+                should_uninit: true,
+            }
+        } else if hr == RPC_E_CHANGED_MODE {
+            ComInitGuard {
+                should_uninit: false,
+            }
+        } else {
+            return Err(ExplorerLaunchError::Unavailable(AppError::Io(format!(
+                "COM initialization failed: {hr:?}"
+            ))));
+        };
+
+        let shell_windows: IShellWindows =
+            CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER).map_err(|err| {
+                ExplorerLaunchError::Unavailable(AppError::Io(format!(
+                    "Failed to acquire IShellWindows: {err}"
+                )))
+            })?;
+
+        let mut hwnd = 0i32;
+        let desktop_loc = VARIANT::from(CSIDL_DESKTOP as i32);
+        let empty = VARIANT::default();
+        let desktop_disp: IDispatch = shell_windows
+            .FindWindowSW(
+                &desktop_loc,
+                &empty,
+                SWC_DESKTOP,
+                &mut hwnd,
+                SWFO_NEEDDISPATCH,
+            )
+            .map_err(|err| {
+                ExplorerLaunchError::Unavailable(AppError::Io(format!(
+                    "Failed to locate desktop shell window: {err}"
+                )))
+            })?;
+
+        let service_provider: IServiceProvider = desktop_disp.cast().map_err(|err| {
+            ExplorerLaunchError::Unavailable(AppError::Io(format!(
+                "Desktop IServiceProvider cast failed: {err}"
+            )))
+        })?;
+        let shell_browser: IShellBrowser = service_provider
+            .QueryService(&SID_STopLevelBrowser)
+            .map_err(|err| {
+                ExplorerLaunchError::Unavailable(AppError::Io(format!(
+                    "QueryService IShellBrowser failed: {err}"
+                )))
+            })?;
+        let shell_view = shell_browser.QueryActiveShellView().map_err(|err| {
+            ExplorerLaunchError::Unavailable(AppError::Io(format!(
+                "QueryActiveShellView failed: {err}"
+            )))
+        })?;
+        let view_disp: IDispatch = shell_view.GetItemObject(SVGIO_BACKGROUND).map_err(|err| {
+            ExplorerLaunchError::Unavailable(AppError::Io(format!(
+                "GetItemObject background failed: {err}"
+            )))
+        })?;
+        let folder_view: IShellFolderViewDual = view_disp.cast().map_err(|err| {
+            ExplorerLaunchError::Unavailable(AppError::Io(format!(
+                "IShellFolderViewDual cast failed: {err}"
+            )))
+        })?;
+        let app_disp: IDispatch = folder_view.Application().map_err(|err| {
+            ExplorerLaunchError::Unavailable(AppError::Io(format!(
+                "IShellFolderViewDual::Application failed: {err}"
+            )))
+        })?;
+        let shell_dispatch: IShellDispatch2 = app_disp.cast().map_err(|err| {
+            ExplorerLaunchError::Unavailable(AppError::Io(format!(
+                "IShellDispatch2 cast failed: {err}"
+            )))
+        })?;
+
+        let file_bstr = BSTR::from(path_str.as_ref());
+        let args_var = VARIANT::from(BSTR::from(params_str));
+        let dir_var = VARIANT::from(BSTR::from(dir_str.as_str()));
+        let verb_var = VARIANT::from(BSTR::from(verb));
+        let show_var = VARIANT::from(SW_SHOWNORMAL.0);
+
+        shell_dispatch
+            .ShellExecute(&file_bstr, &args_var, &dir_var, &verb_var, &show_var)
+            .map_err(|err| {
+                ExplorerLaunchError::ExecutionFailed(AppError::Io(format!(
+                    "Explorer ShellExecute failed for '{}': {err}",
+                    path.display()
+                )))
+            })?;
+    }
+
+    Ok(())
+}
+
+pub fn launch_detached(
+    executable: &Path,
+    working_directory: &Path,
+    raw_arguments: Option<&str>,
+    elevate: bool,
+) -> Result<(), AppError> {
+    #[cfg(target_os = "windows")]
+    {
+        let verb = if elevate { "runas" } else { "open" };
+        let params = raw_arguments
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        match launch_detached_via_explorer(verb, executable, params, Some(working_directory)) {
+            Ok(()) => Ok(()),
+            Err(ExplorerLaunchError::Unavailable(explorer_err)) => {
+                log::debug!(
+                    "Explorer detached launch unavailable for '{}', falling back to ShellExecuteW: {}",
+                    executable.display(),
+                    explorer_err
+                );
+                shell_execute(verb, executable, params, Some(working_directory))
+            }
+            Err(ExplorerLaunchError::ExecutionFailed(err)) => Err(err),
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (executable, working_directory, raw_arguments, elevate);
+        Err(AppError::Io(
+            "Detached shell launch is only supported on Windows".to_string(),
+        ))
+    }
+}
+
+pub fn launch_detached_with_args(
+    executable: &Path,
+    working_directory: &Path,
+    arguments: &[String],
+    elevate: bool,
+) -> Result<(), AppError> {
+    let parameters = quote_windows_arguments(arguments);
+    launch_detached(executable, working_directory, Some(&parameters), elevate)
+}
+
 pub fn launch_elevated(executable: &Path, working_directory: &Path) -> Result<(), AppError> {
     #[cfg(target_os = "windows")]
     {

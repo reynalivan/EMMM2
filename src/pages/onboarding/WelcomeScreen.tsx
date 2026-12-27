@@ -60,6 +60,11 @@ export default function WelcomeScreen({
           animate: { opacity: 1, y: 0, transition: { duration: 0.38, delay, ease: EASE_OUT } },
         };
 
+  const handleSelectLanguage = (lang: string) => {
+    void changeAppLanguage(lang);
+    void commands.setLanguage(lang).catch(() => undefined);
+  };
+
   const handleAutoDetect = async () => {
     setError(null);
     try {
@@ -142,7 +147,7 @@ export default function WelcomeScreen({
               <ul tabIndex={0} className="menu w-full p-2">
                 <li>
                   <button
-                    onClick={() => void changeAppLanguage('en')}
+                    onClick={() => handleSelectLanguage('en')}
                     className={i18n.language.startsWith('en') ? 'active' : ''}
                   >
                     {t('onboarding:welcome.language.options.en')}
@@ -150,7 +155,7 @@ export default function WelcomeScreen({
                 </li>
                 <li>
                   <button
-                    onClick={() => void changeAppLanguage('id')}
+                    onClick={() => handleSelectLanguage('id')}
                     className={i18n.language.startsWith('id') ? 'active' : ''}
                   >
                     {t('onboarding:welcome.language.options.id')}
@@ -158,7 +163,7 @@ export default function WelcomeScreen({
                 </li>
                 <li>
                   <button
-                    onClick={() => void changeAppLanguage('zh')}
+                    onClick={() => handleSelectLanguage('zh')}
                     className={i18n.language.startsWith('zh') ? 'active' : ''}
                   >
                     {t('onboarding:welcome.language.options.zh')}
@@ -166,7 +171,7 @@ export default function WelcomeScreen({
                 </li>
                 <li>
                   <button
-                    onClick={() => void changeAppLanguage('ko')}
+                    onClick={() => handleSelectLanguage('ko')}
                     className={i18n.language.startsWith('ko') ? 'active' : ''}
                   >
                     {t('onboarding:welcome.language.options.ko')}
@@ -174,7 +179,7 @@ export default function WelcomeScreen({
                 </li>
                 <li>
                   <button
-                    onClick={() => void changeAppLanguage('ja')}
+                    onClick={() => handleSelectLanguage('ja')}
                     className={i18n.language.startsWith('ja') ? 'active' : ''}
                   >
                     {t('onboarding:welcome.language.options.ja')}
