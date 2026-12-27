@@ -76,6 +76,15 @@ and catalog ZIP extraction through `compress-tools` + `zip_metadata.rs`
 `export/mod.rs`), removed the 6 old `zip 2.4.2` exceptions, and renewed the
 source digest.
 
+The 2026-12-27 v3.0.1 release pass (Studio Brain V1-V6.5 with `parry3d`/`nalgebra`,
+direct loader profiles, and collection/reconciliation hardening) was reviewed before
+renewing the 30-day review window and Rust source tree digest. `zbus 5.14.0`
+(`RUSTSEC-2026-0724`) remains outside the Windows dependency tree; `paste 1.0.15`
+(`RUSTSEC-2024-0436`) added transitive `nalgebra`/`simba`/`gemm` parents; and
+`heapless 0.8.0` (`RUSTSEC-2026-0574`..`RUSTSEC-2026-0582`) is only pulled by
+`parry3d` -> `rstar 0.13.1` for `mesh_intersection.rs`, which EMMM never invokes
+(and `rstar` only imports `heapless::binary_heap`, none of the affected types).
+
 References: [RustSec ignores](https://github.com/rustsec/rustsec/blob/main/cargo-audit/README.md#ignoring-advisories),
 [OpenVEX justifications](https://github.com/openvex/spec/blob/main/OPENVEX-SPEC.md#status-labels),
 [ZIP advisory](https://rustsec.org/advisories/RUSTSEC-2026-0368.html).

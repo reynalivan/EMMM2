@@ -9,13 +9,13 @@
       "kind": "vulnerability",
       "disposition": "not-in-windows-graph",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "SQLx SQLite-only production tree excludes the optional MySQL/RSA dependency. Lockfile presence is not executable reachability.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2023-0071.html; security/README.md; CI windows-tree.txt",
       "followUp": "Keep SQLx default features disabled; re-evaluate before enabling MySQL, PostgreSQL or another release target.",
       "graph": null,
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2025-0057",
@@ -24,8 +24,8 @@
       "kind": "unmaintained",
       "disposition": "maintenance-risk-accepted",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "Unmaintained hashing remains transitive through the Tauri HTML selectors dependency. This accepts maintenance risk, not a claim of no vulnerability.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2025-0057.html; security/README.md; CI windows-tree.txt",
       "followUp": "Track selectors/kuchikiki replacement of fxhash; new vulnerability advisories remain blocking.",
@@ -33,7 +33,7 @@
         "features": [],
         "parents": ["selectors@0.24.0"]
       },
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2024-0436",
@@ -42,16 +42,26 @@
       "kind": "unmaintained",
       "disposition": "maintenance-risk-accepted",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
-      "reason": "Unmaintained paste remains a Specta macro dependency. This accepts maintenance risk, not a claim of no vulnerability.",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
+      "reason": "Unmaintained paste remains a transitive macro dependency of Specta and nalgebra/simba/gemm math crates used by Studio 3D mesh topology. This accepts maintenance risk, not a claim of no vulnerability.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2024-0436.html; security/README.md; CI windows-tree.txt",
-      "followUp": "Track the compatible Specta migration away from paste; avoid an unrelated RC API migration in this patch.",
+      "followUp": "Track upstream Specta and nalgebra/gemm migrations away from paste; new vulnerability advisories remain blocking.",
       "graph": {
         "features": [],
-        "parents": ["specta@2.0.0-rc.22"]
+        "parents": [
+          "gemm-c32@0.19.0",
+          "gemm-c64@0.19.0",
+          "gemm-common@0.19.0",
+          "gemm-f32@0.19.0",
+          "gemm-f64@0.19.0",
+          "gemm@0.19.0",
+          "pulp@0.22.3",
+          "simba@0.8.1",
+          "specta@2.0.0-rc.22"
+        ]
       },
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2024-0370",
@@ -60,13 +70,13 @@
       "kind": "unmaintained",
       "disposition": "not-in-windows-graph",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "The locked macro dependency is not selected in the Windows production normal/build tree.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2024-0370.html; security/README.md; CI windows-tree.txt",
       "followUp": "Remove the obsolete transitive dependency through its owning upstream when compatible.",
       "graph": null,
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2025-0081",
@@ -75,8 +85,8 @@
       "kind": "unmaintained",
       "disposition": "maintenance-risk-accepted",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "Unmaintained Unicode tables remain transitive through Tauri URLPattern. This accepts maintenance risk, not a claim of no vulnerability.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2025-0081.html; security/README.md; CI windows-tree.txt",
       "followUp": "Track the Tauri/urlpattern migration to maintained Unicode data; new vulnerability advisories remain blocking.",
@@ -84,7 +94,7 @@
         "features": [],
         "parents": ["unic-ucd-ident@0.9.0"]
       },
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2025-0075",
@@ -93,8 +103,8 @@
       "kind": "unmaintained",
       "disposition": "maintenance-risk-accepted",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "Unmaintained Unicode tables remain transitive through Tauri URLPattern. This accepts maintenance risk, not a claim of no vulnerability.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2025-0075.html; security/README.md; CI windows-tree.txt",
       "followUp": "Track the Tauri/urlpattern migration to maintained Unicode data; new vulnerability advisories remain blocking.",
@@ -102,7 +112,7 @@
         "features": ["default"],
         "parents": ["unic-char-property@0.9.0", "unic-ucd-ident@0.9.0"]
       },
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2025-0080",
@@ -111,8 +121,8 @@
       "kind": "unmaintained",
       "disposition": "maintenance-risk-accepted",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "Unmaintained Unicode tables remain transitive through Tauri URLPattern. This accepts maintenance risk, not a claim of no vulnerability.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2025-0080.html; security/README.md; CI windows-tree.txt",
       "followUp": "Track the Tauri/urlpattern migration to maintained Unicode data; new vulnerability advisories remain blocking.",
@@ -120,7 +130,7 @@
         "features": ["default"],
         "parents": ["unic-ucd-version@0.9.0"]
       },
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2025-0100",
@@ -129,8 +139,8 @@
       "kind": "unmaintained",
       "disposition": "maintenance-risk-accepted",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "Unmaintained Unicode tables remain transitive through Tauri URLPattern. This accepts maintenance risk, not a claim of no vulnerability.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2025-0100.html; security/README.md; CI windows-tree.txt",
       "followUp": "Track the Tauri/urlpattern migration to maintained Unicode data; new vulnerability advisories remain blocking.",
@@ -138,7 +148,7 @@
         "features": ["default", "id", "xid"],
         "parents": ["urlpattern@0.3.0"]
       },
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2025-0098",
@@ -147,8 +157,8 @@
       "kind": "unmaintained",
       "disposition": "maintenance-risk-accepted",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "Unmaintained Unicode tables remain transitive through Tauri URLPattern. This accepts maintenance risk, not a claim of no vulnerability.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2025-0098.html; security/README.md; CI windows-tree.txt",
       "followUp": "Track the Tauri/urlpattern migration to maintained Unicode data; new vulnerability advisories remain blocking.",
@@ -156,7 +166,7 @@
         "features": [],
         "parents": ["unic-ucd-ident@0.9.0"]
       },
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2026-0371",
@@ -165,13 +175,13 @@
       "kind": "unmaintained",
       "disposition": "not-in-windows-graph",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "The Linux D-Bus stack is absent from the Windows production normal/build tree.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0371.html; security/README.md; CI windows-tree.txt",
       "followUp": "Track the Tauri D-Bus dependency migration to zbus 6 before extending release targets.",
       "graph": null,
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2026-0370",
@@ -180,13 +190,13 @@
       "kind": "unmaintained",
       "disposition": "not-in-windows-graph",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "The Linux D-Bus stack is absent from the Windows production normal/build tree.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0370.html; security/README.md; CI windows-tree.txt",
       "followUp": "Track the Tauri D-Bus dependency migration to zbus 6 before extending release targets.",
       "graph": null,
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2026-0372",
@@ -195,13 +205,13 @@
       "kind": "unmaintained",
       "disposition": "not-in-windows-graph",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "The Linux D-Bus stack is absent from the Windows production normal/build tree.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0372.html; security/README.md; CI windows-tree.txt",
       "followUp": "Track the Tauri D-Bus dependency migration to zbus 6 before extending release targets.",
       "graph": null,
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2024-0429",
@@ -210,13 +220,13 @@
       "kind": "unsound",
       "disposition": "not-in-windows-graph",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "GTK/GLib belongs to the non-Windows Tauri backend and is absent from the Windows normal/build tree.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2024-0429.html; security/README.md; CI windows-tree.txt",
       "followUp": "Upgrade the Tauri GTK stack before any Linux release; this exception does not authorize Linux distribution.",
       "graph": null,
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2026-0097",
@@ -225,8 +235,8 @@
       "kind": "unsound",
       "disposition": "feature-not-enabled",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "The 0.7 build-time PHF generator does not enable log, a necessary condition for logger/RNG reentrancy in this advisory.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0097.html; security/README.md; CI windows-tree.txt",
       "followUp": "Track selectors/kuchikiki PHF migration; remove this exception when rand 0.7 leaves the build graph.",
@@ -244,7 +254,7 @@
         "parents": ["phf_generator@0.8.0"]
       },
       "forbiddenFeature": "log",
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2026-0620",
@@ -253,8 +263,8 @@
       "kind": "vulnerability",
       "disposition": "vulnerable-code-not-used",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "Transitive dependency of ed25519-dalek 2.2.0 used for Ed25519 catalog verification; AVX-512 simd backend is not enabled and patched 5.x requires an upstream ed25519-dalek major release.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0620.html; security/README.md; CI windows-tree.txt",
       "followUp": "Upgrade ed25519-dalek when a release compatible with curve25519-dalek >=5.1.0 is published.",
@@ -262,7 +272,7 @@
         "features": ["alloc", "digest", "precomputed-tables", "zeroize"],
         "parents": ["ed25519-dalek@2.2.0"]
       },
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2026-0459",
@@ -271,8 +281,8 @@
       "kind": "vulnerability",
       "disposition": "vulnerable-code-not-used",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "Pinned by sqlx-sqlite 0.8.6; EMMM only opens its own local app_data SQLite database and does not open untrusted sibling WAL files.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0459.html; security/README.md; CI windows-tree.txt",
       "followUp": "Upgrade sqlx when a release bundling libsqlite3-sys >=0.39.0 is available.",
@@ -280,7 +290,7 @@
         "features": ["bundled", "bundled_bindings", "cc", "pkg-config", "unlock_notify", "vcpkg"],
         "parents": ["sqlx-sqlite@0.8.6"]
       },
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2026-0592",
@@ -289,8 +299,8 @@
       "kind": "vulnerability",
       "disposition": "vulnerable-code-not-used",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "Transitive url 2.5.8 across Tauri/reqwest/sqlx; EMMM does not invoke Url::origin() on untrusted nested blob: URLs.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0592.html; security/README.md; CI windows-tree.txt",
       "followUp": "Run cargo update -p url once url >=2.5.9 is resolvable in the lockfile.",
@@ -318,7 +328,7 @@
           "urlpattern@0.3.0"
         ]
       },
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2026-0543",
@@ -327,8 +337,8 @@
       "kind": "unmaintained",
       "disposition": "maintenance-risk-accepted",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "chrono is used for UTC timestamp formatting and parsing; migrating to jiff/time requires cross-module refactoring beyond this patch.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0543.html; security/README.md; CI windows-tree.txt",
       "followUp": "Plan migration from chrono to jiff or time in a dedicated maintenance pass.",
@@ -349,7 +359,7 @@
         ],
         "parents": ["emmm"]
       },
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2026-0441",
@@ -358,8 +368,8 @@
       "kind": "unmaintained",
       "disposition": "maintenance-risk-accepted",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "Transitive macro dependency of hyper 1.8.1 with no runtime network or memory-safety impact.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0441.html; security/README.md; CI windows-tree.txt",
       "followUp": "Remove when hyper drops pin-utils.",
@@ -367,7 +377,7 @@
         "features": [],
         "parents": ["hyper@1.8.1"]
       },
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2026-0486",
@@ -376,13 +386,13 @@
       "kind": "unsound",
       "disposition": "not-in-windows-graph",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "rustix is a Unix-only syscall crate absent from the Windows normal/build dependency tree.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0486.html; security/README.md; CI windows-tree.txt",
       "followUp": "Re-evaluate before any Linux or macOS release target.",
       "graph": null,
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2026-0386",
@@ -391,8 +401,8 @@
       "kind": "unsound",
       "disposition": "vulnerable-code-not-used",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "Advisory affects tokio::io::unix::AsyncFd on Unix targets; Windows builds do not compile or call tokio::io::unix::AsyncFd.",
       "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0386.html; security/README.md; CI windows-tree.txt",
       "followUp": "Upgrade tokio to >=1.51.6 when compatible with the lockfile.",
@@ -436,7 +446,7 @@
           "tower@0.5.3"
         ]
       },
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2026-0192",
@@ -445,8 +455,8 @@
       "kind": "unmaintained",
       "disposition": "maintenance-risk-accepted",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "Transitive dependency of ab_glyph 0.2.33 via owned_ttf_parser 0.25.3 used only by KeyViewer card_image rendering for local/bundled fonts. Accepts maintenance risk; no patched ttf-parser version exists.",
       "evidence": "https://github.com/harfbuzz/ttf-parser/issues/217; security/README.md; CI windows-tree.txt",
       "followUp": "Evaluate migrating KeyViewer text rendering to skrifa/fontations when compatible with ab_glyph replacement.",
@@ -461,7 +471,7 @@
         ],
         "parents": ["owned_ttf_parser@0.25.3"]
       },
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     },
     {
       "advisory": "RUSTSEC-2026-0717",
@@ -470,8 +480,8 @@
       "kind": "unsound",
       "disposition": "vulnerable-code-not-used",
       "owner": "reynalivan",
-      "reviewedAt": "2026-12-25T00:00:00Z",
-      "expiresAt": "2027-01-24T00:00:00Z",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
       "reason": "Advisory affects XOpenDisplay/XDefaultScreen null handling on Linux and BSD X11 backends only. Windows x86_64-pc-windows-msvc release builds do not compile or call the X11 backend or raw_display_handle.",
       "evidence": "https://github.com/tauri-apps/tao/issues/1347; security/README.md; CI windows-tree.txt",
       "followUp": "Upgrade tauri/tao once a compatible Tauri release ships tao >=0.37.2; re-evaluate before any Linux/BSD target.",
@@ -479,7 +489,184 @@
         "features": ["dbus", "rwh_06", "x11"],
         "parents": ["tauri-runtime-wry@2.11.4"]
       },
-      "sourceTreeSha256": "4a2b8fb54e1557bc7922d095794cc92bede025923fc88b1624546547092a348e"
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
+    },
+    {
+      "advisory": "RUSTSEC-2026-0724",
+      "package": "zbus",
+      "version": "5.14.0",
+      "kind": "vulnerability",
+      "disposition": "not-in-windows-graph",
+      "owner": "reynalivan",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
+      "reason": "The Linux D-Bus stack is absent from the Windows production normal/build tree.",
+      "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0724.html; https://github.com/z-galaxy/zbus/pull/2251; security/README.md; CI windows-tree.txt",
+      "followUp": "Upgrade zbus before extending release targets to Linux.",
+      "graph": null,
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
+    },
+    {
+      "advisory": "RUSTSEC-2026-0574",
+      "package": "heapless",
+      "version": "0.8.0",
+      "kind": "unsound",
+      "disposition": "vulnerable-code-not-used",
+      "owner": "reynalivan",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
+      "reason": "Transitive via parry3d -> rstar 0.13.1. parry3d only uses rstar in mesh_intersection.rs (unused by EMMM, which only calls TriMesh::new, cast_local_ray, project_local_point), and rstar only imports heapless::binary_heap, never FindMutView.",
+      "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0574.html; https://github.com/rust-embedded/heapless/pull/710; security/README.md; CI windows-tree.txt",
+      "followUp": "Upgrade parry3d/rstar once upstream moves to heapless >=0.9 or drops rstar.",
+      "graph": {
+        "features": [],
+        "parents": ["rstar@0.13.1"]
+      },
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
+    },
+    {
+      "advisory": "RUSTSEC-2026-0575",
+      "package": "heapless",
+      "version": "0.8.0",
+      "kind": "unsound",
+      "disposition": "vulnerable-code-not-used",
+      "owner": "reynalivan",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
+      "reason": "Transitive via parry3d -> rstar 0.13.1. EMMM never invokes parry3d mesh_intersection, and rstar only imports heapless::binary_heap, never Spsc.",
+      "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0575.html; https://github.com/rust-embedded/heapless/pull/703; security/README.md; CI windows-tree.txt",
+      "followUp": "Upgrade parry3d/rstar once upstream moves to heapless >=0.9 or drops rstar.",
+      "graph": {
+        "features": [],
+        "parents": ["rstar@0.13.1"]
+      },
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
+    },
+    {
+      "advisory": "RUSTSEC-2026-0576",
+      "package": "heapless",
+      "version": "0.8.0",
+      "kind": "unsound",
+      "disposition": "vulnerable-code-not-used",
+      "owner": "reynalivan",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
+      "reason": "Transitive via parry3d -> rstar 0.13.1. EMMM never invokes parry3d mesh_intersection, and rstar only imports heapless::binary_heap, never IndexMap.",
+      "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0576.html; https://github.com/rust-embedded/heapless/issues/674; security/README.md; CI windows-tree.txt",
+      "followUp": "Upgrade parry3d/rstar once upstream moves to heapless >=0.9 or drops rstar.",
+      "graph": {
+        "features": [],
+        "parents": ["rstar@0.13.1"]
+      },
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
+    },
+    {
+      "advisory": "RUSTSEC-2026-0577",
+      "package": "heapless",
+      "version": "0.8.0",
+      "kind": "unsound",
+      "disposition": "vulnerable-code-not-used",
+      "owner": "reynalivan",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
+      "reason": "Transitive via parry3d -> rstar 0.13.1. EMMM never invokes parry3d mesh_intersection, so rstar::RTree and heapless::binary_heap are unreachable in EMMM.",
+      "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0577.html; https://github.com/rust-embedded/heapless/issues/659; security/README.md; CI windows-tree.txt",
+      "followUp": "Upgrade parry3d/rstar once upstream moves to heapless >=0.9 or drops rstar.",
+      "graph": {
+        "features": [],
+        "parents": ["rstar@0.13.1"]
+      },
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
+    },
+    {
+      "advisory": "RUSTSEC-2026-0578",
+      "package": "heapless",
+      "version": "0.8.0",
+      "kind": "unsound",
+      "disposition": "vulnerable-code-not-used",
+      "owner": "reynalivan",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
+      "reason": "Transitive via parry3d -> rstar 0.13.1. EMMM never invokes parry3d mesh_intersection, and rstar only imports heapless::binary_heap, never SortedLinkedList.",
+      "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0578.html; https://github.com/rust-embedded/heapless/pull/709; security/README.md; CI windows-tree.txt",
+      "followUp": "Upgrade parry3d/rstar once upstream moves to heapless >=0.9 or drops rstar.",
+      "graph": {
+        "features": [],
+        "parents": ["rstar@0.13.1"]
+      },
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
+    },
+    {
+      "advisory": "RUSTSEC-2026-0579",
+      "package": "heapless",
+      "version": "0.8.0",
+      "kind": "unsound",
+      "disposition": "vulnerable-code-not-used",
+      "owner": "reynalivan",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
+      "reason": "Transitive via parry3d -> rstar 0.13.1. EMMM never invokes parry3d mesh_intersection, and rstar only imports heapless::binary_heap, never Deque.",
+      "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0579.html; https://github.com/rust-embedded/heapless/pull/702; security/README.md; CI windows-tree.txt",
+      "followUp": "Upgrade parry3d/rstar once upstream moves to heapless >=0.9 or drops rstar.",
+      "graph": {
+        "features": [],
+        "parents": ["rstar@0.13.1"]
+      },
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
+    },
+    {
+      "advisory": "RUSTSEC-2026-0580",
+      "package": "heapless",
+      "version": "0.8.0",
+      "kind": "unsound",
+      "disposition": "vulnerable-code-not-used",
+      "owner": "reynalivan",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
+      "reason": "Transitive via parry3d -> rstar 0.13.1. EMMM never invokes parry3d mesh_intersection, and rstar only imports heapless::binary_heap, never the Treiber stack.",
+      "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0580.html; https://github.com/rust-embedded/heapless/pull/704; security/README.md; CI windows-tree.txt",
+      "followUp": "Upgrade parry3d/rstar once upstream moves to heapless >=0.9 or drops rstar.",
+      "graph": {
+        "features": [],
+        "parents": ["rstar@0.13.1"]
+      },
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
+    },
+    {
+      "advisory": "RUSTSEC-2026-0581",
+      "package": "heapless",
+      "version": "0.8.0",
+      "kind": "unsound",
+      "disposition": "vulnerable-code-not-used",
+      "owner": "reynalivan",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
+      "reason": "Transitive via parry3d -> rstar 0.13.1. EMMM never invokes parry3d mesh_intersection, and rstar only imports heapless::binary_heap, never Deque.",
+      "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0581.html; https://github.com/rust-embedded/heapless/issues/694; security/README.md; CI windows-tree.txt",
+      "followUp": "Upgrade parry3d/rstar once upstream moves to heapless >=0.9 or drops rstar.",
+      "graph": {
+        "features": [],
+        "parents": ["rstar@0.13.1"]
+      },
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
+    },
+    {
+      "advisory": "RUSTSEC-2026-0582",
+      "package": "heapless",
+      "version": "0.8.0",
+      "kind": "unsound",
+      "disposition": "vulnerable-code-not-used",
+      "owner": "reynalivan",
+      "reviewedAt": "2026-12-27T00:00:00Z",
+      "expiresAt": "2027-01-26T00:00:00Z",
+      "reason": "Transitive via parry3d -> rstar 0.13.1. EMMM never invokes parry3d mesh_intersection, and rstar only imports heapless::binary_heap, never IndexMap.",
+      "evidence": "https://rustsec.org/advisories/RUSTSEC-2026-0582.html; https://github.com/rust-embedded/heapless/issues/672; security/README.md; CI windows-tree.txt",
+      "followUp": "Upgrade parry3d/rstar once upstream moves to heapless >=0.9 or drops rstar.",
+      "graph": {
+        "features": [],
+        "parents": ["rstar@0.13.1"]
+      },
+      "sourceTreeSha256": "89ad332dd5b12a8452804a59c6db93a68cef3c3e5772a6bdf1f6ca26958074a7"
     }
   ]
 }
